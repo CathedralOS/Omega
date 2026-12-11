@@ -115,6 +115,44 @@ impl TerminalMachine {
     }
 
     pub fn operation(&self, id: OperationId) -> Option<&Operation> {
+        // Checked machines emit operations in ascending OperationId order
+        // across blocks. Narrow to the first non-empty block whose last
+        // operation is at least `id`, binary-search inside that block, and
+        // fall back to a full scan while a machine is still being built.
+        let mut low_block = 0usize;
+        let mut high_block = self.blocks.len();
+        while low_block < high_block {
+            let middle_block = low_block + (high_block - low_block) / 2;
+            let mut candidate_block = middle_block;
+            while candidate_block < high_block && self.blocks[candidate_block].operations.is_empty()
+            {
+                candidate_block += 1;
+            }
+            if candidate_block == high_block {
+                high_block = middle_block;
+            } else if self.blocks[candidate_block]
+                .operations
+                .last()
+                .is_some_and(|operation| operation.id < id)
+            {
+                low_block = candidate_block + 1;
+            } else {
+                high_block = candidate_block;
+            }
+        }
+        if let Some(block) = self.blocks[low_block..]
+            .iter()
+            .find(|block| !block.operations.is_empty())
+        {
+            let operation_position = block
+                .operations
+                .partition_point(|operation| operation.id < id);
+            if let Some(operation) = block.operations.get(operation_position)
+                && operation.id == id
+            {
+                return Some(operation);
+            }
+        }
         self.operations().find(|operation| operation.id == id)
     }
 
@@ -146,16 +184,14 @@ impl TerminalMachine {
         let (case, fields) = producer.kind.constructor_fields()?;
         fields
             .iter()
-            .any(|f| f.value == crate::RecordFieldValue::Uninitialized)
+            .any(|field| field.value == crate::RecordFieldValue::Uninitialized)
             .then_some((case, fields))
     }
 
     pub fn producing_operation(&self, place: PlaceId) -> Option<(&Operation, StructuralTypeId)> {
         let declaration = self.structural_place(place)?;
         let (producer, structural_type) = declaration.kind.as_operation_result()?;
-        let operation = self
-            .operations()
-            .find(|operation| operation.id == producer)?;
+        let operation = self.operation(producer)?;
         Some((operation, structural_type))
     }
 
@@ -196,4 +232,170 @@ pub fn structural_parameter_position(
     parameters
         .iter()
         .position(|parameter| parameter.place == place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{OperationKind, OperationResult, Terminator};
+    use semantic_vocabulary::{ContractId, EdgeId, StructuralPlaceKind};
+
+    fn test_operation(raw_id: u64) -> Operation {
+        Operation::unsuspended(
+            OperationId::new(raw_id).unwrap(),
+            OperationResult::Unit,
+            OperationKind::BooleanConstant { value: true },
+        )
+    }
+
+    fn test_block(raw_block_id: u64, operation_ids: &[u64]) -> Block {
+        let mut block = Block::plain(
+            BlockId::new(raw_block_id).unwrap(),
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(raw_block_id).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        block.operations = operation_ids.iter().copied().map(test_operation).collect();
+        block
+    }
+
+    fn test_machine(
+        blocks: Vec<Block>,
+        structural_places: Vec<StructuralPlaceDeclaration>,
+    ) -> TerminalMachine {
+        TerminalMachine {
+            call_formations: Vec::new(),
+            assembly_target_requirement: crate::RegisterTargetApplicability::Any,
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places,
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: BlockId::new(1).unwrap(),
+            blocks,
+            contract: MachineContract {
+                id: ContractId::new(1).unwrap(),
+                declaration: None,
+                selected_application: None,
+                parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: crate::TerminalMachineResult::Unit,
+                result_lifetimes: None,
+                entry_claims: Vec::new(),
+                declared_service_reach: None,
+                declared_synchronous_entries: None,
+                declared_crash_routes: None,
+                declared_suspension: None,
+                declared_blocking: None,
+                declared_must_suspend: false,
+                declared_must_block: false,
+                declared_must_crash: false,
+                published_may_suspend: false,
+                published_may_block: false,
+                closed_reach_application: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+                published_writes: None,
+                termination: semantic_vocabulary::Termination::NoGuarantee,
+                content_entry_claims: Vec::new(),
+                crash_routes: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
+                requires: Vec::new(),
+                source_checked_requires: Vec::new(),
+                ensures: Vec::new(),
+                outcome_specific_ensures: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn operation_lookup_handles_ascending_blocks_with_empty_gaps() {
+        let produced_place = PlaceId::new(5).unwrap();
+        let produced_type = StructuralTypeId::new(9).unwrap();
+        let produced_operation = OperationId::new(7).unwrap();
+        let machine = test_machine(
+            vec![
+                test_block(1, &[]),
+                test_block(2, &[1, 3]),
+                test_block(3, &[]),
+                test_block(4, &[]),
+                test_block(5, &[7, 10, 14]),
+                test_block(6, &[]),
+                test_block(7, &[20]),
+            ],
+            vec![StructuralPlaceDeclaration {
+                id: produced_place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: produced_operation,
+                    structural_type: produced_type,
+                },
+            }],
+        );
+
+        for raw_id in [1, 3, 7, 10, 14, 20] {
+            let operation_id = OperationId::new(raw_id).unwrap();
+            assert_eq!(
+                machine
+                    .operation(operation_id)
+                    .map(|operation| operation.id),
+                Some(operation_id)
+            );
+        }
+        for missing_id in [2, 4, 8, 15, 25] {
+            assert_eq!(
+                machine.operation(OperationId::new(missing_id).unwrap()),
+                None
+            );
+        }
+
+        let (producer, structural_type) = machine.producing_operation(produced_place).unwrap();
+        assert_eq!(producer.id, produced_operation);
+        assert_eq!(structural_type, produced_type);
+    }
+
+    #[test]
+    fn operation_lookup_falls_back_for_unsorted_unchecked_blocks() {
+        let produced_place = PlaceId::new(2).unwrap();
+        let produced_type = StructuralTypeId::new(4).unwrap();
+        let produced_operation = OperationId::new(5).unwrap();
+        let machine = test_machine(
+            vec![
+                test_block(1, &[30, 12]),
+                test_block(2, &[]),
+                test_block(3, &[5, 19]),
+            ],
+            vec![StructuralPlaceDeclaration {
+                id: produced_place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: produced_operation,
+                    structural_type: produced_type,
+                },
+            }],
+        );
+
+        for raw_id in [30, 12, 5, 19] {
+            let operation_id = OperationId::new(raw_id).unwrap();
+            assert_eq!(
+                machine
+                    .operation(operation_id)
+                    .map(|operation| operation.id),
+                Some(operation_id)
+            );
+        }
+        assert_eq!(machine.operation(OperationId::new(11).unwrap()), None);
+
+        let (producer, structural_type) = machine.producing_operation(produced_place).unwrap();
+        assert_eq!(producer.id, produced_operation);
+        assert_eq!(structural_type, produced_type);
+    }
 }

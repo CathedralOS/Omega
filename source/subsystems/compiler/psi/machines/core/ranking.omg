@@ -29,64 +29,64 @@ public data TerminalNaturalRankEdge [copy] {
 
 machine span_in_bounds(
     span: RankSpan,
-    total_len: u64
+    total_length: u64
 ) -> bool {
-    span.start <= total_len && span.len <= total_len - span.start
+    span.start <= total_length && span.len <= total_length - span.start
 }
 
 machine rank_types_match_step(
-    obs: @[TerminalIntegerRankValue],
-    sig_start: u64,
-    val_start: u64,
-    idx: u64,
-    len: u64
+    rank_values: @[TerminalIntegerRankValue],
+    signature_start: u64,
+    candidate_start: u64,
+    value_index: u64,
+    value_count: u64
 ) -> bool
-    requires idx <= len
-    requires sig_start <= obs.length
-    requires len <= obs.length - sig_start
-    requires val_start <= obs.length
-    requires len <= obs.length - val_start
-    terminates?
+    requires value_index <= value_count
+    requires signature_start <= rank_values.length
+    requires value_count <= rank_values.length - signature_start
+    requires candidate_start <= rank_values.length
+    requires value_count <= rank_values.length - candidate_start
+    terminates by value_count - value_index
 {
-    transition idx == len {
+    transition value_index == value_count {
         true -> true,
         false -> {
-            transition obs[val_start + idx].integer_type != obs[sig_start + idx].integer_type {
+            transition rank_values[candidate_start + value_index].integer_type != rank_values[signature_start + value_index].integer_type {
                 true -> false,
-                false -> rank_types_match_step(obs, sig_start, val_start, idx + 1u64, len)
+                false -> rank_types_match_step(rank_values, signature_start, candidate_start, value_index + 1u64, value_count)
             }
         }
     }
 }
 
 public machine cycle_rank_values_valid(
-    obs: @[TerminalIntegerRankValue],
-    ranks: @[TerminalBlockNaturalRank],
-    ranks_len: u64,
+    rank_values: @[TerminalIntegerRankValue],
+    block_ranks: @[TerminalBlockNaturalRank],
+    block_ranks_count: u64,
     values: RankSpan
 ) -> bool
-    requires ranks_len <= ranks.length
+    requires block_ranks_count <= block_ranks.length
     terminates?
 {
-    transition ranks_len == 0u64 {
+    transition block_ranks_count == 0u64 {
         true -> false,
         false -> {
-            let sig: RankSpan = ranks[0u64].values;
-            let sig_start: u64 = sig.start;
-            let sig_len: u64 = sig.len;
-            let val_start: u64 = values.start;
-            transition sig_len == 0u64 || values.len != sig_len {
+            let signature_span: RankSpan = block_ranks[0u64].values;
+            let signature_start: u64 = signature_span.start;
+            let signature_length: u64 = signature_span.len;
+            let candidate_start: u64 = values.start;
+            transition signature_length == 0u64 || values.len != signature_length {
                 true -> false,
                 false -> {
-                    transition sig_start <= obs.length && val_start <= obs.length {
+                    transition signature_start <= rank_values.length && candidate_start <= rank_values.length {
                         false -> false,
                         true -> {
-                            transition sig_len <= obs.length - sig_start && sig_len <= obs.length - val_start {
+                            transition signature_length <= rank_values.length - signature_start && signature_length <= rank_values.length - candidate_start {
                                 false -> false,
                                 true -> {
-                                    transition sig_start == val_start {
+                                    transition signature_start == candidate_start {
                                         true -> true,
-                                        false -> rank_types_match_step(obs, sig_start, val_start, 0u64, sig_len)
+                                        false -> rank_types_match_step(rank_values, signature_start, candidate_start, 0u64, signature_length)
                                     }
                                 }
                             }
@@ -99,74 +99,74 @@ public machine cycle_rank_values_valid(
 }
 
 public machine cycle_scalar_rank_value_valid(
-    obs: @[TerminalIntegerRankValue],
-    ranks: @[TerminalBlockNaturalRank],
-    ranks_len: u64,
+    rank_values: @[TerminalIntegerRankValue],
+    block_ranks: @[TerminalBlockNaturalRank],
+    block_ranks_count: u64,
     values: RankSpan
 ) -> bool
-    requires ranks_len <= ranks.length
+    requires block_ranks_count <= block_ranks.length
     terminates?
 {
-    values.len == 1u64 && cycle_rank_values_valid(obs, ranks, ranks_len, values)
+    values.len == 1u64 && cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }
 
-machine obs_spans_eq_step(
-    a_obs: @[TerminalIntegerRankValue],
-    a_start: u64,
-    b_obs: @[TerminalIntegerRankValue],
-    b_start: u64,
-    idx: u64,
-    len: u64
+machine rank_value_spans_equal_step(
+    left_values: @[TerminalIntegerRankValue],
+    left_start: u64,
+    right_values: @[TerminalIntegerRankValue],
+    right_start: u64,
+    value_index: u64,
+    value_count: u64
 ) -> bool
-    requires idx <= len
-    requires a_start <= a_obs.length
-    requires len <= a_obs.length - a_start
-    requires b_start <= b_obs.length
-    requires len <= b_obs.length - b_start
-    terminates?
+    requires value_index <= value_count
+    requires left_start <= left_values.length
+    requires value_count <= left_values.length - left_start
+    requires right_start <= right_values.length
+    requires value_count <= right_values.length - right_start
+    terminates by value_count - value_index
 {
-    transition idx == len {
+    transition value_index == value_count {
         true -> true,
         false -> {
-            let va: TerminalIntegerRankValue = a_obs[a_start + idx];
-            let vb: TerminalIntegerRankValue = b_obs[b_start + idx];
-            transition va.integer_type != vb.integer_type || va.value_id != vb.value_id {
+            let left_value: TerminalIntegerRankValue = left_values[left_start + value_index];
+            let right_value: TerminalIntegerRankValue = right_values[right_start + value_index];
+            transition left_value.integer_type != right_value.integer_type || left_value.value_id != right_value.value_id {
                 true -> false,
-                false -> obs_spans_eq_step(a_obs, a_start, b_obs, b_start, idx + 1u64, len)
+                false -> rank_value_spans_equal_step(left_values, left_start, right_values, right_start, value_index + 1u64, value_count)
             }
         }
     }
 }
 
-machine obs_spans_eq(
-    a_obs: @[TerminalIntegerRankValue],
-    a_span: RankSpan,
-    b_obs: @[TerminalIntegerRankValue],
-    b_span: RankSpan
+machine rank_value_spans_equal(
+    left_values: @[TerminalIntegerRankValue],
+    left_span: RankSpan,
+    right_values: @[TerminalIntegerRankValue],
+    right_span: RankSpan
 ) -> bool
     terminates?
 {
-    let a_start: u64 = a_span.start;
-    let a_len: u64 = a_span.len;
-    let b_start: u64 = b_span.start;
-    let b_len: u64 = b_span.len;
-    let a_ok: bool = span_in_bounds(a_span, a_obs.length);
-    let b_ok: bool = span_in_bounds(b_span, b_obs.length);
-    transition a_ok != b_ok {
+    let left_start: u64 = left_span.start;
+    let left_length: u64 = left_span.len;
+    let right_start: u64 = right_span.start;
+    let right_length: u64 = right_span.len;
+    let left_in_bounds: bool = span_in_bounds(left_span, left_values.length);
+    let right_in_bounds: bool = span_in_bounds(right_span, right_values.length);
+    transition left_in_bounds != right_in_bounds {
         true -> false,
         false -> {
-            transition !a_ok {
+            transition !left_in_bounds {
                 true -> true,
                 false -> {
-                    transition a_len != b_len {
+                    transition left_length != right_length {
                         true -> false,
                         false -> {
-                            transition a_start <= a_obs.length && b_start <= b_obs.length {
+                            transition left_start <= left_values.length && right_start <= right_values.length {
                                 false -> false,
                                 true -> {
-                                    transition a_len <= a_obs.length - a_start && a_len <= b_obs.length - b_start {
+                                    transition left_length <= left_values.length - left_start && left_length <= right_values.length - right_start {
                                         false -> false,
-                                        true -> obs_spans_eq_step(a_obs, a_start, b_obs, b_start, 0u64, a_len)
+                                        true -> rank_value_spans_equal_step(left_values, left_start, right_values, right_start, 0u64, left_length)
                                     }
                                 }
                             }
@@ -178,85 +178,88 @@ machine obs_spans_eq(
     }
 }
 
-machine ranks_eq_step(
-    a_obs: @[TerminalIntegerRankValue],
-    a_ranks: @[TerminalBlockNaturalRank],
-    b_obs: @[TerminalIntegerRankValue],
-    b_ranks: @[TerminalBlockNaturalRank],
-    idx: u64,
-    len: u64
+machine block_ranks_equal_step(
+    left_values: @[TerminalIntegerRankValue],
+    left_ranks: @[TerminalBlockNaturalRank],
+    right_values: @[TerminalIntegerRankValue],
+    right_ranks: @[TerminalBlockNaturalRank],
+    rank_index: u64,
+    ranks_count: u64
 ) -> bool
-    requires idx <= len
-    requires len <= a_ranks.length
-    requires len <= b_ranks.length
-    terminates?
+    requires rank_index <= ranks_count
+    requires ranks_count <= left_ranks.length
+    requires ranks_count <= right_ranks.length
+    terminates by ranks_count - rank_index
 {
-    transition idx == len {
+    transition rank_index == ranks_count {
         true -> true,
         false -> {
-            let la: TerminalBlockNaturalRank = a_ranks[idx];
-            let rb: TerminalBlockNaturalRank = b_ranks[idx];
-            transition la.block != rb.block || !obs_spans_eq(a_obs, la.values, b_obs, rb.values) {
+            let left_rank: TerminalBlockNaturalRank = left_ranks[rank_index];
+            let right_rank: TerminalBlockNaturalRank = right_ranks[rank_index];
+            transition left_rank.block != right_rank.block || !rank_value_spans_equal(left_values, left_rank.values, right_values, right_rank.values) {
                 true -> false,
-                false -> ranks_eq_step(a_obs, a_ranks, b_obs, b_ranks, idx + 1u64, len)
+                false -> block_ranks_equal_step(left_values, left_ranks, right_values, right_ranks, rank_index + 1u64, ranks_count)
             }
         }
     }
 }
 
-machine edges_eq_step(
-    a_obs: @[TerminalIntegerRankValue],
-    a_edges: @[TerminalNaturalRankEdge],
-    b_obs: @[TerminalIntegerRankValue],
-    b_edges: @[TerminalNaturalRankEdge],
-    idx: u64,
-    len: u64
+machine rank_edges_equal_step(
+    left_values: @[TerminalIntegerRankValue],
+    left_edges: @[TerminalNaturalRankEdge],
+    right_values: @[TerminalIntegerRankValue],
+    right_edges: @[TerminalNaturalRankEdge],
+    edge_index: u64,
+    edges_count: u64
 ) -> bool
-    requires idx <= len
-    requires len <= a_edges.length
-    requires len <= b_edges.length
-    terminates?
+    requires edge_index <= edges_count
+    requires edges_count <= left_edges.length
+    requires edges_count <= right_edges.length
+    terminates by edges_count - edge_index
 {
-    transition idx == len {
+    transition edge_index == edges_count {
         true -> true,
         false -> {
-            let la: TerminalNaturalRankEdge = a_edges[idx];
-            let rb: TerminalNaturalRankEdge = b_edges[idx];
-            transition la.edge != rb.edge || la.source != rb.source || la.target != rb.target || la.comparison != rb.comparison || !obs_spans_eq(
-                    a_obs,
-                    la.successor_ranks,
-                    b_obs,
-                    rb.successor_ranks
-                ) {
+            let left_edge: TerminalNaturalRankEdge = left_edges[edge_index];
+            let right_edge: TerminalNaturalRankEdge = right_edges[edge_index];
+            transition left_edge.edge != right_edge.edge || left_edge.source != right_edge.source || left_edge.target != right_edge.target || left_edge.comparison != right_edge.comparison
+                    || !rank_value_spans_equal(left_values, left_edge.successor_ranks, right_values, right_edge.successor_ranks) {
                 true -> false,
-                false -> edges_eq_step(a_obs, a_edges, b_obs, b_edges, idx + 1u64, len)
+                false -> rank_edges_equal_step(left_values, left_edges, right_values, right_edges, edge_index + 1u64, edges_count)
             }
         }
     }
 }
 
 public machine natural_cycle_eq(
-    a_obs: @[TerminalIntegerRankValue],
-    a_ranks: @[TerminalBlockNaturalRank],
-    a_ranks_len: u64,
-    a_edges: @[TerminalNaturalRankEdge],
-    a_edges_len: u64,
-    b_obs: @[TerminalIntegerRankValue],
-    b_ranks: @[TerminalBlockNaturalRank],
-    b_ranks_len: u64,
-    b_edges: @[TerminalNaturalRankEdge],
-    b_edges_len: u64
+    left_values: @[TerminalIntegerRankValue],
+    left_ranks: @[TerminalBlockNaturalRank],
+    left_ranks_count: u64,
+    left_edges: @[TerminalNaturalRankEdge],
+    left_edges_count: u64,
+    right_values: @[TerminalIntegerRankValue],
+    right_ranks: @[TerminalBlockNaturalRank],
+    right_ranks_count: u64,
+    right_edges: @[TerminalNaturalRankEdge],
+    right_edges_count: u64
 ) -> bool
-    requires a_ranks_len <= a_ranks.length
-    requires b_ranks_len <= b_ranks.length
-    requires a_edges_len <= a_edges.length
-    requires b_edges_len <= b_edges.length
+    requires left_ranks_count <= left_ranks.length
+    requires right_ranks_count <= right_ranks.length
+    requires left_edges_count <= left_edges.length
+    requires right_edges_count <= right_edges.length
     terminates?
 {
-    transition a_ranks_len != b_ranks_len || a_edges_len != b_edges_len {
+    transition left_ranks_count != right_ranks_count || left_edges_count != right_edges_count {
         true -> false,
         false -> {
-            ranks_eq_step(a_obs, a_ranks, b_obs, b_ranks, 0u64, a_ranks_len) && edges_eq_step(a_obs, a_edges, b_obs, b_edges, 0u64, a_edges_len)
+            block_ranks_equal_step(left_values, left_ranks, right_values, right_ranks, 0u64, left_ranks_count) && rank_edges_equal_step(
+                left_values,
+                left_edges,
+                right_values,
+                right_edges,
+                0u64,
+                left_edges_count
+            )
         }
     }
 }

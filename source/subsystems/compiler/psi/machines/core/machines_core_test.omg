@@ -1,21 +1,21 @@
 // Functional tests for PSI machine lookups, natural ranking cycles, and terminator queries.
 
-use machine.omg as mc;
-use ranking.omg as rk;
-use terminator.omg as tm;
+use machine.omg as machine_core;
+use ranking.omg;
+use terminator.omg;
 
 public data TestBufs {
-    blocks: [|mc|::BlockSummary; 4];
-    ops: [|mc|::MachineOpSummary; 4];
-    params: [|mc|::StructuralParamDecl; 4];
-    places: [|mc|::StructuralPlaceDecl; 4];
-    obs_a: [|rk|::TerminalIntegerRankValue; 8];
-    obs_b: [|rk|::TerminalIntegerRankValue; 8];
-    ranks_a: [|rk|::TerminalBlockNaturalRank; 4];
-    ranks_b: [|rk|::TerminalBlockNaturalRank; 4];
-    edges_a: [|rk|::TerminalNaturalRankEdge; 4];
-    edges_b: [|rk|::TerminalNaturalRankEdge; 4];
-    succs: [|tm|::EdgeRow; 4];
+    blocks: [|machine_core|::BlockSummary; 8];
+    ops: [|machine_core|::MachineOpSummary; 8];
+    params: [|machine_core|::StructuralParamDecl; 4];
+    places: [|machine_core|::StructuralPlaceDecl; 4];
+    obs_a: [|ranking|::TerminalIntegerRankValue; 8];
+    obs_b: [|ranking|::TerminalIntegerRankValue; 8];
+    ranks_a: [|ranking|::TerminalBlockNaturalRank; 4];
+    ranks_b: [|ranking|::TerminalBlockNaturalRank; 4];
+    edges_a: [|ranking|::TerminalNaturalRankEdge; 4];
+    edges_b: [|ranking|::TerminalNaturalRankEdge; 4];
+    succs: [|terminator|::EdgeRow; 4];
     arg_places: [u32; 8];
     cleanup_places: [u32; 8];
     out_ids: [u32; 8];
@@ -23,28 +23,28 @@ public data TestBufs {
 
 public trait MachinesCoreTests {
     machine run(
-        bufs: @mutable TestBufs
+        buffers: @mutable TestBufs
     )
         crashes? Trap
         terminates?;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap terminates?;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
     terminates?
 {
-    mutable bufs: TestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         _ -> {
@@ -55,60 +55,91 @@ machine require_true(
 
 // Test 1: O(1)+fallback block/place lookups, place typing, direct_partial_initializer, hardware_entry.
 public machine machine_lookups_and_partial_init_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
     crashes? Trap
     terminates?
 {
     // Dense block 1 at slot 0, non-dense block 10 at slot 1 (tests both O(1) direct and scan fallback).
-    bufs.blocks[0u64] = |mc|::BlockSummary {
+    buffers.blocks[0u64] = |machine_core|::BlockSummary {
         id: 1u32,
         ops_start: 0u64,
         ops_len: 2u64,
-        exit_kind: |mc|::EXIT_NONE,
+        exit_kind: |machine_core|::EXIT_NONE,
         hardware_entry_kind: 0u8
     };
-    bufs.blocks[1u64] = |mc|::BlockSummary {
+    buffers.blocks[1u64] = |machine_core|::BlockSummary {
         id: 10u32,
         ops_start: 2u64,
         ops_len: 1u64,
-        exit_kind: |mc|::EXIT_HARDWARE_ENTRY,
+        exit_kind: |machine_core|::EXIT_HARDWARE_ENTRY,
         hardware_entry_kind: 2u8
     };
 
-    require_true(|mc|::machine_block_index(@bufs.blocks[..], 2u64, 1u32) == 0u64);
-    require_true(|mc|::machine_block_index(@bufs.blocks[..], 2u64, 10u32) == 1u64);
-    require_true(|mc|::machine_block_index(@bufs.blocks[..], 2u64, 99u32) == |mc|::NOT_FOUND);
+    require_true(|machine_core|::machine_block_index(@buffers.blocks[..], 2u64, 1u32) == 0u64);
+    require_true(|machine_core|::machine_block_index(@buffers.blocks[..], 2u64, 10u32) == 1u64);
+    require_true(|machine_core|::machine_block_index(@buffers.blocks[..], 2u64, 99u32) == |machine_core|::NOT_FOUND);
 
-    let hw: |mc|::OptionalHwEntry = |mc|::machine_hardware_entry(@bufs.blocks[..], 2u64);
-    require_true(hw.present && hw.entry_kind == 2u8);
+    let hardware_entry: |machine_core|::OptionalHwEntry = |machine_core|::machine_hardware_entry(@buffers.blocks[..], 2u64);
+    require_true(hardware_entry.present && hardware_entry.entry_kind == 2u8);
 
     // Structural place type resolution: param (place 1), result (place 2), produced (place 3).
-    bufs.params[0u64] = |mc|::StructuralParamDecl { place: 1u32, structural_type: 101u32 };
-    bufs.places[0u64] = |mc|::StructuralPlaceDecl { id: 2u32, kind: |mc|::PLACE_KIND_RESULT, produced_type: 0u32 };
-    bufs.places[1u64] = |mc|::StructuralPlaceDecl {
+    buffers.params[0u64] = |machine_core|::StructuralParamDecl { place: 1u32, structural_type: 101u32 };
+    buffers.places[0u64] = |machine_core|::StructuralPlaceDecl {
+        id: 2u32,
+        kind: |machine_core|::PLACE_KIND_RESULT,
+        produced_type: 0u32
+    };
+    buffers.places[1u64] = |machine_core|::StructuralPlaceDecl {
         id: 3u32,
-        kind: |mc|::PLACE_KIND_PRODUCED,
+        kind: |machine_core|::PLACE_KIND_PRODUCED,
         produced_type: 303u32
     };
 
-    let t1: |mc|::OptionalType = |mc|::machine_structural_place_type(@bufs.params[..], 1u64, @bufs.places[..], 2u64, true, 2u32, 202u32, 1u32);
-    require_true(t1.present && t1.structural_type == 101u32);
-    let t2: |mc|::OptionalType = |mc|::machine_structural_place_type(@bufs.params[..], 1u64, @bufs.places[..], 2u64, true, 2u32, 202u32, 2u32);
-    require_true(t2.present && t2.structural_type == 202u32);
-    let t3: |mc|::OptionalType = |mc|::machine_structural_place_type(@bufs.params[..], 1u64, @bufs.places[..], 2u64, true, 2u32, 202u32, 3u32);
-    require_true(t3.present && t3.structural_type == 303u32);
+    let param_type: |machine_core|::OptionalType = |machine_core|::machine_structural_place_type(
+        @buffers.params[..],
+        1u64,
+        @buffers.places[..],
+        2u64,
+        true,
+        2u32,
+        202u32,
+        1u32
+    );
+    require_true(param_type.present && param_type.structural_type == 101u32);
+    let result_type: |machine_core|::OptionalType = |machine_core|::machine_structural_place_type(
+        @buffers.params[..],
+        1u64,
+        @buffers.places[..],
+        2u64,
+        true,
+        2u32,
+        202u32,
+        2u32
+    );
+    require_true(result_type.present && result_type.structural_type == 202u32);
+    let produced_type: |machine_core|::OptionalType = |machine_core|::machine_structural_place_type(
+        @buffers.params[..],
+        1u64,
+        @buffers.places[..],
+        2u64,
+        true,
+        2u32,
+        202u32,
+        3u32
+    );
+    require_true(produced_type.present && produced_type.structural_type == 303u32);
 
     // Partial initializer: op 0 is constructor for place 3 with an uninitialized field.
-    bufs.ops[0u64] = |mc|::MachineOpSummary {
+    buffers.ops[0u64] = |machine_core|::MachineOpSummary {
         op_id: 1u32,
         has_structural_result: true,
         result_place: 3u32,
         is_constructor: true,
         has_uninitialized_field: true
     };
-    bufs.ops[1u64] = |mc|::MachineOpSummary {
+    buffers.ops[1u64] = |machine_core|::MachineOpSummary {
         op_id: 2u32,
         has_structural_result: false,
         result_place: 0u32,
@@ -116,96 +147,242 @@ public machine machine_lookups_and_partial_init_test(
         has_uninitialized_field: false
     };
 
-    require_true(|mc|::machine_direct_partial_initializer(@bufs.blocks[..], 2u64, @bufs.ops[..], 1u32, 1u64, 3u32, |mc|::ACCESS_OWNED, 0u64));
-    require_true(!|mc|::machine_direct_partial_initializer(@bufs.blocks[..], 2u64, @bufs.ops[..], 1u32, 1u64, 3u32, |mc|::ACCESS_BORROWED, 0u64));
-    require_true(!|mc|::machine_direct_partial_initializer(@bufs.blocks[..], 2u64, @bufs.ops[..], 1u32, 1u64, 3u32, |mc|::ACCESS_OWNED, 1u64));
-    require_true(!|mc|::machine_direct_partial_initializer(@bufs.blocks[..], 2u64, @bufs.ops[..], 1u32, 0u64, 3u32, |mc|::ACCESS_OWNED, 0u64));
+    require_true(|machine_core|::machine_direct_partial_initializer(
+        @buffers.blocks[..],
+        2u64,
+        @buffers.ops[..],
+        1u32,
+        1u64,
+        3u32,
+        |machine_core|::ACCESS_OWNED,
+        0u64
+    ));
+    require_true(!|machine_core|::machine_direct_partial_initializer(
+        @buffers.blocks[..],
+        2u64,
+        @buffers.ops[..],
+        1u32,
+        1u64,
+        3u32,
+        |machine_core|::ACCESS_BORROWED,
+        0u64
+    ));
+    require_true(!|machine_core|::machine_direct_partial_initializer(
+        @buffers.blocks[..],
+        2u64,
+        @buffers.ops[..],
+        1u32,
+        1u64,
+        3u32,
+        |machine_core|::ACCESS_OWNED,
+        1u64
+    ));
+    require_true(!|machine_core|::machine_direct_partial_initializer(
+        @buffers.blocks[..],
+        2u64,
+        @buffers.ops[..],
+        1u32,
+        0u64,
+        3u32,
+        |machine_core|::ACCESS_OWNED,
+        0u64
+    ));
 }
 
-// Test 2: Natural ranking cycle signature checks, scalar rank check, and structural equality.
-public machine ranking_cycle_test(
-    bufs: @mutable TestBufs
+// Test 2: Fast O(log B + log K) operation lookup with empty blocks and unsorted fallback.
+public machine machine_operation_lookup_test(
+    buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
     crashes? Trap
     terminates?
 {
-    bufs.obs_a[0u64] = |rk|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 10u64 };
-    bufs.obs_a[1u64] = |rk|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 11u64 };
-    bufs.obs_a[2u64] = |rk|::TerminalIntegerRankValue { integer_type: 5u8, value_id: 12u64 };
-
-    bufs.ranks_a[0u64] = |rk|::TerminalBlockNaturalRank {
-        block: 1u32,
-        values: |rk|::RankSpan { start: 0u64, len: 1u64 }
+    // Ascending blocks with empty gaps: [] [1, 3] [] [] [7, 10, 14] [] [20]
+    buffers.blocks[0u64] = |machine_core|::BlockSummary {
+        id: 1u32,
+        ops_start: 0u64,
+        ops_len: 0u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
     };
-    bufs.edges_a[0u64] = |rk|::TerminalNaturalRankEdge {
+    buffers.blocks[1u64] = |machine_core|::BlockSummary {
+        id: 2u32,
+        ops_start: 0u64,
+        ops_len: 2u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[2u64] = |machine_core|::BlockSummary {
+        id: 3u32,
+        ops_start: 2u64,
+        ops_len: 0u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[3u64] = |machine_core|::BlockSummary {
+        id: 4u32,
+        ops_start: 2u64,
+        ops_len: 0u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[4u64] = |machine_core|::BlockSummary {
+        id: 5u32,
+        ops_start: 2u64,
+        ops_len: 3u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[5u64] = |machine_core|::BlockSummary {
+        id: 6u32,
+        ops_start: 5u64,
+        ops_len: 0u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[6u64] = |machine_core|::BlockSummary {
+        id: 7u32,
+        ops_start: 5u64,
+        ops_len: 1u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+
+    buffers.ops[0u64].op_id = 1u32;
+    buffers.ops[1u64].op_id = 3u32;
+    buffers.ops[2u64].op_id = 7u32;
+    buffers.ops[3u64].op_id = 10u32;
+    buffers.ops[4u64].op_id = 14u32;
+    buffers.ops[5u64].op_id = 20u32;
+
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 1u32) == 0u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 3u32) == 1u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 7u32) == 2u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 10u32) == 3u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 14u32) == 4u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 20u32) == 5u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 2u32) == |machine_core|::NOT_FOUND);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 15u32) == |machine_core|::NOT_FOUND);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 7u64, @buffers.ops[..], 25u32) == |machine_core|::NOT_FOUND);
+
+    // Unsorted unchecked layout: [30, 12] [] [5, 19] exercises linear fallback.
+    buffers.blocks[0u64] = |machine_core|::BlockSummary {
+        id: 1u32,
+        ops_start: 0u64,
+        ops_len: 2u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[1u64] = |machine_core|::BlockSummary {
+        id: 2u32,
+        ops_start: 2u64,
+        ops_len: 0u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.blocks[2u64] = |machine_core|::BlockSummary {
+        id: 3u32,
+        ops_start: 2u64,
+        ops_len: 2u64,
+        exit_kind: |machine_core|::EXIT_NONE,
+        hardware_entry_kind: 0u8
+    };
+    buffers.ops[0u64].op_id = 30u32;
+    buffers.ops[1u64].op_id = 12u32;
+    buffers.ops[2u64].op_id = 5u32;
+    buffers.ops[3u64].op_id = 19u32;
+
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 3u64, @buffers.ops[..], 30u32) == 0u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 3u64, @buffers.ops[..], 12u32) == 1u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 3u64, @buffers.ops[..], 5u32) == 2u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 3u64, @buffers.ops[..], 19u32) == 3u64);
+    require_true(|machine_core|::machine_operation_index(@buffers.blocks[..], 3u64, @buffers.ops[..], 11u32) == |machine_core|::NOT_FOUND);
+}
+
+// Test 3: Natural ranking cycle signature checks, scalar rank check, and structural equality.
+public machine ranking_cycle_test(
+    buffers: @mutable TestBufs
+)
+    satisfies MachinesCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    buffers.obs_a[0u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 10u64 };
+    buffers.obs_a[1u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 11u64 };
+    buffers.obs_a[2u64] = |ranking|::TerminalIntegerRankValue { integer_type: 5u8, value_id: 12u64 };
+
+    buffers.ranks_a[0u64] = |ranking|::TerminalBlockNaturalRank {
+        block: 1u32,
+        values: |ranking|::RankSpan { start: 0u64, len: 1u64 }
+    };
+    buffers.edges_a[0u64] = |ranking|::TerminalNaturalRankEdge {
         edge: 7u32,
         source: 1u32,
         target: 1u32,
-        successor_ranks: |rk|::RankSpan { start: 1u64, len: 1u64 },
-        comparison: |rk|::RANK_CMP_STRICT
+        successor_ranks: |ranking|::RankSpan { start: 1u64, len: 1u64 },
+        comparison: |ranking|::RANK_CMP_STRICT
     };
 
-    require_true(|rk|::cycle_scalar_rank_value_valid(@bufs.obs_a[..], @bufs.ranks_a[..], 1u64, |rk|::RankSpan { start: 0u64, len: 1u64 }));
-    require_true(|rk|::cycle_scalar_rank_value_valid(@bufs.obs_a[..], @bufs.ranks_a[..], 1u64, |rk|::RankSpan { start: 1u64, len: 1u64 }));
-    require_true(!|rk|::cycle_scalar_rank_value_valid(@bufs.obs_a[..], @bufs.ranks_a[..], 1u64, |rk|::RankSpan { start: 2u64, len: 1u64 }));
-    require_true(!|rk|::cycle_rank_values_valid(@bufs.obs_a[..], @bufs.ranks_a[..], 1u64, |rk|::RankSpan { start: 0u64, len: 2u64 }));
+    require_true(|ranking|::cycle_scalar_rank_value_valid(@buffers.obs_a[..], @buffers.ranks_a[..], 1u64, |ranking|::RankSpan { start: 0u64, len: 1u64 }));
+    require_true(|ranking|::cycle_scalar_rank_value_valid(@buffers.obs_a[..], @buffers.ranks_a[..], 1u64, |ranking|::RankSpan { start: 1u64, len: 1u64 }));
+    require_true(!|ranking|::cycle_scalar_rank_value_valid(@buffers.obs_a[..], @buffers.ranks_a[..], 1u64, |ranking|::RankSpan { start: 2u64, len: 1u64 }));
+    require_true(!|ranking|::cycle_rank_values_valid(@buffers.obs_a[..], @buffers.ranks_a[..], 1u64, |ranking|::RankSpan { start: 0u64, len: 2u64 }));
 
     // Identical cycle B with shifted observation offsets compares equal; changing comparison breaks equality.
-    bufs.obs_b[4u64] = |rk|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 10u64 };
-    bufs.obs_b[5u64] = |rk|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 11u64 };
-    bufs.ranks_b[0u64] = |rk|::TerminalBlockNaturalRank {
+    buffers.obs_b[4u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 10u64 };
+    buffers.obs_b[5u64] = |ranking|::TerminalIntegerRankValue { integer_type: 3u8, value_id: 11u64 };
+    buffers.ranks_b[0u64] = |ranking|::TerminalBlockNaturalRank {
         block: 1u32,
-        values: |rk|::RankSpan { start: 4u64, len: 1u64 }
+        values: |ranking|::RankSpan { start: 4u64, len: 1u64 }
     };
-    bufs.edges_b[0u64] = |rk|::TerminalNaturalRankEdge {
+    buffers.edges_b[0u64] = |ranking|::TerminalNaturalRankEdge {
         edge: 7u32,
         source: 1u32,
         target: 1u32,
-        successor_ranks: |rk|::RankSpan { start: 5u64, len: 1u64 },
-        comparison: |rk|::RANK_CMP_STRICT
+        successor_ranks: |ranking|::RankSpan { start: 5u64, len: 1u64 },
+        comparison: |ranking|::RANK_CMP_STRICT
     };
 
-    require_true(|rk|::natural_cycle_eq(
-        @bufs.obs_a[..],
-        @bufs.ranks_a[..],
+    require_true(|ranking|::natural_cycle_eq(
+        @buffers.obs_a[..],
+        @buffers.ranks_a[..],
         1u64,
-        @bufs.edges_a[..],
+        @buffers.edges_a[..],
         1u64,
-        @bufs.obs_b[..],
-        @bufs.ranks_b[..],
+        @buffers.obs_b[..],
+        @buffers.ranks_b[..],
         1u64,
-        @bufs.edges_b[..],
+        @buffers.edges_b[..],
         1u64
     ));
-    bufs.edges_b[0u64].comparison = |rk|::RANK_CMP_PRESERVING;
-    require_true(!|rk|::natural_cycle_eq(
-        @bufs.obs_a[..],
-        @bufs.ranks_a[..],
+    buffers.edges_b[0u64].comparison = |ranking|::RANK_CMP_PRESERVING;
+    require_true(!|ranking|::natural_cycle_eq(
+        @buffers.obs_a[..],
+        @buffers.ranks_a[..],
         1u64,
-        @bufs.edges_a[..],
+        @buffers.edges_a[..],
         1u64,
-        @bufs.obs_b[..],
-        @bufs.ranks_b[..],
+        @buffers.obs_b[..],
+        @buffers.ranks_b[..],
         1u64,
-        @bufs.edges_b[..],
+        @buffers.edges_b[..],
         1u64
     ));
 }
 
-// Test 3: Terminator edges, runtime-arg successors, and execution vs full storage uses (mirrors terminator.rs unit test).
+// Test 4: Terminator edges, runtime-arg successors, and execution vs full storage uses (mirrors terminator.rs unit test).
 public machine terminator_edges_and_storage_uses_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies MachinesCoreTests::run
     crashes? Trap
     terminates?
 {
-    bufs.arg_places[0u64] = 2u32;
-    bufs.cleanup_places[0u64] = 3u32;
-    bufs.cleanup_places[1u64] = 4u32;
+    buffers.arg_places[0u64] = 2u32;
+    buffers.cleanup_places[0u64] = 3u32;
+    buffers.cleanup_places[1u64] = 4u32;
 
-    bufs.succs[0u64] = |tm|::EdgeRow {
+    buffers.succs[0u64] = |terminator|::EdgeRow {
         edge: 1u32,
         target: 2u32,
         dispatch: true,
@@ -215,7 +392,7 @@ public machine terminator_edges_and_storage_uses_test(
         cleanup_start: 0u64,
         cleanup_len: 1u64
     };
-    bufs.succs[1u64] = |tm|::EdgeRow {
+    buffers.succs[1u64] = |terminator|::EdgeRow {
         edge: 2u32,
         target: 3u32,
         dispatch: true,
@@ -226,28 +403,44 @@ public machine terminator_edges_and_storage_uses_test(
         cleanup_len: 1u64
     };
 
-    mutable term_case: |tm|::TerminatorData;
-    term_case.kind = |tm|::TERM_STRUCTURAL_CASE;
-    term_case.has_source_place = true;
-    term_case.source_place = 1u32;
-    term_case.succ_start = 0u64;
-    term_case.succ_len = 2u64;
+    mutable case_terminator: |terminator|::TerminatorData;
+    case_terminator.kind = |terminator|::TERM_STRUCTURAL_CASE;
+    case_terminator.has_source_place = true;
+    case_terminator.source_place = 1u32;
+    case_terminator.succ_start = 0u64;
+    case_terminator.succ_len = 2u64;
 
-    let exec_n: u64 = |tm|::terminator_execution_storage_uses(term_case, @bufs.succs[..], @bufs.arg_places[..], @mutable bufs.out_ids[..]);
-    require_true(exec_n == 2u64 && bufs.out_ids[0u64] == 1u32 && bufs.out_ids[1u64] == 2u32);
+    let execution_use_count: u64 = |terminator|::terminator_execution_storage_uses(
+        case_terminator,
+        @buffers.succs[..],
+        @buffers.arg_places[..],
+        @mutable buffers.out_ids[..]
+    );
+    require_true(execution_use_count == 2u64 && buffers.out_ids[0u64] == 1u32 && buffers.out_ids[1u64] == 2u32);
 
-    let all_n: u64 = |tm|::terminator_all_storage_uses(term_case, @bufs.succs[..], @bufs.arg_places[..], @bufs.cleanup_places[..], @mutable bufs.out_ids[..]);
-    require_true(all_n == 4u64 && bufs.out_ids[0u64] == 1u32 && bufs.out_ids[1u64] == 2u32 && bufs.out_ids[2u64] == 3u32 && bufs.out_ids[3u64] == 4u32);
+    let all_use_count: u64 = |terminator|::terminator_all_storage_uses(
+        case_terminator,
+        @buffers.succs[..],
+        @buffers.arg_places[..],
+        @buffers.cleanup_places[..],
+        @mutable buffers.out_ids[..]
+    );
+    require_true(all_use_count == 4u64 && buffers.out_ids[0u64] == 1u32 && buffers.out_ids[1u64] == 2u32 && buffers.out_ids[2u64] == 3u32 && buffers.out_ids[3u64] == 4u32);
 
     // Edges and targets for StructuralCase: 2 edges [1, 2], 2 targets [2, 3], 0 runtime-arg successors (dispatch edges excluded).
-    let edge_n: u64 = |tm|::terminator_collect_edges(term_case, @bufs.succs[..], @mutable bufs.out_ids[..]);
-    require_true(edge_n == 2u64 && bufs.out_ids[0u64] == 1u32 && bufs.out_ids[1u64] == 2u32);
+    let edge_count: u64 = |terminator|::terminator_collect_edges(case_terminator, @buffers.succs[..], @mutable buffers.out_ids[..]);
+    require_true(edge_count == 2u64 && buffers.out_ids[0u64] == 1u32 && buffers.out_ids[1u64] == 2u32);
 
-    let rt_n: u64 = |tm|::terminator_collect_successor_targets(term_case, @bufs.succs[..], true, @mutable bufs.out_ids[..]);
-    require_true(rt_n == 0u64);
+    let runtime_successor_count: u64 = |terminator|::terminator_collect_successor_targets(
+        case_terminator,
+        @buffers.succs[..],
+        true,
+        @mutable buffers.out_ids[..]
+    );
+    require_true(runtime_successor_count == 0u64);
 
     // Conditional with arm0 having scalar arg and arm1 having none -> only arm0 returned for runtime args.
-    bufs.succs[2u64] = |tm|::EdgeRow {
+    buffers.succs[2u64] = |terminator|::EdgeRow {
         edge: 10u32,
         target: 20u32,
         dispatch: false,
@@ -257,7 +450,7 @@ public machine terminator_edges_and_storage_uses_test(
         cleanup_start: 0u64,
         cleanup_len: 0u64
     };
-    bufs.succs[3u64] = |tm|::EdgeRow {
+    buffers.succs[3u64] = |terminator|::EdgeRow {
         edge: 11u32,
         target: 21u32,
         dispatch: false,
@@ -267,13 +460,23 @@ public machine terminator_edges_and_storage_uses_test(
         cleanup_start: 0u64,
         cleanup_len: 0u64
     };
-    mutable term_cond: |tm|::TerminatorData;
-    term_cond.kind = |tm|::TERM_CONDITIONAL;
-    term_cond.succ_start = 2u64;
-    term_cond.succ_len = 2u64;
+    mutable conditional_terminator: |terminator|::TerminatorData;
+    conditional_terminator.kind = |terminator|::TERM_CONDITIONAL;
+    conditional_terminator.succ_start = 2u64;
+    conditional_terminator.succ_len = 2u64;
 
-    let cond_rt: u64 = |tm|::terminator_collect_successor_targets(term_cond, @bufs.succs[..], true, @mutable bufs.out_ids[..]);
-    require_true(cond_rt == 1u64 && bufs.out_ids[0u64] == 20u32);
-    let cond_all: u64 = |tm|::terminator_collect_successor_targets(term_cond, @bufs.succs[..], false, @mutable bufs.out_ids[..]);
-    require_true(cond_all == 2u64 && bufs.out_ids[0u64] == 20u32 && bufs.out_ids[1u64] == 21u32);
+    let conditional_runtime_count: u64 = |terminator|::terminator_collect_successor_targets(
+        conditional_terminator,
+        @buffers.succs[..],
+        true,
+        @mutable buffers.out_ids[..]
+    );
+    require_true(conditional_runtime_count == 1u64 && buffers.out_ids[0u64] == 20u32);
+    let conditional_all_count: u64 = |terminator|::terminator_collect_successor_targets(
+        conditional_terminator,
+        @buffers.succs[..],
+        false,
+        @mutable buffers.out_ids[..]
+    );
+    require_true(conditional_all_count == 2u64 && buffers.out_ids[0u64] == 20u32 && buffers.out_ids[1u64] == 21u32);
 }
