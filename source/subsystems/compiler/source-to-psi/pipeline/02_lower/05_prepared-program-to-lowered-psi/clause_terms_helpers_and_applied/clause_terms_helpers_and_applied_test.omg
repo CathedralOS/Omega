@@ -1,0 +1,240 @@
+use helpers.omg as hlp;
+use applied_operations.omg as ao;
+
+public trait Stage05ClauseTermsHelpersAndAppliedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_untyped_array_index_and_formation_retention()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+    terminates?
+{
+    let idx_ok: |hlp|::IndexTypeSpec = |hlp|::IndexTypeSpec {
+        is_scalar: true,
+        is_integer: true,
+        is_fixed_carrier: true,
+        has_qualification: false
+    };
+    let arr_in: |hlp|::UntypedArrayIndexInput = |hlp|::UntypedArrayIndexInput {
+        is_indexed: true,
+        base_is_untyped_array: true,
+        element_count: 4u64,
+        index_type: idx_ok,
+        index_is_closed: true,
+        index_value: 2u64
+    };
+    let res: |hlp|::UntypedArrayIndexResult = |hlp|::unpack_untyped_array_index(@arr_in);
+    assert_true(res.status == |hlp|::hlp_ok() && res.selected_index == 2u64 && res.retained_siblings == 3u64);
+
+    // Out-of-bounds index is refused.
+    mutable oob_in: |hlp|::UntypedArrayIndexInput = arr_in;
+    oob_in.index_value = 4u64;
+    let oob_res: |hlp|::UntypedArrayIndexResult = |hlp|::unpack_untyped_array_index(@oob_in);
+    assert_true(oob_res.status == |hlp|::hlp_err_index_oob());
+
+    // Qualified integer index is refused.
+    mutable qual_in: |hlp|::UntypedArrayIndexInput = arr_in;
+    qual_in.index_type.has_qualification = true;
+    let qual_res: |hlp|::UntypedArrayIndexResult = |hlp|::unpack_untyped_array_index(@qual_in);
+    assert_true(qual_res.status == |hlp|::hlp_err_not_fixed_int());
+
+    // Formation retention: fast path skips stack alloc for Scalar/Place, traverses Constructed.
+    mutable nodes: [|hlp|::FormationNode; 16];
+    nodes[0] = |hlp|::FormationNode {
+        kind: |hlp|::term_scalar(),
+        child_count: 0u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+    nodes[1] = |hlp|::FormationNode {
+        kind: |hlp|::term_place(),
+        child_count: 0u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+    nodes[2] = |hlp|::FormationNode {
+        kind: |hlp|::term_constructed(),
+        child_count: 2u64,
+        child0: 0u64,
+        child1: 1u64
+    };
+    nodes[3] = |hlp|::FormationNode {
+        kind: |hlp|::term_unformed(),
+        child_count: 0u64,
+        child0: 0u64,
+        child1: 0u64
+    };
+
+    let f_scalar: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 0u64);
+    assert_true(f_scalar.status == |hlp|::hlp_ok() && f_scalar.retained_scalars == 1u64 && f_scalar.skipped_stack_alloc);
+
+    let f_ctor: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 2u64);
+    assert_true(f_ctor.status == |hlp|::hlp_ok() && f_ctor.retained_scalars == 1u64 && !f_ctor.skipped_stack_alloc);
+
+    let f_bad: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 3u64);
+    assert_true(f_bad.status == |hlp|::hlp_err_unformed_element());
+}
+
+public machine test_within_clause_call_planning()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable guards: [bool; 4];
+    guards[0] = true;
+    let call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
+        type_scope_len: 0u64,
+        type_sources_len: 0u64,
+        actual_places_len: 0u64,
+        has_ensures: true,
+        is_storage_description: false,
+        has_body: true,
+        admit_result: false,
+        requires_count: 1u64,
+        has_reading_clause_calls: true,
+        all_requires_in_enclosing: false,
+        crash_guard_count: 1u64,
+        crash_guards_false: guards
+    };
+    let ok_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@call_in);
+    assert_true(ok_res.status == |hlp|::hlp_ok());
+    assert_true(ok_res.admits_callee);
+    assert_true(ok_res.skipped_scope_clone);
+    assert_true(ok_res.skipped_source_scope_alloc);
+    assert_true(ok_res.skipped_remap);
+
+    // Open crash guard is refused.
+    mutable bad_guard: |hlp|::WithinClauseCallInput = call_in;
+    bad_guard.crash_guards_false[0] = false;
+    let guard_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@bad_guard);
+    assert_true(guard_res.status == |hlp|::hlp_err_crash_guard_open());
+
+    // Unproved precondition without clause_calls is refused.
+    mutable bad_req: |hlp|::WithinClauseCallInput = call_in;
+    bad_req.has_reading_clause_calls = false;
+    let req_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@bad_req);
+    assert_true(req_res.status == |hlp|::hlp_err_unproved_precondition());
+}
+
+public machine test_vouched_realized_member_and_bool_comparison()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+    terminates?
+{
+    let pure_env: |ao|::RequirementEnvelopeSpec = |ao|::RequirementEnvelopeSpec {
+        reach_closed_empty: true,
+        invocations_empty: true,
+        declares_no_crash_route: true,
+        terminates_no_premises: true,
+        suspends: false,
+        blocks: false
+    };
+    let mem_in: |ao|::RealizedMemberInput = |ao|::RealizedMemberInput {
+        has_static_dispatch: true,
+        receiver_valid: false,
+        row_found: true,
+        row_is_synthesized: false,
+        conformance_has_type_params: false,
+        conformance_has_lifetime_params: false,
+        machine_has_body: true,
+        requirement_has_signature: true,
+        envelope: pure_env
+    };
+    assert_true(|ao|::resolve_realized_requirement_member(@mem_in));
+
+    mutable susp_in: |ao|::RealizedMemberInput = mem_in;
+    susp_in.envelope.suspends = true;
+    assert_true(!|ao|::resolve_realized_requirement_member(@susp_in));
+
+    // Applied Boolean comparison: invalid receiver skips receiver lookup and handles predicate == true.
+    let pred_cmp: |ao|::AppliedBoolCmpInput = |ao|::AppliedBoolCmpInput {
+        left_is_call: true,
+        right_is_call: false,
+        left_is_bool_lit: false,
+        right_is_bool_lit: true,
+        op_is_equal: true,
+        receiver_valid: false,
+        receiver_is_impl: false,
+        term_is_proposition: false,
+        term_is_bool_scalar: false,
+        other_is_bool_scalar: false
+    };
+    let p_res: |ao|::AppliedBoolCmpResult = |ao|::check_applied_boolean_comparison(@pred_cmp);
+    assert_true(p_res.status == |ao|::ao_ok() && p_res.handled_as_predicate && p_res.skipped_receiver_lookup);
+
+    // Impl proposition compared against non-Boolean expression is refused.
+    let bad_other: |ao|::AppliedBoolCmpInput = |ao|::AppliedBoolCmpInput {
+        left_is_call: true,
+        right_is_call: false,
+        left_is_bool_lit: false,
+        right_is_bool_lit: false,
+        op_is_equal: true,
+        receiver_valid: true,
+        receiver_is_impl: true,
+        term_is_proposition: true,
+        term_is_bool_scalar: false,
+        other_is_bool_scalar: false
+    };
+    let b_res: |ao|::AppliedBoolCmpResult = |ao|::check_applied_boolean_comparison(@bad_other);
+    assert_true(b_res.status == |ao|::ao_err_not_bool_other());
+}
+
+public machine test_callback_result_relation_planning()
+    satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine parameter with 2 formals, 1 enclosing const binder, and a result -> expects 4 total, 3 actuals.
+    let mp_in: |ao|::CallbackRelationInput = |ao|::CallbackRelationInput {
+        is_machine_param: true,
+        has_erased: false,
+        has_exclusive_borrow: false,
+        param_count: 3u64,
+        has_result: true,
+        formal_count: 2u64,
+        matching_const_scope_count: 1u64,
+        actual_count: 3u64,
+        ensures_count: 0u64
+    };
+    let mp_ok: |ao|::CallbackRelationResult = |ao|::plan_callback_result_relation(@mp_in);
+    assert_true(mp_ok.status == |ao|::ao_ok() && mp_ok.enclosing_count == 1u64 && mp_ok.expected_count == 4u64 && mp_ok.borrowed_actuals);
+
+    // Closed specialization with zero ensures returns Truth.
+    let closed_in: |ao|::CallbackRelationInput = |ao|::CallbackRelationInput {
+        is_machine_param: false,
+        has_erased: false,
+        has_exclusive_borrow: false,
+        param_count: 1u64,
+        has_result: true,
+        formal_count: 1u64,
+        matching_const_scope_count: 0u64,
+        actual_count: 2u64,
+        ensures_count: 0u64
+    };
+    let cl_ok: |ao|::CallbackRelationResult = |ao|::plan_callback_result_relation(@closed_in);
+    assert_true(cl_ok.status == |ao|::ao_truth());
+
+    // Exclusive borrow is refused.
+    mutable mut_in: |ao|::CallbackRelationInput = closed_in;
+    mut_in.has_exclusive_borrow = true;
+    let mut_err: |ao|::CallbackRelationResult = |ao|::plan_callback_result_relation(@mut_in);
+    assert_true(mut_err.status == |ao|::ao_err_mutable_or_erased());
+}

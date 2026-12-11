@@ -1,0 +1,385 @@
+// Stage 05 clause-term helpers: untyped array index peeling, formation retention,
+// and within_clause_call scope/remapping/guard planning.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/clauses/clause_terms/term/helpers.rs.
+
+public machine hlp_ok(
+) -> u64 {
+    0u64
+}
+public machine hlp_not_untyped_array(
+) -> u64 {
+    1u64
+}
+public machine hlp_err_not_fixed_int(
+) -> u64 {
+    2u64
+}
+public machine hlp_err_index_not_closed(
+) -> u64 {
+    3u64
+}
+public machine hlp_err_index_oob(
+) -> u64 {
+    4u64
+}
+public machine hlp_err_unformed_element(
+) -> u64 {
+    5u64
+}
+public machine hlp_err_unproved_precondition(
+) -> u64 {
+    6u64
+}
+public machine hlp_err_crash_guard_open(
+) -> u64 {
+    7u64
+}
+
+public machine term_scalar(
+) -> u64 {
+    1u64
+}
+public machine term_place(
+) -> u64 {
+    2u64
+}
+public machine term_constructed(
+) -> u64 {
+    3u64
+}
+public machine term_unformed(
+) -> u64 {
+    4u64
+}
+
+public data IndexTypeSpec [copy] {
+    is_scalar: bool;
+    is_integer: bool;
+    is_fixed_carrier: bool;
+    has_qualification: bool;
+}
+
+public data UntypedArrayIndexInput [copy] {
+    is_indexed: bool;
+    base_is_untyped_array: bool;
+    element_count: u64;
+    index_type: IndexTypeSpec;
+    index_is_closed: bool;
+    index_value: u64;
+}
+
+public data UntypedArrayIndexResult [copy] {
+    status: u64;
+    selected_index: u64;
+    retained_siblings: u64;
+}
+
+public data FormationNode [copy] {
+    kind: u64;
+    child_count: u64;
+    child0: u64;
+    child1: u64;
+}
+
+public data FormationResult [copy] {
+    status: u64;
+    retained_scalars: u64;
+    skipped_stack_alloc: bool;
+}
+
+public data WithinClauseCallInput [copy] {
+    type_scope_len: u64;
+    type_sources_len: u64;
+    actual_places_len: u64;
+    has_ensures: bool;
+    is_storage_description: bool;
+    has_body: bool;
+    admit_result: bool;
+    requires_count: u64;
+    has_reading_clause_calls: bool;
+    all_requires_in_enclosing: bool;
+    crash_guard_count: u64;
+    crash_guards_false: [bool; 4];
+}
+
+public data WithinClauseCallResult [copy] {
+    status: u64;
+    admits_callee: bool;
+    skipped_scope_clone: bool;
+    skipped_source_scope_alloc: bool;
+    skipped_remap: bool;
+}
+
+public machine check_plain_fixed_integer_index(
+    spec: @IndexTypeSpec
+) -> u64 {
+    match spec.is_scalar && spec.is_integer && spec.is_fixed_carrier && !spec.has_qualification {
+        true -> hlp_ok(),
+        false -> hlp_err_not_fixed_int()
+    }
+}
+
+public machine unpack_untyped_array_index(
+    input: @UntypedArrayIndexInput
+) -> UntypedArrayIndexResult {
+    match input.is_indexed && input.base_is_untyped_array {
+        false -> UntypedArrayIndexResult {
+                status: hlp_not_untyped_array(),
+                selected_index: 0u64,
+                retained_siblings: 0u64
+            },
+        true ->
+            match check_plain_fixed_integer_index(@input.index_type) == hlp_ok() {
+                false -> UntypedArrayIndexResult {
+                        status: hlp_err_not_fixed_int(),
+                        selected_index: 0u64,
+                        retained_siblings: 0u64
+                    },
+                true ->
+                    match input.index_is_closed {
+                        false -> UntypedArrayIndexResult {
+                                status: hlp_err_index_not_closed(),
+                                selected_index: 0u64,
+                                retained_siblings: 0u64
+                            },
+                        true ->
+                            match input.index_value < input.element_count && input.element_count > 0u64 {
+                                false -> UntypedArrayIndexResult {
+                                        status: hlp_err_index_oob(),
+                                        selected_index: 0u64,
+                                        retained_siblings: 0u64
+                                    },
+                                true ->
+                                    UntypedArrayIndexResult {
+                                        status: hlp_ok(),
+                                        selected_index: input.index_value,
+                                        retained_siblings: input.element_count - 1u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine step_formation_stack(
+    nodes: @[FormationNode; 16],
+    node_count: u64,
+    stack: @mutable [u64; 16],
+    top: @mutable u64,
+    retained: @mutable u64,
+    status: @mutable u64
+) -> bool {
+    let cur_top: u64 = $top;
+    match cur_top > 0u64 && cur_top <= 16u64 {
+        false -> false,
+        true -> {
+            let idx: u64 = cur_top - 1u64;
+            let nid: u64 = stack[idx];
+            $top = idx;
+            match nid < node_count && nid < 16u64 {
+                false -> {
+                    $status = hlp_err_unformed_element();
+                    false
+                },
+                true -> {
+                    let n: FormationNode = nodes[nid];
+                    match n.kind == term_scalar() {
+                        true -> {
+                            let r: u64 = $retained;
+                            match r < 1000u64 {
+                                true -> {
+                                    $retained = r + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        },
+                        false ->
+                            match n.kind == term_place() {
+                                true -> true,
+                                false ->
+                                    match n.kind == term_constructed() {
+                                        true -> {
+                                            match n.child_count == 0u64 {
+                                                true -> true,
+                                                false ->
+                                                    match n.child_count == 1u64 && idx < 16u64 {
+                                                        true -> {
+                                                            stack[idx] = n.child0;
+                                                            $top = idx + 1u64;
+                                                            true
+                                                        },
+                                                        false ->
+                                                            match n.child_count == 2u64 && idx < 15u64 {
+                                                                true -> {
+                                                                    stack[idx] = n.child0;
+                                                                    stack[idx + 1u64] = n.child1;
+                                                                    $top = idx + 2u64;
+                                                                    true
+                                                                },
+                                                                false -> {
+                                                                    $status = hlp_err_unformed_element();
+                                                                    false
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            $status = hlp_err_unformed_element();
+                                            false
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine formation_stack_loop(
+    nodes: @[FormationNode; 16],
+    node_count: u64,
+    stack: @mutable [u64; 16],
+    top: @mutable u64,
+    retained: @mutable u64,
+    status: @mutable u64,
+    steps: u64
+) -> bool
+    terminates?
+{
+    let cur_top: u64 = $top;
+    match cur_top == 0u64 {
+        true -> true,
+        false ->
+            match steps < 32u64 {
+                true ->
+                    match step_formation_stack(nodes, node_count, stack, top, retained, status) {
+                        true -> formation_stack_loop(nodes, node_count, stack, top, retained, status, steps + 1u64),
+                        false -> false
+                    },
+                false -> false
+            }
+    }
+}
+
+// Fast-path formation retention: handles non-Constructed Scalar/Place terms
+// directly without allocating a traversal stack.
+public machine retain_formation_terms(
+    nodes: @[FormationNode; 16],
+    node_count: u64,
+    root: u64
+) -> FormationResult
+    terminates?
+{
+    match root < node_count && root < 16u64 {
+        false -> FormationResult {
+                status: hlp_err_unformed_element(),
+                retained_scalars: 0u64,
+                skipped_stack_alloc: true
+            },
+        true -> {
+            let n: FormationNode = nodes[root];
+            match n.kind == term_scalar() {
+                true -> FormationResult {
+                        status: hlp_ok(),
+                        retained_scalars: 1u64,
+                        skipped_stack_alloc: true
+                    },
+                false ->
+                    match n.kind == term_place() {
+                        true -> FormationResult {
+                                status: hlp_ok(),
+                                retained_scalars: 0u64,
+                                skipped_stack_alloc: true
+                            },
+                        false ->
+                            match n.kind == term_constructed() {
+                                false -> FormationResult {
+                                        status: hlp_err_unformed_element(),
+                                        retained_scalars: 0u64,
+                                        skipped_stack_alloc: true
+                                    },
+                                true -> {
+                                    mutable stack: [u64; 16];
+                                    stack[0] = root;
+                                    mutable top: u64 = 1u64;
+                                    mutable retained: u64 = 0u64;
+                                    mutable status: u64 = hlp_ok();
+                                    _ = formation_stack_loop(nodes, node_count, @mutable stack, @mutable top, @mutable retained, @mutable status, 0u64);
+                                    FormationResult {
+                                        status: status,
+                                        retained_scalars: retained,
+                                        skipped_stack_alloc: false
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine all_crash_guards_false_loop(
+    guards: @[bool; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match guards[idx] {
+                true -> all_crash_guards_false_loop(guards, count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+// Mirrors `within_clause_call` using `truncate(saved_len)` instead of cloning `scope`,
+// skipping `extended_source_scope` when `type_sources_len == 0`, and skipping remaps
+// when `actual_places_len == 0`.
+public machine plan_within_clause_call(
+    input: @WithinClauseCallInput
+) -> WithinClauseCallResult
+    terminates?
+{
+    let skipped_source: bool = input.type_sources_len == 0u64;
+    let skipped_remap: bool = input.actual_places_len == 0u64;
+    let unproved_req: bool = input.requires_count > 0u64 && !input.has_reading_clause_calls && !input.all_requires_in_enclosing;
+    match unproved_req {
+        true ->
+            WithinClauseCallResult {
+                status: hlp_err_unproved_precondition(),
+                admits_callee: false,
+                skipped_scope_clone: true,
+                skipped_source_scope_alloc: skipped_source,
+                skipped_remap: skipped_remap
+            },
+        false ->
+            match all_crash_guards_false_loop(@input.crash_guards_false, input.crash_guard_count, 0u64) {
+                false ->
+                    WithinClauseCallResult {
+                        status: hlp_err_crash_guard_open(),
+                        admits_callee: false,
+                        skipped_scope_clone: true,
+                        skipped_source_scope_alloc: skipped_source,
+                        skipped_remap: skipped_remap
+                    },
+                true -> {
+                    let admit_closed_ensures: bool = input.has_ensures && !input.is_storage_description && input.type_scope_len == 0u64;
+                    let admits: bool = input.admit_result || admit_closed_ensures || !input.has_body;
+                    WithinClauseCallResult {
+                        status: hlp_ok(),
+                        admits_callee: admits,
+                        skipped_scope_clone: true,
+                        skipped_source_scope_alloc: skipped_source,
+                        skipped_remap: skipped_remap
+                    }
+                }
+            }
+    }
+}

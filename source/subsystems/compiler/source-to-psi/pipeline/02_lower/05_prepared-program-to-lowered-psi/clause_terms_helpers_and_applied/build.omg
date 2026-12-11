@@ -1,0 +1,8 @@
+use clause_terms_helpers_and_applied_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_clause_terms_helpers_and_applied" };
+    _ = builder.tests.group::<|tests|::Stage05ClauseTermsHelpersAndAppliedTests::run>();
+}
