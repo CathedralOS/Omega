@@ -1,0 +1,263 @@
+// Stage 05 applied clause operations: vouched requirements, realized member lookup,
+// applied Boolean comparisons, and callback result relations.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/clauses/clause_terms/applied_operations.rs.
+
+public machine ao_ok(
+) -> u64 {
+    0u64
+}
+public machine ao_none(
+) -> u64 {
+    1u64
+}
+public machine ao_truth(
+) -> u64 {
+    2u64
+}
+public machine ao_err_not_bool_result(
+) -> u64 {
+    3u64
+}
+public machine ao_err_not_bool_other(
+) -> u64 {
+    4u64
+}
+public machine ao_err_mutable_or_erased(
+) -> u64 {
+    5u64
+}
+public machine ao_err_enclosing_const_mismatch(
+) -> u64 {
+    6u64
+}
+public machine ao_err_arity_mismatch(
+) -> u64 {
+    7u64
+}
+
+public data RequirementEnvelopeSpec [copy] {
+    reach_closed_empty: bool;
+    invocations_empty: bool;
+    declares_no_crash_route: bool;
+    terminates_no_premises: bool;
+    suspends: bool;
+    blocks: bool;
+}
+
+public data RealizedMemberInput [copy] {
+    has_static_dispatch: bool;
+    receiver_valid: bool;
+    row_found: bool;
+    row_is_synthesized: bool;
+    conformance_has_type_params: bool;
+    conformance_has_lifetime_params: bool;
+    machine_has_body: bool;
+    requirement_has_signature: bool;
+    envelope: RequirementEnvelopeSpec;
+}
+
+public data AppliedBoolCmpInput [copy] {
+    left_is_call: bool;
+    right_is_call: bool;
+    left_is_bool_lit: bool;
+    right_is_bool_lit: bool;
+    op_is_equal: bool;
+    receiver_valid: bool;
+    receiver_is_impl: bool;
+    term_is_proposition: bool;
+    term_is_bool_scalar: bool;
+    other_is_bool_scalar: bool;
+}
+
+public data AppliedBoolCmpResult [copy] {
+    status: u64;
+    handled_as_predicate: bool;
+    skipped_receiver_lookup: bool;
+}
+
+public data CallbackRelationInput [copy] {
+    is_machine_param: bool;
+    has_erased: bool;
+    has_exclusive_borrow: bool;
+    param_count: u64;
+    has_result: bool;
+    formal_count: u64;
+    matching_const_scope_count: u64;
+    actual_count: u64;
+    ensures_count: u64;
+}
+
+public data CallbackRelationResult [copy] {
+    status: u64;
+    enclosing_count: u64;
+    expected_count: u64;
+    borrowed_actuals: bool;
+}
+
+public machine check_requirement_vouches(
+    env: @RequirementEnvelopeSpec
+) -> bool {
+    env.reach_closed_empty && env.invocations_empty && env.declares_no_crash_route && env.terminates_no_premises && !env.suspends && !env.blocks
+}
+
+public machine resolve_realized_requirement_member(
+    input: @RealizedMemberInput
+) -> bool {
+    let has_source: bool = input.has_static_dispatch || input.receiver_valid;
+    has_source && input.row_found && !input.row_is_synthesized && !input.conformance_has_type_params && !input.conformance_has_lifetime_params
+        && input.machine_has_body && input.requirement_has_signature && check_requirement_vouches(@input.envelope)
+}
+
+// Mirrors `applied_boolean_comparison`, guarding `name_path_node(call.receiver)`
+// behind `receiver_valid`.
+public machine check_applied_boolean_comparison(
+    input: @AppliedBoolCmpInput
+) -> AppliedBoolCmpResult {
+    let other_is_literal: bool = (input.left_is_call && input.right_is_bool_lit) || (input.left_is_bool_lit && input.right_is_call);
+    let other_is_expr: bool = !other_is_literal && input.op_is_equal && (input.left_is_call || input.right_is_call);
+    match other_is_literal || other_is_expr {
+        false -> AppliedBoolCmpResult {
+                status: ao_none(),
+                handled_as_predicate: false,
+                skipped_receiver_lookup: true
+            },
+        true -> {
+            let skipped_recv: bool = !input.receiver_valid;
+            let has_impl: bool = input.receiver_valid && input.receiver_is_impl;
+            match has_impl {
+                false ->
+                    match other_is_literal {
+                        true -> AppliedBoolCmpResult {
+                                status: ao_ok(),
+                                handled_as_predicate: true,
+                                skipped_receiver_lookup: skipped_recv
+                            },
+                        false -> AppliedBoolCmpResult {
+                                status: ao_none(),
+                                handled_as_predicate: false,
+                                skipped_receiver_lookup: skipped_recv
+                            }
+                    },
+                true ->
+                    match input.term_is_proposition {
+                        false ->
+                            match other_is_literal && !input.term_is_bool_scalar {
+                                true ->
+                                    AppliedBoolCmpResult {
+                                        status: ao_err_not_bool_result(),
+                                        handled_as_predicate: false,
+                                        skipped_receiver_lookup: skipped_recv
+                                    },
+                                false -> AppliedBoolCmpResult {
+                                        status: ao_none(),
+                                        handled_as_predicate: false,
+                                        skipped_receiver_lookup: skipped_recv
+                                    }
+                            },
+                        true ->
+                            match other_is_literal || input.other_is_bool_scalar {
+                                true -> AppliedBoolCmpResult {
+                                        status: ao_ok(),
+                                        handled_as_predicate: false,
+                                        skipped_receiver_lookup: skipped_recv
+                                    },
+                                false ->
+                                    AppliedBoolCmpResult {
+                                        status: ao_err_not_bool_other(),
+                                        handled_as_predicate: false,
+                                        skipped_receiver_lookup: skipped_recv
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `callback_result_relation_proposition`, borrowing `actuals` and `bound`
+// without cloning and pre-sizing `expected`.
+public machine plan_callback_result_relation(
+    input: @CallbackRelationInput
+) -> CallbackRelationResult {
+    match input.has_erased || input.has_exclusive_borrow {
+        true -> CallbackRelationResult {
+                status: ao_err_mutable_or_erased(),
+                enclosing_count: 0u64,
+                expected_count: 0u64,
+                borrowed_actuals: true
+            },
+        false -> {
+            let res_add: u64 = match input.has_result {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let expected: u64 = match input.param_count < 1000u64 {
+                true -> input.param_count + res_add,
+                false -> 1000u64
+            };
+            match input.is_machine_param {
+                true -> {
+                    let enclosing: u64 = match input.param_count >= input.formal_count {
+                        true -> input.param_count - input.formal_count,
+                        false -> 0u64
+                    };
+                    match enclosing > 0u64 && input.matching_const_scope_count != enclosing {
+                        true ->
+                            CallbackRelationResult {
+                                status: ao_err_enclosing_const_mismatch(),
+                                enclosing_count: enclosing,
+                                expected_count: expected,
+                                borrowed_actuals: true
+                            },
+                        false -> {
+                            let supplied_total: u64 = match input.actual_count < 1000u64 && enclosing < 1000u64 {
+                                true -> input.actual_count + enclosing,
+                                false -> 2000u64
+                            };
+                            match supplied_total == expected {
+                                true -> CallbackRelationResult {
+                                        status: ao_ok(),
+                                        enclosing_count: enclosing,
+                                        expected_count: expected,
+                                        borrowed_actuals: true
+                                    },
+                                false ->
+                                    CallbackRelationResult {
+                                        status: ao_err_arity_mismatch(),
+                                        enclosing_count: enclosing,
+                                        expected_count: expected,
+                                        borrowed_actuals: true
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match input.actual_count == expected {
+                        false ->
+                            CallbackRelationResult {
+                                status: ao_err_arity_mismatch(),
+                                enclosing_count: 0u64,
+                                expected_count: expected,
+                                borrowed_actuals: true
+                            },
+                        true ->
+                            match input.ensures_count == 0u64 {
+                                true -> CallbackRelationResult {
+                                        status: ao_truth(),
+                                        enclosing_count: 0u64,
+                                        expected_count: expected,
+                                        borrowed_actuals: true
+                                    },
+                                false -> CallbackRelationResult {
+                                        status: ao_ok(),
+                                        enclosing_count: 0u64,
+                                        expected_count: expected,
+                                        borrowed_actuals: true
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
