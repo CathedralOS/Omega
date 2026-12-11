@@ -64,8 +64,12 @@ impl Budget {
     }
 
     pub(super) fn copy_string(&mut self, value: &str) -> Result<String, Error> {
-        let mut bytes = self.reserve::<u8>(value.len())?;
-        bytes.extend_from_slice(value.as_bytes());
-        Ok(String::from_utf8(bytes).expect("copied UTF-8"))
+        self.charge(value.len())?;
+        let mut copied = String::new();
+        copied
+            .try_reserve_exact(value.len())
+            .map_err(|_| Error::new("source-closure recovery allocation failed"))?;
+        copied.push_str(value);
+        Ok(copied)
     }
 }

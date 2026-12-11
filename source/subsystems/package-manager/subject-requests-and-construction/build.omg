@@ -1,0 +1,8 @@
+use subject_requests_and_construction_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_subject_requests_and_construction" };
+    _ = builder.tests.group::<|tests|::SubjectRequestsAndConstructionTests::run>();
+}
