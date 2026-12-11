@@ -1256,59 +1256,65 @@ impl Denotation {
     /// directly in O(N) instead of re-expanding and re-folding at every use site.
     pub(super) fn simplify_closed_equations(
         &mut self,
-        eqs: &mut [Equation],
-        rem: &mut u64,
+        equations: &mut [Equation],
+        remaining_budget: &mut u64,
     ) -> Result<(), BoundedDenotationError> {
-        if eqs.len() < 2 {
+        if equations.len() < 2 {
             return Ok(());
         }
-        let mut closed = vec![false; eqs.len()];
-        let mut closed_eqs = Vec::new();
-        for (i, eq) in eqs.iter().enumerate() {
-            if self.is_closed_literal(eq.to) {
-                closed[i] = true;
-                closed_eqs.push(*eq);
+        let mut is_closed = vec![false; equations.len()];
+        let mut closed_equations = Vec::new();
+        for (equation_index, equation) in equations.iter().enumerate() {
+            if self.is_closed_literal(equation.to) {
+                is_closed[equation_index] = true;
+                closed_equations.push(*equation);
             }
         }
-        for _ in 0..eqs.len() {
+        for _ in 0..equations.len() {
             let mut progressed = false;
-            for i in 0..eqs.len() {
-                if closed[i] {
+            for equation_index in 0..equations.len() {
+                if is_closed[equation_index] {
                     continue;
                 }
-                let mut local_rem = (*rem).min(MAX_ELABORATION_NODES / 4);
-                let Some((expanded, mut reps)) =
-                    self.expand_equations(eqs[i].to, &closed_eqs, &mut local_rem)?
+                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+                let Some((expanded_term, mut replacements)) = self.expand_equations(
+                    equations[equation_index].to,
+                    &closed_equations,
+                    &mut rewrite_budget,
+                )?
                 else {
                     continue;
                 };
-                let Some((norm, norm_reps)) =
-                    self.normalize_transport_term(expanded, &mut local_rem)?
+                let Some((normalized_term, normalization_replacements)) =
+                    self.normalize_transport_term(expanded_term, &mut rewrite_budget)?
                 else {
                     continue;
                 };
-                if !self.is_closed_literal(norm) {
+                if !self.is_closed_literal(normalized_term) {
                     continue;
                 }
-                reps.extend(norm_reps);
-                let mut ev = eqs[i].evidence;
-                let id_c = shift(&mut self.arena, eqs[i].carrier, 0, 1);
-                let id_from = shift(&mut self.arena, eqs[i].from, 0, 1);
-                for rep in reps {
-                    let id_ctx = self.id(id_c, id_from, rep.context);
-                    ev = self.replace_evidence(
+                replacements.extend(normalization_replacements);
+                let mut evidence = equations[equation_index].evidence;
+                let shifted_carrier =
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+                let shifted_source_term =
+                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
+                for replacement in replacements {
+                    let identity_context =
+                        self.id(shifted_carrier, shifted_source_term, replacement.context);
+                    evidence = self.replace_evidence(
                         Replacement {
-                            equation: rep.equation,
-                            context: id_ctx,
+                            equation: replacement.equation,
+                            context: identity_context,
                         },
-                        ev,
+                        evidence,
                         false,
                     );
                 }
-                eqs[i].to = norm;
-                eqs[i].evidence = ev;
-                closed[i] = true;
-                closed_eqs.push(eqs[i]);
+                equations[equation_index].to = normalized_term;
+                equations[equation_index].evidence = evidence;
+                is_closed[equation_index] = true;
+                closed_equations.push(equations[equation_index]);
                 progressed = true;
             }
             if !progressed {
