@@ -105,85 +105,124 @@ public data ResolveOutcome [copy] {
 // `platform_services.md`. Unconnected UDP `send_datagram_to` requires both
 // `NetworkInitiateContact` and `NetworkSend`; closing a handle reaches `none`.
 public boundary trait NetworkService {
-    machine resolve_name(host: @[u8], port: u16, family: AddressFamily) -> ResolveOutcome
-    blocks?
-    reaches |authority|::NetworkResolveName
-;
+    machine resolve_name(
+        host: @[u8],
+        port: u16,
+        family: AddressFamily
+    ) -> ResolveOutcome
+        blocks?
+        reaches |authority|::NetworkResolveName;
 
-    machine connect_flow(peer: EndpointAddress) -> FlowOutcome
-    blocks?
-    reaches |authority|::NetworkInitiateContact
-;
+    machine connect_flow(
+        peer: EndpointAddress
+    ) -> FlowOutcome
+        blocks?
+        reaches |authority|::NetworkInitiateContact;
 
-    machine bind_listener(local: EndpointAddress, backlog: u32) -> ListenerOutcome
-    blocks?
-    reaches |authority|::NetworkServe
-;
+    machine bind_listener(
+        local: EndpointAddress,
+        backlog: u32
+    ) -> ListenerOutcome
+        blocks?
+        reaches |authority|::NetworkServe;
 
-    machine accept_flow(listener: @ListenerSocket) -> FlowOutcome
-    blocks?
-    reaches |authority|::NetworkServe
-;
+    machine accept_flow(
+        listener: @ListenerSocket
+    ) -> FlowOutcome
+        blocks?
+        reaches |authority|::NetworkServe;
 
-    machine send_flow(flow: @ConnectedFlow, bytes: @[u8]) -> TransferOutcome
-    blocks?
-    reaches |authority|::NetworkSend
-;
+    machine send_flow(
+        flow: @ConnectedFlow,
+        bytes: @[u8]
+    ) -> TransferOutcome
+        blocks?
+        reaches |authority|::NetworkSend;
 
-    machine receive_flow(flow: @ConnectedFlow, buffer: @mutable [u8], count: u64) -> TransferOutcome
-    blocks?
-    reaches |authority|::NetworkReceive
-;
+    machine receive_flow(
+        flow: @ConnectedFlow,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> TransferOutcome
+        blocks?
+        reaches |authority|::NetworkReceive;
 
-    machine bind_datagram(local: EndpointAddress) -> DatagramSocketOutcome
-    blocks?
-    reaches |authority|::Network
-;
+    machine bind_datagram(
+        local: EndpointAddress
+    ) -> DatagramSocketOutcome
+        blocks?
+        reaches |authority|::Network;
 
-    machine connect_datagram(socket: DatagramSocket, peer: EndpointAddress) -> DatagramSocketOutcome
-    blocks?
-    reaches |authority|::NetworkInitiateContact
-;
+    machine connect_datagram(
+        socket: DatagramSocket,
+        peer: EndpointAddress
+    ) -> DatagramSocketOutcome
+        blocks?
+        reaches |authority|::NetworkInitiateContact;
 
-    machine send_datagram(socket: @DatagramSocket, bytes: @[u8]) -> TransferOutcome
-    blocks?
-    reaches |authority|::NetworkSend
-;
+    machine send_datagram(
+        socket: @DatagramSocket,
+        bytes: @[u8]
+    ) -> TransferOutcome
+        blocks?
+        reaches |authority|::NetworkSend;
 
-    machine send_datagram_to(socket: @DatagramSocket, peer: EndpointAddress, bytes: @[u8]) -> TransferOutcome
-    blocks?
-    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-;
+    machine send_datagram_to(
+        socket: @DatagramSocket,
+        peer: EndpointAddress,
+        bytes: @[u8]
+    ) -> TransferOutcome
+        blocks?
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
 
-    machine receive_datagram(socket: @DatagramSocket, buffer: @mutable [u8], count: u64) -> DatagramReceiveOutcome
-    blocks?
-    reaches |authority|::NetworkReceive
-;
+    machine receive_datagram(
+        socket: @DatagramSocket,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> DatagramReceiveOutcome
+        blocks?
+        reaches |authority|::NetworkReceive;
 
-    machine close_flow(flow: ConnectedFlow) -> NetworkUnitOutcome
-    reaches none
-    blocks?
-;
+    machine close_flow(
+        flow: ConnectedFlow
+    ) -> NetworkUnitOutcome
+        reaches none
+        blocks?;
 
-    machine close_listener(listener: ListenerSocket) -> NetworkUnitOutcome
-    reaches none
-    blocks?
-;
+    machine close_listener(
+        listener: ListenerSocket
+    ) -> NetworkUnitOutcome
+        reaches none
+        blocks?;
 
-    machine close_datagram(socket: DatagramSocket) -> NetworkUnitOutcome
-    reaches none
-    blocks?
-;
+    machine close_datagram(
+        socket: DatagramSocket
+    ) -> NetworkUnitOutcome
+        reaches none
+        blocks?;
 }
 
 // --- Pure portable constructors and validators ---
 
-public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointAddress {
+public machine ipv4_endpoint(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    port: u16
+) -> EndpointAddress {
     mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv4;
     set_v4(@mutable addr, a, b, c, d, port);
     addr
-    machine set_v4(dst: @mutable EndpointAddress, a: u8, b: u8, c: u8, d: u8, port: u16) {
+    machine set_v4(
+        dst: @mutable EndpointAddress,
+        a: u8,
+        b: u8,
+        c: u8,
+        d: u8,
+        port: u16
+    ) {
         dst.octets[0] = a;
         dst.octets[1] = b;
         dst.octets[2] = c;
@@ -193,39 +232,59 @@ public machine ipv4_endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> EndpointA
     }
 }
 
-public machine ipv6_loopback(port: u16) -> EndpointAddress {
+public machine ipv6_loopback(
+    port: u16
+) -> EndpointAddress {
     mutable addr: EndpointAddress;
     addr.family = AddressFamily::Ipv6;
     set_v6(@mutable addr, port);
     addr
-    machine set_v6(dst: @mutable EndpointAddress, port: u16) {
+    machine set_v6(
+        dst: @mutable EndpointAddress,
+        port: u16
+    ) {
         dst.octets[15] = 1;
         dst.port = port;
         dst.scope_id = 0;
     }
 }
 
-public machine endpoint_is_specified(addr: @EndpointAddress) -> bool {
+public machine endpoint_is_specified(
+    addr: @EndpointAddress
+) -> bool {
     transition addr.family {
         AddressFamily::Unspecified -> false,
         _ -> true
     }
 }
 
-public machine endpoint_is_loopback(addr: @EndpointAddress) -> bool terminates? {
+public machine endpoint_is_loopback(
+    addr: @EndpointAddress
+) -> bool {
     transition addr.family {
         AddressFamily::Ipv4 -> (addr.octets[0] == 127),
         AddressFamily::Ipv6 -> check_v6_loopback(addr, 0),
         _ -> false
     }
-    machine check_v6_loopback(addr: @EndpointAddress, i: u64) -> bool terminates? {
+    machine check_v6_loopback(
+        addr: @EndpointAddress,
+        i: u64
+    ) -> bool
+        requires i <= 15
+        terminates by 2 * (15 - i) + 1
+    {
         transition i < 15 {
             true -> step_v6(addr, i),
             _ -> (addr.octets[15] == 1)
         }
     }
-    machine step_v6(addr: @EndpointAddress, i: u64) -> bool
-    requires i < 15 terminates? {
+    machine step_v6(
+        addr: @EndpointAddress,
+        i: u64
+    ) -> bool
+        requires i < 15
+        terminates by 2 * (15 - i)
+    {
         transition addr.octets[i] == 0 {
             true -> check_v6_loopback(addr, i + 1),
             _ -> false
@@ -233,48 +292,67 @@ public machine endpoint_is_loopback(addr: @EndpointAddress) -> bool terminates? 
     }
 }
 
-public machine socket_handle_open(raw: u64) -> SocketHandle {
+public machine socket_handle_open(
+    raw: u64
+) -> SocketHandle {
     SocketHandle { handle: raw }
 }
 
-public machine socket_is_open(sock: @SocketHandle) -> bool {
+public machine socket_is_open(
+    sock: @SocketHandle
+) -> bool {
     sock.handle != 0
 }
 
-public machine flow_is_open(flow: @ConnectedFlow) -> bool {
+public machine flow_is_open(
+    flow: @ConnectedFlow
+) -> bool {
     flow.socket.handle != 0
 }
 
-public machine listener_is_open(listener: @ListenerSocket) -> bool {
+public machine listener_is_open(
+    listener: @ListenerSocket
+) -> bool {
     listener.socket.handle != 0
 }
 
-public machine datagram_is_open(sock: @DatagramSocket) -> bool {
+public machine datagram_is_open(
+    sock: @DatagramSocket
+) -> bool {
     sock.socket.handle != 0
 }
 
 // Validate a portable DNS hostname: non-empty, <= 253 bytes, ASCII printable
 // label characters only (no NUL, whitespace, or control bytes).
-public machine is_valid_hostname(host: @[u8]) -> bool {
+public machine is_valid_hostname(
+    host: @[u8]
+) -> bool {
     transition host.length > 0 && host.length <= 253 {
         true -> walk(host, host.length),
         _ -> false
     }
-    machine valid_char(c: u8) -> bool {
+    machine valid_char(
+        c: u8
+    ) -> bool {
         let is_digit: bool = c >= 48 && c <= 57;
         let is_upper: bool = c >= 65 && c <= 90;
         let is_lower: bool = c >= 97 && c <= 122;
         let is_punct: bool = c == 45 || c == 46 || c == 58; // '-', '.', ':'
         is_digit || is_upper || is_lower || is_punct
     }
-    machine walk(host: @[u8], remaining: u64) -> bool
-    requires remaining <= host.length
-    terminates by remaining {
+    machine walk(
+        host: @[u8],
+        remaining: u64
+    ) -> bool
+        requires remaining <= host.length
+        terminates by remaining
+    {
         transition remaining > 0 {
-            true -> match valid_char(host[remaining - 1]) {
-                true -> walk(host, remaining - 1),
-                false -> false
-            },
+            true ->
+                match valid_char(host [remaining - 1]) {
+                    true -> walk(host, remaining - 1),
+                    false -> false
+                },
             _ -> true
         }
     }

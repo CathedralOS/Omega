@@ -59,24 +59,23 @@ impl<'a> Paths<'a> {
         }
         let root_identity = identities[root];
         budget.slots::<ParentLink>(packages.len())?;
-        budget.slots::<usize>(packages.len())?;
         let mut parents = Vec::new();
         super::limits::reserve(&mut parents, packages.len())?;
         parents.resize(packages.len(), ParentLink::NONE);
         if !edges.is_empty() {
+            budget.slots::<u32>(packages.len())?;
             let mut queue = Vec::new();
             super::limits::reserve(&mut queue, packages.len())?;
-            queue.push(root);
+            queue.push(root as u32);
             let mut position = 0;
             while position < queue.len() {
                 let requester_index = queue[position];
-                let requester = packages[requester_index].key();
+                let requester = packages[requester_index as usize].key();
                 position += 1;
                 let first = edges.partition_point(|edge| edge.requester() < requester);
-                for (index, edge) in edges
+                for (offset, edge) in edges[first..]
                     .iter()
                     .enumerate()
-                    .skip(first)
                     .take_while(|(_, edge)| edge.requester() == requester)
                 {
                     let selected = packages
@@ -86,10 +85,10 @@ impl<'a> Paths<'a> {
                         })?;
                     if selected != root && parents[selected].is_none() {
                         parents[selected] = ParentLink {
-                            requester: requester_index as u32,
-                            edge: index as u32,
+                            requester: requester_index,
+                            edge: (first + offset) as u32,
                         };
-                        queue.push(selected);
+                        queue.push(selected as u32);
                     }
                 }
             }
@@ -189,6 +188,7 @@ impl<'a> Paths<'a> {
         budget.slots::<PackagePolicyDependencyPathStep>(path.steps.len())
     }
 
+    #[inline]
     fn parent(
         &self,
         index: usize,

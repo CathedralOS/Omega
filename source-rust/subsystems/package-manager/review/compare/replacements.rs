@@ -60,13 +60,19 @@ pub(super) fn compare(
     let new_root = candidate.root().selected().key();
     let has_shared_edge_candidates =
         !baseline.dependency_requests().is_empty() && !candidate.dependency_requests().is_empty();
+    if old_root == new_root && !has_shared_edge_candidates {
+        return Ok(Vec::new());
+    }
     let (old, new) = if has_shared_edge_candidates {
         (
             ordered_bindings(baseline, budget)?,
             ordered_bindings(candidate, budget)?,
         )
     } else {
-        (Vec::new(), Vec::new())
+        (
+            OrderedBindings::Borrowed(&[]),
+            OrderedBindings::Borrowed(&[]),
+        )
     };
     let mut count = usize::from(old_root != new_root);
     if has_shared_edge_candidates {
@@ -114,16 +120,42 @@ pub(super) fn compare(
     Ok(replacements)
 }
 
+enum OrderedBindings<'source> {
+    Borrowed(&'source [CanonicalDependencySourceSelection]),
+    Sorted(Vec<&'source CanonicalDependencySourceSelection>),
+}
+
+impl<'source> OrderedBindings<'source> {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Borrowed(slice) => slice.len(),
+            Self::Sorted(vec) => vec.len(),
+        }
+    }
+
+    #[inline]
+    fn get_unchecked_bounds(&self, index: usize) -> &'source CanonicalDependencySourceSelection {
+        match self {
+            Self::Borrowed(slice) => &slice[index],
+            Self::Sorted(vec) => vec[index],
+        }
+    }
+}
+
 fn visit_replacements(
-    old: &[&CanonicalDependencySourceSelection],
-    new: &[&CanonicalDependencySourceSelection],
+    old: &OrderedBindings<'_>,
+    new: &OrderedBindings<'_>,
     mut visit: impl FnMut(
         &CanonicalDependencySourceSelection,
         &CanonicalDependencySourceSelection,
     ) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let (mut old_index, mut new_index) = (0, 0);
-    while let (Some(previous), Some(current)) = (old.get(old_index), new.get(new_index)) {
+    let (old_len, new_len) = (old.len(), new.len());
+    while old_index < old_len && new_index < new_len {
+        let previous = old.get_unchecked_bounds(old_index);
+        let current = new.get_unchecked_bounds(new_index);
         match binding(previous).cmp(&binding(current)) {
             std::cmp::Ordering::Less => old_index += 1,
             std::cmp::Ordering::Greater => new_index += 1,
@@ -139,6 +171,7 @@ fn visit_replacements(
     Ok(())
 }
 
+#[inline]
 fn binding(
     selection: &CanonicalDependencySourceSelection,
 ) -> (&PackageKey, DependencyPurpose, &str) {
@@ -152,16 +185,19 @@ fn binding(
 fn ordered_bindings<'source>(
     source: &'source CanonicalSourceClosureSubject,
     budget: &mut Budget,
-) -> Result<Vec<&'source CanonicalDependencySourceSelection>, Error> {
+) -> Result<OrderedBindings<'source>, Error> {
     let selections = source.dependency_requests();
+    if selections.len() <= 1
+        || selections.is_sorted_by(|left, right| binding(left) <= binding(right))
+    {
+        return Ok(OrderedBindings::Borrowed(selections));
+    }
     budget.slots::<&CanonicalDependencySourceSelection>(selections.len())?;
     let mut ordered = Vec::new();
     super::limits::reserve(&mut ordered, selections.len())?;
     ordered.extend(selections);
-    if ordered.len() > 1 && !ordered.is_sorted_by(|left, right| binding(left) <= binding(right)) {
-        ordered.sort_unstable_by(|left, right| binding(left).cmp(&binding(right)));
-    }
-    Ok(ordered)
+    ordered.sort_unstable_by(|left, right| binding(left).cmp(&binding(right)));
+    Ok(OrderedBindings::Sorted(ordered))
 }
 
 fn push(
