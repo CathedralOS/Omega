@@ -92,7 +92,9 @@ pub(super) fn project(
             }
         }
     }
-    dependencies.sort_by(|left, right| left.coordinate().cmp(&right.coordinate()));
+    if dependencies.len() > 1 {
+        dependencies.sort_by(|left, right| left.coordinate().cmp(&right.coordinate()));
+    }
     Ok(dependencies)
 }
 
@@ -102,6 +104,9 @@ pub(super) fn validate(
     limits: Limits,
     budget: &mut Budget,
 ) -> Result<(), Error> {
+    if dependencies.is_empty() {
+        return Ok(());
+    }
     let mut packages = subject.packages.len();
     let mut requests = subject.dependency_requests.len();
     let mut previous: Option<&CanonicalCatalogDependency> = None;
@@ -147,6 +152,14 @@ pub(super) fn validate(
                 dependency.observer.lineage(),
                 limits.maximum_identity_bytes,
             )?;
+            if !matches!(
+                dependency.observer.resolution(),
+                build_consent::source_acquisition::ImmutableSourceResolution::Git { .. }
+            ) {
+                return Err(Error::new(
+                    "catalog root has no selected member at its Git resolution",
+                ));
+            }
             let anchored = once(subject)
                 .chain(dependencies.iter().map(|row| &row.provider))
                 .any(|graph| {
@@ -160,11 +173,7 @@ pub(super) fn validate(
                         },
                     )
                 });
-            if !matches!(
-                dependency.observer.resolution(),
-                build_consent::source_acquisition::ImmutableSourceResolution::Git { .. }
-            ) || !anchored
-            {
+            if !anchored {
                 return Err(Error::new(
                     "catalog root has no selected member at its Git resolution",
                 ));
@@ -175,7 +184,9 @@ pub(super) fn validate(
             limits.maximum_request_bytes,
         )?;
         let selected = dependency.provider.root().selected();
-        if let Some(member) = dependency.observer.member() {
+        if dependency.preparation.is_none()
+            && let Some(member) = dependency.observer.member()
+        {
             let alias = match dependency.request.explicit_alias() {
                 Some(alias) => alias.clone(),
                 None => selected.key().name().default_alias(),
@@ -189,16 +200,23 @@ pub(super) fn validate(
                 selected: selected.clone(),
             };
             for graph in once(subject).chain(dependencies.iter().map(|entry| &entry.provider)) {
-                if dependency.preparation.is_none()
-                    && ResolvedSourceIdentity::index_in(&graph.packages, member.key()).is_some()
-                    && !graph
+                if ResolvedSourceIdentity::index_in(&graph.packages, member.key()).is_some() {
+                    let recorded = graph
                         .dependency_requests
-                        .iter()
-                        .any(|recorded| recorded == &edge)
-                {
-                    return Err(Error::new(
-                        "catalog execution disagrees with the same package's complete dependency ledger",
-                    ));
+                        .binary_search_by(|recorded| {
+                            recorded
+                                .requester
+                                .cmp(&edge.requester)
+                                .then(recorded.purpose.cmp(&edge.purpose))
+                                .then(recorded.dependency_index.cmp(&edge.dependency_index))
+                        })
+                        .ok()
+                        .map(|index| &graph.dependency_requests[index]);
+                    if recorded != Some(&edge) {
+                        return Err(Error::new(
+                            "catalog execution disagrees with the same package's complete dependency ledger",
+                        ));
+                    }
                 }
             }
         }
@@ -260,7 +278,9 @@ mod tests {
     use crate::declarations::dependencies::read::{DependencyProjections, PackageSelection};
     use crate::declarations::{PackageKey, PackageName};
     use crate::resolution::source::PackageSourceNavigation;
-    use build_consent::source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
+    use build_consent::source_acquisition::{
+        GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution,
+    };
 
     fn source_graph(name: &str, locator: &str) -> CanonicalSourceClosureSubject {
         let request = GitSourceRequest::new(locator, Some("main".into())).unwrap();
@@ -308,7 +328,8 @@ mod tests {
                 )
                 .unwrap(),
                 navigation: PackageSourceNavigation::Member(
-                    build_consent::source_acquisition::SourceRelativePath::parse("unselected").unwrap(),
+                    build_consent::source_acquisition::SourceRelativePath::parse("unselected")
+                        .unwrap(),
                 ),
             },
             preparation: None,
@@ -461,7 +482,9 @@ mod tests {
     fn repeated_catalog_stages_keep_their_own_registration_ordinals() {
         let first_graph = catalog_graph();
         let mut first = first_graph.catalog_dependencies[0].clone();
-        let successor = package_compilation::build_declarations::BuildEntryPath::parse("step.omg".into()).unwrap();
+        let successor =
+            package_compilation::build_declarations::BuildEntryPath::parse("step.omg".into())
+                .unwrap();
         first.preparation = Some(crate::resolution::source::CatalogPreparation {
             ordinal: 0,
             successor: successor.clone(),
@@ -490,7 +513,8 @@ mod tests {
         assert!(build(vec![first.clone(), second.clone()]).is_err());
         second.ordinal = 1;
         second.preparation.as_mut().unwrap().successor =
-            package_compilation::build_declarations::BuildEntryPath::parse("other.omg".into()).unwrap();
+            package_compilation::build_declarations::BuildEntryPath::parse("other.omg".into())
+                .unwrap();
         assert!(build(vec![first, second]).is_err());
     }
 

@@ -13,13 +13,11 @@ pub(crate) fn admit_locked_source_request(
     subject: &CanonicalSourceClosureSubject,
     pending: &super::reconcile::PendingSourceResolution,
 ) -> Result<(), AcceptedSourceError> {
-    let graph = subject
+    let (graph, package_index) = subject
         .execution_source_graphs()
-        .find(|graph| {
-            graph
-                .packages()
-                .iter()
-                .any(|source| source.key() == pending.requester().key())
+        .find_map(|graph| {
+            ResolvedSourceIdentity::index_in(graph.packages(), pending.requester().key())
+                .map(|index| (graph, index))
         })
         .ok_or_else(|| {
             AcceptedSourceError::mismatch(
@@ -29,6 +27,7 @@ pub(crate) fn admit_locked_source_request(
         })?;
     edge(
         graph,
+        package_index,
         pending.requester(),
         pending.purpose(),
         pending.dependency_index(),
@@ -154,16 +153,13 @@ fn checked_custody(
 
 fn edge<'a>(
     subject: &'a CanonicalSourceClosureSubject,
+    package_index: usize,
     requester: &PackageSourceCustody,
     purpose: DependencyPurpose,
     ordinal: usize,
     request: &DependencySourceRequest,
     mutable_root: bool,
 ) -> Result<&'a CanonicalDependencySourceSelection, AcceptedSourceError> {
-    let package_index = ResolvedSourceIdentity::index_in(subject.packages(), requester.key())
-        .ok_or_else(|| {
-            AcceptedSourceError::mismatch(requester.key(), "requester is absent from locked graph")
-        })?;
     checked_custody(
         subject,
         &subject.packages()[package_index],

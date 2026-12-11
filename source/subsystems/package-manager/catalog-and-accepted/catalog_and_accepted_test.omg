@@ -1,0 +1,525 @@
+use catalog_validation.omg as cv;
+use accepted_source_admission.omg as asa;
+
+public trait CatalogAndAcceptedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_dep(
+) -> |cv|::CatalogDepRow {
+    |cv|::CatalogDepRow {
+        observer_kind: |cv|::OBS_WORKSPACE,
+        observer_id: 0u64,
+        observer_lineage: 0u64,
+        observer_resolution_is_git: false,
+        observer_resolution_id: 0u64,
+        has_preparation: false,
+        prep_ordinal: 0u64,
+        prep_successor: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        provider_has_nested_catalog: false,
+        provider_target: 0u64,
+        provider_root_role: |cv|::ROLE_PACKAGE,
+        provider_pkg_count: 0u64,
+        provider_req_count: 0u64,
+        member_ledger_matches: false
+    }
+}
+
+machine empty_src(
+) -> |cv|::SourceCustodyEntry {
+    |cv|::SourceCustodyEntry {
+        key_id: 0u64,
+        lineage: 0u64,
+        resolution_id: 0u64,
+        is_member_nav: false,
+        nav_id: 0u64
+    }
+}
+
+machine empty_lpkg(
+) -> |asa|::LockedPackageRow {
+    |asa|::LockedPackageRow {
+        key_id: 0u64,
+        lineage: 0u64,
+        resolution_id: 0u64,
+        nav_id: 0u64,
+        projection_hash: 0u64
+    }
+}
+
+machine empty_ledge(
+) -> |asa|::LockedEdgeRow {
+    |asa|::LockedEdgeRow {
+        requester_key: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        request_hash: 0u64
+    }
+}
+
+machine empty_lcat(
+) -> |asa|::LockedCatalogRow {
+    |asa|::LockedCatalogRow {
+        observer_lineage: 0u64,
+        observer_nav: 0u64,
+        observer_resolution: 0u64,
+        ordinal: 0u64,
+        request_hash: 0u64
+    }
+}
+
+public machine test_catalog_dependency_validation_and_custody_consistency()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |cv|::CatalogDepRow = empty_dep();
+    let s0: |cv|::SourceCustodyEntry = empty_src();
+
+    let sources_ok: [|cv|::SourceCustodyEntry; 32] = [
+        |cv|::SourceCustodyEntry {
+            key_id: 1u64,
+            lineage: 10u64,
+            resolution_id: 500u64,
+            is_member_nav: true,
+            nav_id: 1u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 2u64,
+            lineage: 20u64,
+            resolution_id: 600u64,
+            is_member_nav: false,
+            nav_id: 0u64
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let sources_conflict: [|cv|::SourceCustodyEntry; 32] = [
+        |cv|::SourceCustodyEntry {
+            key_id: 1u64,
+            lineage: 10u64,
+            resolution_id: 500u64,
+            is_member_nav: true,
+            nav_id: 1u64
+        },
+        |cv|::SourceCustodyEntry {
+            key_id: 1u64,
+            lineage: 10u64,
+            resolution_id: 501u64,
+            is_member_nav: true,
+            nav_id: 1u64
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+
+    // Valid ordered catalog deps: Workspace anchored Git observer + prepared Member observer
+    let deps_ok: [|cv|::CatalogDepRow; 16] = [
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_WORKSPACE,
+            observer_id: 1u64,
+            observer_lineage: 10u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 500u64,
+            has_preparation: false,
+            prep_ordinal: 0u64,
+            prep_successor: 0u64,
+            purpose: 1u64,
+            ordinal: 0u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 0u64,
+            member_ledger_matches: false
+        },
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_MEMBER,
+            observer_id: 2u64,
+            observer_lineage: 20u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 600u64,
+            has_preparation: true,
+            prep_ordinal: 0u64,
+            prep_successor: 33u64,
+            purpose: 1u64,
+            ordinal: 0u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 1u64,
+            member_ledger_matches: false
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    // Empty deps fast path succeeds immediately even on conflicting sources
+    assert_true(|cv|::validate_catalog_dependencies(@deps_ok, 0u64, @sources_conflict, 2u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_OK);
+    // Valid deps pass on consistent sources and fail on custody conflict
+    assert_true(|cv|::validate_catalog_dependencies(@deps_ok, 2u64, @sources_ok, 2u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_OK);
+    assert_true(|cv|::validate_catalog_dependencies(@deps_ok, 2u64, @sources_conflict, 2u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_ERR_CUSTODY_CONFLICT);
+
+    // Same observer + same prep_ordinal with disagreeing successor fails
+    let deps_bad_succ: [|cv|::CatalogDepRow; 16] = [
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_MEMBER,
+            observer_id: 2u64,
+            observer_lineage: 20u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 600u64,
+            has_preparation: true,
+            prep_ordinal: 0u64,
+            prep_successor: 33u64,
+            purpose: 1u64,
+            ordinal: 0u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 0u64,
+            member_ledger_matches: true
+        },
+        |cv|::CatalogDepRow {
+            observer_kind: |cv|::OBS_MEMBER,
+            observer_id: 2u64,
+            observer_lineage: 20u64,
+            observer_resolution_is_git: true,
+            observer_resolution_id: 600u64,
+            has_preparation: true,
+            prep_ordinal: 0u64,
+            prep_successor: 34u64,
+            purpose: 1u64,
+            ordinal: 1u64,
+            provider_has_nested_catalog: false,
+            provider_target: 7u64,
+            provider_root_role: |cv|::ROLE_PACKAGE,
+            provider_pkg_count: 1u64,
+            provider_req_count: 0u64,
+            member_ledger_matches: true
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    assert_true(|cv|::validate_catalog_dependencies(@deps_bad_succ, 2u64, @sources_ok, 2u64, 7u64, 1u64, 0u64, 16u64, 16u64) == |cv|::CAT_ERR_PREP_SUCCESSOR);
+}
+
+public machine test_admit_locked_source_request_and_mutable_root()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+    terminates?
+{
+    let p0: |asa|::LockedPackageRow = empty_lpkg();
+    let e0: |asa|::LockedEdgeRow = empty_ledge();
+
+    let pkgs: [|asa|::LockedPackageRow; 16] = [
+        |asa|::LockedPackageRow {
+            key_id: 10u64,
+            lineage: 100u64,
+            resolution_id: 1u64,
+            nav_id: 0u64,
+            projection_hash: 77u64
+        },
+        |asa|::LockedPackageRow {
+            key_id: 20u64,
+            lineage: 200u64,
+            resolution_id: 2u64,
+            nav_id: 0u64,
+            projection_hash: 88u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let edges: [|asa|::LockedEdgeRow; 32] = [
+        |asa|::LockedEdgeRow {
+            requester_key: 10u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 900u64
+        },
+        |asa|::LockedEdgeRow {
+            requester_key: 20u64,
+            purpose: |asa|::PURPOSE_BUILD,
+            ordinal: 0u64,
+            request_hash: 901u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+
+    // Main graph root (key 10) may have edited resolution (999 != 1) if nav + projection + request match
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 10u64, 999u64, 0u64, 77u64, |asa|::PURPOSE_PRODUCT, 0u64, 900u64) == |asa|::ADM_OK);
+    // Non-root (key 20) with edited resolution (999 != 2) is rejected!
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 20u64, 999u64, 0u64, 88u64, |asa|::PURPOSE_BUILD, 0u64, 901u64) == |asa|::ADM_ERR_CONTENT_DIFFERS);
+    // Non-root with matching resolution succeeds; request mismatch rejected
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 20u64, 2u64, 0u64, 88u64, |asa|::PURPOSE_BUILD, 0u64, 901u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 20u64, 2u64, 0u64, 88u64, |asa|::PURPOSE_BUILD, 0u64, 999u64) == |asa|::ADM_ERR_REQUEST_DIFFERS);
+    // Absent requester rejected
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 30u64, 2u64, 0u64, 88u64, |asa|::PURPOSE_BUILD, 0u64, 901u64) == |asa|::ADM_ERR_REQUESTER_ABSENT);
+}
+
+public machine test_issued_source_request_and_build_activation()
+    satisfies CatalogAndAcceptedTests::run
+    crashes? Trap
+    terminates?
+{
+    let p0: |asa|::LockedPackageRow = empty_lpkg();
+    let e0: |asa|::LockedEdgeRow = empty_ledge();
+    let c0: |asa|::LockedCatalogRow = empty_lcat();
+
+    let pkgs: [|asa|::LockedPackageRow; 16] = [
+        |asa|::LockedPackageRow {
+            key_id: 10u64,
+            lineage: 100u64,
+            resolution_id: 1u64,
+            nav_id: 0u64,
+            projection_hash: 77u64
+        },
+        |asa|::LockedPackageRow {
+            key_id: 20u64,
+            lineage: 200u64,
+            resolution_id: 2u64,
+            nav_id: 5u64,
+            projection_hash: 88u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let edges: [|asa|::LockedEdgeRow; 32] = [
+        |asa|::LockedEdgeRow {
+            requester_key: 10u64,
+            purpose: |asa|::PURPOSE_BUILD,
+            ordinal: 0u64,
+            request_hash: 555u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    let cats: [|asa|::LockedCatalogRow; 16] = [
+        |asa|::LockedCatalogRow {
+            observer_lineage: 300u64,
+            observer_nav: 0u64,
+            observer_resolution: 3u64,
+            ordinal: 0u64,
+            request_hash: 777u64
+        },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+
+    // Catalog fallback requires Build purpose + matching resolution & request
+    assert_true(|asa|::admit_locked_issued_source_request(@pkgs, 2u64, @edges, 1u64, @cats, 1u64, 10u64, 300u64, 0u64, 3u64, |asa|::PURPOSE_BUILD, 0u64, 777u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        1u64,
+        10u64,
+        300u64,
+        0u64,
+        3u64,
+        |asa|::PURPOSE_PRODUCT,
+        0u64,
+        777u64
+    ) == |asa|::ADM_ERR_CATALOG_DIFFERS);
+
+    // Build activation: matching resolution -> OK; stale resolution -> STALE_RECORDED; unknown lineage -> UNRECORDED_BUILD
+    assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 200u64, 5u64, 2u64) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 200u64, 5u64, 99u64) == |asa|::ADM_ERR_STALE_RECORDED);
+    assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 999u64, 0u64, 1u64) == |asa|::ADM_ERR_UNRECORDED_BUILD);
+}
