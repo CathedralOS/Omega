@@ -1,6 +1,11 @@
 use super::*;
 use semantic_vocabulary::ScalarTerm;
 
+enum WriteTarget {
+    Value,
+    Contents,
+}
+
 // Owned access also presents unrestricted copies, except that an owned
 // reference-containing carrier still transfers its tracked permission custody
 // at a call (matching `plain_affine::walk`).
@@ -319,6 +324,25 @@ impl FlowAdapter<'_> {
                     source.place == root && source.access == StructuralAccess::Owned
                 }
                 OperationKind::PrimitiveScalarRead { .. } => true,
+                // A sealed Run slice exposes the allocation's elements. The
+                // caller retains the inline Run descriptor in its own home.
+                OperationKind::BoundaryCall {
+                    boundary,
+                    structural_arguments,
+                    ..
+                } if matches!(structural_arguments.as_slice(), [run] if run.place == root && run.path.is_empty()) => {
+                    self.module
+                        .boundary_machine(*boundary)
+                        .and_then(|row| row.declaration.as_ref())
+                        .is_some_and(|decl| {
+                            matches!(
+                                decl.execution,
+                                terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                            )
+                        })
+                        && boundary_call_write_effect(self.module, self.machine, operation)
+                            == ProviderWriteEffect::None
+                }
                 _ => false,
             };
             if !value_only {
@@ -401,6 +425,16 @@ impl FlowAdapter<'_> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorContentsQuery> {
+        self.write_query(WriteTarget::Contents, root, path, field)
+    }
+
+    fn write_query(
+        &self,
+        target: WriteTarget,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        field: Option<StructuralFieldId>,
+    ) -> Option<DescriptorContentsQuery> {
         let types = self.zeroed_cases.types();
         let mut query = self.value_query(root, path, field)?;
         if let Some(index) = path
@@ -434,7 +468,7 @@ impl FlowAdapter<'_> {
                 );
             }
         }
-        if field.is_none() {
+        if matches!(target, WriteTarget::Contents) && field.is_none() {
             let selected = crate::runtime_structural_path_tip(
                 types,
                 *self.graph.place_types.get(&root)?,
@@ -542,7 +576,14 @@ impl FlowAdapter<'_> {
                 field,
                 ..
             } => {
-                payload_writes.push(self.payload_query(*destination, path, *field));
+                // A store replaces the selected value. A destination ending at
+                // a view writes the descriptor slot, preserving its backing.
+                payload_writes.push(self.write_query(
+                    WriteTarget::Value,
+                    *destination,
+                    path,
+                    *field,
+                ));
             }
             OperationKind::ByteSequenceWrite { destination, .. } => {
                 step.byte_write = self.payload_query(destination.place, &destination.path, None);
