@@ -777,10 +777,10 @@ mod tests {
                 || {
                     (0..32usize)
                         .into_par_iter()
-                        .map(|i| {
+                        .map(|outer_index| {
                             (0..16usize)
                                 .into_par_iter()
-                                .map(|j| i * 16 + j)
+                                .map(|inner_index| outer_index * 16 + inner_index)
                                 .collect::<Vec<_>>()
                                 .into_iter()
                                 .sum::<usize>()
@@ -790,11 +790,11 @@ mod tests {
                 || {
                     let sum = AtomicUsize::new(0);
                     let sum_ref = &sum;
-                    scope(|s| {
-                        for k in 0..16usize {
-                            s.spawn(move |inner| {
+                    scope(|worker_scope| {
+                        for task_index in 0..16usize {
+                            worker_scope.spawn(move |inner| {
                                 inner.spawn(move |_| {
-                                    sum_ref.fetch_add(k, Ordering::Relaxed);
+                                    sum_ref.fetch_add(task_index, Ordering::Relaxed);
                                 });
                             });
                         }
