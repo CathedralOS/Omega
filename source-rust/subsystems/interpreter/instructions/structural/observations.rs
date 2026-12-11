@@ -182,19 +182,12 @@ impl TerminalExecution<'_> {
             );
         }
         let cell = self.observed_field_cell_in(&structural_value, None, path, field)?;
-        if !self.reference_referents.is_empty() || !self.aggregate_argument_backings.is_empty() {
+        if self.has_reference_byte_region_for(structural_value.opaque_identity) {
             let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
             leaf_path.extend_from_slice(&cell.parent.path);
             leaf_path.push(StructuralPathSegment::Field(declaration.identity));
-            let leaf = crate::boundary::values::TerminalStructuralValue {
-                opaque_identity: structural_value.opaque_identity,
-                structural_type: structural_value.structural_type,
-                qualifications: structural_value.qualifications.clone(),
-                projected_qualifications: structural_value.projected_qualifications.clone(),
-                path: leaf_path,
-            };
             if let Some((storage, logical_scalar)) =
-                self.reference_byte_region_access(&structural_value, &leaf)?
+                self.reference_byte_region_access_at_path(&structural_value, &leaf_path)?
             {
                 return self.read_primitive_storage(
                     source,

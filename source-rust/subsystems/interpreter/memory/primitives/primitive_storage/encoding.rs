@@ -41,20 +41,37 @@ pub(crate) fn scalar_fits_storage(stored: ScalarType, scalar: &TerminalScalarVal
 }
 
 impl TerminalExecution<'_> {
+    pub(crate) fn has_reference_byte_region_for(&self, opaque_identity: u64) -> bool {
+        self.reference_referents.values().any(|captured| {
+            captured.byte_region.is_some() && captured.view.opaque_identity == opaque_identity
+        }) || self.aggregate_argument_backings.values().any(|backing| {
+            backing.byte_region.is_some() && backing.value.opaque_identity == opaque_identity
+        })
+    }
+
+    pub(crate) fn reference_byte_region_access_at_path(
+        &self,
+        backing_view: &crate::boundary::values::TerminalStructuralValue,
+        path: &[terminal_psi::StructuralPathSegment],
+    ) -> Result<Option<(PrimitiveStorage, ScalarType)>, TerminalInterpretError> {
+        if !path.starts_with(&backing_view.path) {
+            return Err(malformed());
+        }
+        let Some(projected) = self.project_reference_byte_region(backing_view, path)? else {
+            return Ok(None);
+        };
+        projected.scalar_storage().map(Some)
+    }
+
     pub(crate) fn reference_byte_region_access(
         &self,
         backing_view: &crate::boundary::values::TerminalStructuralValue,
         view: &crate::boundary::values::TerminalStructuralValue,
     ) -> Result<Option<(PrimitiveStorage, ScalarType)>, TerminalInterpretError> {
-        if view.opaque_identity != backing_view.opaque_identity
-            || !view.path.starts_with(&backing_view.path)
-        {
+        if view.opaque_identity != backing_view.opaque_identity {
             return Err(malformed());
         }
-        let Some(projected) = self.project_reference_byte_region(backing_view, &view.path)? else {
-            return Ok(None);
-        };
-        projected.scalar_storage().map(Some)
+        self.reference_byte_region_access_at_path(backing_view, &view.path)
     }
 
     pub(crate) fn captured_byte_region_access(
@@ -63,9 +80,16 @@ impl TerminalExecution<'_> {
         region: &crate::storage::reference::ReferenceByteRegion,
         path: &[terminal_psi::StructuralPathSegment],
     ) -> Result<(PrimitiveStorage, ScalarType), TerminalInterpretError> {
-        let mut projected_path = anchor.path.clone();
-        projected_path.extend_from_slice(path);
-        self.project_byte_regions(anchor, &projected_path, std::iter::once((anchor, region)))?
+        let mut owned_projected_path;
+        let projected_path: &[terminal_psi::StructuralPathSegment] = if path.is_empty() {
+            &anchor.path
+        } else {
+            owned_projected_path = Vec::with_capacity(anchor.path.len() + path.len());
+            owned_projected_path.extend_from_slice(&anchor.path);
+            owned_projected_path.extend_from_slice(path);
+            &owned_projected_path
+        };
+        self.project_byte_regions(anchor, projected_path, std::iter::once((anchor, region)))?
             .ok_or(malformed())?
             .scalar_storage()
     }
@@ -107,6 +131,7 @@ impl TerminalExecution<'_> {
             ),
         >,
     ) -> Result<Option<ReferenceByteRegionProjection>, TerminalInterpretError> {
+        let structural_types = self.structural_types();
         let mut selected = None;
         for (anchor, region) in captured {
             if view.opaque_identity != anchor.opaque_identity {
@@ -115,8 +140,7 @@ impl TerminalExecution<'_> {
             let Some(path) = view.path.strip_prefix(anchor.path.as_slice()) else {
                 continue;
             };
-            if resolve_structural_path_type(&self.structural_types(), anchor.structural_type, path)
-                .ok()
+            if resolve_structural_path_type(&structural_types, anchor.structural_type, path).ok()
                 != Some(view.structural_type)
             {
                 continue;
@@ -125,7 +149,7 @@ impl TerminalExecution<'_> {
                 .strip_prefix(anchor.path.as_slice())
                 .ok_or(malformed())?;
             let geometry = terminal_semantics::reference_storage_region(
-                self.structural_types(),
+                structural_types,
                 anchor.structural_type,
                 path,
             )

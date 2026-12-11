@@ -2,6 +2,7 @@
 // decoding, range-scoped leaf-copy referent checks, and structural observations.
 
 use byte_record.omg as br;
+use byte_region_projection.omg as brp;
 use leaf_copy.omg as lc;
 use structural_observations.omg as obs;
 
@@ -232,4 +233,107 @@ machine test_structural_observations_and_byte_seq_read()
     assert_true(r16_bad.status == |obs|::OBS_MALFORMED);
     let r_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 6u64, 8u64, 32u64);
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
+}
+
+machine test_byte_region_projection_and_anchor_agreement()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap
+{
+    let non_region_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        has_byte_region: false,
+        opaque_identity: 10u64,
+        anchor_path_len: 0u64,
+        endpoint_id: 1u64,
+        region_byte_length: 16u64,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: 4u64,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: true,
+        logical_scalar_kind: 32u64,
+        stored_scalar_kind: 32u64
+    };
+    let matching_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        has_byte_region: true,
+        opaque_identity: 10u64,
+        anchor_path_len: 0u64,
+        endpoint_id: 7u64,
+        region_byte_length: 16u64,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: 4u64,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: true,
+        logical_scalar_kind: 32u64,
+        stored_scalar_kind: 32u64
+    };
+    let conflicting_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        has_byte_region: true,
+        opaque_identity: 10u64,
+        anchor_path_len: 1u64,
+        endpoint_id: 7u64,
+        region_byte_length: 16u64,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: 8u64,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: true,
+        logical_scalar_kind: 32u64,
+        stored_scalar_kind: 32u64
+    };
+    let oob_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        has_byte_region: true,
+        opaque_identity: 10u64,
+        anchor_path_len: 0u64,
+        endpoint_id: 7u64,
+        region_byte_length: 6u64,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: 4u64,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: true,
+        logical_scalar_kind: 32u64,
+        stored_scalar_kind: 32u64
+    };
+    let non_scalar_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
+        has_byte_region: true,
+        opaque_identity: 10u64,
+        anchor_path_len: 0u64,
+        endpoint_id: 7u64,
+        region_byte_length: 16u64,
+        resolved_view_type_matches: true,
+        geometry_is_contiguous: true,
+        geometry_byte_offset: 4u64,
+        geometry_byte_length: 4u64,
+        has_scalar_geometry: false,
+        logical_scalar_kind: 0u64,
+        stored_scalar_kind: 0u64
+    };
+
+    // Precheck skips path allocation when no anchor holds a byte region for the target identity.
+    let no_regions: [|brp|::ByteRegionAnchor; 1] = [non_region_anchor];
+    assert_true(!|brp|::has_byte_region_for_identity(@no_regions[..], 1u64, 10u64));
+    assert_true(|brp|::project_byte_region_scalar_access(@no_regions[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_NONE);
+
+    // Two agreeing anchors produce the exact projected byte offset, length, and scalar kinds.
+    let agreeing: [|brp|::ByteRegionAnchor; 2] = [matching_anchor, matching_anchor];
+    assert_true(|brp|::has_byte_region_for_identity(@agreeing[..], 2u64, 10u64));
+    assert_true(!|brp|::has_byte_region_for_identity(@agreeing[..], 2u64, 99u64));
+    let hit: |brp|::ProjectedByteRegion = |brp|::project_byte_region_scalar_access(@agreeing[..], 2u64, 10u64, 1u64, 2u64);
+    assert_true(hit.status == |brp|::PROJ_OK && hit.endpoint_id == 7u64 && hit.shifted_byte_offset == 4u64 && hit.byte_length == 4u64 && hit.logical_scalar_kind == 32u64);
+
+    // Shorter projected path than backing view is malformed.
+    assert_true(|brp|::project_byte_region_scalar_access(@agreeing[..], 2u64, 10u64, 2u64, 1u64).status == |brp|::PROJ_MALFORMED);
+
+    // Two matching anchors that disagree on shifted byte offset are rejected.
+    let conflicting: [|brp|::ByteRegionAnchor; 2] = [matching_anchor, conflicting_anchor];
+    assert_true(|brp|::project_byte_region_scalar_access(@conflicting[..], 2u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_MALFORMED);
+
+    // Out-of-bounds offset+length is rejected as malformed.
+    let oob_table: [|brp|::ByteRegionAnchor; 1] = [oob_anchor];
+    assert_true(|brp|::project_byte_region_scalar_access(@oob_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_MALFORMED);
+
+    // Non-scalar geometry is refused cleanly.
+    let non_scalar_table: [|brp|::ByteRegionAnchor; 1] = [non_scalar_anchor];
+    assert_true(|brp|::project_byte_region_scalar_access(@non_scalar_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_UNSUPPORTED_GEOMETRY);
 }
