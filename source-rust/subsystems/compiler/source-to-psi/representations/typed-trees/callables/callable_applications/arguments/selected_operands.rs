@@ -333,10 +333,10 @@ impl CallableApplication {
         carrier: types::TypeReferenceHandle,
         lexical_owner: symbols::SymbolHandle,
     ) -> Result<expression::ExpressionHandle, &'static str> {
-        let has_domains = program
-            .constant_domain_qualifications(carrier)
-            .is_some_and(|domains| !domains.is_empty());
         if let Some(literal) = program.static_const_literal_from_type_reference(reference) {
+            let has_domains = program
+                .constant_domain_qualifications(carrier)
+                .is_some_and(|domains| !domains.is_empty());
             if has_domains {
                 let landed_type = literal
                     .landing()
@@ -384,11 +384,54 @@ impl CallableApplication {
                 .expression_table
                 .insert(expression::ExpressionNode::Integer(literal)));
         }
-        match program.type_reference_node(reference).clone() {
+        enum ValueReferenceAction {
+            ConstExpression(expression::ExpressionHandle),
+            NamedInvalid,
+            NamedValid {
+                symbol: symbols::SymbolHandle,
+                name: crate::source_state::name::Identifier,
+            },
+            GenericConformance {
+                base_symbol: symbols::SymbolHandle,
+                base_name: crate::source_state::name::Identifier,
+            },
+        }
+        let action = match program.type_reference_node(reference) {
             types::TypeReferenceNode::ConstExpression(value) => {
-                if has_domains
-                    && let expression::ExpressionNode::Boolean(flag) =
-                        program.expression_table.expression(value)
+                ValueReferenceAction::ConstExpression(*value)
+            }
+            types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {
+                ValueReferenceAction::NamedInvalid
+            }
+            types::TypeReferenceNode::Named { symbol, name } => ValueReferenceAction::NamedValid {
+                symbol: *symbol,
+                name: name.clone(),
+            },
+            types::TypeReferenceNode::Generic {
+                base_symbol,
+                base_name,
+                ..
+            } if base_symbol.is_valid()
+                && program.conformance_by_symbol(*base_symbol).is_some() =>
+            {
+                ValueReferenceAction::GenericConformance {
+                    base_symbol: *base_symbol,
+                    base_name: base_name.clone(),
+                }
+            }
+            _ => {
+                return Err(
+                    "nominal callable expression application needs an expression-valued argument",
+                );
+            }
+        };
+        match action {
+            ValueReferenceAction::ConstExpression(value) => {
+                if let expression::ExpressionNode::Boolean(flag) =
+                    program.expression_table.expression(value)
+                    && program
+                        .constant_domain_qualifications(carrier)
+                        .is_some_and(|domains| !domains.is_empty())
                 {
                     let decoded =
                         application_identity::const_value::DecodedCanonicalConstValue::Boolean(
@@ -400,7 +443,7 @@ impl CallableApplication {
                 }
                 Ok(program.expression_table.insert_copy(value))
             }
-            types::TypeReferenceNode::Named { symbol, .. } if !symbol.is_valid() => {
+            ValueReferenceAction::NamedInvalid => {
                 let value = crate::source_state::canonical_const_argument_value(program, reference)
                     .ok_or("callable expression argument has no represented canonical value")?;
                 let decoded = value
@@ -423,7 +466,7 @@ impl CallableApplication {
                     .materialize_canonical_const_expression(carrier, &decoded)
                     .ok_or("callable canonical value does not match its declared schema")
             }
-            types::TypeReferenceNode::Named { symbol, name } if symbol.is_valid() => {
+            ValueReferenceAction::NamedValid { symbol, name } => {
                 if let Some(declaration) = program.const_declaration_by_symbol(symbol) {
                     if declaration.evaluated_value.is_some()
                         && declaration.materialized_initializer.is_valid()
@@ -521,11 +564,10 @@ impl CallableApplication {
                     &expression::NamePath::resolved_from_iter([name], symbol, symbol),
                 ))
             }
-            types::TypeReferenceNode::Generic {
+            ValueReferenceAction::GenericConformance {
                 base_symbol,
                 base_name,
-                ..
-            } if base_symbol.is_valid() && program.conformance_by_symbol(base_symbol).is_some() => {
+            } => {
                 if !program
                     .type_reference_table
                     .contains_type_reference(carrier)
@@ -565,7 +607,6 @@ impl CallableApplication {
                     ),
                 ))
             }
-            _ => Err("nominal callable expression application needs an expression-valued argument"),
         }
     }
 
@@ -637,11 +678,9 @@ impl CallableApplication {
         if !selected.symbol.is_valid() || selected.evidence_projection.is_some() {
             return Err("applied callable has an unrepresented static type operand");
         }
-        let name = selected
-            .path
-            .last()
-            .cloned()
-            .ok_or("applied callable lost its selected operand's diagnostic name")?;
+        let Some(name_ref) = selected.path.last() else {
+            return Err("applied callable lost its selected operand's diagnostic name");
+        };
         let node = if let Some(application) = &selected.application {
             if let Some(sign) = program.symbols.integer_family(selected.symbol) {
                 let [width] = application.arguments.as_ref() else {
@@ -661,7 +700,7 @@ impl CallableApplication {
                 .collect::<Result<Vec<_>, _>>()?;
             types::TypeReferenceNode::Generic {
                 base_symbol: selected.symbol,
-                base_name: name,
+                base_name: name_ref.clone(),
                 lifetime_arguments: application.lifetime_arguments.to_vec(),
                 arguments: program
                     .type_reference_table
@@ -670,7 +709,7 @@ impl CallableApplication {
         } else {
             types::TypeReferenceNode::Named {
                 symbol: selected.symbol,
-                name,
+                name: name_ref.clone(),
             }
         };
         Ok(program.type_reference_table.insert(node))

@@ -1,0 +1,143 @@
+// Selected static operand classification, region supplier authentication,
+// and deferred-domain value-expression dispatch.
+
+public const SYM_KIND_DATA: u64 = 0u64;
+public const SYM_KIND_TYPE_PARAM: u64 = 1u64;
+public const SYM_KIND_CONST: u64 = 2u64;
+public const SYM_KIND_PARAM: u64 = 3u64;
+public const SYM_KIND_LOCAL: u64 = 4u64;
+public const SYM_KIND_MACHINE: u64 = 5u64;
+public const SYM_KIND_MACHINE_PARAM: u64 = 6u64;
+public const SYM_KIND_CONFORMANCE_PARAM: u64 = 7u64;
+
+public const TPARAM_TYPE: u64 = 0u64;
+public const TPARAM_CONST: u64 = 1u64;
+public const TPARAM_VALUE_EXEC: u64 = 2u64;
+public const TPARAM_VALUE_MATH_SORT: u64 = 3u64;
+
+public const SUPPLIER_OK: u64 = 0u64;
+public const SUPPLIER_ERR_STALE_TYPE: u64 = 1u64;
+public const SUPPLIER_ERR_MISSING_OWNER: u64 = 2u64;
+public const SUPPLIER_ERR_IDENTITY_DRIFT: u64 = 3u64;
+
+public const VAL_EXPR_LITERAL_DOMAIN: u64 = 0u64;
+public const VAL_EXPR_LITERAL_PLAIN: u64 = 1u64;
+public const VAL_EXPR_CONST_BOOL_DOMAIN: u64 = 2u64;
+public const VAL_EXPR_CONST_COPY: u64 = 3u64;
+public const VAL_EXPR_CANONICAL_ATOM: u64 = 4u64;
+public const VAL_EXPR_NAMED_PATH: u64 = 5u64;
+public const VAL_EXPR_GENERIC_CONFORMANCE: u64 = 6u64;
+public const VAL_EXPR_ERR_UNSUPPORTED: u64 = 7u64;
+
+public const REF_NODE_CONST_EXPR_BOOL: u64 = 0u64;
+public const REF_NODE_CONST_EXPR_OTHER: u64 = 1u64;
+public const REF_NODE_NAMED_INVALID: u64 = 2u64;
+public const REF_NODE_NAMED_VALID: u64 = 3u64;
+public const REF_NODE_GENERIC_CONFORMANCE: u64 = 4u64;
+public const REF_NODE_OTHER: u64 = 5u64;
+
+public data RegionSupplierResult [copy] {
+    status: u64;
+    supplier_symbol: u64;
+}
+
+public data ValueDispatchResult [copy] {
+    kind: u64;
+    checked_domains: bool;
+}
+
+public machine type_argument_names_value(
+    is_const_expr: bool,
+    symbol_valid: bool,
+    has_const_literal: bool,
+    sym_kind: u64,
+    type_param_kind: u64
+) -> bool {
+    match is_const_expr {
+        true -> true,
+        false ->
+            match symbol_valid {
+                false -> has_const_literal,
+                true ->
+                    match sym_kind == SYM_KIND_TYPE_PARAM {
+                        true -> type_param_kind == TPARAM_CONST || type_param_kind == TPARAM_VALUE_EXEC,
+                        false ->
+                            sym_kind == SYM_KIND_CONST || sym_kind == SYM_KIND_PARAM || sym_kind == SYM_KIND_LOCAL || sym_kind == SYM_KIND_MACHINE
+                                || sym_kind == SYM_KIND_MACHINE_PARAM || sym_kind == SYM_KIND_CONFORMANCE_PARAM
+                    }
+            }
+    }
+}
+
+public machine select_operand_region_supplier(
+    ref_valid: bool,
+    ref_live: bool,
+    lexical_owner: u64,
+    supplier_owner: u64,
+    has_operand_lifetimes: bool,
+    is_lexical_origin: bool,
+    retained_id: u64,
+    explicit_id: u64
+) -> RegionSupplierResult {
+    match !ref_valid {
+        true -> RegionSupplierResult { status: SUPPLIER_OK, supplier_symbol: lexical_owner },
+        false ->
+            match !ref_live {
+                true -> RegionSupplierResult { status: SUPPLIER_ERR_STALE_TYPE, supplier_symbol: 0u64 },
+                false ->
+                    match supplier_owner == 0u64 {
+                        true ->
+                            match has_operand_lifetimes || !is_lexical_origin {
+                                true -> RegionSupplierResult { status: SUPPLIER_ERR_MISSING_OWNER, supplier_symbol: 0u64 },
+                                false -> RegionSupplierResult { status: SUPPLIER_OK, supplier_symbol: lexical_owner }
+                            },
+                        false ->
+                            match retained_id == 0u64 || retained_id != explicit_id {
+                                true -> RegionSupplierResult { status: SUPPLIER_ERR_IDENTITY_DRIFT, supplier_symbol: 0u64 },
+                                false -> RegionSupplierResult { status: SUPPLIER_OK, supplier_symbol: supplier_owner }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors deferred constant_domain_qualifications lookup: domains are only inspected
+// for integer literals and boolean ConstExpressions, never for Named/Generic paths.
+public machine classify_selected_value_expression(
+    is_integer_literal: bool,
+    ref_node_kind: u64,
+    carrier_has_domains: bool
+) -> ValueDispatchResult {
+    match is_integer_literal {
+        true ->
+            match carrier_has_domains {
+                true -> ValueDispatchResult { kind: VAL_EXPR_LITERAL_DOMAIN, checked_domains: true },
+                false -> ValueDispatchResult { kind: VAL_EXPR_LITERAL_PLAIN, checked_domains: true }
+            },
+        false ->
+            match ref_node_kind == REF_NODE_CONST_EXPR_BOOL {
+                true ->
+                    match carrier_has_domains {
+                        true -> ValueDispatchResult { kind: VAL_EXPR_CONST_BOOL_DOMAIN, checked_domains: true },
+                        false -> ValueDispatchResult { kind: VAL_EXPR_CONST_COPY, checked_domains: true }
+                    },
+                false ->
+                    match ref_node_kind == REF_NODE_CONST_EXPR_OTHER {
+                        true -> ValueDispatchResult { kind: VAL_EXPR_CONST_COPY, checked_domains: false },
+                        false ->
+                            match ref_node_kind == REF_NODE_NAMED_INVALID {
+                                true -> ValueDispatchResult { kind: VAL_EXPR_CANONICAL_ATOM, checked_domains: false },
+                                false ->
+                                    match ref_node_kind == REF_NODE_NAMED_VALID {
+                                        true -> ValueDispatchResult { kind: VAL_EXPR_NAMED_PATH, checked_domains: false },
+                                        false ->
+                                            match ref_node_kind == REF_NODE_GENERIC_CONFORMANCE {
+                                                true -> ValueDispatchResult { kind: VAL_EXPR_GENERIC_CONFORMANCE, checked_domains: false },
+                                                false -> ValueDispatchResult { kind: VAL_EXPR_ERR_UNSUPPORTED, checked_domains: false }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

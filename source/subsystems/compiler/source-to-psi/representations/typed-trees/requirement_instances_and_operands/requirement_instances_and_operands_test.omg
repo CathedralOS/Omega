@@ -1,0 +1,160 @@
+use requirement_instance_auth.omg as ria;
+use selected_operand_dispatch.omg as sod;
+
+public trait RequirementInstancesAndOperandsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_requirement_instance_auth_and_cache_order()
+    satisfies RequirementInstancesAndOperandsTests::run
+    crashes? Trap
+{
+    let bindings: [|ria|::RequirementBindingEntry; 4] = [
+        |ria|::RequirementBindingEntry { param_symbol: 10u64, kind_tag: 1u64, canonical_id: 1001u64 },
+        |ria|::RequirementBindingEntry { param_symbol: 11u64, kind_tag: 2u64, canonical_id: 2002u64 },
+        |ria|::RequirementBindingEntry { param_symbol: 10u64, kind_tag: 1u64, canonical_id: 1001u64 },
+        |ria|::RequirementBindingEntry { param_symbol: 11u64, kind_tag: 2u64, canonical_id: 2002u64 }
+    ];
+    let prepared: |ria|::RequirementAppHeader = |ria|::RequirementAppHeader {
+        app_id: 1u64,
+        registration_op: 50u64,
+        binding_decl: 50u64,
+        lexical_owner: 7u64,
+        lifetime_decl: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        has_extra_features: false,
+        binding_start: 0u64,
+        binding_count: 2u64,
+        is_live: true
+    };
+    let equivalent: |ria|::RequirementAppHeader = |ria|::RequirementAppHeader {
+        app_id: 2u64,
+        registration_op: 50u64,
+        binding_decl: 50u64,
+        lexical_owner: 8u64,
+        lifetime_decl: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        has_extra_features: false,
+        binding_start: 2u64,
+        binding_count: 2u64,
+        is_live: true
+    };
+    let bad_features: |ria|::RequirementAppHeader = |ria|::RequirementAppHeader {
+        app_id: 3u64,
+        registration_op: 50u64,
+        binding_decl: 50u64,
+        lexical_owner: 8u64,
+        lifetime_decl: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        has_extra_features: true,
+        binding_start: 2u64,
+        binding_count: 2u64,
+        is_live: true
+    };
+
+    require_true(|ria|::authenticate_closed_requirement_call(prepared, prepared, 50u64, 2u64, @bindings[..]) == |ria|::REQ_AUTH_OK);
+    require_true(|ria|::authenticate_closed_requirement_call(prepared, equivalent, 50u64, 2u64, @bindings[..]) == |ria|::REQ_AUTH_OK);
+    require_true(|ria|::authenticate_closed_requirement_call(prepared, bad_features, 50u64, 2u64, @bindings[..]) == |ria|::REQ_AUTH_UNREPRESENTED_FEATURE);
+    require_true(|ria|::authenticate_closed_requirement_call(prepared, equivalent, 50u64, 3u64, @bindings[..]) == |ria|::REQ_AUTH_INCOMPLETE_ARITY);
+
+    let rows: [|ria|::ClosedRequirementRow; 3] = [
+        |ria|::ClosedRequirementRow {
+            instance_symbol: 901u64,
+            declaring_trait: 5u64,
+            template_symbol: 50u64,
+            trait_app_id: 111u64,
+            portable_trait_app_id: 222u64,
+            contract_scope_id: 333u64,
+            portable_local_hash: 444u64,
+            local_discriminant_hash: 555u64,
+            local_count: 2u64,
+            app_id: 1u64
+        },
+        |ria|::ClosedRequirementRow {
+            instance_symbol: 902u64,
+            declaring_trait: 5u64,
+            template_symbol: 50u64,
+            trait_app_id: 777u64,
+            portable_trait_app_id: 888u64,
+            contract_scope_id: 10u64,
+            portable_local_hash: 444u64,
+            local_discriminant_hash: 555u64,
+            local_count: 2u64,
+            app_id: 2u64
+        },
+        |ria|::ClosedRequirementRow {
+            instance_symbol: 903u64,
+            declaring_trait: 5u64,
+            template_symbol: 50u64,
+            trait_app_id: 777u64,
+            portable_trait_app_id: 888u64,
+            contract_scope_id: 99u64,
+            portable_local_hash: 444u64,
+            local_discriminant_hash: 555u64,
+            local_count: 2u64,
+            app_id: 2u64
+        }
+    ];
+    let query: |ria|::ClosedRequirementRow = |ria|::ClosedRequirementRow {
+        instance_symbol: 0u64,
+        declaring_trait: 5u64,
+        template_symbol: 50u64,
+        trait_app_id: 777u64,
+        portable_trait_app_id: 888u64,
+        contract_scope_id: 99u64,
+        portable_local_hash: 444u64,
+        local_discriminant_hash: 555u64,
+        local_count: 2u64,
+        app_id: 2u64
+    };
+    let hit: |ria|::RequirementCacheLookup = |ria|::find_existing_requirement_instance(@rows[..], 3u64, query);
+    // Row 0 skipped without running contract_scope check; rows 1 and 2 run scope checks -> 2.
+    require_true(hit.found && hit.instance_symbol == 903u64 && hit.scope_checks_run == 2u64);
+}
+
+public machine test_selected_operand_dispatch_and_region_supplier()
+    satisfies RequirementInstancesAndOperandsTests::run
+    crashes? Trap
+{
+    require_true(|sod|::type_argument_names_value(true, false, false, |sod|::SYM_KIND_DATA, |sod|::TPARAM_TYPE));
+    require_true(|sod|::type_argument_names_value(false, true, false, |sod|::SYM_KIND_TYPE_PARAM, |sod|::TPARAM_VALUE_EXEC));
+    require_true(!|sod|::type_argument_names_value(false, true, false, |sod|::SYM_KIND_TYPE_PARAM, |sod|::TPARAM_VALUE_MATH_SORT));
+    require_true(!|sod|::type_argument_names_value(false, true, false, |sod|::SYM_KIND_DATA, |sod|::TPARAM_TYPE));
+
+    let lex_ok: |sod|::RegionSupplierResult = |sod|::select_operand_region_supplier(true, true, 42u64, 0u64, false, true, 0u64, 0u64);
+    require_true(lex_ok.status == |sod|::SUPPLIER_OK && lex_ok.supplier_symbol == 42u64);
+
+    let missing_owner: |sod|::RegionSupplierResult = |sod|::select_operand_region_supplier(true, true, 42u64, 0u64, true, true, 0u64, 0u64);
+    require_true(missing_owner.status == |sod|::SUPPLIER_ERR_MISSING_OWNER);
+
+    let drift: |sod|::RegionSupplierResult = |sod|::select_operand_region_supplier(true, true, 42u64, 77u64, false, false, 100u64, 101u64);
+    require_true(drift.status == |sod|::SUPPLIER_ERR_IDENTITY_DRIFT);
+
+    let sup_ok: |sod|::RegionSupplierResult = |sod|::select_operand_region_supplier(true, true, 42u64, 77u64, false, false, 100u64, 100u64);
+    require_true(sup_ok.status == |sod|::SUPPLIER_OK && sup_ok.supplier_symbol == 77u64);
+
+    let d_lit: |sod|::ValueDispatchResult = |sod|::classify_selected_value_expression(true, |sod|::REF_NODE_OTHER, true);
+    require_true(d_lit.kind == |sod|::VAL_EXPR_LITERAL_DOMAIN && d_lit.checked_domains);
+
+    let d_named: |sod|::ValueDispatchResult = |sod|::classify_selected_value_expression(false, |sod|::REF_NODE_NAMED_VALID, true);
+    require_true(d_named.kind == |sod|::VAL_EXPR_NAMED_PATH && !d_named.checked_domains);
+}
