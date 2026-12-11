@@ -501,36 +501,40 @@ impl<'source> CompactTokenStream<'source> {
         &self.starts
     }
 
-    /// Returns the decoded [`TokenKind`] of token `index`.
+    /// Returns the decoded [`TokenKind`] of token `token_index`.
     #[inline(always)]
-    pub fn kind(&self, index: usize) -> TokenKind {
-        CompactTokenKind(self.kinds[index]).to_token_kind()
+    pub fn kind(&self, token_index: usize) -> TokenKind {
+        CompactTokenKind(self.kinds[token_index]).to_token_kind()
     }
 
-    /// Returns the byte [`Span`] of token `index`.
+    /// Returns the byte [`Span`] of token `token_index`.
     #[inline(always)]
-    pub fn span(&self, index: usize) -> Span {
-        Span::new(self.starts[index] as usize, self.starts[index + 1] as usize)
+    pub fn span(&self, token_index: usize) -> Span {
+        Span::new(
+            self.starts[token_index] as usize,
+            self.starts[token_index + 1] as usize,
+        )
     }
 
-    /// Returns the exact source spelling of token `index`.
+    /// Returns the exact source spelling of token `token_index`.
     #[inline(always)]
-    pub fn spelling(&self, index: usize) -> &'source str {
-        let start = self.starts[index] as usize;
-        let end = self.starts[index + 1] as usize;
-        &self.source[start..end]
+    pub fn spelling(&self, token_index: usize) -> &'source str {
+        let byte_start = self.starts[token_index] as usize;
+        let byte_end = self.starts[token_index + 1] as usize;
+        &self.source[byte_start..byte_end]
     }
 
     /// Returns the decoded bytes of a quoted string literal token, or `None` for other tokens.
     #[inline]
-    pub fn literal_bytes(&self, index: usize) -> Option<&[u8]> {
-        if self.kinds.get(index) != Some(&COMPACT_STRING_LITERAL) || self.decoded_entries.is_empty()
+    pub fn literal_bytes(&self, token_index: usize) -> Option<&[u8]> {
+        if self.kinds.get(token_index) != Some(&COMPACT_STRING_LITERAL)
+            || self.decoded_entries.is_empty()
         {
             return None;
         }
         let decoded_entry_index = self
             .decoded_entries
-            .binary_search_by_key(&(index as u32), |entry| entry.token_index)
+            .binary_search_by_key(&(token_index as u32), |entry| entry.token_index)
             .ok()?;
         let entry = self.decoded_entries[decoded_entry_index];
         Some(&self.decoded_bytes[entry.byte_start as usize..entry.byte_end as usize])
