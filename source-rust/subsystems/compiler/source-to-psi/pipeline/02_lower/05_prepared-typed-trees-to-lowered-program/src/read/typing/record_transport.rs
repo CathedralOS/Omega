@@ -124,9 +124,56 @@ impl Program<'_> {
             Combine(BinaryOperator, IntegerType),
         }
 
+        let resolve_named = |symbol: SymbolHandle| -> Option<ScalarTerm> {
+            if !symbol.is_valid() {
+                return None;
+            }
+            if let Some(input) = self
+                .const_scope
+                .iter()
+                .find(|input| input.owner == id && input.symbol == symbol)
+                .or_else(|| {
+                    self.machine_context(id)
+                        .map(|row| &row.const_scope)
+                        .and_then(|inputs| {
+                            inputs
+                                .iter()
+                                .find(|input| input.owner == id && input.symbol == symbol)
+                        })
+                })
+            {
+                Some(ScalarTerm::value(input.value, input.scalar_type))
+            } else {
+                let arg = crate::source_state::expression::StaticMachineArgument {
+                    symbol,
+                    ..Default::default()
+                };
+                let decoded = self.typed.callable_scalar_value(expected, &arg).ok()?;
+                crate::canonical::index_literal(decoded)
+            }
+        };
+
         let lower_one = |root: TypeReferenceHandle,
                          root_scope: &std::sync::Arc<SourceTypeScope>| {
-            let mut work = vec![Work::TypeRef(root, root_scope.clone(), 0)];
+            if !root.is_valid()
+                || !self
+                    .typed
+                    .type_reference_table
+                    .contains_type_reference(root)
+            {
+                return None;
+            }
+            let supplied_root = root_scope.supplied_type_reference(self.typed, root).ok()?;
+            let first_expr = match self
+                .typed
+                .type_reference_table
+                .type_reference(supplied_root.reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } => return resolve_named(*symbol),
+                TypeReferenceNode::ConstExpression(expression) => *expression,
+                _ => return None,
+            };
+            let mut work = vec![Work::Expr(first_expr, supplied_root.scope, 1)];
             let mut values: Vec<ScalarTerm> = Vec::new();
             while let Some(item) = work.pop() {
                 match item {
@@ -147,34 +194,7 @@ impl Program<'_> {
                             .type_reference(supplied.reference)
                         {
                             TypeReferenceNode::Named { symbol, .. } => {
-                                if !symbol.is_valid() {
-                                    return None;
-                                }
-                                if let Some(input) = self
-                                    .const_scope
-                                    .iter()
-                                    .find(|input| input.owner == id && input.symbol == *symbol)
-                                    .or_else(|| {
-                                        self.machine_context(id)
-                                            .map(|row| &row.const_scope)
-                                            .and_then(|inputs| {
-                                                inputs.iter().find(|input| {
-                                                    input.owner == id && input.symbol == *symbol
-                                                })
-                                            })
-                                    })
-                                {
-                                    values.push(ScalarTerm::value(input.value, input.scalar_type));
-                                } else {
-                                    let arg =
-                                        crate::source_state::expression::StaticMachineArgument {
-                                            symbol: *symbol,
-                                            ..Default::default()
-                                        };
-                                    let decoded =
-                                        self.typed.callable_scalar_value(expected, &arg).ok()?;
-                                    values.push(crate::canonical::index_literal(decoded)?);
-                                }
+                                values.push(resolve_named(*symbol)?);
                             }
                             TypeReferenceNode::ConstExpression(expression) => {
                                 work.push(Work::Expr(*expression, supplied.scope, depth + 1));
@@ -204,30 +224,8 @@ impl Program<'_> {
                                 let symbol = path.resolved_symbol()?;
                                 if let Some(replacement) = scope_lookup(&scope, symbol) {
                                     work.push(Work::TypeRef(replacement, scope, depth + 1));
-                                } else if let Some(input) = self
-                                    .const_scope
-                                    .iter()
-                                    .find(|input| input.owner == id && input.symbol == symbol)
-                                    .or_else(|| {
-                                        self.machine_context(id)
-                                            .map(|row| &row.const_scope)
-                                            .and_then(|inputs| {
-                                                inputs.iter().find(|input| {
-                                                    input.owner == id && input.symbol == symbol
-                                                })
-                                            })
-                                    })
-                                {
-                                    values.push(ScalarTerm::value(input.value, input.scalar_type));
                                 } else {
-                                    let arg =
-                                        crate::source_state::expression::StaticMachineArgument {
-                                            symbol,
-                                            ..Default::default()
-                                        };
-                                    let decoded =
-                                        self.typed.callable_scalar_value(expected, &arg).ok()?;
-                                    values.push(crate::canonical::index_literal(decoded)?);
+                                    values.push(resolve_named(symbol)?);
                                 }
                             }
                             ExpressionNode::Binary(binary) => {
@@ -517,9 +515,10 @@ impl Program<'_> {
         expected_substitutions: &[(SymbolHandle, TypeReferenceHandle)],
         source: SourceOrigin,
     ) -> bool {
-        if expected_domains.is_empty() {
+        if expected_domains.is_empty() || actual_domains.is_empty() {
             return false;
         }
+        let typed = self.typed;
         let src_scope = self.source_scope.clone();
         let dst_scope = if expected_substitutions.is_empty() {
             src_scope.clone()
@@ -536,22 +535,15 @@ impl Program<'_> {
             if actual_domains.contains(dst_dom) {
                 continue;
             }
-            let Some(dst_app) = self
-                .typed
-                .domain_application(dst_dom.declaration, dst_dom.identity)
+            let Some(dst_app) = typed.domain_application(dst_dom.declaration, dst_dom.identity)
             else {
                 return false;
             };
-            let dst_args = dst_app.arguments.clone();
-            let Some(definition) = self.typed.domain_definition(dst_dom.declaration) else {
+            let dst_args = &dst_app.arguments;
+            let Some(definition) = typed.domain_definition(dst_dom.declaration) else {
                 return false;
             };
-            let parameters: Vec<_> = self
-                .typed
-                .domain_type_parameters(definition)
-                .iter()
-                .map(|parameter| parameter.kind.clone())
-                .collect();
+            let parameters = typed.domain_type_parameters(definition);
             if parameters.len() != dst_args.len() {
                 return false;
             }
@@ -560,34 +552,31 @@ impl Program<'_> {
                 if src_dom.declaration != dst_dom.declaration {
                     continue;
                 }
-                let Some(src_app) = self
-                    .typed
-                    .domain_application(src_dom.declaration, src_dom.identity)
+                let Some(src_app) = typed.domain_application(src_dom.declaration, src_dom.identity)
                 else {
                     continue;
                 };
                 if src_app.arguments.len() != parameters.len() {
                     continue;
                 }
-                let src_args = src_app.arguments.clone();
+                let src_args = &src_app.arguments;
                 let mut local_pending = Vec::new();
                 let mut all_ok = true;
-                for (kind, (&left_arg, &right_arg)) in
+                for (parameter, (&left_arg, &right_arg)) in
                     parameters.iter().zip(src_args.iter().zip(dst_args.iter()))
                 {
-                    let left_id = src_scope.index_identity(self.typed, left_arg);
-                    let right_id = dst_scope.index_identity(self.typed, right_arg);
+                    let left_id = src_scope.index_identity(typed, left_arg);
+                    let right_id = dst_scope.index_identity(typed, right_arg);
                     if left_id.is_some() && left_id == right_id {
                         continue;
                     }
                     let (TypeParameterKind::Const { type_reference }
-                    | TypeParameterKind::Value { type_reference }) = *kind
+                    | TypeParameterKind::Value { type_reference }) = parameter.kind
                     else {
                         all_ok = false;
                         break;
                     };
-                    let Some(primitive) = self.typed.primitive_type_reference(type_reference)
-                    else {
+                    let Some(primitive) = typed.primitive_type_reference(type_reference) else {
                         all_ok = false;
                         break;
                     };
@@ -672,14 +661,16 @@ impl Program<'_> {
             if aq.policy != eq.policy || aq.domains == eq.domains {
                 return false;
             }
-            let saved_regions = self.region_variables.clone();
+            let saved_regions = (ar != er).then(|| self.region_variables.clone());
             if ar != er
                 && !self.same_type(
                     Some(ValueType::Record(dst, aq, ar)),
                     ValueType::Record(dst, aq, er),
                 )
             {
-                self.region_variables = saved_regions;
+                if let Some(saved) = saved_regions {
+                    self.region_variables = saved;
+                }
                 return false;
             }
             if self.admit_same_family_domain_transport(
@@ -691,70 +682,51 @@ impl Program<'_> {
             ) {
                 return true;
             }
-            self.region_variables = saved_regions;
+            if let Some(saved) = saved_regions {
+                self.region_variables = saved;
+            }
             return false;
         }
         if aq != eq {
             return false;
         }
-        // Unify regions using the same rule as `same_type`, rolling back if
-        // compatibility fails.
-        let saved_regions = self.region_variables.clone();
-        if ar != er
-            && !self.same_type(
-                Some(ValueType::Record(dst, aq, ar)),
-                ValueType::Record(dst, eq, er),
-            )
-        {
-            self.region_variables = saved_regions;
-            return false;
-        }
         let Some(src_source) = self.record_sources.get(src) else {
-            self.region_variables = saved_regions;
             return false;
         };
         let Some(dst_source) = self.record_sources.get(dst) else {
-            self.region_variables = saved_regions;
             return false;
         };
         if src_source.declaration != dst_source.declaration {
-            self.region_variables = saved_regions;
             return false;
         }
         let (Some(src_app), Some(dst_app)) = (
             src_source.application.as_ref(),
             dst_source.application.as_ref(),
         ) else {
-            self.region_variables = saved_regions;
             return false;
         };
         if src_app.substitutions.len() != dst_app.substitutions.len()
             || src_app.substitutions.is_empty()
         {
-            self.region_variables = saved_regions;
             return false;
         }
         // Check structural field compatibility: same originating fields and
         // identical representation types (no layout/calling-shape change).
         let (Some(src_record), Some(dst_record)) = (self.records.get(src), self.records.get(dst))
         else {
-            self.region_variables = saved_regions;
             return false;
         };
         if !self.compatible_record_shapes(&src_record.shape, &dst_record.shape, 0) {
-            self.region_variables = saved_regions;
             return false;
         }
         let Some(template) = self
             .typed
             .unique_data_definition_by_symbol(src_source.declaration)
         else {
-            self.region_variables = saved_regions;
             return false;
         };
         let parameters = self.typed.data_type_parameters(template);
         if parameters.len() != src_app.substitutions.len() {
-            self.region_variables = saved_regions;
             return false;
         }
         let src_scope = src_app.scope.clone();
@@ -769,13 +741,29 @@ impl Program<'_> {
                 rigid_parameters: Vec::new(),
             })
         };
+        // Unify regions using the same rule as `same_type`, rolling back if
+        // compatibility fails.
+        let saved_regions = (ar != er).then(|| self.region_variables.clone());
+        if ar != er
+            && !self.same_type(
+                Some(ValueType::Record(dst, aq, ar)),
+                ValueType::Record(dst, eq, er),
+            )
+        {
+            if let Some(saved) = saved_regions {
+                self.region_variables = saved;
+            }
+            return false;
+        }
         let mut pending = Vec::new();
         for (parameter, ((left_binder, left_arg), (right_binder, right_arg))) in parameters
             .iter()
             .zip(src_substitutions.iter().zip(&dst_substitutions))
         {
             if parameter.symbol != *left_binder || left_binder != right_binder {
-                self.region_variables = saved_regions;
+                if let Some(saved) = saved_regions {
+                    self.region_variables = saved;
+                }
                 return false;
             }
             let left_id = src_scope.index_identity(self.typed, *left_arg);
@@ -786,17 +774,23 @@ impl Program<'_> {
             let (TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference }) = parameter.kind
             else {
-                self.region_variables = saved_regions;
+                if let Some(saved) = saved_regions {
+                    self.region_variables = saved;
+                }
                 return false;
             };
             let Some(primitive) = self.typed.primitive_type_reference(type_reference) else {
-                self.region_variables = saved_regions;
+                if let Some(saved) = saved_regions {
+                    self.region_variables = saved;
+                }
                 return false;
             };
             let Some(equality) = self.record_index_compatibility_proposition(
                 id, *left_arg, &src_scope, *right_arg, &dst_scope, primitive,
             ) else {
-                self.region_variables = saved_regions;
+                if let Some(saved) = saved_regions {
+                    self.region_variables = saved;
+                }
                 return false;
             };
             if let Some(proposition) = equality {
