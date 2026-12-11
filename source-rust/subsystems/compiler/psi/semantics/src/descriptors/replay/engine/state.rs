@@ -833,7 +833,7 @@ pub(super) enum TransferDestination {
     /// caller view or local array).
     ProjectedSlot {
         slot: DescriptorLocation,
-        targets: BTreeSet<DescriptorPayloadTarget>,
+        targets: super::super::contents_queries::PayloadTargetSet,
         relative_slots: Vec<Vec<DescriptorPathSegment>>,
     },
     /// Singular projected address carrying tracked slots whose underlying
@@ -842,7 +842,7 @@ pub(super) enum TransferDestination {
     UnresolvedProjectedSlot(DescriptorLocation),
     /// Multiple captured addresses carrying tracked slots.
     TargetFamily {
-        targets: BTreeSet<DescriptorPayloadTarget>,
+        targets: super::super::contents_queries::PayloadTargetSet,
         relative_slots: Vec<Vec<DescriptorPathSegment>>,
     },
     /// A write to one of several captured addresses, whose value has no

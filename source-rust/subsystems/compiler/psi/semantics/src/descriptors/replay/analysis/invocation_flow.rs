@@ -72,7 +72,7 @@ impl<'a> DescriptorAnalysis<'a> {
                     step.inputs.push((Some(input), None));
                 }
             }
-            for target in unknown.keys() {
+            for (target, _) in &unknown {
                 match target {
                     // Losing an opaque packet retires an observation. The
                     // input above keeps its backing live across this call.

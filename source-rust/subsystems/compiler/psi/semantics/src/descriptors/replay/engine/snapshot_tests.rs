@@ -326,7 +326,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
     assert!(!replay.contents_address_hidden(&graph[0], &moved, &cell_query));
     assert_eq!(
         replay.contents_targets(&graph[0], &moved, &cell_query),
-        Some(BTreeSet::from([DescriptorPayloadTarget::current(cell)]))
+        Some(vec![DescriptorPayloadTarget::current(cell)])
     );
     assert!(
         replay
@@ -494,13 +494,13 @@ fn replacement_preserves_both_maps_in_pre_write_snapshot() {
     let mut after = before.clone();
     Replay::install_contents(
         &mut after,
-        BTreeMap::from([
+        vec![
             (DescriptorPayloadTarget::current(slot.clone()), new.clone()),
             (
                 DescriptorPayloadTarget::Incoming(query.clone()),
                 new.clone(),
             ),
-        ]),
+        ],
     );
     after.contents_invalidated = true;
     assert_eq!(before.slots.get(&slot), Some(&old));

@@ -628,13 +628,93 @@ impl Replay<'_> {
         }
         crossed_reference
     }
+}
 
+pub(crate) type PayloadTargetSet = Vec<DescriptorPayloadTarget>;
+pub(crate) type PayloadReplacementMap = Vec<(DescriptorPayloadTarget, Value)>;
+
+pub(crate) fn extend_sorted_targets(dst: &mut PayloadTargetSet, src: PayloadTargetSet) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    if src.len() == 1 {
+        let item = src.into_iter().next().expect("checked non-empty");
+        if let Err(pos) = dst.binary_search(&item) {
+            dst.insert(pos, item);
+        }
+        return;
+    }
+    dst.extend(src);
+    dst.sort();
+    dst.dedup();
+}
+
+pub(crate) fn insert_replacement(
+    map: &mut PayloadReplacementMap,
+    target: DescriptorPayloadTarget,
+    value: Value,
+) {
+    match map.binary_search_by(|(existing, _)| existing.cmp(&target)) {
+        Ok(pos) => map[pos].1 = value,
+        Err(pos) => map.insert(pos, (target, value)),
+    }
+}
+
+pub(crate) fn merge_replacement(
+    map: &mut PayloadReplacementMap,
+    target: &DescriptorPayloadTarget,
+    value: Value,
+) {
+    match map.binary_search_by(|(existing, _)| existing.cmp(target)) {
+        Err(pos) => map.insert(pos, (target.clone(), value)),
+        Ok(pos) => match (map[pos].1.as_mut(), value) {
+            (Some(existing), Some(value)) => existing.extend(value),
+            _ => map[pos].1 = None,
+        },
+    }
+}
+
+pub(crate) fn merge_replacement_owned(
+    map: &mut PayloadReplacementMap,
+    target: DescriptorPayloadTarget,
+    value: Value,
+) {
+    match map.binary_search_by(|(existing, _)| existing.cmp(&target)) {
+        Err(pos) => map.insert(pos, (target, value)),
+        Ok(pos) => match (map[pos].1.as_mut(), value) {
+            (Some(existing), Some(value)) => existing.extend(value),
+            _ => map[pos].1 = None,
+        },
+    }
+}
+
+fn get_replacement<'a>(
+    map: &'a PayloadReplacementMap,
+    target: &DescriptorPayloadTarget,
+) -> Option<&'a Value> {
+    let pos = map
+        .binary_search_by(|(existing, _)| existing.cmp(target))
+        .ok()?;
+    Some(&map[pos].1)
+}
+
+fn remove_replacement(map: &mut PayloadReplacementMap, target: &DescriptorPayloadTarget) {
+    if let Ok(pos) = map.binary_search_by(|(existing, _)| existing.cmp(target)) {
+        map.remove(pos);
+    }
+}
+
+impl Replay<'_> {
     pub(crate) fn contents_targets(
         &self,
         machine: &DescriptorMachine,
         state: &State,
         query: &DescriptorContentsQuery,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         self.contents_targets_with_depth(
             machine,
             state,
@@ -649,7 +729,7 @@ impl Replay<'_> {
         state: &State,
         query: &DescriptorContentsQuery,
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         if state.contents_invalidated
             && query
@@ -666,23 +746,22 @@ impl Replay<'_> {
         if query.steps.last() == Some(&DescriptorContentsStep::Address(packet)) {
             let mut carrier = query.clone();
             carrier.steps.pop()?;
-            let targets = self.contents_targets_with_depth(machine, state, &carrier, depth)?;
-            return Some(
-                targets
-                    .into_iter()
-                    .map(|mut target| {
-                        match &mut target {
-                            DescriptorPayloadTarget::Storage { location, .. } => {
-                                location.path.push(packet)
-                            }
-                            DescriptorPayloadTarget::Incoming(input) => {
-                                input.steps.push(DescriptorContentsStep::Address(packet))
-                            }
-                        }
-                        target
-                    })
-                    .collect(),
-            );
+            let mut targets = self.contents_targets_with_depth(machine, state, &carrier, depth)?;
+            for target in &mut targets {
+                match target {
+                    DescriptorPayloadTarget::Storage { location, .. } => {
+                        location.path.push(packet);
+                    }
+                    DescriptorPayloadTarget::Incoming(input) => {
+                        input.steps.push(DescriptorContentsStep::Address(packet));
+                    }
+                }
+            }
+            if targets.len() > 1 {
+                targets.sort();
+                targets.dedup();
+            }
+            return Some(targets);
         }
         if self.contents_address_hidden(machine, state, query) {
             return None;
@@ -712,9 +791,7 @@ impl Replay<'_> {
                 .iter()
                 .all(|inline| *inline)
         {
-            return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(
-                query.clone(),
-            )]));
+            return Some(vec![DescriptorPayloadTarget::Incoming(query.clone())]);
         }
         let broad = query.retains_selector().then(|| query.without_selectors());
         let query = broad.as_ref().unwrap_or(query);
@@ -791,7 +868,7 @@ impl Replay<'_> {
             StructuralTypeId,
             &[DescriptorResultSlot],
         )>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         let prefix_length = steps
             .iter()
@@ -841,7 +918,7 @@ impl Replay<'_> {
             else {
                 return None;
             };
-            let mut targets = BTreeSet::new();
+            let mut targets = PayloadTargetSet::new();
             let origins = match (account, relative) {
                 (Some((_, _, slots)), Some(offset)) => {
                     let path = &selected.path[offset..];
@@ -851,37 +928,40 @@ impl Replay<'_> {
                 _ => self.read_with_depth(machine, state, &selected, depth)?,
             };
             for origin in origins {
-                targets.extend(self.reference_targets(
-                    machine,
-                    state,
-                    origin,
-                    reference,
-                    referent,
-                    &steps[prefix_length + 1..],
-                    depth,
-                )?);
+                extend_sorted_targets(
+                    &mut targets,
+                    self.reference_targets(
+                        machine,
+                        state,
+                        origin,
+                        reference,
+                        referent,
+                        &steps[prefix_length + 1..],
+                        depth,
+                    )?,
+                );
             }
             return Some(targets);
         }
         let Some(DescriptorContentsStep::Element { element, .. }) = steps.get(prefix_length) else {
             if account.is_some() {
-                return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
+                return Some(vec![DescriptorPayloadTarget::Storage {
                     location: selected.clone(),
                     completed: depth
                         .captured
                         .get()
                         .or_else(|| self.location_capture(machine, &selected, depth)),
-                }]));
+                }]);
             }
             let resolution = self.resolve_storage_with_depth(machine, state, &selected, depth)?;
             if let Some(location) = resolution.local_coordinate() {
-                return Some(BTreeSet::from([DescriptorPayloadTarget::Storage {
+                return Some(vec![DescriptorPayloadTarget::Storage {
                     location: location.clone(),
                     completed: depth
                         .captured
                         .get()
                         .or_else(|| self.location_capture(machine, &selected, depth)),
-                }]));
+                }]);
             }
             let origins = self
                 .checked_storage_family(machine, state, resolution)
@@ -901,7 +981,7 @@ impl Replay<'_> {
                 length: terminal_psi::ArrayExtent::Literal(length),
             } if actual == *element => {
                 if length == 0 {
-                    return Some(BTreeSet::new());
+                    return Some(PayloadTargetSet::new());
                 }
                 if crate::descriptor_results::plain_owned_shape_indexed(&self.type_index, *element)
                 {
@@ -913,13 +993,14 @@ impl Replay<'_> {
                 if length > 4096 {
                     return None;
                 }
-                let mut origins = BTreeSet::new();
+                let mut origins = PayloadTargetSet::new();
                 for element_index in 0..length {
                     let mut child = selected.clone();
                     child
                         .path
                         .push(DescriptorPathSegment::FixedIndex(element_index));
-                    origins.extend(
+                    extend_sorted_targets(
+                        &mut origins,
                         self.contents_targets_at(machine, state, &child, suffix, depth, account)?,
                     );
                 }
@@ -928,23 +1009,27 @@ impl Replay<'_> {
             StructuralTypeShape::ElementView {
                 element: actual, ..
             } if actual == *element => {
-                let mut origins = BTreeSet::new();
+                let mut origins = PayloadTargetSet::new();
                 if let (Some((_, _, slots)), Some(offset)) = (account, relative) {
                     let path = &selected.path[offset..];
                     for origin in DescriptorResultSlot::matching(slots, path)?.origins_at(path)? {
-                        origins.extend(self.stored_view_targets(
-                            machine,
-                            state,
-                            (&selected, *element),
-                            origin,
-                            suffix,
-                            depth,
-                        )?);
+                        extend_sorted_targets(
+                            &mut origins,
+                            self.stored_view_targets(
+                                machine,
+                                state,
+                                (&selected, *element),
+                                origin,
+                                suffix,
+                                depth,
+                            )?,
+                        );
                     }
                     return Some(origins);
                 }
                 for origin in self.read_with_depth(machine, state, &selected, depth)? {
-                    origins.extend(
+                    extend_sorted_targets(
+                        &mut origins,
                         self.view_element_targets(machine, state, origin, *element, suffix, depth)?,
                     );
                 }
@@ -963,7 +1048,7 @@ impl Replay<'_> {
         referent: StructuralTypeId,
         suffix: &[DescriptorContentsStep],
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         if let Origin::CapturedStorage(account) = &origin {
             return self.reference_targets(
@@ -1073,11 +1158,11 @@ impl Replay<'_> {
                     )?;
                     if direct_view_access.is_some() && steps.is_empty() && self.is_descriptor(root)
                     {
-                        return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(
+                        return Some(vec![DescriptorPayloadTarget::Incoming(
                             DescriptorContentsQuery::from_location(&DescriptorLocation::whole(
                                 source,
                             )),
-                        )]));
+                        )]);
                     }
                     return self.contents_targets_at(
                         machine,
@@ -1150,7 +1235,7 @@ impl Replay<'_> {
         carrier: StructuralTypeId,
         steps: &[DescriptorContentsStep],
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         if state.contents_invalidated {
             return None;
@@ -1175,10 +1260,10 @@ impl Replay<'_> {
         query.steps.extend_from_slice(&steps[..length]);
         query.validate_indexed(&self.type_index, self.parameter(machine, query.root)?.2)?;
         let Some(boundary) = steps.get(length) else {
-            return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(query)]));
+            return Some(vec![DescriptorPayloadTarget::Incoming(query)]);
         };
         let selected = self.type_index.descriptor_location_type(carrier, &path)?;
-        let mut targets = BTreeSet::new();
+        let mut targets = PayloadTargetSet::new();
         match boundary {
             DescriptorContentsStep::Address(DescriptorPathSegment::Referent) => {
                 let StructuralTypeShape::Reference { referent, .. } =
@@ -1187,15 +1272,18 @@ impl Replay<'_> {
                     return None;
                 };
                 for origin in self.read_incoming_contents(machine, state, &query, depth)? {
-                    targets.extend(self.reference_targets(
-                        machine,
-                        state,
-                        origin,
-                        selected,
-                        referent,
-                        &steps[length + 1..],
-                        depth,
-                    )?);
+                    extend_sorted_targets(
+                        &mut targets,
+                        self.reference_targets(
+                            machine,
+                            state,
+                            origin,
+                            selected,
+                            referent,
+                            &steps[length + 1..],
+                            depth,
+                        )?,
+                    );
                 }
             }
             DescriptorContentsStep::Element { element, .. } => {
@@ -1219,28 +1307,34 @@ impl Replay<'_> {
                             child.steps.push(DescriptorContentsStep::Address(
                                 DescriptorPathSegment::FixedIndex(0),
                             ));
-                            targets.extend(self.incoming_targets_at(
-                                machine,
-                                state,
-                                child,
-                                *element,
-                                &steps[length + 1..],
-                                depth,
-                            )?);
-                        } else {
-                            for index in 0..count {
-                                let mut child = query.clone();
-                                child.steps.push(DescriptorContentsStep::Address(
-                                    DescriptorPathSegment::FixedIndex(index),
-                                ));
-                                targets.extend(self.incoming_targets_at(
+                            extend_sorted_targets(
+                                &mut targets,
+                                self.incoming_targets_at(
                                     machine,
                                     state,
                                     child,
                                     *element,
                                     &steps[length + 1..],
                                     depth,
-                                )?);
+                                )?,
+                            );
+                        } else {
+                            for index in 0..count {
+                                let mut child = query.clone();
+                                child.steps.push(DescriptorContentsStep::Address(
+                                    DescriptorPathSegment::FixedIndex(index),
+                                ));
+                                extend_sorted_targets(
+                                    &mut targets,
+                                    self.incoming_targets_at(
+                                        machine,
+                                        state,
+                                        child,
+                                        *element,
+                                        &steps[length + 1..],
+                                        depth,
+                                    )?,
+                                );
                             }
                         }
                     }
@@ -1248,14 +1342,17 @@ impl Replay<'_> {
                         element: actual, ..
                     } if actual == *element => {
                         for origin in self.read_incoming_contents(machine, state, &query, depth)? {
-                            targets.extend(self.view_element_targets(
-                                machine,
-                                state,
-                                origin,
-                                *element,
-                                &steps[length + 1..],
-                                depth,
-                            )?);
+                            extend_sorted_targets(
+                                &mut targets,
+                                self.view_element_targets(
+                                    machine,
+                                    state,
+                                    origin,
+                                    *element,
+                                    &steps[length + 1..],
+                                    depth,
+                                )?,
+                            );
                         }
                     }
                     _ => return None,
@@ -1366,12 +1463,12 @@ impl Replay<'_> {
         origin: &DescriptorStoredOrigin,
         suffix: &[DescriptorContentsStep],
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         match origin {
-            DescriptorStoredOrigin::Empty => Some(BTreeSet::new()),
+            DescriptorStoredOrigin::Empty => Some(PayloadTargetSet::new()),
             DescriptorStoredOrigin::Carried { element, elements } if *element == source.1 => {
-                let mut targets = BTreeSet::new();
+                let mut targets = PayloadTargetSet::new();
                 for (ordinal, slots) in elements.iter().enumerate() {
                     let mut child = source.0.clone();
                     child
@@ -1380,22 +1477,26 @@ impl Replay<'_> {
                     // This enumeration has the selected alternative's
                     // actual element account. A direct fixed index still
                     // needs the ordinal in every possible alternative.
-                    targets.extend(self.contents_targets_at(
-                        machine,
-                        state,
-                        &child,
-                        suffix,
-                        depth,
-                        Some((&child, *element, slots)),
-                    )?);
+                    extend_sorted_targets(
+                        &mut targets,
+                        self.contents_targets_at(
+                            machine,
+                            state,
+                            &child,
+                            suffix,
+                            depth,
+                            Some((&child, *element, slots)),
+                        )?,
+                    );
                 }
                 Some(targets)
             }
             DescriptorStoredOrigin::Carried { .. } => None,
             _ => {
-                let mut targets = BTreeSet::new();
+                let mut targets = PayloadTargetSet::new();
                 for origin in self.account_value(machine, state, &[origin], depth)? {
-                    targets.extend(
+                    extend_sorted_targets(
+                        &mut targets,
                         self.view_element_targets(machine, state, origin, source.1, suffix, depth)?,
                     );
                 }
@@ -1412,7 +1513,7 @@ impl Replay<'_> {
         element: StructuralTypeId,
         suffix: &[DescriptorContentsStep],
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
         if let Origin::CapturedStorage(account) = &origin {
             return self.view_element_targets(
@@ -1425,7 +1526,7 @@ impl Replay<'_> {
             );
         }
         let incoming = match origin {
-            Origin::Backing(DescriptorCallOrigin::Empty) => return Some(BTreeSet::new()),
+            Origin::Backing(DescriptorCallOrigin::Empty) => return Some(PayloadTargetSet::new()),
             Origin::Storage(location) => {
                 if location.path.is_empty()
                     && let Some((producer, actual, step)) = machine.sequence_construction_indexed(
@@ -1441,16 +1542,19 @@ impl Replay<'_> {
                     let owner = (machine.id, completed);
                     let captured = self.target_state(machine, state, Some(owner), depth)?;
                     let _capture = depth.capture(Some(owner));
-                    let mut targets = BTreeSet::new();
+                    let mut targets = PayloadTargetSet::new();
                     for (_, destination) in &step.derivations {
-                        targets.extend(self.contents_targets_at(
-                            machine,
-                            captured,
-                            destination,
-                            suffix,
-                            depth,
-                            None,
-                        )?);
+                        extend_sorted_targets(
+                            &mut targets,
+                            self.contents_targets_at(
+                                machine,
+                                captured,
+                                destination,
+                                suffix,
+                                depth,
+                                None,
+                            )?,
+                        );
                     }
                     return Some(targets);
                 }
@@ -1460,16 +1564,19 @@ impl Replay<'_> {
                     let owner = (machine.id, (producer.0, producer.1.checked_add(1)?));
                     let captured = self.target_state(machine, state, Some(owner), depth)?;
                     let _capture = depth.capture(Some(owner));
-                    let mut targets = BTreeSet::new();
+                    let mut targets = PayloadTargetSet::new();
                     for origin in origins {
-                        targets.extend(self.stored_view_targets(
-                            machine,
-                            captured,
-                            (&location, element),
-                            origin,
-                            suffix,
-                            depth,
-                        )?);
+                        extend_sorted_targets(
+                            &mut targets,
+                            self.stored_view_targets(
+                                machine,
+                                captured,
+                                (&location, element),
+                                origin,
+                                suffix,
+                                depth,
+                            )?,
+                        );
                     }
                     return Some(targets);
                 }
@@ -1595,7 +1702,7 @@ impl Replay<'_> {
         if transfers.is_empty() {
             return;
         }
-        let mut replacements = BTreeMap::new();
+        let mut replacements = PayloadReplacementMap::new();
         for transfer in transfers {
             if transfer.removes_source
                 && self
@@ -1647,13 +1754,13 @@ impl Replay<'_> {
                     continue;
                 }
                 let target = DescriptorPayloadTarget::current(destination.clone());
-                let Some(Some(incoming)) = replacements.get(&target) else {
+                let Some(Some(incoming)) = get_replacement(&replacements, &target) else {
                     continue;
                 };
                 if !incoming.is_empty()
                     && after.slots.get(&destination).and_then(Option::as_ref) == Some(incoming)
                 {
-                    replacements.remove(&target);
+                    remove_replacement(&mut replacements, &target);
                 }
             }
         }
@@ -1667,7 +1774,7 @@ impl Replay<'_> {
         before: &State,
         query: &DescriptorContentsQuery,
         incoming: Value,
-        replacements: &mut BTreeMap<DescriptorPayloadTarget, Value>,
+        replacements: &mut PayloadReplacementMap,
     ) -> Option<()> {
         self.contents_replacements_with_depth(
             machine,
@@ -1689,9 +1796,9 @@ impl Replay<'_> {
         state: &State,
         origins: &[DescriptorCallOrigin],
         depth: &DescriptorReadDepth<'_>,
-    ) -> Option<BTreeSet<DescriptorPayloadTarget>> {
+    ) -> Option<PayloadTargetSet> {
         let _read = depth.enter()?;
-        let mut targets = BTreeSet::new();
+        let mut targets = PayloadTargetSet::new();
         for origin in origins {
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 return None;
@@ -1790,7 +1897,7 @@ impl Replay<'_> {
             {
                 return None;
             }
-            targets.extend(origin_targets);
+            extend_sorted_targets(&mut targets, origin_targets);
         }
         (!targets.is_empty()).then_some(targets)
     }
@@ -1801,7 +1908,7 @@ impl Replay<'_> {
         before: &State,
         query: &DescriptorContentsQuery,
         incoming: Value,
-        replacements: &mut BTreeMap<DescriptorPayloadTarget, Value>,
+        replacements: &mut PayloadReplacementMap,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
         let targets = self.contents_targets_with_depth(machine, before, query, reads)?;
@@ -1812,9 +1919,9 @@ impl Replay<'_> {
         &self,
         machine: &DescriptorMachine,
         before: &State,
-        targets: &BTreeSet<DescriptorPayloadTarget>,
+        targets: &[DescriptorPayloadTarget],
         incoming: Value,
-        replacements: &mut BTreeMap<DescriptorPayloadTarget, Value>,
+        replacements: &mut PayloadReplacementMap,
         reads: &DescriptorReadDepth<'_>,
     ) -> Option<()> {
         if targets.is_empty()
@@ -1866,23 +1973,12 @@ impl Replay<'_> {
                     _ => None,
                 }
             };
-            match replacements.get_mut(target) {
-                None => {
-                    replacements.insert(target.clone(), value);
-                }
-                Some(existing) => match (existing.as_mut(), value) {
-                    (Some(existing), Some(value)) => existing.extend(value),
-                    _ => *existing = None,
-                },
-            }
+            merge_replacement(replacements, target, value);
         }
         Some(())
     }
 
-    pub(crate) fn install_contents(
-        state: &mut State,
-        replacements: BTreeMap<DescriptorPayloadTarget, Value>,
-    ) {
+    pub(crate) fn install_contents(state: &mut State, replacements: PayloadReplacementMap) {
         if replacements.is_empty() {
             return;
         }

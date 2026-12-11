@@ -1891,7 +1891,7 @@ pub(crate) fn retire_query(
 
 pub(crate) fn retire_targets(
     after: &mut State,
-    targets: &BTreeSet<DescriptorPayloadTarget>,
+    targets: &[DescriptorPayloadTarget],
     storage: &Storage,
 ) {
     if after.cases.is_empty() {
