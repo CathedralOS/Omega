@@ -92,8 +92,11 @@ impl<'tokens, 'source> TokenSource<'tokens, 'source> {
     fn span_at(self, index: u32) -> Span {
         match self {
             Self::Compact(compact) => {
-                let idx = index as usize;
-                Span::new(compact.starts[idx] as usize, compact.starts[idx + 1] as usize)
+                let token_index = index as usize;
+                Span::new(
+                    compact.starts[token_index] as usize,
+                    compact.starts[token_index + 1] as usize,
+                )
             }
             Self::Legacy(stream) => stream.as_slice()[index as usize].span,
         }
@@ -117,8 +120,9 @@ impl<'tokens, 'source> TokenSource<'tokens, 'source> {
     #[inline(always)]
     fn literal_bytes_at(self, index: u32) -> Option<source_text::SourceBytes> {
         match self {
-            Self::Compact(compact) => (compact.literal_bytes)(index as usize)
-                .map(source_text::SourceBytes::from),
+            Self::Compact(compact) => {
+                (compact.literal_bytes)(index as usize).map(source_text::SourceBytes::from)
+            }
             Self::Legacy(stream) => stream.literal_bytes(&stream.as_slice()[index as usize]),
         }
     }
@@ -245,7 +249,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn first_source_span(&self) -> Option<SourceSpan> {
         if self.start < self.end {
-            Some(SourceSpan::new(self.source_id, self.stream.span_at(self.start)))
+            Some(SourceSpan::new(
+                self.source_id,
+                self.stream.span_at(self.start),
+            ))
         } else {
             None
         }
@@ -309,7 +316,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                     compact.source[byte_start..byte_end].to_owned()
                 }
             }
-            TokenSource::Legacy(stream) => stream.as_slice()[self.start as usize..rest.start as usize]
+            TokenSource::Legacy(stream) => stream.as_slice()
+                [self.start as usize..rest.start as usize]
                 .iter()
                 .map(|token| stream.spelling(token))
                 .collect(),
@@ -618,7 +626,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                         Some(PunctuationKind::RightBracket) => bracket = bracket.saturating_sub(1),
                         Some(PunctuationKind::LeftBrace) => brace += 1,
                         Some(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
-                        Some(PunctuationKind::Comma) if paren == 1 && bracket == 0 && brace == 0 => {
+                        Some(PunctuationKind::Comma)
+                            if paren == 1 && bracket == 0 && brace == 0 =>
+                        {
                             return true;
                         }
                         _ => {}
@@ -685,7 +695,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                     == encode_punctuation_code(PunctuationKind::DotDot)
             }
             TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].punctuation() == Some(PunctuationKind::DotDot)
+                stream.as_slice()[self.start as usize].punctuation()
+                    == Some(PunctuationKind::DotDot)
             }
         };
         if matched {
@@ -778,7 +789,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                     SourceSpan::new(self.source_id, self.stream.span_at(self.start)),
                 )
             })?;
-            Ok((value.to_owned(), self.advanced_range(self.start + 1, self.end)))
+            Ok((
+                value.to_owned(),
+                self.advanced_range(self.start + 1, self.end),
+            ))
         } else {
             let token = self.stream.token_at(self.start);
             Err(diagnostics::expected(self, token, "string literal"))
@@ -899,11 +913,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
         match self.stream {
             TokenSource::Compact(compact) => is_float_code(compact.kinds[self.start as usize]),
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize]
-                    .float_literal_kind()
-                    .is_some()
-            }
+            TokenSource::Legacy(stream) => stream.as_slice()[self.start as usize]
+                .float_literal_kind()
+                .is_some(),
         }
     }
 
@@ -944,7 +956,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                     && first.span.end == second.span.start;
                 touching.then(|| {
                     (
-                        SourceSpan::new(self.source_id, Span::new(first.span.start, second.span.end)),
+                        SourceSpan::new(
+                            self.source_id,
+                            Span::new(first.span.start, second.span.end),
+                        ),
                         self.advanced_range(second_idx + 1, self.end),
                     )
                 })
@@ -1011,10 +1026,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                         GT if groups == 0 => {
                             angles -= 1;
                             if angles == 0 {
-                                return Some(self.advanced_range(
-                                    self.start + offset as u32 + 1,
-                                    self.end,
-                                ));
+                                return Some(
+                                    self.advanced_range(self.start + offset as u32 + 1, self.end),
+                                );
                             }
                         }
                         _ => {}
@@ -1041,10 +1055,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                         PunctuationKind::Greater if groups == 0 => {
                             angles -= 1;
                             if angles == 0 {
-                                return Some(self.advanced_range(
-                                    self.start + offset as u32 + 1,
-                                    self.end,
-                                ));
+                                return Some(
+                                    self.advanced_range(self.start + offset as u32 + 1, self.end),
+                                );
                             }
                         }
                         _ => {}
@@ -1195,18 +1208,20 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn take_binding_mutability(self) -> Result<(bool, Self), ParseError> {
         if self.at_contextual("mutable")
-            && self.peek_semantic_index(1).is_some_and(|next_idx| match self.stream {
-                TokenSource::Compact(compact) => {
-                    let code = compact.kinds[next_idx as usize];
-                    is_identifier_or_keyword_code(code)
-                        || code == encode_punctuation_code(PunctuationKind::At)
-                }
-                TokenSource::Legacy(stream) => {
-                    let token = &stream.as_slice()[next_idx as usize];
-                    matches!(token.kind, TokenKind::Identifier | TokenKind::Keyword(_))
-                        || token.punctuation() == Some(PunctuationKind::At)
-                }
-            })
+            && self
+                .peek_semantic_index(1)
+                .is_some_and(|next_idx| match self.stream {
+                    TokenSource::Compact(compact) => {
+                        let code = compact.kinds[next_idx as usize];
+                        is_identifier_or_keyword_code(code)
+                            || code == encode_punctuation_code(PunctuationKind::At)
+                    }
+                    TokenSource::Legacy(stream) => {
+                        let token = &stream.as_slice()[next_idx as usize];
+                        matches!(token.kind, TokenKind::Identifier | TokenKind::Keyword(_))
+                            || token.punctuation() == Some(PunctuationKind::At)
+                    }
+                })
         {
             Ok((true, self.take_contextual("mutable")?))
         } else {
@@ -1227,25 +1242,31 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn at_contextual_then_string(&self, name: &str) -> bool {
         self.at_identifier()
             && self.stream.spelling_at(self.start) == name
-            && self.peek_semantic_index(1).is_some_and(|idx| match self.stream {
-                TokenSource::Compact(compact) => compact.kinds[idx as usize] == KIND_STRING_LITERAL,
-                TokenSource::Legacy(stream) => stream.as_slice()[idx as usize].is_string_literal(),
-            })
+            && self
+                .peek_semantic_index(1)
+                .is_some_and(|token_index| match self.stream {
+                    TokenSource::Compact(compact) => {
+                        compact.kinds[token_index as usize] == KIND_STRING_LITERAL
+                    }
+                    TokenSource::Legacy(stream) => {
+                        stream.as_slice()[token_index as usize].is_string_literal()
+                    }
+                })
     }
 
     pub(crate) fn at_identifier_then_contextual(&self, name: &str) -> bool {
         self.at_identifier()
-            && self.peek_semantic_index(1).is_some_and(|idx| {
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
                 let is_word = match self.stream {
                     TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[idx as usize])
+                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
                     }
                     TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[idx as usize].kind,
+                        stream.as_slice()[token_index as usize].kind,
                         TokenKind::Identifier | TokenKind::Keyword(_)
                     ),
                 };
-                is_word && self.stream.spelling_at(idx) == name
+                is_word && self.stream.spelling_at(token_index) == name
             })
     }
 
@@ -1288,14 +1309,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     pub(crate) fn at_contextual_then_name(&self, name: &str) -> bool {
         self.at_contextual(name)
-            && self.peek_semantic_index(1).is_some_and(|idx| match self.stream {
-                TokenSource::Compact(compact) => {
-                    is_identifier_for_parser_code(compact.kinds[idx as usize])
-                }
-                TokenSource::Legacy(stream) => {
-                    is_identifier_token_kind(stream.as_slice()[idx as usize].kind)
-                }
-            })
+            && self
+                .peek_semantic_index(1)
+                .is_some_and(|token_index| match self.stream {
+                    TokenSource::Compact(compact) => {
+                        is_identifier_for_parser_code(compact.kinds[token_index as usize])
+                    }
+                    TokenSource::Legacy(stream) => {
+                        is_identifier_token_kind(stream.as_slice()[token_index as usize].kind)
+                    }
+                })
     }
 
     #[inline(always)]
@@ -1320,35 +1343,35 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
         match self.stream {
             TokenSource::Compact(compact) => is_integer_code(compact.kinds[self.start as usize]),
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize]
-                    .integer_literal_kind()
-                    .is_some()
-            }
+            TokenSource::Legacy(stream) => stream.as_slice()[self.start as usize]
+                .integer_literal_kind()
+                .is_some(),
         }
     }
 
     pub(crate) fn at_same_stack_demand(&self) -> bool {
         self.at_contextual("stack")
-            && self.peek_semantic_index(1).is_some_and(|idx| match self.stream {
-                TokenSource::Compact(compact) => is_integer_code(compact.kinds[idx as usize]),
-                TokenSource::Legacy(stream) => {
-                    stream.as_slice()[idx as usize]
+            && self
+                .peek_semantic_index(1)
+                .is_some_and(|token_index| match self.stream {
+                    TokenSource::Compact(compact) => {
+                        is_integer_code(compact.kinds[token_index as usize])
+                    }
+                    TokenSource::Legacy(stream) => stream.as_slice()[token_index as usize]
                         .integer_literal_kind()
-                        .is_some()
-                }
-            })
-            && self.peek_semantic_index(2).is_some_and(|idx| {
+                        .is_some(),
+                })
+            && self.peek_semantic_index(2).is_some_and(|token_index| {
                 let is_word = match self.stream {
                     TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[idx as usize])
+                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
                     }
                     TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[idx as usize].kind,
+                        stream.as_slice()[token_index as usize].kind,
                         TokenKind::Identifier | TokenKind::Keyword(_)
                     ),
                 };
-                is_word && self.stream.spelling_at(idx) == "bytes"
+                is_word && self.stream.spelling_at(token_index) == "bytes"
             })
     }
 
@@ -1366,7 +1389,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         ))
     }
 
-    pub(crate) fn find_top_level_punctuation_raw(&self, delimiter: PunctuationKind) -> Option<usize> {
+    pub(crate) fn find_top_level_punctuation_raw(
+        &self,
+        delimiter: PunctuationKind,
+    ) -> Option<usize> {
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;

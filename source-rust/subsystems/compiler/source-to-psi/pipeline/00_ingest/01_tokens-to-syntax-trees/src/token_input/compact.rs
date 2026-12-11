@@ -24,7 +24,8 @@ pub(crate) const INT_BASE: u8 = 96;
 // Float literals: 112..120 (2 has_exponent * 2 empty_exponent * 2 has_suffix = 8 variants)
 pub(crate) const FLOAT_BASE: u8 = 112;
 
-pub(crate) const KEYWORD_SELF_VALUE_CODE: u8 = KEYWORD_BASE + encode_keyword(KeywordKind::SelfValue);
+pub(crate) const KEYWORD_SELF_VALUE_CODE: u8 =
+    KEYWORD_BASE + encode_keyword(KeywordKind::SelfValue);
 
 #[inline(always)]
 pub(crate) const fn is_trivia_code(code: u8) -> bool {
@@ -310,50 +311,53 @@ const BASES: [NumericBase; 4] = [
 ];
 
 const DECODE_TOKEN_KIND: [TokenKind; 256] = {
-    let mut t = [TokenKind::Whitespace; 256];
-    t[KIND_IDENTIFIER as usize] = TokenKind::Identifier;
-    t[KIND_STRING_LITERAL as usize] = TokenKind::StringLiteral;
-    t[KIND_WHITESPACE as usize] = TokenKind::Whitespace;
-    t[KIND_COMMENT_LINE as usize] = TokenKind::Comment(CommentKind::Line);
-    t[KIND_COMMENT_BLOCK as usize] = TokenKind::Comment(CommentKind::Block);
+    let mut token_kinds_by_tag = [TokenKind::Whitespace; 256];
+    token_kinds_by_tag[KIND_IDENTIFIER as usize] = TokenKind::Identifier;
+    token_kinds_by_tag[KIND_STRING_LITERAL as usize] = TokenKind::StringLiteral;
+    token_kinds_by_tag[KIND_WHITESPACE as usize] = TokenKind::Whitespace;
+    token_kinds_by_tag[KIND_COMMENT_LINE as usize] = TokenKind::Comment(CommentKind::Line);
+    token_kinds_by_tag[KIND_COMMENT_BLOCK as usize] = TokenKind::Comment(CommentKind::Block);
 
-    let mut i = 0;
-    while i < KEYWORDS.len() {
-        t[KEYWORD_BASE as usize + i] = TokenKind::Keyword(KEYWORDS[i]);
-        i += 1;
+    let mut keyword_index = 0;
+    while keyword_index < KEYWORDS.len() {
+        token_kinds_by_tag[KEYWORD_BASE as usize + keyword_index] =
+            TokenKind::Keyword(KEYWORDS[keyword_index]);
+        keyword_index += 1;
     }
 
-    let mut i = 0;
-    while i < PUNCTS.len() {
-        t[PUNCT_BASE as usize + i] = TokenKind::Punctuation(PUNCTS[i]);
-        i += 1;
+    let mut punctuation_index = 0;
+    while punctuation_index < PUNCTS.len() {
+        token_kinds_by_tag[PUNCT_BASE as usize + punctuation_index] =
+            TokenKind::Punctuation(PUNCTS[punctuation_index]);
+        punctuation_index += 1;
     }
 
-    let mut b = 0;
-    while b < 4 {
-        let mut f = 0u8;
-        while f < 4 {
-            t[INT_BASE as usize + (b << 2) + f as usize] =
+    let mut numeric_base_index = 0;
+    while numeric_base_index < 4 {
+        let mut integer_flags = 0u8;
+        while integer_flags < 4 {
+            token_kinds_by_tag
+                [INT_BASE as usize + (numeric_base_index << 2) + integer_flags as usize] =
                 TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
-                    base: BASES[b],
-                    empty_digits: (f & 2) != 0,
-                    has_suffix: (f & 1) != 0,
+                    base: BASES[numeric_base_index],
+                    empty_digits: (integer_flags & 2) != 0,
+                    has_suffix: (integer_flags & 1) != 0,
                 }));
-            f += 1;
+            integer_flags += 1;
         }
-        b += 1;
+        numeric_base_index += 1;
     }
 
-    let mut f = 0u8;
-    while f < 8 {
-        t[FLOAT_BASE as usize + f as usize] =
+    let mut float_flags = 0u8;
+    while float_flags < 8 {
+        token_kinds_by_tag[FLOAT_BASE as usize + float_flags as usize] =
             TokenKind::NumericLiteral(NumericLiteralKind::Float(FloatLiteralKind {
-                has_exponent: (f & 4) != 0,
-                empty_exponent: (f & 2) != 0,
-                has_suffix: (f & 1) != 0,
+                has_exponent: (float_flags & 4) != 0,
+                empty_exponent: (float_flags & 2) != 0,
+                has_suffix: (float_flags & 1) != 0,
             }));
-        f += 1;
+        float_flags += 1;
     }
 
-    t
+    token_kinds_by_tag
 };
