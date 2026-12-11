@@ -1,0 +1,298 @@
+use workspace_path_and_acceptance.omg as wpa;
+
+public trait WorkspacePathAndAcceptanceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero64(
+) -> [u8; 64] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine empty_pkg(
+) -> |wpa|::PackageEntry {
+    |wpa|::PackageEntry {
+        key: 0u64,
+        resolution: 0u64,
+        dep_projection: 0u64,
+        navigation: 0u64,
+        compiler_id: 0u64
+    }
+}
+
+public machine test_normalize_member_path_sibling_and_escape_rules()
+    satisfies WorkspacePathAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    // requester = "pkgs/a" (6 bytes), location = "../b" (4 bytes) -> ["pkgs", "b"]
+    mutable req: [u8; 64] = zero64();
+    req[0u64] = 112u8;
+    req[1u64] = 107u8;
+    req[2u64] = 103u8;
+    req[3u64] = 115u8;
+    req[4u64] = 47u8;
+    req[5u64] = 97u8;
+
+    mutable loc: [u8; 64] = zero64();
+    loc[0u64] = 46u8;
+    loc[1u64] = 46u8;
+    loc[2u64] = 47u8;
+    loc[3u64] = 98u8;
+
+    let sib: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 6u64, @loc, 4u64);
+    assert_true(sib.err == |wpa|::PATH_OK);
+    assert_true(sib.seg_count == 2u64);
+    assert_true(sib.seg_from_req[0u64]);
+    assert_true(sib.seg_lens[0u64] == 4u64);
+    assert_true(!sib.seg_from_req[1u64]);
+    assert_true(sib.seg_starts[1u64] == 3u64);
+    assert_true(sib.seg_lens[1u64] == 1u64);
+    assert_true(sib.per_component_heap_allocs == 0u64);
+
+    // Escaping workspace: requester = "a" (1 byte), location = "../../x" (7 bytes)
+    req[0u64] = 97u8;
+    loc[0u64] = 46u8;
+    loc[1u64] = 46u8;
+    loc[2u64] = 47u8;
+    loc[3u64] = 46u8;
+    loc[4u64] = 46u8;
+    loc[5u64] = 47u8;
+    loc[6u64] = 120u8;
+    let esc: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 1u64, @loc, 7u64);
+    assert_true(esc.err == |wpa|::PATH_ESCAPES_WORKSPACE);
+
+    // Resolving to workspace root: requester = "a", location = ".."
+    let root_err: |wpa|::MemberPathResult = |wpa|::normalize_member_path(true, @req, 1u64, @loc, 2u64);
+    assert_true(root_err.err == |wpa|::PATH_IS_ROOT);
+
+    // Backslash rejected as non-portable
+    loc[0u64] = 97u8;
+    loc[1u64] = 92u8;
+    loc[2u64] = 98u8;
+    let bs: |wpa|::MemberPathResult = |wpa|::normalize_member_path(false, @req, 0u64, @loc, 3u64);
+    assert_true(bs.err == |wpa|::PATH_NOT_PORTABLE);
+}
+
+public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
+    satisfies WorkspacePathAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cur: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
+    mutable acc: [|wpa|::PackageEntry; 4] = [empty_pkg(), empty_pkg(), empty_pkg(), empty_pkg()];
+
+    cur[0u64] = |wpa|::PackageEntry {
+        key: 10u64,
+        resolution: 100u64,
+        dep_projection: 1u64,
+        navigation: 2u64,
+        compiler_id: 777u64
+    };
+    cur[1u64] = |wpa|::PackageEntry {
+        key: 20u64,
+        resolution: 200u64,
+        dep_projection: 3u64,
+        navigation: 4u64,
+        compiler_id: 777u64
+    };
+    acc[0u64] = cur[0u64];
+    acc[1u64] = cur[1u64];
+
+    // Canonical aligned match: 2 O(1) hits, 0 linear fallbacks
+    let ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    assert_true(ok.err == |wpa|::ACCEPT_OK);
+    assert_true(ok.aligned_hits == 2u64);
+    assert_true(ok.linear_fallbacks == 0u64);
+
+    // Swapped order still succeeds via linear fallback
+    acc[0u64] = cur[1u64];
+    acc[1u64] = cur[0u64];
+    let swap_ok: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    assert_true(swap_ok.err == |wpa|::ACCEPT_OK);
+    assert_true(swap_ok.linear_fallbacks == 2u64);
+
+    // Compiler mismatch rejected
+    let bad_cc: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 888u64);
+    assert_true(bad_cc.err == |wpa|::ACCEPT_COMPILER_CHANGED);
+
+    // Resolution drift rejected
+    acc[1u64] = |wpa|::PackageEntry {
+        key: 10u64,
+        resolution: 999u64,
+        dep_projection: 1u64,
+        navigation: 2u64,
+        compiler_id: 777u64
+    };
+    let bad_src: |wpa|::AcceptanceResult = |wpa|::require_current_acceptance(true, true, true, @cur, 2u64, @acc, 2u64, 777u64);
+    assert_true(bad_src.err == |wpa|::ACCEPT_SOURCE_CHANGED);
+}
+
+public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
+    satisfies WorkspacePathAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable hex: [u8; 64] = [
+        48u8,
+        49u8,
+        65u8,
+        98u8,
+        67u8,
+        100u8,
+        69u8,
+        102u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        48u8,
+        70u8,
+        102u8
+    ];
+    let ok: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case(@hex, 64u64);
+    assert_true(ok.ok);
+    assert_true(ok.heap_allocs == 0u64);
+    assert_true(ok.bytes[0u64] == 1u8);
+    assert_true(ok.bytes[1u64] == 171u8);
+    assert_true(ok.bytes[2u64] == 205u8);
+    assert_true(ok.bytes[3u64] == 239u8);
+    assert_true(ok.bytes[31u64] == 255u8);
+
+    // Invalid character rejected
+    hex[63u64] = 103u8;
+    let bad: |wpa|::PinDecodeResult = |wpa|::decode_hex_digest_ignore_case(@hex, 64u64);
+    assert_true(!bad.ok);
+    assert_true(bad.heap_allocs == 0u64);
+}

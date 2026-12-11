@@ -1,0 +1,8 @@
+use workspace_path_and_acceptance_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_workspace_path_and_acceptance" };
+    _ = builder.tests.group::<|tests|::WorkspacePathAndAcceptanceTests::run>();
+}
