@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from threading import Thread
 
-from saved_psi_build_products import check_build_products, check_integer_equality
+from saved_psi_build_products import check_build_products, check_integer_equality, check_publication_encodings
 from saved_psi_calls import check_direct_calls
 
 
@@ -235,6 +235,7 @@ def checks(producer, receiver, root):
     check_direct_calls(producer, receiver, root, sources, run, inspected, republish)
     check_build_products(producer, receiver, root, run, inspected, republish)
     check_integer_equality(producer, receiver, root, run, inspected, republish)
+    check_publication_encodings(producer, receiver, root, run, inspected)
 
 
 def main():

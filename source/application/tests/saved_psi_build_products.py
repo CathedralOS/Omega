@@ -184,3 +184,64 @@ def check_integer_equality(producer, receiver, root, run, inspected, republish):
         inspected(producer, path, expected=rust_exit)
         if receiver != producer:
             inspected(receiver, path, expected=1)
+
+
+def check_publication_encodings(producer, receiver, root, run, inspected):
+    """Use historical publication records from two ordinary emits of the same fixture."""
+    repo = Path(__file__).resolve().parents[3]
+    compact_fixture = repo / "tests/fixtures/providers/pass/source_provider_choices/missing.psi"
+    fixed_fixture = compact_fixture.with_name("missing.fixed-width.psi")
+
+    def span(raw):
+        if raw[:10] != b"PSIART\0\0\4\0" or raw[26] != 0:
+            raise AssertionError("expected a debug-free v4 envelope")
+        semantic, optimization = struct.unpack_from("<QQ", raw, 10)
+        start = 35 + semantic + optimization
+        length, = struct.unpack_from("<Q", raw, start)
+        return start, start + 8 + length
+
+    def metadata(raw):
+        start, end = span(raw)
+        return raw[start + 8:end]
+
+    def replace(raw, replacement):
+        start, end = span(raw)
+        rewritten = bytearray(raw[:start] + struct.pack("<Q", len(replacement)) + replacement + raw[end:])
+        publication_length, = struct.unpack_from("<Q", raw, 27)
+        struct.pack_into("<Q", rewritten, 27, publication_length + len(rewritten) - len(raw))
+        return rewritten
+
+    compact_raw, fixed_raw = compact_fixture.read_bytes(), fixed_fixture.read_bytes()
+    compact, fixed = metadata(compact_raw), metadata(fixed_raw)
+    if replace(compact_raw, fixed) != fixed_raw:
+        raise AssertionError("historical and current provider fixtures differ outside publication metadata")
+
+    # The small scalar Package has the same complete metadata as the provider
+    # artifact: machine 1 is named main, with no other publication rows.
+    authored = root / "published-record-encodings"
+    authored.mkdir()
+    (authored / "main.omg").write_text("public machine main(value: u32) -> u32 { value +% 1u32 }\n")
+    (authored / "build.omg").write_text(f"machine build(builder: @mutable BuildPlan) {{ {PACKAGE} }}\n")
+    saved = authored / "compact.psi"
+    run(producer, authored, ["--emit-psi", saved, "--target", "linux_x86_64", "build.omg"], 0)
+    raw = saved.read_bytes()
+    if metadata(raw) != compact:
+        raise AssertionError("source-built scalar metadata differs from the authentic fixture")
+    reference = inspected(producer, saved)
+    if inspected(receiver, saved) != reference:
+        raise AssertionError("compact publication changed the report")
+    previous = authored / "fixed.psi"
+    previous.write_bytes(replace(raw, fixed))
+    if receiver != producer and inspected(receiver, previous) != reference:
+        raise AssertionError("fixed-width publication changed the report")
+
+    # Both layouts can encode this exact byte string. The fixed-width first
+    # machine id and the compact machine id/name describe different subjects.
+    ambiguous = bytearray(fixed)
+    ambiguous[9] = len(fixed) - 17
+    for name, changed in (("ambiguous", ambiguous), ("trailing", fixed + b"\0"),
+                          ("mixed-name-length", fixed[:17] + fixed[24:])):
+        bad = authored / f"{name}.psi"
+        bad.write_bytes(replace(raw, changed))
+        if receiver != producer:
+            inspected(receiver, bad, expected=1)

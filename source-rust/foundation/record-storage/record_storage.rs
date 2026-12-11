@@ -78,6 +78,14 @@ pub use record_storage_derive::Record;
 use std::borrow::Cow;
 use std::fmt;
 
+/// Encoding of collection lengths, host-size fields and derived enum tags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecordSizeAndTagEncoding {
+    #[default]
+    Compact,
+    FixedWidth,
+}
+
 pub trait Record: Sized {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError>;
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError>;
@@ -121,8 +129,31 @@ impl Default for RecordLimits {
 
 #[derive(Debug)]
 pub struct RecordError {
+    resource_limit: bool,
     pub position: usize,
     pub reason: Cow<'static, str>,
+}
+
+impl RecordError {
+    pub fn invalid(position: usize, reason: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            position,
+            reason: reason.into(),
+            resource_limit: false,
+        }
+    }
+
+    fn limit(position: usize, reason: &'static str) -> Self {
+        Self {
+            position,
+            reason: reason.into(),
+            resource_limit: true,
+        }
+    }
+
+    pub fn is_resource_limit(&self) -> bool {
+        self.resource_limit
+    }
 }
 
 impl fmt::Display for RecordError {

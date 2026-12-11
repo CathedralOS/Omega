@@ -1,5 +1,8 @@
 //! Declaration owners and machine names issued with a portable program.
 
+use record_storage::{
+    Record, RecordError, RecordLimits, RecordReader, RecordSizeAndTagEncoding, RecordWriter,
+};
 use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
 type DeclarationOwner = (
@@ -42,14 +45,27 @@ pub struct ExportedDataObject {
 
 const EXPORTED_DATA_EXTENSION_TAG: u8 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PublishedEntryMetadata {
+    // A received publication must reproduce the manifest of its original v4 envelope.
+    size_and_tag_encoding: RecordSizeAndTagEncoding,
     provenance: crate::TerminalMachineProvenance,
     has_bound_applications: bool,
     entry_custody: Vec<DeclarationOwner>,
     calling_custody: Result<Vec<DeclarationOwner>, String>,
     calling_locations: Vec<CallingLocationRow>,
     exported_data: Vec<ExportedDataObject>,
+}
+
+impl PartialEq for PublishedEntryMetadata {
+    fn eq(&self, other: &Self) -> bool {
+        self.provenance == other.provenance
+            && self.has_bound_applications == other.has_bound_applications
+            && self.entry_custody == other.entry_custody
+            && self.calling_custody == other.calling_custody
+            && self.calling_locations == other.calling_locations
+            && self.exported_data == other.exported_data
+    }
 }
 
 impl record_storage::Record for PublishedEntryMetadata {
@@ -94,6 +110,7 @@ impl record_storage::Record for PublishedEntryMetadata {
                 }
             };
             Ok(Self {
+                size_and_tag_encoding: reader.size_and_tag_encoding(),
                 provenance,
                 has_bound_applications,
                 entry_custody,
@@ -106,6 +123,69 @@ impl record_storage::Record for PublishedEntryMetadata {
 }
 
 impl PublishedEntryMetadata {
+    pub fn encode_portable(&self, limits: RecordLimits) -> Result<Vec<u8>, RecordError> {
+        self.encode_as(limits, self.size_and_tag_encoding)
+    }
+
+    fn encode_as(
+        &self,
+        limits: RecordLimits,
+        encoding: RecordSizeAndTagEncoding,
+    ) -> Result<Vec<u8>, RecordError> {
+        let mut writer = RecordWriter::new(limits).with_size_and_tag_encoding(encoding);
+        self.write(&mut writer)?;
+        Ok(writer.finish())
+    }
+
+    fn read_canonical(
+        bytes: &[u8],
+        limits: RecordLimits,
+        encoding: RecordSizeAndTagEncoding,
+    ) -> Result<Self, RecordError> {
+        let mut reader =
+            RecordReader::<()>::new(bytes, limits)?.with_size_and_tag_encoding(encoding);
+        let metadata = Self::read(&mut reader)?;
+        reader.finish()?;
+        if metadata.encode_portable(limits)? != bytes {
+            return Err(RecordError::invalid(0, "noncanonical publication metadata"));
+        }
+        Ok(metadata)
+    }
+
+    /// Both v4 representations were published without a discriminator. Accept
+    /// only complete canonical records with one interpretation.
+    pub fn decode_portable(bytes: &[u8], limits: RecordLimits) -> Result<Self, RecordError> {
+        use RecordSizeAndTagEncoding::{Compact, FixedWidth};
+        let compact = Self::read_canonical(bytes, limits, Compact);
+        // A fixed-width machine row needs an eight-byte id, an eight-byte
+        // string length, and a span presence byte, even for an empty name.
+        let fits_fixed_roster = bytes
+            .first_chunk::<8>()
+            .is_some_and(|count| u64::from_le_bytes(*count) <= ((bytes.len() - 8) / 17) as u64);
+        if !fits_fixed_roster {
+            return compact;
+        }
+        match compact {
+            Err(error) if error.is_resource_limit() => Err(error),
+            Err(_) => Self::read_canonical(bytes, limits, FixedWidth),
+            Ok(compact) => {
+                // Keep only one decoded allocation tree live during the probe.
+                drop(compact);
+                match Self::read_canonical(bytes, limits, FixedWidth) {
+                    Ok(mut fixed) => {
+                        if fixed.encode_as(limits, Compact)? != bytes {
+                            return Err(RecordError::invalid(0, "ambiguous publication metadata"));
+                        }
+                        fixed.size_and_tag_encoding = Compact;
+                        Ok(fixed)
+                    }
+                    Err(error) if error.is_resource_limit() => Err(error),
+                    Err(_) => Self::read_canonical(bytes, limits, Compact),
+                }
+            }
+        }
+    }
+
     pub fn new(
         provenance: crate::TerminalMachineProvenance,
         has_bound_applications: bool,
@@ -126,6 +206,7 @@ impl PublishedEntryMetadata {
             calling_locations.dedup_by_key(|row| row.0);
         }
         Self {
+            size_and_tag_encoding: RecordSizeAndTagEncoding::Compact,
             provenance,
             has_bound_applications,
             entry_custody,
@@ -293,6 +374,143 @@ impl PublishedEntryMetadata {
 mod tests {
     use super::*;
     use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn both_record_encodings_recover_source_spans_custody_and_exports() {
+        use record_storage::RecordSizeAndTagEncoding::{Compact, FixedWidth};
+        use semantic_vocabulary::PackageKeyIdentity;
+        use source_text::{SourceId, SourceSpan, Span};
+        use terminal_psi::TerminalIdentityIndex;
+
+        let machine = MachineId::new(1).unwrap();
+        let declaration = TerminalIdentityIndex(311);
+        let mut provenance = crate::TerminalMachineProvenance::default();
+        provenance.name(
+            machine,
+            "public_entry".into(),
+            Some(SourceSpan::new(SourceId(300), Span::new(200, 401))),
+        );
+        let metadata = PublishedEntryMetadata::new(
+            provenance,
+            true,
+            vec![(
+                declaration,
+                Ok(DeclarationCustody::Package(
+                    PackageKeyIdentity::from_digest([9; 32]).unwrap(),
+                )),
+            )],
+            Ok(vec![(
+                declaration,
+                Ok(DeclarationCustody::ToolchainContract),
+            )]),
+            vec![(
+                declaration,
+                CallingRelationshipLocation {
+                    path: "main.omg".into(),
+                    line: 17,
+                    column: 10,
+                },
+            )],
+        )
+        .with_exported_data(vec![ExportedDataObject {
+            target: "linux_x86_64".into(),
+            declaration_path: "ENTRY".into(),
+            bytes: vec![0; 8],
+            align: 8,
+            relocations: vec![ExportedDataRelocation {
+                offset: 0,
+                target_machine: machine,
+            }],
+        }]);
+        let current = metadata.encode_portable(Default::default()).unwrap();
+        for encoding in [Compact, FixedWidth] {
+            let bytes = metadata.encode_as(Default::default(), encoding).unwrap();
+            let restored =
+                PublishedEntryMetadata::decode_portable(&bytes, Default::default()).unwrap();
+            assert_eq!(restored, metadata);
+            assert_eq!(restored.encode_portable(Default::default()).unwrap(), bytes);
+            assert_eq!(
+                restored.encode_as(Default::default(), Compact).unwrap(),
+                current
+            );
+        }
+    }
+
+    #[test]
+    fn package_custody_uses_the_counted_digest_in_both_layouts() {
+        use record_storage::RecordSizeAndTagEncoding::{Compact, FixedWidth};
+
+        let mut digest = [0; 32];
+        digest[0] = 9;
+        let metadata = PublishedEntryMetadata::new(
+            Default::default(),
+            false,
+            vec![(
+                terminal_psi::TerminalIdentityIndex(311),
+                Ok(DeclarationCustody::Package(
+                    semantic_vocabulary::PackageKeyIdentity::from_digest(digest).unwrap(),
+                )),
+            )],
+            Ok(vec![]),
+            vec![],
+        );
+        // The Omega publication suite reads these same complete records.
+        let mut compact = [0; 46];
+        compact[3] = 1;
+        compact[4..6].copy_from_slice(&311u16.to_le_bytes());
+        compact[10] = 32;
+        compact[11] = 9;
+        let mut fixed = [0; 91];
+        fixed[17] = 1;
+        fixed[25..27].copy_from_slice(&311u16.to_le_bytes());
+        fixed[34] = 32;
+        fixed[42] = 9;
+        assert_eq!(
+            metadata.encode_as(Default::default(), Compact).unwrap(),
+            compact
+        );
+        assert_eq!(
+            metadata.encode_as(Default::default(), FixedWidth).unwrap(),
+            fixed
+        );
+    }
+
+    #[test]
+    fn unmarked_canonical_encodings_must_identify_the_same_publication() {
+        use record_storage::RecordSizeAndTagEncoding::{Compact, FixedWidth};
+
+        // The fixed-width length of a four-byte name puts seven empty footer
+        // bytes after a possible 46-byte compact name. Both are valid UTF-8.
+        let mut provenance = crate::TerminalMachineProvenance::default();
+        let machine = semantic_vocabulary::MachineId::new((46 << 8) + 1).unwrap();
+        provenance.name(machine, "main".into(), None);
+        let metadata = PublishedEntryMetadata::new(provenance, false, vec![], Ok(vec![]), vec![]);
+        let bytes = metadata.encode_as(Default::default(), FixedWidth).unwrap();
+        let previous =
+            PublishedEntryMetadata::read_canonical(&bytes, Default::default(), FixedWidth).unwrap();
+        let compact =
+            PublishedEntryMetadata::read_canonical(&bytes, Default::default(), Compact).unwrap();
+        assert_eq!(
+            previous.machine_provenance().exact_name(machine),
+            Some("main")
+        );
+        assert_eq!(compact.machine_provenance().exact_name(machine), None);
+        let error =
+            PublishedEntryMetadata::decode_portable(&bytes, Default::default()).unwrap_err();
+        assert_eq!(error.reason, "ambiguous publication metadata");
+        // The compact interpretation needs more elements for its longer name.
+        // A tight budget cannot establish that the fixed interpretation is unique.
+        let small = RecordLimits {
+            elements: 20,
+            ..RecordLimits::default()
+        };
+        assert!(PublishedEntryMetadata::read_canonical(&bytes, small, FixedWidth).is_ok());
+        assert!(
+            PublishedEntryMetadata::decode_portable(&bytes, small)
+                .unwrap_err()
+                .is_resource_limit()
+        );
+    }
 
     #[test]
     fn exported_data_roundtrips_and_preserves_empty_wire_compatibility() {

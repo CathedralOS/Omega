@@ -376,3 +376,57 @@ public machine test_rust_named_machine_declaration(
         }
     }
 }
+
+public machine test_package_custody_array_has_its_canonical_count(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // One package-owned entry declaration (311), with the first digest byte 9.
+    mutable compact: [u8; 46];
+    compact[3] = 1;
+    compact[4] = 55;
+    compact[5] = 1;
+    compact[10] = 32;
+    compact[11] = 9;
+    check(bufs, @compact[..], false);
+    mutable fixed: [u8; 91];
+    fixed[17] = 1;
+    fixed[25] = 55;
+    fixed[26] = 1;
+    fixed[34] = 32;
+    fixed[42] = 9;
+    check(bufs, @fixed[..], true);
+    fixed[34] = 31;
+    let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    require_true(|rr|::rr_init(@mutable bufs.reader, fixed.length, limits).code == |rlim|::REC_OK);
+    bufs.reader.fixed_sizes_and_tags = true;
+    require_true(|pe|::pub_read(@mutable bufs.reader, @fixed[..], @mutable bufs.pub_b).code != |rlim|::REC_OK);
+
+    machine check(
+        bufs: @mutable PublicationTestBufs,
+        bytes: @[u8],
+        fixed: bool
+    )
+        crashes? Trap
+        terminates?
+    {
+        let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+        require_true(|rr|::rr_init(@mutable bufs.reader, bytes.length, limits).code == |rlim|::REC_OK);
+        bufs.reader.fixed_sizes_and_tags = fixed;
+        require_true(|pe|::pub_read(@mutable bufs.reader, bytes, @mutable bufs.pub_b).code == |rlim|::REC_OK);
+        require_true(|rr|::rr_finish(@bufs.reader, bytes).code == |rlim|::REC_OK);
+        let owner: |pe|::CustodyLookup = |pe|::pub_entry_schema_custody(@bufs.pub_b, 311);
+        require_true(owner.found && owner.is_ok && owner.custody.kind == |pe|::CUSTODY_PACKAGE && owner.custody.package_digest[0] == 9);
+        |rw|::rw_init(@mutable bufs.writer, limits);
+        bufs.writer.fixed_sizes_and_tags = fixed;
+        require_true(|pe|::pub_write(@bufs.pub_b, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+        let n: u64 = bufs.writer.pos;
+        match n <= 4096 {
+            true -> require_true(bytes_eq_slice(bytes, @bufs.wire_b[0..n])),
+            _ -> require_true(false)
+        }
+    }
+}

@@ -24,10 +24,10 @@ integer!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, f32, f64);
 impl Record for usize {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         let value = u64::try_from(*self).map_err(|_| output.error("size exceeds record width"))?;
-        output.write_var_u64(value)
+        output.write_size(value)
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        usize::try_from(input.read_var_u64()?).map_err(|_| input.error("size exceeds host width"))
+        usize::try_from(input.read_size()?).map_err(|_| input.error("size exceeds host width"))
     }
 }
 

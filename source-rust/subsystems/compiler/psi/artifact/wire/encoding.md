@@ -3615,8 +3615,17 @@ a published artifact. Both use the following field order.
 | 5 | section bytes | Semantic, optimization, debug (when present), then publication (marker 4) |
 
 The publication section starts with a `u64` byte length followed by that many
-bytes of record-storage encoded `PublishedEntryMetadata`. It records machine
-provenance, whether the program has bound applications, custody for entry and
+bytes of record-storage encoded `PublishedEntryMetadata`. Published v4
+artifacts contain two encodings for collection lengths, host-size values, and
+derived enum tags. Earlier producers use little-endian `u64` lengths and
+host sizes and `u32` enum tags. Current producers use unsigned base-128
+varints for these fields. Readers require a complete canonical encoding. If
+both layouts decode canonically to different metadata, the record is ambiguous
+and must be refused. If a resource limit prevents disambiguation, inspection
+refuses the record. Re-encoding received metadata preserves the original
+layout and publication identity.
+
+The metadata records machine provenance, whether the program has bound applications, custody for entry and
 calling declarations, calling relationship locations, and an optional trailing
 extension (`u8` tag `1` followed by a non-empty list of target-scoped
 `ExportedDataObject` records with evaluated `CLayout`/`LayoutStorage` bytes and

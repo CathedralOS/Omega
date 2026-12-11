@@ -41,6 +41,7 @@ struct GenerationRemappingDomain {
 }
 
 pub struct RecordReader<'bytes, Context = ()> {
+    size_and_tag_encoding: crate::RecordSizeAndTagEncoding,
     bytes: &'bytes [u8],
     position: usize,
     remaining_allocation: usize,
@@ -58,12 +59,10 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         context: Context,
     ) -> Result<Self, RecordError> {
         if bytes.len() > limits.bytes {
-            return Err(RecordError {
-                position: 0,
-                reason: "encoded byte limit exceeded".into(),
-            });
+            return Err(RecordError::limit(0, "encoded byte limit exceeded"));
         }
         Ok(Self {
+            size_and_tag_encoding: Default::default(),
             bytes,
             position: 0,
             remaining_allocation: limits.allocation,
@@ -89,11 +88,38 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     pub fn allocate(&mut self, bytes: usize) -> Result<(), RecordError> {
-        self.remaining_allocation = self
-            .remaining_allocation
-            .checked_sub(bytes)
-            .ok_or_else(|| self.error("decoded allocation limit exceeded"))?;
+        self.remaining_allocation =
+            self.remaining_allocation
+                .checked_sub(bytes)
+                .ok_or_else(|| {
+                    RecordError::limit(self.position, "decoded allocation limit exceeded")
+                })?;
         Ok(())
+    }
+
+    pub fn with_size_and_tag_encoding(mut self, encoding: crate::RecordSizeAndTagEncoding) -> Self {
+        self.size_and_tag_encoding = encoding;
+        self
+    }
+
+    pub fn size_and_tag_encoding(&self) -> crate::RecordSizeAndTagEncoding {
+        self.size_and_tag_encoding
+    }
+
+    #[inline]
+    pub fn read_size(&mut self) -> Result<u64, RecordError> {
+        match self.size_and_tag_encoding {
+            crate::RecordSizeAndTagEncoding::Compact => self.read_var_u64(),
+            crate::RecordSizeAndTagEncoding::FixedWidth => u64::read(self),
+        }
+    }
+
+    #[inline]
+    pub fn read_variant_tag(&mut self) -> Result<u32, RecordError> {
+        match self.size_and_tag_encoding {
+            crate::RecordSizeAndTagEncoding::Compact => self.read_var_u32(),
+            crate::RecordSizeAndTagEncoding::FixedWidth => u32::read(self),
+        }
     }
 
     #[inline]
@@ -135,7 +161,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     pub fn sequence<T>(&mut self) -> Result<usize, RecordError> {
-        let encoded_element_count = self.read_var_u64()?;
+        let encoded_element_count = self.read_size()?;
         self.charge_sequence::<T>(encoded_element_count)
     }
 
@@ -151,7 +177,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(element_count)
-            .ok_or_else(|| self.error("sequence element limit exceeded"))?;
+            .ok_or_else(|| RecordError::limit(self.position, "sequence element limit exceeded"))?;
         self.allocate(
             element_count
                 .checked_mul(std::mem::size_of::<T>())
@@ -167,7 +193,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         self.remaining_depth = self
             .remaining_depth
             .checked_sub(1)
-            .ok_or_else(|| self.error("record nesting limit exceeded"))?;
+            .ok_or_else(|| RecordError::limit(self.position, "record nesting limit exceeded"))?;
         let result = read(self);
         self.remaining_depth += 1;
         result
@@ -182,10 +208,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     pub fn error(&self, reason: impl Into<Cow<'static, str>>) -> RecordError {
-        RecordError {
-            position: self.position,
-            reason: reason.into(),
-        }
+        RecordError::invalid(self.position, reason)
     }
 
     pub fn begin_shared(&mut self, identity: u64) -> Result<(), RecordError> {
@@ -195,7 +218,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(1)
-            .ok_or_else(|| self.error("shared object limit exceeded"))?;
+            .ok_or_else(|| RecordError::limit(self.position, "shared object limit exceeded"))?;
         self.allocate(std::mem::size_of::<Option<Box<dyn Any>>>())?;
         self.shared_values.push(None);
         Ok(())
@@ -284,10 +307,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         self.allocate(
             2 * std::mem::size_of::<(u32, RemappedGeneration)>() + std::mem::size_of::<Payload>(),
         )?;
-        self.remaining_elements = self
-            .remaining_elements
-            .checked_sub(1)
-            .ok_or_else(|| self.error("generation correspondence limit exceeded"))?;
+        self.remaining_elements = self.remaining_elements.checked_sub(1).ok_or_else(|| {
+            RecordError::limit(self.position, "generation correspondence limit exceeded")
+        })?;
         let restored_generation = allocate().map_err(|reason| self.error(reason))?;
         let generation_mapping = (
             original_generation,

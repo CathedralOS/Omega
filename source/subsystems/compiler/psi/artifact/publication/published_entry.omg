@@ -5,6 +5,7 @@
 
 use {omega_record_storage}/limits.omg as rlim;
 use {omega_record_storage}/reader.omg as rr;
+use {omega_record_storage}/values.omg;
 use {omega_record_storage}/writer.omg as rw;
 use machine_provenance.omg as mp;
 
@@ -1063,12 +1064,12 @@ public machine pub_write(
     ) -> |rlim|::RecordStatus
         terminates?
     {
-        let st_k: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, c.kind);
+        let st_k: |rlim|::RecordStatus = |rw|::rw_write_variant_tag(w, out, c.kind as u32);
         match st_k.code != |rlim|::REC_OK {
             true -> st_k,
             _ ->
                 match c.kind == CUSTODY_PACKAGE {
-                    true -> |rw|::rw_extend(w, out, @c.package_digest[..]),
+                    true -> |values|::rw_write_fixed_bytes(w, out, @c.package_digest[..]),
                     _ -> |rlim|::status_ok(w.pos)
                 }
         }
@@ -1433,13 +1434,13 @@ public machine pub_read(
     ) -> |rlim|::RecordStatus
         terminates?
     {
-        let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
+        let tag: |rr|::ReadU32Res = |rr|::rr_read_variant_tag(r, bytes);
         match tag.status.code != |rlim|::REC_OK {
             true -> tag.status,
             _ ->
                 match tag.value == CUSTODY_PACKAGE {
                     true -> {
-                        let dtk: |rr|::TakeResult = |rr|::rr_take(r, bytes, 32u64);
+                        let dtk: |rr|::TakeResult = |values|::rr_read_fixed_bytes(r, bytes, 32u64);
                         match dtk.status.code != |rlim|::REC_OK {
                             true -> dtk.status,
                             _ ->
@@ -1459,7 +1460,7 @@ public machine pub_read(
                     _ ->
                         match tag.value <= CUSTODY_TOOLCHAIN_CONTRACT {
                             true -> {
-                                out.kind = tag.value;
+                                out.kind = tag.value as u8;
                                 out.package_digest = zero_digest();
                                 |rlim|::status_ok(r.position)
                             },

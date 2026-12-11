@@ -154,9 +154,18 @@ impl CanonicalTerminalArtifact {
     }
 
     pub fn with_publication(
+        self,
+        metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
+        evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        self.attach_publication(metadata, evidence, None)
+    }
+
+    fn attach_publication(
         mut self,
         metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
         evidence: Option<std::sync::Arc<crate::EvidenceSeals>>,
+        canonical_metadata_bytes: Option<&[u8]>,
     ) -> Result<Self, CanonicalTerminalArtifactError> {
         if self.publication.is_some()
             || !metadata.validate_declarations(self.semantic_module())
@@ -166,8 +175,14 @@ impl CanonicalTerminalArtifact {
         {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
         }
-        let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
+        let metadata_bytes = match canonical_metadata_bytes {
+            Some(received) => std::borrow::Cow::Borrowed(received),
+            None => {
+                std::borrow::Cow::Owned(metadata.encode_portable(Default::default()).map_err(
+                    |error| CanonicalTerminalArtifactError::Publication(error.to_string()),
+                )?)
+            }
+        };
         let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
@@ -337,10 +352,12 @@ impl CanonicalTerminalArtifact {
         if let Some(section) = publication {
             let mut fields = Cursor::new(section);
             let metadata_len = section_len(&mut fields, "publication declarations")?;
-            let metadata = record_storage::decode(fields.take(metadata_len)?, Default::default())
-                .map_err(|error| {
-                CanonicalTerminalArtifactError::Publication(error.to_string())
-            })?;
+            let metadata_bytes = fields.take(metadata_len)?;
+            let metadata = psi_publication_records::PublishedEntryMetadata::decode_portable(
+                metadata_bytes,
+                Default::default(),
+            )
+            .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
             let evidence = if fields.remaining() == 0 {
                 None
             } else {
@@ -354,7 +371,11 @@ impl CanonicalTerminalArtifact {
                 .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
                 Some(std::sync::Arc::new(evidence))
             };
-            artifact = artifact.with_publication(std::sync::Arc::new(metadata), evidence)?;
+            artifact = artifact.attach_publication(
+                std::sync::Arc::new(metadata),
+                evidence,
+                Some(metadata_bytes),
+            )?;
             if artifact
                 .publication
                 .as_ref()
@@ -912,6 +933,40 @@ mod tests {
             Err(CanonicalTerminalArtifactError::Semantic(
                 CodecError::UnsupportedFormatMarker(289)
             ))
+        ));
+    }
+
+    #[test]
+    fn both_published_record_encodings_retain_their_original_artifact() {
+        // The stored provider input from #9747 and its #11365 republication.
+        let fixed = include_bytes!(
+            "../../../../../../tests/fixtures/providers/pass/source_provider_choices/missing.fixed-width.psi"
+        );
+        let compact = include_bytes!(
+            "../../../../../../tests/fixtures/providers/pass/source_provider_choices/missing.psi"
+        );
+        let previous = CanonicalTerminalArtifact::from_bytes(fixed).unwrap();
+        let current = CanonicalTerminalArtifact::from_bytes(compact).unwrap();
+        assert_eq!(previous.semantic_bytes(), current.semantic_bytes());
+        assert_ne!(previous.manifest(), current.manifest());
+        assert_eq!(previous.to_bytes().as_slice(), fixed);
+        assert_eq!(current.to_bytes().as_slice(), compact);
+    }
+
+    #[test]
+    fn ambiguous_publication_in_a_saved_provider_artifact_is_refused() {
+        let mut artifact =
+            include_bytes!("../../../../../../tests/fixtures/providers/pass/source_provider_choices/missing.fixed-width.psi").to_vec();
+        // This debug-free v4 envelope stores metadata after the two payloads.
+        assert_eq!(artifact[26], 0);
+        let section_length =
+            |at| u64::from_le_bytes(artifact[at..at + 8].try_into().unwrap()) as usize;
+        let metadata = 35 + section_length(10) + section_length(18) + 8;
+        // The fixed-width machine id and compact name length share this byte.
+        artifact[metadata + 9] = 46;
+        assert!(matches!(
+            CanonicalTerminalArtifact::from_bytes(&artifact),
+            Err(CanonicalTerminalArtifactError::Publication(reason)) if reason.contains("ambiguous publication metadata")
         ));
     }
 

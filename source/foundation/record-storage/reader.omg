@@ -70,6 +70,7 @@ public data ReadDurationRes [copy] {
 }
 
 public data RecordReader {
+    fixed_sizes_and_tags: bool;
     limits: |lim|::RecordLimits;
     position: u64;
     remaining_allocation: u64;
@@ -93,6 +94,7 @@ public machine rr_init(
         _ -> {
             r.limits = limits;
             r.position = 0;
+            r.fixed_sizes_and_tags = false;
             r.remaining_allocation = limits.allocation;
             r.remaining_elements = limits.elements;
             r.remaining_depth = limits.depth;
@@ -380,12 +382,42 @@ public machine rr_read_var_u64(
     }
 }
 
+public machine rr_read_size(
+    r: @mutable RecordReader,
+    bytes: @[u8]
+) -> ReadU64Res {
+    match r.fixed_sizes_and_tags {
+        true -> rr_read_u64(r, bytes),
+        _ -> rr_read_var_u64(r, bytes)
+    }
+}
+
+public machine rr_read_variant_tag(
+    r: @mutable RecordReader,
+    bytes: @[u8]
+) -> ReadU32Res {
+    match r.fixed_sizes_and_tags {
+        true -> rr_read_u32(r, bytes),
+        _ -> {
+            let tag: ReadU64Res = rr_read_var_u64(r, bytes);
+            transition {
+                tag.status.code != |lim|::REC_OK -> ReadU32Res { status: tag.status, value: 0 },
+                tag.value > 4294967295u64 -> ReadU32Res {
+                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                        value: 0
+                    },
+                _ -> ReadU32Res { status: tag.status, value: tag.value as u32 }
+            }
+        }
+    }
+}
+
 public machine rr_sequence(
     r: @mutable RecordReader,
     bytes: @[u8],
     elem_size: u64
 ) -> ReadU64Res {
-    let length: ReadU64Res = rr_read_var_u64(r, bytes);
+    let length: ReadU64Res = rr_read_size(r, bytes);
     charge_sequence(r, length, elem_size)
 }
 

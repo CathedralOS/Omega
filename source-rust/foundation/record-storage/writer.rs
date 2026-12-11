@@ -53,6 +53,7 @@ pub fn encode_with<T: Record>(
 }
 
 pub struct RecordWriter {
+    size_and_tag_encoding: crate::RecordSizeAndTagEncoding,
     bytes: Vec<u8>,
     limits: RecordLimits,
     remaining_elements: usize,
@@ -87,6 +88,7 @@ pub struct Renumbering {
 impl RecordWriter {
     pub fn new(limits: RecordLimits) -> Self {
         Self {
+            size_and_tag_encoding: Default::default(),
             bytes: Vec::new(),
             remaining_elements: limits.elements,
             remaining_depth: limits.depth,
@@ -103,7 +105,8 @@ impl RecordWriter {
         renumberings, so the order it gives is the order of what is written.
     */
     pub fn scratch(&self) -> Self {
-        let mut scratch = Self::new(self.limits);
+        let mut scratch =
+            Self::new(self.limits).with_size_and_tag_encoding(self.size_and_tag_encoding);
         scratch.renumberings = self.renumberings.clone();
         scratch
     }
@@ -195,10 +198,34 @@ impl RecordWriter {
             .checked_add(bytes.len())
             .is_none_or(|length| length > self.limits.bytes)
         {
-            return Err(self.error("encoded byte limit exceeded"));
+            return Err(RecordError::limit(
+                self.bytes.len(),
+                "encoded byte limit exceeded",
+            ));
         }
         self.bytes.extend_from_slice(bytes);
         Ok(())
+    }
+
+    pub fn with_size_and_tag_encoding(mut self, encoding: crate::RecordSizeAndTagEncoding) -> Self {
+        self.size_and_tag_encoding = encoding;
+        self
+    }
+
+    #[inline]
+    pub fn write_size(&mut self, value: u64) -> Result<(), RecordError> {
+        match self.size_and_tag_encoding {
+            crate::RecordSizeAndTagEncoding::Compact => self.write_var_u64(value),
+            crate::RecordSizeAndTagEncoding::FixedWidth => self.extend(&value.to_le_bytes()),
+        }
+    }
+
+    #[inline]
+    pub fn write_variant_tag(&mut self, value: u32) -> Result<(), RecordError> {
+        match self.size_and_tag_encoding {
+            crate::RecordSizeAndTagEncoding::Compact => self.write_var_u32(value),
+            crate::RecordSizeAndTagEncoding::FixedWidth => self.extend(&value.to_le_bytes()),
+        }
     }
 
     #[inline]
@@ -224,7 +251,7 @@ impl RecordWriter {
 
     pub fn sequence(&mut self, element_count: usize) -> Result<(), RecordError> {
         let encoded_element_count = self.charge_sequence(element_count)?;
-        self.write_var_u64(encoded_element_count)
+        self.write_size(encoded_element_count)
     }
 
     /// Writes the fixed-width length used by external schemas such as OMGINST1.
@@ -237,7 +264,9 @@ impl RecordWriter {
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(element_count)
-            .ok_or_else(|| self.error("sequence element limit exceeded"))?;
+            .ok_or_else(|| {
+                RecordError::limit(self.bytes.len(), "sequence element limit exceeded")
+            })?;
         u64::try_from(element_count)
             .map_err(|_| self.error("sequence length does not fit the record"))
     }
@@ -247,10 +276,7 @@ impl RecordWriter {
     }
 
     pub fn error(&self, reason: impl Into<Cow<'static, str>>) -> RecordError {
-        RecordError {
-            position: self.bytes.len(),
-            reason: reason.into(),
-        }
+        RecordError::invalid(self.bytes.len(), reason)
     }
 
     pub fn record<T>(
@@ -260,7 +286,7 @@ impl RecordWriter {
         self.remaining_depth = self
             .remaining_depth
             .checked_sub(1)
-            .ok_or_else(|| self.error("record nesting limit exceeded"))?;
+            .ok_or_else(|| RecordError::limit(self.bytes.len(), "record nesting limit exceeded"))?;
         let result = write(self);
         self.remaining_depth += 1;
         result
@@ -284,7 +310,7 @@ impl RecordWriter {
         self.remaining_elements = self
             .remaining_elements
             .checked_sub(1)
-            .ok_or_else(|| self.error("shared object limit exceeded"))?;
+            .ok_or_else(|| RecordError::limit(self.bytes.len(), "shared object limit exceeded"))?;
         let new_identity = u64::try_from(self.shared_values.len())
             .ok()
             .and_then(|value| value.checked_add(1))

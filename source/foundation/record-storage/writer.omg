@@ -30,6 +30,7 @@ public data RenumberResult [copy] {
 }
 
 public data RecordWriter {
+    fixed_sizes_and_tags: bool;
     limits: |lim|::RecordLimits;
     pos: u64;
     remaining_elements: u64;
@@ -52,6 +53,7 @@ public machine rw_init(
 ) {
     w.limits = limits;
     w.pos = 0;
+    w.fixed_sizes_and_tags = false;
     w.remaining_elements = limits.elements;
     w.remaining_depth = limits.depth;
     w.shared_count = 0;
@@ -218,6 +220,32 @@ public machine rw_write_var_u64(
     }
 }
 
+public machine rw_write_size(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    value: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    match w.fixed_sizes_and_tags {
+        true -> rw_write_u64(w, out, value),
+        _ -> rw_write_var_u64(w, out, value)
+    }
+}
+
+public machine rw_write_variant_tag(
+    w: @mutable RecordWriter,
+    out: @mutable [u8],
+    value: u32
+) -> |lim|::RecordStatus
+    terminates?
+{
+    match w.fixed_sizes_and_tags {
+        true -> rw_write_u32(w, out, value),
+        _ -> rw_write_var_u64(w, out, value as u64)
+    }
+}
+
 public machine rw_sequence(
     w: @mutable RecordWriter,
     out: @mutable [u8],
@@ -225,7 +253,8 @@ public machine rw_sequence(
 ) -> |lim|::RecordStatus
     terminates?
 {
-    write_sequence_length(w, out, length, false)
+    let fixed: bool = w.fixed_sizes_and_tags;
+    write_sequence_length(w, out, length, fixed)
 }
 
 // External schemas such as OMGINST1 specify fixed little-endian u64 lengths.

@@ -170,28 +170,67 @@ machine read_declarations(
 ) -> DeclarationResult
     terminates?
 {
+    let compact: DeclarationResult = read_declaration_format(bytes, scratch, metadata, false);
+    mutable position: |cursor|::Cursor = |cursor|::cursor_new();
+    let count: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable position);
+    // Even an empty name needs a machine id, a length and a span flag.
+    transition {
+        !count.ok || bytes.length < 8 || count.value >(bytes.length - 8) / 17 -> compact,
+        _ ->
+            match compact {
+                DeclarationResult::ResourceLimit -> DeclarationResult::ResourceLimit,
+                DeclarationResult::Invalid -> read_declaration_format(bytes, scratch, metadata, true),
+                DeclarationResult::Read ->
+                    match read_declaration_format(bytes, scratch, metadata, true) {
+                        DeclarationResult::Read -> canonical_declaration_bytes(bytes, scratch, metadata, false),
+                        DeclarationResult::ResourceLimit -> DeclarationResult::ResourceLimit,
+                        DeclarationResult::Invalid -> read_declaration_format(bytes, scratch, metadata, false)
+                    }
+            }
+    }
+}
+
+machine read_declaration_format(
+    bytes: @[u8],
+    scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    fixed: bool
+) -> DeclarationResult
+    terminates?
+{
     mutable r: |reader|::RecordReader;
-    mutable w: |writer|::RecordWriter;
     let limit: |limits|::RecordLimits = |limits|::record_limits_default();
     let opened: |limits|::RecordStatus = |reader|::rr_init(@mutable r, bytes.length, limit);
     transition opened.code == |limits|::REC_OK {
         false -> declaration_error(opened.code),
         true -> {
+            r.fixed_sizes_and_tags = fixed;
             let decoded: |limits|::RecordStatus = |publication|::pub_read(@mutable r, bytes, metadata);
             transition {
                 decoded.code != |limits|::REC_OK -> declaration_error(decoded.code),
                 |reader|::rr_finish(@r, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
-                _ -> {
-                    |writer|::rw_init(@mutable w, limit);
-                    let encoded: |limits|::RecordStatus = |publication|::pub_write(metadata, @mutable w, scratch);
-                    transition {
-                        encoded.code != |limits|::REC_OK -> declaration_error(encoded.code),
-                        w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
-                        _ -> DeclarationResult::Invalid
-                    }
-                }
+                _ -> canonical_declaration_bytes(bytes, scratch, metadata, fixed)
             }
         }
+    }
+}
+
+machine canonical_declaration_bytes(
+    bytes: @[u8],
+    scratch: @mutable [u8],
+    metadata: @|publication|::PublishedEntryMetadata,
+    fixed: bool
+) -> DeclarationResult
+    terminates?
+{
+    mutable writer: |writer|::RecordWriter;
+    |writer|::rw_init(@mutable writer, |limits|::record_limits_default());
+    writer.fixed_sizes_and_tags = fixed;
+    let encoded: |limits|::RecordStatus = |publication|::pub_write(metadata, @mutable writer, scratch);
+    transition {
+        encoded.code != |limits|::REC_OK -> declaration_error(encoded.code),
+        writer.pos <= scratch.length && same(bytes, @scratch[0..writer.pos], 0) -> DeclarationResult::Read,
+        _ -> DeclarationResult::Invalid
     }
 }
 
