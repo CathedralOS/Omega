@@ -20,6 +20,18 @@ pub(crate) fn projection_base(
     byte_offset: u32,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let byte_view = view_type(source, place).is_some();
+    projection_base_classified(source, builder, row, place, byte_offset, byte_view, None)
+}
+
+fn projection_base_classified(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
+    place: PlaceId,
+    byte_offset: u32,
+    byte_view: bool,
+    known_element_view: Option<bool>,
+) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let view_offset = if byte_view {
         builder.transport.view(place).map(|view| view.byte_offset)
     } else {
@@ -28,7 +40,10 @@ pub(crate) fn projection_base(
             .element_view(place)
             .map(|view| view.byte_offset)
     };
-    if !byte_view && view_offset.is_none() && element_view_type(source, place).is_none() {
+    if !byte_view
+        && view_offset.is_none()
+        && !known_element_view.unwrap_or_else(|| element_view_type(source, place).is_some())
+    {
         return Ok(builder
             .transport
             .pointers
@@ -91,8 +106,9 @@ pub(crate) fn projection_origin<'slots, Slot: PreparedPointerChase>(
     byte_offset: u32,
     mut slots: &'slots [Slot],
 ) -> Result<(Option<VirtualRegisterId>, &'slots [Slot]), SelectedInstructionError> {
-    let root_view =
-        view_type(source, place).is_some() || element_view_type(source, place).is_some();
+    let byte_view = view_type(source, place).is_some();
+    let element_view = !byte_view && element_view_type(source, place).is_some();
+    let root_view = byte_view || element_view;
     let pointer = if root_view {
         if let Some(first) = slots.first() {
             if first.byte_offset() != 0
@@ -103,11 +119,19 @@ pub(crate) fn projection_origin<'slots, Slot: PreparedPointerChase>(
             }
             slots = &slots[1..];
         }
-        projection_base(source, builder, row, place, byte_offset)?
+        projection_base_classified(
+            source,
+            builder,
+            row,
+            place,
+            byte_offset,
+            byte_view,
+            Some(element_view),
+        )?
     } else if !slots.is_empty() {
         Some(super::super::place_pointer(builder, row, place, 0)?)
     } else {
-        projection_base(source, builder, row, place, byte_offset)?
+        projection_base_classified(source, builder, row, place, byte_offset, false, Some(false))?
     };
     Ok((pointer, slots))
 }
@@ -120,6 +144,9 @@ pub(crate) fn scale(
     address: VirtualRegisterId,
     indices: &[LegalizedRuntimeIndexOperand],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if indices.is_empty() {
+        return Ok(address);
+    }
     scale_at_site(
         builder,
         super::super::provenance(row),
@@ -295,6 +322,9 @@ pub(crate) fn cross_references<Slot: PreparedPointerChase>(
     indices: &[LegalizedRuntimeIndexOperand],
     pointer_slots: &[Slot],
 ) -> Result<(VirtualRegisterId, usize), SelectedInstructionError> {
+    if pointer_slots.is_empty() {
+        return Ok((pointer, 0));
+    }
     cross_references_at_site(
         builder,
         super::super::provenance(row),

@@ -1,0 +1,220 @@
+use structural_references_and_descriptors.omg as refs;
+
+public trait StructuralReferencesAndDescriptorsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_descriptor_tables_and_runtime_address()
+    satisfies StructuralReferencesAndDescriptorsTests::run
+    crashes? Trap
+{
+    let tr_x86: |refs|::DescriptorTablePlan = |refs|::plan_descriptor_table_op(|refs|::DescriptorTableOpKind::ActivateTaskRegister, 8u64, true);
+    assert_true(tr_x86.valid);
+    assert_true(tr_x86.gdt_byte_count == 64u64);
+    assert_true(tr_x86.tss_byte_count == 104u64);
+    assert_true(tr_x86.snapshot_byte_count == 10u64);
+    assert_true(tr_x86.input_operand_count == 5u64);
+    assert_true(tr_x86.total_operand_count == 6u64);
+    assert_true(tr_x86.memory_access_count == 4u64);
+
+    let reload_cs: |refs|::DescriptorTablePlan = |refs|::plan_descriptor_table_op(|refs|::DescriptorTableOpKind::ReloadCodeSegment, 6u64, true);
+    assert_true(reload_cs.valid && reload_cs.gdt_byte_count == 48u64 && reload_cs.total_operand_count == 5u64 && reload_cs.memory_access_count == 3u64);
+
+    let read_tr: |refs|::DescriptorTablePlan = |refs|::plan_descriptor_table_op(|refs|::DescriptorTableOpKind::ReadTaskRegister, 0u64, true);
+    assert_true(read_tr.valid && read_tr.input_operand_count == 0u64 && read_tr.total_operand_count == 1u64);
+
+    let non_x86: |refs|::DescriptorTablePlan = |refs|::plan_descriptor_table_op(|refs|::DescriptorTableOpKind::ActivateTaskRegister, 8u64, false);
+    assert_true(!non_x86.valid);
+
+    let ext64: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 64u64, true);
+    match ext64 {
+        |refs|::IndexExtensionKind::Identity64 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let ext_u16: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 16u64, true);
+    match ext_u16 {
+        |refs|::IndexExtensionKind::ZeroExtendU16 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let ext_i32: |refs|::IndexExtensionKind = |refs|::classify_index_extension(true, 32u64, true);
+    match ext_i32 {
+        |refs|::IndexExtensionKind::SignExtendI32 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let ext_bad: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 128u64, true);
+    match ext_bad {
+        |refs|::IndexExtensionKind::Invalid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let ext_mismatch: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 32u64, false);
+    match ext_mismatch {
+        |refs|::IndexExtensionKind::Invalid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let orig_consume: |refs|::AddressOriginKind = |refs|::classify_address_origin(true, false, 2u64, 0u64, 0u64, 0u64, false);
+    match orig_consume {
+        |refs|::AddressOriginKind::RootViewConsumeSlot -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let orig_bad: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, true, 1u64, 8u64, 0u64, 0u64, false);
+    match orig_bad {
+        |refs|::AddressOriginKind::InvalidFirstSlot -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let orig_slots: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, false, 1u64, 16u64, 0u64, 1u64, false);
+    match orig_slots {
+        |refs|::AddressOriginKind::StoragePointerWithSlots -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let orig_direct: |refs|::AddressOriginKind = |refs|::classify_address_origin(false, false, 0u64, 0u64, 0u64, 0u64, false);
+    match orig_direct {
+        |refs|::AddressOriginKind::BaseDirect -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let slots: [|refs|::PointerChaseSlot; 2] = [
+        |refs|::PointerChaseSlot {
+            byte_offset: 8u64,
+            index_start: 0u64,
+            index_end: 1u64,
+            scalar_descriptor: false
+        },
+        |refs|::PointerChaseSlot {
+            byte_offset: 16u64,
+            index_start: 1u64,
+            index_end: 3u64,
+            scalar_descriptor: false
+        }
+    ];
+    let chase_ok: |refs|::PointerChaseResult = |refs|::validate_pointer_chase_slots(@slots[..], 4u64);
+    assert_true(chase_ok.valid && chase_ok.leaf_index_start == 3u64 && chase_ok.load_count == 2u64);
+
+    let bad_slots: [|refs|::PointerChaseSlot; 1] = [|refs|::PointerChaseSlot { byte_offset: 0u64, index_start: 0u64, index_end: 1u64, scalar_descriptor: true }];
+    let chase_bad: |refs|::PointerChaseResult = |refs|::validate_pointer_chase_slots(@bad_slots[..], 2u64);
+    assert_true(!chase_bad.valid);
+}
+
+public machine test_descriptor_operands_and_reference_establishment()
+    satisfies StructuralReferencesAndDescriptorsTests::run
+    crashes? Trap
+{
+    let r_empty: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(0u64, |refs|::FootprintWriteKind::None);
+    match r_empty {
+        |refs|::MemoryAccessRoleKind::ReadStorage -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let w_empty: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(0u64, |refs|::FootprintWriteKind::Scalar);
+    match w_empty {
+        |refs|::MemoryAccessRoleKind::WriteStorage -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let w_idx: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(2u64, |refs|::FootprintWriteKind::Structural);
+    match w_idx {
+        |refs|::MemoryAccessRoleKind::WriteIndexedStructural -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let fast: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(true, true, true, false, false, 0u64, false, false, 0u64);
+    match fast.kind {
+        |refs|::DescriptorBackingKind::CompletedViewFastPath -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let owned_seq: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, true, 16u64, false, false, 24u64);
+    match owned_seq.kind {
+        |refs|::DescriptorBackingKind::OwnedSequenceOffset -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(owned_seq.address_width == 0u64 && owned_seq.effective_offset == 40u64);
+
+    let bounded: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, false, 0u64, true, false, 32u64);
+    match bounded.kind {
+        |refs|::DescriptorBackingKind::BoundedOwnedOffset8 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(bounded.address_width == 8u64 && bounded.effective_offset == 40u64);
+
+    let fixed_arr: |refs|::DescriptorBackingPlan = |refs|::plan_descriptor_backing(false, false, false, false, false, 0u64, false, true, 12u64);
+    match fixed_arr.kind {
+        |refs|::DescriptorBackingKind::FixedByteArrayOffset0 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(fixed_arr.address_width == 0u64 && fixed_arr.effective_offset == 12u64);
+
+    let w1: |refs|::DescriptorWriteLayout = |refs|::plan_descriptor_write(false);
+    assert_true(w1.byte_size == 8u64 && w1.alignment == 8u64 && w1.store_count == 1u64);
+    let w2: |refs|::DescriptorWriteLayout = |refs|::plan_descriptor_write(true);
+    assert_true(w2.byte_size == 16u64 && w2.alignment == 8u64 && w2.store_count == 2u64);
+
+    assert_true(|refs|::select_opened_package_argument(4096u64, 8192u64, 0u64) == 8192u64);
+    assert_true(|refs|::select_opened_package_argument(4096u64, 8192u64, 7u64) == 4096u64);
+
+    assert_true(|refs|::validate_borrow_at_operands(true, false, true, 64u64, false, true, 64u64));
+    assert_true(!|refs|::validate_borrow_at_operands(true, true, true, 64u64, false, true, 64u64));
+    assert_true(|refs|::validate_borrow_at_operands(false, true, true, 64u64, false, false, 0u64));
+    assert_true(!|refs|::validate_borrow_at_operands(false, false, true, 64u64, false, false, 0u64));
+}
