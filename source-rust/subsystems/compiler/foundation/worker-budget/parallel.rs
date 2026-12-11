@@ -1040,9 +1040,10 @@ impl<I: IndexedParallelIterator> IndexedParallelIterator for Enumerate<I> {
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, (usize, I::Item)) + Sync,
     {
-        self.base.drive_with_step(step, init, |state, idx, item| {
-            consumer(state, idx, (idx, item))
-        });
+        self.base
+            .drive_with_step(step, init, |state, item_index, item| {
+                consumer(state, item_index, (item_index, item))
+            });
     }
 }
 
@@ -1112,9 +1113,9 @@ where
         let f = &self.f;
         self.base.drive_with_init(
             || (),
-            |(), idx, item| {
-                // SAFETY: `idx` is uniquely claimed.
-                unsafe { out.write(idx, f(item)) };
+            |(), item_index, item| {
+                // SAFETY: `item_index` is uniquely claimed.
+                unsafe { out.write(item_index, f(item)) };
             },
         );
         out.into_vec()
@@ -1151,7 +1152,9 @@ where
     {
         let f = &self.f;
         self.base
-            .drive_with_step(step, init, |state, idx, item| consumer(state, idx, f(item)));
+            .drive_with_step(step, init, |state, item_index, item| {
+                consumer(state, item_index, f(item))
+            });
     }
 }
 
@@ -1177,10 +1180,11 @@ where
         }
         let out = SlotVec::empty(len);
         let f = &self.f;
-        self.base.drive_with_init(self.init, |state, idx, item| {
-            // SAFETY: `idx` is uniquely claimed.
-            unsafe { out.write(idx, f(state, item)) };
-        });
+        self.base
+            .drive_with_init(self.init, |state, item_index, item| {
+                // SAFETY: `item_index` is uniquely claimed.
+                unsafe { out.write(item_index, f(state, item)) };
+            });
         out.into_vec()
     }
 
@@ -1219,7 +1223,7 @@ where
         self.base.drive_with_step(
             step,
             || (init(), init2()),
-            |(s1, s2), idx, item| consumer(s2, idx, f(s1, item)),
+            |(s1, s2), item_index, item| consumer(s2, item_index, f(s1, item)),
         );
     }
 }
@@ -1245,10 +1249,10 @@ where
         let predicate = &self.predicate;
         self.base.drive_with_init(
             || (),
-            |(), idx, item| {
+            |(), item_index, item| {
                 let keep = predicate(&item).then_some(item);
-                // SAFETY: `idx` is uniquely claimed.
-                unsafe { out.write(idx, keep) };
+                // SAFETY: `item_index` is uniquely claimed.
+                unsafe { out.write(item_index, keep) };
             },
         );
         out.into_flattened_options()
@@ -1277,9 +1281,9 @@ where
         let f = &self.f;
         self.base.drive_with_init(
             || (),
-            |(), idx, item| {
-                // SAFETY: `idx` is uniquely claimed.
-                unsafe { out.write(idx, f(item)) };
+            |(), item_index, item| {
+                // SAFETY: `item_index` is uniquely claimed.
+                unsafe { out.write(item_index, f(item)) };
             },
         );
         out.into_flattened_options()
@@ -1308,10 +1312,10 @@ where
         let f = &self.f;
         self.base.drive_with_init(
             || (),
-            |(), idx, item| {
+            |(), item_index, item| {
                 let nested = f(item).into_par_iter().collect_vec();
-                // SAFETY: `idx` is uniquely claimed.
-                unsafe { out.write(idx, nested) };
+                // SAFETY: `item_index` is uniquely claimed.
+                unsafe { out.write(item_index, nested) };
             },
         );
         out.into_flattened_vecs()
