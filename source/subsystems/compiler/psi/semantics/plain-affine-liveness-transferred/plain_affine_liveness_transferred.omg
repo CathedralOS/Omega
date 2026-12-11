@@ -1,0 +1,427 @@
+// Plain-affine transferred-input second-move detection and backward place liveness.
+// Mirrors source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/{transferred_inputs.rs, walk/liveness.rs}.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const DEF_OPERATION_RESULT: u64 = 0u64;
+public const DEF_OWNED_PARAM: u64 = 1u64;
+public const DEF_OWNED_BLOCK_PARAM: u64 = 2u64;
+public const DEF_OTHER: u64 = 3u64;
+
+public const OP_READ: u64 = 0u64;
+public const OP_OWNED_MOVE: u64 = 1u64;
+public const OP_FIELD_STORE: u64 = 2u64;
+public const OP_BORROW_OR_EXPOSED_USE: u64 = 3u64;
+
+public const LIVE_INVALID: u64 = 0u64;
+public const LIVE_FALSE: u64 = 1u64;
+public const LIVE_TRUE: u64 = 2u64;
+
+public data PlaceDefInfo [copy] {
+    kind: u64;
+    producer_op: u64;
+    param_block: u64;
+}
+
+public data OpEventRow [copy] {
+    block_id: u64;
+    ordinal: u64;
+    op_id: u64;
+    defines_root: bool;
+    kind: u64;
+    store_value_is_root: bool;
+    uses_root_non_owned: bool;
+}
+
+public data MoveRow [copy] {
+    block_id: u64;
+    ordinal: u64;
+    op_id: u64;
+    root_place: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data SecondMoveResult [copy] {
+    found: bool;
+    operation_id: u64;
+    root_place: u64;
+}
+
+public data BlockTransferRow [copy] {
+    uses_mask: u64;
+    defs_mask: u64;
+    succ_start: u64;
+    succ_len: u64;
+}
+
+public data LastUseRow [copy] {
+    place_id: u64;
+    last_ordinal: u64;
+}
+
+// --- Transferred-input second-move detection (transferred_inputs.rs) ---
+
+public machine dominates(
+    dom_matrix: @[bool],
+    block_count: u64,
+    a: u64,
+    b: u64
+) -> bool {
+    match a < block_count && b < block_count && block_count <= 256u64 {
+        false -> false,
+        true -> {
+            let idx: u64 = a * block_count + b;
+            match idx < dom_matrix.length {
+                true -> dom_matrix[idx],
+                false -> false
+            }
+        }
+    }
+}
+
+public machine position_before(
+    dom_matrix: @[bool],
+    block_count: u64,
+    earlier_blk: u64,
+    earlier_ord: u64,
+    later_blk: u64,
+    later_ord: u64
+) -> bool {
+    match earlier_blk == later_blk {
+        true -> earlier_ord < later_ord,
+        false -> dominates(dom_matrix, block_count, earlier_blk, later_blk)
+    }
+}
+
+machine stays_moved_ops_loop(
+    dom_matrix: @[bool],
+    block_count: u64,
+    ops: @[OpEventRow],
+    idx: u64,
+    has_producer_def: bool,
+    producer_op: u64,
+    first_blk: u64,
+    first_ord: u64,
+    defined: bool
+) -> bool
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx < ops.length {
+        false -> defined,
+        true -> {
+            let op: OpEventRow = ops[idx];
+            let def_ok: bool = match op.defines_root {
+                false -> true,
+                true ->
+                    !defined && has_producer_def && op.op_id == producer_op && position_before(
+                        dom_matrix,
+                        block_count,
+                        op.block_id,
+                        op.ordinal,
+                        first_blk,
+                        first_ord
+                    )
+            };
+            match def_ok {
+                false -> false,
+                true -> {
+                    let next_defined: bool = defined || op.defines_root;
+                    let safe_kind: bool = op.kind == OP_READ || op.kind == OP_OWNED_MOVE || (op.kind == OP_FIELD_STORE && !op.store_value_is_root
+                        && position_before(dom_matrix, block_count, op.block_id, op.ordinal, first_blk, first_ord));
+                    match !safe_kind && op.uses_root_non_owned {
+                        true -> false,
+                        false ->
+                            stays_moved_ops_loop(dom_matrix, block_count, ops, idx + 1u64, has_producer_def, producer_op, first_blk, first_ord, next_defined)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine stays_moved(
+    dom_matrix: @[bool],
+    block_count: u64,
+    def_info: PlaceDefInfo,
+    ops: @[OpEventRow],
+    terminator_borrows_root: bool,
+    first_blk: u64,
+    first_ord: u64
+) -> bool {
+    match terminator_borrows_root {
+        true -> false,
+        false ->
+            match def_info.kind {
+                0u64 -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, true, def_info.producer_op, first_blk, first_ord, false),
+                1u64 -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, false, 0u64, first_blk, first_ord, true),
+                2u64 ->
+                    match dominates(dom_matrix, block_count, def_info.param_block, first_blk) {
+                        false -> false,
+                        true -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, false, 0u64, first_blk, first_ord, true)
+                    },
+                _ -> false
+            }
+    }
+}
+
+machine path_is_prefix_loop(
+    paths: @[u64],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len && a_start <= paths.length && len <= paths.length - a_start && b_start <= paths.length && len <= paths.length - b_start
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match paths[a_start + idx] == paths[b_start + idx] {
+                false -> false,
+                true -> path_is_prefix_loop(paths, a_start, b_start, len, idx + 1u64)
+            }
+    }
+}
+
+public machine paths_prefix_overlap(
+    paths: @[u64],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool {
+    let min_len: u64 = match a_len <= b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    match a_start <= paths.length && min_len <= paths.length - a_start && b_start <= paths.length && min_len <= paths.length - b_start {
+        false -> false,
+        true -> path_is_prefix_loop(paths, a_start, b_start, min_len, 0u64)
+    }
+}
+
+machine find_earlier_move_loop(
+    dom_matrix: @[bool],
+    block_count: u64,
+    def_info: PlaceDefInfo,
+    ops: @[OpEventRow],
+    terminator_borrows_root: bool,
+    moves: @[MoveRow],
+    paths: @[u64],
+    later: MoveRow,
+    first_idx: u64
+) -> bool
+    requires first_idx <= moves.length
+    terminates by moves.length - first_idx
+{
+    match first_idx < moves.length {
+        false -> false,
+        true -> {
+            let first: MoveRow = moves[first_idx];
+            let hit: bool = first.root_place == later.root_place && paths_prefix_overlap(
+                paths,
+                first.path_start,
+                first.path_len,
+                later.path_start,
+                later.path_len
+            ) && position_before(dom_matrix, block_count, first.block_id, first.ordinal, later.block_id, later.ordinal) && stays_moved(
+                dom_matrix,
+                block_count,
+                def_info,
+                ops,
+                terminator_borrows_root,
+                first.block_id,
+                first.ordinal
+            );
+            match hit {
+                true -> true,
+                false -> find_earlier_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later, first_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_second_move_loop(
+    dom_matrix: @[bool],
+    block_count: u64,
+    def_info: PlaceDefInfo,
+    ops: @[OpEventRow],
+    terminator_borrows_root: bool,
+    moves: @[MoveRow],
+    paths: @[u64],
+    later_idx: u64
+) -> SecondMoveResult
+    requires later_idx <= moves.length
+    terminates by moves.length - later_idx
+{
+    match later_idx < moves.length {
+        false -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
+        true -> {
+            let later: MoveRow = moves[later_idx];
+            match find_earlier_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later, 0u64) {
+                true -> SecondMoveResult {
+                        found: true,
+                        operation_id: later.op_id,
+                        root_place: later.root_place
+                    },
+                false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later_idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine find_second_transferred_move(
+    dom_matrix: @[bool],
+    block_count: u64,
+    def_info: PlaceDefInfo,
+    ops: @[OpEventRow],
+    terminator_borrows_root: bool,
+    moves: @[MoveRow],
+    paths: @[u64]
+) -> SecondMoveResult {
+    match moves.length < 2u64 {
+        true -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
+        false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, 0u64)
+    }
+}
+
+// --- Backward place liveness fixpoint & borrowed address last-use queries (walk/liveness.rs) ---
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine union_succs_loop(
+    succs: @[u64],
+    idx: u64,
+    end: u64,
+    live: @[u64],
+    acc: u64
+) -> u64
+    requires idx <= end && end <= succs.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> acc,
+        true -> {
+            let target: u64 = succs[idx];
+            let next_acc: u64 = match target < live.length {
+                true -> acc | live[target],
+                false -> acc
+            };
+            union_succs_loop(succs, idx + 1u64, end, live, next_acc)
+        }
+    }
+}
+
+machine liveness_sweep_loop(
+    transfers: @[BlockTransferRow],
+    succs: @[u64],
+    live: @mutable [u64],
+    idx: u64,
+    changed: bool
+) -> bool
+    requires idx <= transfers.length
+    terminates by transfers.length - idx
+{
+    match idx < transfers.length && idx < live.length {
+        false -> changed,
+        true -> {
+            let tr: BlockTransferRow = transfers[idx];
+            let succ_union: u64 = match tr.succ_start <= succs.length && tr.succ_len <= succs.length - tr.succ_start {
+                true -> union_succs_loop(succs, tr.succ_start, tr.succ_start + tr.succ_len, @live[..], 0u64),
+                false -> 0u64
+            };
+            let before: u64 = (succ_union & (tr.defs_mask ^ U64_MAX)) | tr.uses_mask;
+            match live[idx] != before {
+                true -> {
+                    live[idx] = before;
+                    liveness_sweep_loop(transfers, succs, live, idx + 1u64, true)
+                },
+                false -> liveness_sweep_loop(transfers, succs, live, idx + 1u64, changed)
+            }
+        }
+    }
+}
+
+machine liveness_fixpoint_loop(
+    transfers: @[BlockTransferRow],
+    succs: @[u64],
+    live: @mutable [u64],
+    fuel: u64
+)
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> {
+        },
+        false ->
+            match liveness_sweep_loop(transfers, succs, live, 0u64, false) {
+                false -> {
+                },
+                true -> liveness_fixpoint_loop(transfers, succs, live, fuel - 1u64)
+            }
+    }
+}
+
+public machine live_entries_fixpoint(
+    transfers: @[BlockTransferRow],
+    succs: @[u64],
+    live_out: @mutable [u64],
+    fuel: u64
+) {
+    clear_u64_loop(live_out, 0u64);
+    liveness_fixpoint_loop(transfers, succs, live_out, fuel)
+}
+
+machine find_last_use_loop(
+    last_uses: @[LastUseRow],
+    place_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= last_uses.length
+    terminates by last_uses.length - idx
+{
+    match idx < last_uses.length {
+        false -> last_uses.length,
+        true ->
+            match last_uses[idx].place_id == place_id {
+                true -> idx,
+                false -> find_last_use_loop(last_uses, place_id, idx + 1u64)
+            }
+    }
+}
+
+public machine borrowed_address_is_live(
+    block_end: u64,
+    last_uses: @[LastUseRow],
+    place_id: u64,
+    at_ordinal: u64
+) -> u64 {
+    match at_ordinal > block_end {
+        true -> LIVE_INVALID,
+        false -> {
+            let pos: u64 = find_last_use_loop(last_uses, place_id, 0u64);
+            match pos < last_uses.length && at_ordinal <= last_uses[pos].last_ordinal {
+                true -> LIVE_TRUE,
+                false -> LIVE_FALSE
+            }
+        }
+    }
+}
