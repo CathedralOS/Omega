@@ -1,3 +1,6 @@
+use {omega}/language/core/memory/unsafe.omg as foreign_authority;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -34,19 +37,64 @@ public machine run_cli_loop(
     requires first_len <= first_line.length
     blocks?
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+{
+    let status: i32 = match |vm|::VirtualMemoryHost::try_allocate(size_of::<|pops|::ProgramArena>()) {
+        |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+            mutable storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena> = |run|::Run::initialize_zeroed::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move pages);
+            let slots: @mutable [|pops|::ProgramArena] = |run|::Run::as_mut_slice::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(@mutable storage);
+            let result: i32 = blocks? run_lines(first_line, first_len, first_eof, slots);
+            release_program(move storage);
+            result
+        },
+        _ -> 1
+    };
+    |process_exit|::ProcessExit::exit_process(status);
+}
+
+machine run_lines(
+    first_line: @[u8],
+    first_len: u64,
+    first_eof: bool,
+    slots: @mutable [|pops|::ProgramArena]
+) -> i32
+    requires first_len <= first_line.length
+    blocks?
+    terminates?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+{
+    transition slots.length == 1 {
+        true -> {
+            blocks? process_lines(first_line, first_len, first_eof, @mutable slots[0]);
+            0
+        },
+        _ -> 1
+    }
+}
+
+machine process_lines(
+    first_line: @[u8],
+    first_len: u64,
+    first_eof: bool,
+    program: @mutable |pops|::ProgramArena
+)
+    requires first_len <= first_line.length
+    blocks?
+    terminates?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
 {
     mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable src_buf: [u8; 65536];
     mutable line_buf: [u8; 512];
 
-    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs);
+    blocks? |lr_stm|::process_line(first_line, first_len, @mutable src_buf, @mutable ts, program, @mutable ir, @mutable cs);
     transition first_eof {
         true -> done(),
-        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs)
+        _ -> blocks? next_line(@mutable line_buf, @mutable src_buf, @mutable ts, program, @mutable ir, @mutable cs)
     }
 
     machine next_line(
@@ -59,7 +107,7 @@ public machine run_cli_loop(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     {
         let rr: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition rr {
@@ -82,7 +130,7 @@ public machine run_cli_loop(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     {
         let len: u64 = match count <= 512 {
             true -> count,
@@ -106,7 +154,7 @@ public machine run_cli_loop(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+        reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     {
         transition count > 0 {
             true -> blocks? handle_more(line_buf, count, true, src_buf, ts, prog, ir, cs),
@@ -114,11 +162,7 @@ public machine run_cli_loop(
         }
     }
 
-    machine done()
-        reaches |process_exit|::ProcessExit
-        terminates?
-    {
-        |process_exit|::ProcessExit::exit_process(0);
+    machine done() {
     }
 }
 
@@ -187,6 +231,11 @@ public machine read_os_argv(
 
 // --- Direct OS Argv Leaf Command Handlers (Multi-File Project Loader) ---
 
+// The program arena spans loading, checking and execution. Keep its full capacity
+// without charging every nested compiler pass for its storage on the stack.
+domain<T> T::ProjectPages;
+data ProjectStorage = |run|::Run<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>;
+
 machine os_exec_with_file(
     av: @|cli_spec|::CliArgv,
     plan: @|cli_spec|::SpecCliPlan,
@@ -196,19 +245,68 @@ machine os_exec_with_file(
 ) -> i32
     requires true
     blocks?
-    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
+    terminates?
+{
+    match |vm|::VirtualMemoryHost::try_allocate(size_of::<|pops|::ProgramArena>()) {
+        |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+            mutable storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena> = |run|::Run::initialize_zeroed::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move pages);
+            let slots: @mutable [|pops|::ProgramArena] = |run|::Run::as_mut_slice::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(@mutable storage);
+            let status: i32 = blocks? run_project(av, plan, path, out_path, budget, slots);
+            release_program(move storage);
+            status
+        },
+        _ -> project_storage_error(path)
+    }
+}
+
+machine release_program(
+    storage: ProjectStorage in |run|::Run::Live<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let allocation: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|pops|::ProgramArena in ProjectPages, |pops|::ProgramArena>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move allocation);
+}
+
+machine project_storage_error(
+    path: @[u8]
+) -> i32
+    reaches |process_authority|::StandardError
+    terminates?
+{
+    |lr_hlp|::report_err_simple("cli", path, "cannot allocate the program arena");
+    1
+}
+
+machine run_project(
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    path: @[u8],
+    out_path: @[u8],
+    budget: u64,
+    slots: @mutable [|pops|::ProgramArena]
+) -> i32
+    requires true
+    blocks?
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     terminates?
 {
     mutable pool: |pl_pool|::ProjectPool;
     mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
     transition {
+        slots.length != 1 -> project_storage_error(path),
+        plan.cmd == |cli_spec|::SCMD_BATCH_CHECK -> blocks? |lr_stm|::os_handle_batch_check_manifest(path, plan, @mutable slots[0]),
         !|bytes|::no_nul(path) -> {
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
             1
         },
-        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable prog),
-        _ -> blocks? do_project_cmd(av, plan, path, out_path, budget, @mutable pool, @mutable ts, @mutable prog)
+        plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable slots[0]),
+        _ -> blocks? do_project_cmd(av, plan, path, out_path, budget, @mutable pool, @mutable ts, @mutable slots[0])
     }
 
     machine do_source_parse(
@@ -266,7 +364,7 @@ machine os_exec_with_file(
         prog: @mutable |pops|::ProgramArena
     ) -> i32
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -323,7 +421,7 @@ machine os_exec_with_file(
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         match pool.streaming_mode {
@@ -384,7 +482,7 @@ machine os_exec_with_file(
         ) -> i32
             requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
             blocks?
-            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+            reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
             terminates?
         {
             match pool.streaming_mode {
@@ -1041,7 +1139,7 @@ machine os_exec_with_file(
     ) -> i32
         requires pool.len <= |loader|::POOL_CAP
         blocks?
-        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
         terminates?
     {
         let src: @[u8] = @pool.buf[0..pool.len];
@@ -1148,7 +1246,7 @@ public machine run_os_argv(
     crashes? Trap
     crashes? Abort
     terminates?
-    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
 {
     mutable plan: |cli_spec|::SpecCliPlan;
     let is_sc: bool = is_scan_argv(av);
@@ -1210,7 +1308,7 @@ public machine run_os_argv(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE
             || plan.cmd == |cli_spec|::SCMD_PKG_HELP;
@@ -1231,7 +1329,7 @@ public machine run_os_argv(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         transition plan.cmd == |cli_spec|::SCMD_BATCH_CHECK {
             true -> blocks? dispatch_batch_check(av, plan),
@@ -1245,7 +1343,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let in_s: u64 = plan.input_start as u64;
         let in_l: u64 = plan.input_len as u64;
@@ -1254,7 +1354,7 @@ public machine run_os_argv(
             _ -> 0
         };
         transition in_l > 0 && in_s <= in_e && in_e <= 2048 {
-            true -> blocks? finish(blocks? |lr_stm|::os_handle_batch_check_manifest(@av.buf[in_s..in_e], plan)),
+            true -> blocks? finish(blocks? os_exec_with_file(av, plan, @av.buf[in_s..in_e], "", 0)),
             _ -> fail_usage(64, "usage: omega batch-check <manifest.txt> | omega scan-list <manifest.txt>")
         }
     }
@@ -1267,7 +1367,7 @@ public machine run_os_argv(
         crashes? Trap
         crashes? Abort
         terminates?
-        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let art_s: u64 = plan.inspect_artifact_start as u64;
         let art_l: u64 = plan.inspect_artifact_len as u64;
@@ -1336,7 +1436,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let is_file_cmd: bool = plan.cmd == |cli_spec|::SCMD_CHECK || plan.cmd == |cli_spec|::SCMD_BUILD || plan.cmd == |lr_hlp|::SCMD_LOCAL_SCAN
             || plan.cmd == |cli_spec|::SCMD_RUN || plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE || plan.cmd == |cli_spec|::SCMD_PSI_INSPECT;
@@ -1370,7 +1472,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let in_e: u64 = match in_s <= 2048 && in_l <= 2048 - in_s {
             true -> in_s + in_l,
@@ -1389,7 +1493,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         mutable found: [u8; 512];
         let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
@@ -1409,7 +1515,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         let out_e: u64 = match out_s <= 2048 && out_l <= 2048 - out_s {
             true -> out_s + out_l,
@@ -1439,7 +1547,9 @@ public machine run_os_argv(
     )
         blocks?
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost + |foreign_authority|::ForeignCodeExecution
     {
         mutable out_buf: [u8; 512];
         let is_win: bool = plan.target == |cli|::TGT_NONE || plan.target == |cli|::TGT_WINDOWS_X86_64 || plan.target == |cli|::TGT_WINDOWS_ARM64;

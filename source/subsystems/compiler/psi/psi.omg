@@ -1218,7 +1218,7 @@ public machine resolve_domain_list_mask_in_file(
                     true -> separator_pos + 1,
                     _ -> span_end
                 };
-                match added_mask != 0 && next_cursor <= span_end {
+                match added_mask != 0 && next_cursor <= span_end && span_end - next_cursor < span_end - cursor {
                     true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask, owner_file),
                     _ -> 0
                 }
@@ -1536,7 +1536,7 @@ public machine resolve_domain_list_mask_mut(
                     true -> comma_pos + 1,
                     _ -> span_end
                 };
-                match added_mask != 0 && next_cursor <= span_end {
+                match added_mask != 0 && next_cursor <= span_end && span_end - next_cursor < span_end - cursor {
                     true -> scan_domain_list(source_bytes, program, base_type, next_cursor, span_end, accumulated_mask | added_mask),
                     _ -> 0
                 }

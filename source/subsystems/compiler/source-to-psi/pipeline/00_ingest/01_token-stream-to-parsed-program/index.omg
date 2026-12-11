@@ -1158,8 +1158,12 @@ machine resolve_layouts_ex(
             _ -> {
             }
         };
-        transition d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64) {
-            true -> |ityp|::resolve_machine_lifetimes(src, prog, did),
+        // A native requirement needs the same resolved type IDs as a callable
+        // alias. Keep the original lifetime links for retained arguments.
+        transition {
+            !is_template && (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0 -> resolve_callable_sig(src, prog, did, d.ret_type_start, d.ret_type_len),
+            d.param_count > 0 || (d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64) ->
+                |ityp|::resolve_machine_lifetimes(src, prog, did),
             _ -> true
         }
     }

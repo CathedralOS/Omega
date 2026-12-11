@@ -3031,6 +3031,7 @@ machine cli_find_next_needed(
 
 // Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and encode `.psi` wire bytes for an already-indexed `ProgramArena` under `prov`.
 public data NativeLayoutRetention {
+    enabled: bool;
     needed: bool;
     incomplete: bool;
     output: |obuf|::OutputBuffer;
@@ -3065,7 +3066,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
 ) -> bool
     terminates?
 {
-    mutable disabled: [NativeLayoutRetention; 0];
+    mutable disabled: NativeLayoutRetention;
     cli_emit_loaded_prog_psi_with_layouts(
         src,
         entry_fid,
@@ -3080,7 +3081,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         cs,
         psi_mod,
         psi_buf,
-        @mutable disabled[..]
+        @mutable disabled
     )
 }
 
@@ -3098,17 +3099,17 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
-    retention: @mutable [NativeLayoutRetention]
+    retention: @mutable NativeLayoutRetention
 ) -> bool
     terminates?
 {
     |sa_cor|::reset_excl_facts(ef);
     |psi_wire|::reset_psi_module(psi_mod);
-    match retention.length > 0 {
+    match retention.enabled {
         true -> {
-            retention[0].needed = false;
-            retention[0].incomplete = false;
-            |emit|::reset_output(@mutable retention[0].output);
+            retention.needed = false;
+            retention.incomplete = false;
+            |emit|::reset_output(@mutable retention.output);
         },
         _ -> {
         }
@@ -3192,7 +3193,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention]
+        retention: @mutable NativeLayoutRetention
     ) -> bool
         terminates?
     {
@@ -3264,7 +3265,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention],
+        retention: @mutable NativeLayoutRetention,
         steps: u64
     ) -> bool
         terminates?
@@ -3323,7 +3324,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention]
+        retention: @mutable NativeLayoutRetention
     ) -> bool
         terminates?
     {
@@ -3372,7 +3373,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention]
+        retention: @mutable NativeLayoutRetention
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3388,10 +3389,10 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
                 ),
             _ -> true
         };
-        match ok && do_emit && retention.length > 0 && retention[0].needed && !retention[0].incomplete {
+        match ok && do_emit && retention.enabled && retention.needed && !retention.incomplete {
             true -> {
-                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable retention[0].output);
-                retention[0].incomplete = !emitted_body;
+                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable retention.output);
+                retention.incomplete = !emitted_body;
             },
             _ -> {
             }
@@ -3442,7 +3443,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention],
+        retention: @mutable NativeLayoutRetention,
         steps: u64
     ) -> bool
         requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
@@ -3530,7 +3531,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
-        retention: @mutable [NativeLayoutRetention]
+        retention: @mutable NativeLayoutRetention
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3594,7 +3595,7 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         did: u64,
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
-        retention: @mutable [NativeLayoutRetention]
+        retention: @mutable NativeLayoutRetention
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3603,9 +3604,9 @@ public machine cli_emit_loaded_prog_psi_with_layouts(
         match ok && !mt.used_unbound_bnd {
             true -> {
                 cli_mark_needed_callees(prog, ir, emitted, needed);
-                match retention.length > 0 && !retention[0].needed && has_code_layout_query(ir, 1) {
+                match retention.enabled && !retention.needed && has_code_layout_query(ir, 1) {
                     true -> {
-                        retention[0].needed = true;
+                        retention.needed = true;
                     },
                     _ -> {
                     }

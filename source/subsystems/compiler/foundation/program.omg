@@ -1207,6 +1207,22 @@ machine canon_try_mod_qual(
     }
 }
 
+// Both canonical forms advance past the same identifier. Carry the smaller
+// remaining byte count through the join, including the one-byte fallback.
+machine next_type_span_position(
+    position: u64,
+    identifier_end: u64,
+    end: u64
+) -> u64
+    requires position < end
+    ensures result > position, result <= end, end - result < end - position
+{
+    match identifier_end > position && identifier_end <= end && end - identifier_end < end - position {
+        true -> identifier_end,
+        _ -> position + 1
+    }
+}
+
 public machine canon_hash_type_span_extend(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -1266,7 +1282,7 @@ public machine canon_hash_type_span_extend(
                     |ptab|::canon_is_ws_b(b) -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, i + 1, end, t_gps, t_gcnt, op_gps, op_gcnt, h),
                     b == 39 -> {
                         let le: u64 = |pops|::canon_scan_lifetime_end(src, i, end);
-                        match le > i && le <= end {
+                        match le > i && le <= end && end - le < end - i {
                             true -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, le, end, t_gps, t_gcnt, op_gps, op_gcnt, h),
                             _ -> {
                                 let h1: u64 = |ptab|::canon_fnv1a_b(h, |ptab|::TPL_TAG_BYTE);
@@ -1277,7 +1293,7 @@ public machine canon_hash_type_span_extend(
                     },
                     b == 124 -> {
                         let qm: |ptab|::CanonModQual = canon_try_mod_qual(src, prog, fid, cur_pkg, i, end);
-                        match qm.matched && qm.next_i > i && qm.next_i <= end {
+                        match qm.matched && qm.next_i > i && qm.next_i <= end && end - qm.next_i < end - i {
                             true -> {
                                 let nh: u64 = hash_pipe(src, qm, h);
                                 walk(src, prog, fid, cur_pkg, cur_fhash, span_s, qm.next_i, end, t_gps, t_gcnt, op_gps, op_gcnt, nh)
@@ -1296,11 +1312,8 @@ public machine canon_hash_type_span_extend(
                             _ -> 0
                         };
                         let nh: u64 = hash_ident(src, cur_pkg, cur_fhash, span_s, i, id_l, t_gps, t_gcnt, op_gps, op_gcnt, h);
-                        let next_i: u64 = match id_e > i && id_e <= end {
-                            true -> id_e,
-                            _ -> i + 1
-                        };
-                        walk(src, prog, fid, cur_pkg, cur_fhash, span_s, next_i, end, t_gps, t_gcnt, op_gps, op_gcnt, nh)
+                        let next_position: u64 = next_type_span_position(i, id_e, end);
+                        walk(src, prog, fid, cur_pkg, cur_fhash, span_s, next_position, end, t_gps, t_gcnt, op_gps, op_gcnt, nh)
                     },
                     _ -> {
                         let h1: u64 = |ptab|::canon_fnv1a_b(h, |ptab|::TPL_TAG_BYTE);
@@ -1636,7 +1649,7 @@ machine canon_emit_type_span(
                     |ptab|::canon_is_ws_b(b) -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, i + 1, end, t_gps, t_gcnt, op_gps, op_gcnt, sidx),
                     b == 39 -> {
                         let le: u64 = |pops|::canon_scan_lifetime_end(src, i, end);
-                        match le > i && le <= end {
+                        match le > i && le <= end && end - le < end - i {
                             true -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, le, end, t_gps, t_gcnt, op_gps, op_gcnt, sidx),
                             _ ->
                                 match emit_byte(39, sidx) {
@@ -1647,7 +1660,7 @@ machine canon_emit_type_span(
                     },
                     b == 124 -> {
                         let qm: |ptab|::CanonModQual = canon_try_mod_qual(src, prog, fid, cur_pkg, i, end);
-                        match qm.matched && qm.next_i > i && qm.next_i <= end {
+                        match qm.matched && qm.next_i > i && qm.next_i <= end && end - qm.next_i < end - i {
                             true ->
                                 match emit_pipe(src, qm, sidx) {
                                     true -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, qm.next_i, end, t_gps, t_gcnt, op_gps, op_gcnt, sidx),
@@ -1666,12 +1679,9 @@ machine canon_emit_type_span(
                             true -> id_e - i,
                             _ -> 0
                         };
-                        let next_i: u64 = match id_e > i && id_e <= end {
-                            true -> id_e,
-                            _ -> i + 1
-                        };
+                        let next_position: u64 = next_type_span_position(i, id_e, end);
                         match emit_ident(src, cur_pkg, cur_fhash, span_s, i, id_l, t_gps, t_gcnt, op_gps, op_gcnt, sidx) {
-                            true -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, next_i, end, t_gps, t_gcnt, op_gps, op_gcnt, sidx),
+                            true -> walk(src, prog, fid, cur_pkg, cur_fhash, span_s, next_position, end, t_gps, t_gcnt, op_gps, op_gcnt, sidx),
                             _ -> false
                         }
                     },

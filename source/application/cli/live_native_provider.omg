@@ -1,0 +1,601 @@
+use {omega}/language/core/memory/unsafe.omg as authority;
+use {omega_interpreter}/native_provider_abi.omg as abi;
+use {omega_interpreter}/psi_wire_codec.omg as wire;
+use {omega_interpreter}/psi_wire.omg as interpreter;
+use {omega_interpreter}/psi_host.omg;
+use {omega_interpreter}/psi_memory.omg as memory;
+use {posix_loader}/posix_loader.omg as loader;
+use {posix_loader}/native_frame.omg;
+
+public data NativeCall [copy] {
+    signature: |wire|::NativeProviderSignature;
+    completion: |wire|::RetainedProviderHome;
+    arguments: [[u64; 16]; 16];
+    result: [u64; 64];
+}
+
+public data NativeProviderSession {
+    ffi_image: |loader|::LoadedProviderImage;
+    provider_images: [|loader|::LoadedProviderImage; 32];
+}
+
+public boundary trait NativeProviderExecution {
+    machine supported(
+    ) -> bool
+        reaches none;
+
+    machine invoke(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        call: @mutable NativeCall
+    ) -> bool
+        reaches |authority|::ForeignCodeExecution
+        terminates?;
+
+    machine finish(
+        session: @mutable NativeProviderSession
+    )
+        reaches |authority|::ForeignCodeExecution
+        terminates?;
+}
+
+public UnsupportedNativeProviderExecution satisfies NativeProviderExecution {
+    machine supported(
+    ) -> bool
+        reaches none
+    {
+        false
+    }
+
+    machine invoke(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        call: @mutable NativeCall
+    ) -> bool
+        reaches |authority|::ForeignCodeExecution
+    {
+        false
+    }
+
+    machine finish(
+        session: @mutable NativeProviderSession
+    )
+        reaches |authority|::ForeignCodeExecution
+    {
+    }
+}
+
+public LinuxNativeProviderExecution satisfies NativeProviderExecution {
+    machine supported(
+    ) -> bool
+        reaches none
+    {
+        true
+    }
+
+    machine invoke(
+        session: @mutable NativeProviderSession,
+        import_index: u64,
+        call: @mutable NativeCall
+    ) -> bool
+        reaches |authority|::ForeignCodeExecution
+        terminates?
+    {
+        invoke_linux(session, import_index, call)
+    }
+
+    machine finish(
+        session: @mutable NativeProviderSession
+    )
+        reaches |authority|::ForeignCodeExecution
+        terminates?
+    {
+        close_provider_images(session, 32);
+        _ = |loader|::close_provider_image(session.ffi_image);
+        session.ffi_image.handle = 0;
+    }
+}
+
+machine close_provider_images(
+    session: @mutable NativeProviderSession,
+    remaining: u64
+)
+    requires remaining <= 32
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    transition remaining > 0 {
+        true -> {
+            let import_index: u64 = remaining - 1;
+            _ = |loader|::close_provider_image(session.provider_images[import_index]);
+            session.provider_images[import_index].handle = 0;
+            transition {
+                _ -> close_provider_images(session, import_index)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine can_run_native_calls(
+    module: @|wire|::PsiModule
+) -> bool
+    terminates?
+{
+    NativeProviderExecution::supported() && supported_operations(module, 1)
+}
+
+machine supported_operations(
+    module: @|wire|::PsiModule,
+    operation_index: u64
+) -> bool
+    requires operation_index <= |wire|::PSI_MAX_OPS
+    terminates by |wire|::PSI_MAX_OPS - operation_index
+{
+    transition operation_index <= module.op_count && operation_index < |wire|::PSI_MAX_OPS {
+        true -> {
+            let import_row: u64 = module.op_native_provider_import[operation_index] as u64;
+            transition {
+                import_row == 0 -> supported_operations(module, operation_index + 1),
+                import_row <= 32 && supported_signature(module.native_provider_signatures[import_row - 1]) -> supported_operations(module, operation_index + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine supported_signature(
+    signature: |wire|::NativeProviderSignature
+) -> bool {
+    signature.requirement > 0 && signature.locator.absolute_image && signature.parameter_count <= 16 && (signature.result_abi.kind == |abi|::ABI_UNIT
+        || supported_value(signature.result_abi)) && supported_parameters(@signature, 0)
+}
+
+machine supported_parameters(
+    signature: @|wire|::NativeProviderSignature,
+    parameter_index: u64
+) -> bool
+    requires parameter_index <= 16
+    terminates by 16 - parameter_index
+{
+    transition {
+        parameter_index == signature.parameter_count -> true,
+        parameter_index < signature.parameter_count && parameter_index < 16 && (supported_value(signature.parameter_abis[parameter_index]) || signature.parameter_abis[parameter_index].kind == |abi|::ABI_BORROW) ->
+            supported_parameters(signature, parameter_index + 1),
+        _ -> false
+    }
+}
+
+machine supported_value(
+    shape: |abi|::NativeValueAbi
+) -> bool {
+    match shape.kind {
+        |abi|::ABI_INTEGER_RECORD ->
+            shape.alignment > 0 && shape.byte_count > 0 && shape.byte_count % shape.alignment == 0 && shape.byte_count / shape.alignment <= 16,
+        |abi|::ABI_SIGNED -> true,
+        |abi|::ABI_UNSIGNED -> true,
+        _ -> false
+    }
+}
+
+data NativeCallTypes [copy] {
+    frame_types: |native_frame|::NativeFrameTypes;
+    integer_types: |native_frame|::NativeIntegerTypes;
+    descriptors: [[u64; 3]; 17];
+    fields: [[u64; 17]; 17];
+    argument_types: [u64; 16];
+    argument_values: [u64; 16];
+}
+
+machine invoke_linux(
+    session: @mutable NativeProviderSession,
+    import_index: u64,
+    call: @mutable NativeCall
+) -> bool
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    let locator: |wire|::NativeProviderLocator = call.signature.locator;
+    transition import_index < 32 && locator.absolute_image && locator.object_length > 0 && locator.object_length < 256 && locator.symbol_length > 0
+            && locator.symbol_length < 256 && locator.version_length < 256 && call.signature.parameter_count <= 16 {
+        true -> {
+            match session.ffi_image.handle == 0 {
+                true -> {
+                    session.ffi_image = |loader|::open_provider_image("/usr/lib/x86_64-linux-gnu/libffi.so.8");
+                },
+                _ -> {
+                }
+            };
+            mutable types: NativeCallTypes;
+            types.frame_types = |native_frame|::resolve_frame_types(session.ffi_image);
+            types.integer_types = |native_frame|::resolve_integer_types(session.ffi_image);
+            let result_type: u64 = lower_type(call.signature.result_abi, @mutable types, 16);
+            transition result_type != 0 && lower_arguments(call, @mutable types, 0) {
+                true -> {
+                    match session.provider_images[import_index].handle == 0 {
+                        true -> {
+                            session.provider_images[import_index] = |loader|::open_provider_image(@locator.object[..locator.object_length]);
+                        },
+                        _ -> {
+                        }
+                    };
+                    let image: |loader|::LoadedProviderImage = session.provider_images[import_index];
+                    let symbol: u64 = |loader|::provider_symbol(image, @locator.symbol[..locator.symbol_length], @locator.version[..locator.version_length]);
+                    (call.completion.provider_instance == 0 || call.completion.provider_instance == image.handle) && |native_frame|::invoke_provider_abi(
+                        symbol,
+                        result_type,
+                        @mutable call.result,
+                        call.signature.parameter_count as u32,
+                        @types.argument_types,
+                        @types.argument_values
+                    )
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lower_arguments(
+    call: @NativeCall,
+    types: @mutable NativeCallTypes,
+    argument_index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        argument_index == call.signature.parameter_count -> true,
+        argument_index < call.signature.parameter_count && argument_index < 16 -> {
+            let argument_type: u64 = lower_type(call.signature.parameter_abis[argument_index], types, argument_index);
+            transition argument_type != 0 && call.signature.parameter_abis[argument_index].kind != |abi|::ABI_UNIT {
+                true -> {
+                    types.argument_types[argument_index] = argument_type;
+                    types.argument_values[argument_index] = address_of(@call.arguments[argument_index]) as u64;
+                    transition {
+                        _ -> lower_arguments(call, types, argument_index + 1)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine lower_type(
+    shape: |abi|::NativeValueAbi,
+    types: @mutable NativeCallTypes,
+    index: u64
+) -> u64
+    terminates?
+{
+    transition {
+        shape.kind == |abi|::ABI_UNIT -> types.frame_types.void_type,
+        shape.kind == |abi|::ABI_BORROW -> types.frame_types.pointer_type,
+        shape.kind == |abi|::ABI_SIGNED -> integer_type(types.integer_types, shape.byte_count, true),
+        shape.kind == |abi|::ABI_UNSIGNED -> integer_type(types.integer_types, shape.byte_count, false),
+        shape.kind == |abi|::ABI_INTEGER_RECORD && index < 17 && shape.alignment > 0 && shape.byte_count % shape.alignment == 0 -> {
+            let field_count: u64 = shape.byte_count / shape.alignment;
+            let field_type: u64 = integer_type(types.integer_types, shape.alignment, false);
+            transition field_count > 0 && field_count <= 16 && field_type != 0 {
+                true -> {
+                    fill_integer_fields(@mutable types.fields[index], field_count, field_type, 0);
+                    transition |native_frame|::initialize_struct_type(@mutable types.descriptors[index], @types.fields[index], field_count) {
+                        true -> address_of(@types.descriptors[index]) as u64,
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
+machine fill_integer_fields(
+    fields: @mutable [u64; 17],
+    field_count: u64,
+    field_type: u64,
+    field_index: u64
+)
+    requires field_index <= 16
+    terminates by 16 - field_index
+{
+    transition field_index < field_count && field_index < 16 {
+        true -> {
+            fields[field_index] = field_type;
+            transition {
+                _ -> fill_integer_fields(fields, field_count, field_type, field_index + 1)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine integer_type(
+    types: |native_frame|::NativeIntegerTypes,
+    byte_count: u64,
+    signed: bool
+) -> u64
+    terminates?
+{
+    transition {
+        byte_count == 1 && signed -> types.sint8_type,
+        byte_count == 2 && signed -> types.sint16_type,
+        byte_count == 4 && signed -> types.sint32_type,
+        byte_count == 8 && signed -> types.sint64_type,
+        byte_count == 1 -> types.uint8_type,
+        byte_count == 2 -> types.uint16_type,
+        byte_count == 4 -> types.uint32_type,
+        byte_count == 8 -> types.uint64_type,
+        _ -> 0
+    }
+}
+
+public machine resume_native_calls(
+    module: @|wire|::PsiModule,
+    suspended: |psi_host|::PsiHostRunResult,
+    state: @mutable |wire|::PsiExecState,
+    storage: @mutable |memory|::PsiMemArena,
+    environment: @mutable |psi_host|::PsiHostEnv
+) -> |psi_host|::PsiHostRunResult
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    mutable session: NativeProviderSession;
+    let finished: |psi_host|::PsiHostRunResult = resume_with_session(module, suspended, state, storage, environment, @mutable session);
+    NativeProviderExecution::finish(@mutable session);
+    finished
+}
+
+machine resume_with_session(
+    module: @|wire|::PsiModule,
+    suspended: |psi_host|::PsiHostRunResult,
+    state: @mutable |wire|::PsiExecState,
+    storage: @mutable |memory|::PsiMemArena,
+    environment: @mutable |psi_host|::PsiHostEnv,
+    session: @mutable NativeProviderSession
+) -> |psi_host|::PsiHostRunResult
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    transition suspended.host_err == |psi_host|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE {
+        true -> {
+            let request: |wire|::PsiHostStep = |interpreter|::psi_exec_step_or_host(module, state);
+            let pending: |psi_host|::PendingNativeProviderSignature = |psi_host|::pending_native_provider_signature(
+                module,
+                state,
+                request,
+                suspended.steps_used
+            );
+            mutable call: NativeCall;
+            call.signature = pending.signature;
+            let result_size: u64 = pending.signature.result_abi.byte_count;
+            transition request.cid > 0 && request.cid <= 32 && pending.signature.requirement > 0 && result_size <= 128 && stage_arguments(
+                    module,
+                    state,
+                    request,
+                    suspended.steps_used,
+                    @mutable call,
+                    0
+                ) && NativeProviderExecution::invoke(session, request.cid - 1, @mutable call) && settle_borrows(
+                    module,
+                    state,
+                    request,
+                    suspended.steps_used,
+                    @call,
+                    session.provider_images[request.cid - 1].handle,
+                    0
+                ) {
+                true -> {
+                    mutable bytes: [u8; 128];
+                    unpack_result(@call.result, @mutable bytes, result_size, 0);
+                    let resumed: |psi_host|::PsiHostRunResult = |psi_host|::psi_resume_native_provider_with_host(
+                        module,
+                        suspended,
+                        request,
+                        @bytes[..result_size],
+                        state,
+                        storage,
+                        environment
+                    );
+                    transition resumed.steps_used > suspended.steps_used {
+                        true -> resume_with_session(module, resumed, state, storage, environment, session),
+                        _ -> resumed
+                    }
+                },
+                _ -> suspended
+            }
+        },
+        _ -> suspended
+    }
+}
+
+// Lifetime-carrying records are single-word tickets. A completion must
+// consume the ticket from the same loaded image, even in reverse order.
+machine find_ticket(
+    state: @|wire|::PsiExecState,
+    token_type: u16,
+    token: u64,
+    index: u64
+) -> u64
+    terminates?
+{
+    transition index < state.retained_provider_home_count && index < |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES {
+        true -> {
+            let home: |wire|::RetainedProviderHome = state.retained_provider_homes[index];
+            transition {
+                home.token_type == token_type && home.token == token -> index,
+                _ -> find_ticket(state, token_type, token, index + 1)
+            }
+        },
+        _ -> |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES
+    }
+}
+
+machine settle_borrows(
+    module: @|wire|::PsiModule,
+    state: @mutable |wire|::PsiExecState,
+    request: |wire|::PsiHostStep,
+    request_step: u64,
+    call: @NativeCall,
+    image: u64,
+    index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        index == call.signature.parameter_count && call.completion.provider_instance == 0 -> true,
+        index == call.signature.parameter_count ->
+            |psi_host|::release_native_provider_home(state, image, call.completion.occurrence, call.completion.guest_address),
+        index < 16 && (call.signature.retained_parameters & ((1u64 << index) as u16)) == 0 ->
+            settle_borrows(module, state, request, request_step, call, image, index + 1),
+        index < 16 -> {
+            let home_index: u64 = state.retained_provider_home_count;
+            let retained: |psi_host|::ProviderArgument = |psi_host|::retain_native_provider_argument(
+                module,
+                state,
+                request,
+                request_step,
+                index,
+                call.signature.parameter_abis[index].byte_count,
+                image,
+                request_step
+            );
+            transition retained.status == |psi_host|::CHK_HOST_OK && home_index < |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES {
+                true -> {
+                    state.retained_provider_homes[home_index].token_type = call.signature.result_type;
+                    state.retained_provider_homes[home_index].token = call.result[0];
+                    transition {
+                        _ -> settle_borrows(module, state, request, request_step, call, image, index + 1)
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine stage_arguments(
+    module: @|wire|::PsiModule,
+    state: @mutable |wire|::PsiExecState,
+    request: |wire|::PsiHostStep,
+    request_step: u64,
+    call: @mutable NativeCall,
+    argument_index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        argument_index == call.signature.parameter_count -> true,
+        argument_index < call.signature.parameter_count && argument_index < 16 -> {
+            let shape: |abi|::NativeValueAbi = call.signature.parameter_abis[argument_index];
+            let argument_class: u8 = match shape.kind {
+                |abi|::ABI_INTEGER_RECORD -> |psi_host|::PROVIDER_ARGUMENT_AGGREGATE,
+                |abi|::ABI_BORROW -> |psi_host|::PROVIDER_ARGUMENT_BORROW,
+                |abi|::ABI_SIGNED -> |psi_host|::PROVIDER_ARGUMENT_SCALAR,
+                |abi|::ABI_UNSIGNED -> |psi_host|::PROVIDER_ARGUMENT_SCALAR,
+                _ -> 0
+            };
+            mutable bytes: [u8; 128];
+            transition argument_class != 0 && shape.byte_count > 0 && shape.byte_count <= 128 {
+                true -> {
+                    let argument: |psi_host|::ProviderArgument = |psi_host|::read_native_provider_argument(
+                        module,
+                        state,
+                        request,
+                        request_step,
+                        argument_index,
+                        argument_class,
+                        shape.byte_count,
+                        @mutable bytes[..]
+                    );
+                    let mask: u16 = (1u64 << argument_index) as u16;
+                    let retained: bool = (call.signature.retained_parameters & mask) != 0;
+                    let guest_address: u64 = argument.guest_address;
+                    transition {
+                        argument.status != |psi_host|::CHK_HOST_OK -> false,
+                        retained && (shape.kind != |abi|::ABI_BORROW || call.signature.retained_parameters != mask || call.signature.result_abi.kind != |abi|::ABI_INTEGER_RECORD || call.signature.result_abi.byte_count != 8 || state.retained_provider_home_count >= |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES) ->
+                            false,
+                        shape.kind == |abi|::ABI_BORROW && guest_address < |wire|::PSI_MAX_MEM && shape.alignment > 0 -> {
+                            let pointer: u64 = address_of(@mutable state.mem[guest_address]) as u64;
+                            call.arguments[argument_index][0] = pointer;
+                            transition {
+                                pointer % shape.alignment == 0 -> stage_arguments(module, state, request, request_step, call, argument_index + 1),
+                                _ -> false
+                            }
+                        },
+                        shape.kind == |abi|::ABI_BORROW -> false,
+                        (call.signature.lifetime_parameters & mask) != 0 -> {
+                            pack_argument(@bytes, @mutable call.arguments[argument_index], shape.byte_count, 0);
+                            let home: u64 = find_ticket(state, call.signature.parameter_types[argument_index], call.arguments[argument_index][0], 0);
+                            transition shape.byte_count == 8 && home < |wire|::PSI_MAX_RETAINED_PROVIDER_HOMES && call.completion.provider_instance == 0 {
+                                true -> {
+                                    call.completion = state.retained_provider_homes[home];
+                                    transition {
+                                        _ -> stage_arguments(module, state, request, request_step, call, argument_index + 1)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            pack_argument(@bytes, @mutable call.arguments[argument_index], shape.byte_count, 0);
+                            stage_arguments(module, state, request, request_step, call, argument_index + 1)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine pack_argument(
+    bytes: @[u8; 128],
+    words: @mutable [u64; 16],
+    byte_count: u64,
+    byte_index: u64
+)
+    requires byte_index <= 128
+    terminates by 128 - byte_index
+{
+    transition byte_index < byte_count && byte_index < 128 {
+        true -> {
+            let word_index: u64 = byte_index / 8;
+            words[word_index] = words[word_index] | ((bytes[byte_index] as u64) << ((byte_index % 8) * 8));
+            transition {
+                _ -> pack_argument(bytes, words, byte_count, byte_index + 1)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine unpack_result(
+    words: @[u64; 64],
+    bytes: @mutable [u8; 128],
+    byte_count: u64,
+    byte_index: u64
+)
+    requires byte_index <= 128
+    terminates by 128 - byte_index
+{
+    transition byte_index < byte_count && byte_index < 128 {
+        true -> {
+            bytes[byte_index] = ((words[byte_index / 8] >>((byte_index % 8) * 8)) & 255) as u8;
+            transition {
+                _ -> unpack_result(words, bytes, byte_count, byte_index + 1)
+            }
+        },
+        _ -> {
+        }
+    }
+}

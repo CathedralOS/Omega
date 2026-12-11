@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
+use native_provider_abi.omg as provider_abi;
 
 public const PSI_MAX_BYTES: u64 = 131072;
 public const PSI_MAX_MEM: u64 = 262144;
@@ -244,13 +245,19 @@ public data NativeProviderSignature [copy] {
     result_type: u16;
     parameter_count: u64;
     parameter_types: [u16; 16];
+    retained_parameters: u16;
+    lifetime_parameters: u16;
+    result_abi: |provider_abi|::NativeValueAbi;
+    parameter_abis: [|provider_abi|::NativeValueAbi; 16];
     locator: NativeProviderLocator;
 }
 
 public machine checked_native_provider_signature(
     program: @|pops|::ProgramArena,
     requirement: u64
-) -> NativeProviderSignature {
+) -> NativeProviderSignature
+    terminates?
+{
     mutable signature: NativeProviderSignature;
     transition requirement > 0 && requirement < |arena|::MAX_DECLS {
         true -> {
@@ -259,11 +266,14 @@ public machine checked_native_provider_signature(
             let count: u64 = declaration.param_count;
             let result_type: u16 = program.callables.ret_ty[requirement];
             match declaration.kind == |ptab|::DECL_MACHINE && result_type != 0 && count <= 16 && start <= |arena|::MAX_PARAMS && count <= |arena|::MAX_PARAMS - start
-                    && collect_parameter_types(program, start, count, 0, @mutable signature.parameter_types) {
+                    && collect_parameter_types(program, start, count, 0, @mutable signature) {
                 true -> {
                     signature.requirement = requirement;
                     signature.result_type = result_type;
                     signature.parameter_count = count;
+                    signature.retained_parameters = program.ret_lifetime_mask[requirement];
+                    signature.result_abi = |provider_abi|::checked_native_value_abi(program, result_type);
+                    collect_parameter_abis(program, @mutable signature, 0);
                 },
                 _ -> {
                 }
@@ -273,12 +283,32 @@ public machine checked_native_provider_signature(
         _ -> signature
     }
 
+    machine collect_parameter_abis(
+        program: @|pops|::ProgramArena,
+        signature: @mutable NativeProviderSignature,
+        parameter_index: u64
+    )
+        requires parameter_index <= 16
+        terminates?
+    {
+        transition parameter_index < signature.parameter_count && parameter_index < 16 {
+            true -> {
+                signature.parameter_abis[parameter_index] = |provider_abi|::checked_parameter_abi(program, signature.parameter_types[parameter_index]);
+                transition {
+                    _ -> collect_parameter_abis(program, signature, parameter_index + 1)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
     machine collect_parameter_types(
         program: @|pops|::ProgramArena,
         start: u64,
         count: u64,
         parameter_index: u64,
-        types: @mutable [u16; 16]
+        signature: @mutable NativeProviderSignature
     ) -> bool
         requires start <= |arena|::MAX_PARAMS, count <= |arena|::MAX_PARAMS - start, parameter_index <= count
         terminates by count - parameter_index
@@ -289,8 +319,16 @@ public machine checked_native_provider_signature(
                 let type_id: u16 = program.params[start + parameter_index].type_id;
                 transition type_id != 0 {
                     true -> {
-                        types[parameter_index] = type_id;
-                        collect_parameter_types(program, start, count, parameter_index + 1, types)
+                        let base: u16 = |provider_abi|::representation_type(program, type_id);
+                        signature.parameter_types[parameter_index] = base;
+                        match program.params[start + parameter_index].lifetime_id != 0 {
+                            true -> {
+                                signature.lifetime_parameters = signature.lifetime_parameters | ((1u64 << parameter_index) as u16);
+                            },
+                            _ -> {
+                            }
+                        };
+                        collect_parameter_types(program, start, count, parameter_index + 1, signature)
                     },
                     _ -> false
                 }
@@ -384,6 +422,8 @@ public const PSI_MAX_RETAINED_PROVIDER_HOMES: u64 = 32;
 public data RetainedProviderHome [copy] {
     provider_instance: u64;
     occurrence: u64;
+    token_type: u16;
+    token: u64;
     guest_address: u64;
     byte_count: u64;
     owner_frame: u64;
