@@ -1,0 +1,11 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "borrowed storage does not outlive the call"
+  ],
+  "rejection_at": {
+    "file": "main.omg",
+    "line": 17,
+    "column": 14
+  }
+}
