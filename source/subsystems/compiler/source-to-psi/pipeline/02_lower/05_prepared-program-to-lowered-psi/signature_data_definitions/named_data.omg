@@ -1,0 +1,286 @@
+public data NamedDataInput [copy] {
+    supply_checked_shape: bool;
+    has_predicate_subject: bool;
+    zero_gated: bool;
+    is_generic_instance: bool;
+    has_requires_facts: bool;
+    has_quotient: bool;
+    has_cleanup: bool;
+    has_conformance_bounds: bool;
+    has_lifetimes: bool;
+    has_package_params: bool;
+    param_count: u64;
+    ref_count: u64;
+    all_params_are_type: bool;
+    member_count: u64;
+    all_members_are_fields: bool;
+    default_data_properties: bool;
+    all_param_bounds_default: bool;
+    all_variants_unconstrained: bool;
+}
+
+public data NamedCtorInput [copy] {
+    has_expected_sum: bool;
+    has_case_symbol: bool;
+    case_in_family: bool;
+    type_matches_sum: bool;
+    has_package: bool;
+    zero_omitted_fields: bool;
+    has_explicit_app_type: bool;
+    declared_field_count: u64;
+    supplied_field_count: u64;
+    all_declared_supplied: bool;
+}
+
+public data MatchArmDesc [copy] {
+    single_pattern: bool;
+    has_guard: bool;
+    unconditional_or_value: bool;
+    case_index: u64;
+    all_listed_in_payload: bool;
+    all_payload_once_or_rest: bool;
+}
+
+public data NamedMatchInput [copy] {
+    has_expected_result: bool;
+    single_valid_match_capture: bool;
+    result_is_strict_sort: bool;
+    case_count: u64;
+    arm_count: u64;
+    arms: [MatchArmDesc; 8];
+}
+
+public data NamedMatchResult [copy] {
+    status: u64;
+    boxed_strict_motive: bool;
+}
+
+public machine nd_ok_record(
+) -> u64 {
+    1u64
+}
+
+public machine nd_ok_sum(
+) -> u64 {
+    2u64
+}
+
+public machine nd_err_unconstrained_data(
+) -> u64 {
+    10u64
+}
+
+public machine nd_err_unconstrained_sum(
+) -> u64 {
+    11u64
+}
+
+public machine nc_ok(
+) -> u64 {
+    0u64
+}
+
+public machine nc_err_no_expected(
+) -> u64 {
+    20u64
+}
+
+public machine nc_err_no_case(
+) -> u64 {
+    21u64
+}
+
+public machine nc_err_foreign_case(
+) -> u64 {
+    22u64
+}
+
+public machine nc_err_explicit_or_default(
+) -> u64 {
+    23u64
+}
+
+public machine nc_err_field_count(
+) -> u64 {
+    24u64
+}
+
+public machine nc_err_missing_field(
+) -> u64 {
+    25u64
+}
+
+public machine nm_ok(
+) -> u64 {
+    0u64
+}
+
+public machine nm_err_no_result(
+) -> u64 {
+    30u64
+}
+
+public machine nm_err_bad_capture(
+) -> u64 {
+    31u64
+}
+
+public machine nm_err_bad_arm_pattern(
+) -> u64 {
+    32u64
+}
+
+public machine nm_err_dup_arm(
+) -> u64 {
+    33u64
+}
+
+public machine nm_err_foreign_field(
+) -> u64 {
+    34u64
+}
+
+public machine nm_err_field_once(
+) -> u64 {
+    35u64
+}
+
+public machine nm_err_omitted_arm(
+) -> u64 {
+    36u64
+}
+
+public machine check_named_data_type(
+    input: @NamedDataInput
+) -> u64 {
+    let basic_bad: bool = !input.supply_checked_shape || input.has_predicate_subject || input.zero_gated || input.is_generic_instance || input.has_requires_facts
+        || input.has_quotient || input.has_cleanup || input.has_conformance_bounds || input.has_lifetimes || input.has_package_params || input.param_count != input.ref_count
+        || !input.all_params_are_type;
+    match basic_bad {
+        true -> nd_err_unconstrained_data(),
+        false ->
+            match input.member_count > 0u64 && input.all_members_are_fields {
+                true -> nd_ok_record(),
+                false ->
+                    match !input.default_data_properties || !input.all_param_bounds_default || !input.all_variants_unconstrained {
+                        true -> nd_err_unconstrained_sum(),
+                        false -> nd_ok_sum()
+                    }
+            }
+    }
+}
+
+public machine check_named_constructor(
+    input: @NamedCtorInput
+) -> u64 {
+    match !input.has_expected_sum {
+        true -> nc_err_no_expected(),
+        false ->
+            match !input.has_case_symbol {
+                true -> nc_err_no_case(),
+                false ->
+                    match !input.case_in_family {
+                        true -> nc_err_foreign_case(),
+                        false ->
+                            match !input.type_matches_sum || input.has_package || input.zero_omitted_fields || input.has_explicit_app_type {
+                                true -> nc_err_explicit_or_default(),
+                                false ->
+                                    match input.supplied_field_count != input.declared_field_count {
+                                        true -> nc_err_field_count(),
+                                        false ->
+                                            match input.all_declared_supplied {
+                                                true -> nc_ok(),
+                                                false -> nc_err_missing_field()
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_match_arms_loop(
+    arms: @[MatchArmDesc; 8],
+    arm_count: u64,
+    case_count: u64,
+    idx: u64,
+    covered: @mutable [bool; 8]
+) -> u64
+    terminates?
+{
+    match idx < arm_count && idx < 8u64 {
+        true -> {
+            let a: MatchArmDesc = arms[idx];
+            match !a.single_pattern || a.has_guard || !a.unconditional_or_value {
+                true -> nm_err_bad_arm_pattern(),
+                false ->
+                    match a.case_index >= case_count || a.case_index >= 8u64 {
+                        true -> nm_err_bad_arm_pattern(),
+                        false ->
+                            match covered[a.case_index] {
+                                true -> nm_err_dup_arm(),
+                                false ->
+                                    match !a.all_listed_in_payload {
+                                        true -> nm_err_foreign_field(),
+                                        false ->
+                                            match !a.all_payload_once_or_rest {
+                                                true -> nm_err_field_once(),
+                                                false -> {
+                                                    covered[a.case_index] = true;
+                                                    check_match_arms_loop(arms, arm_count, case_count, idx + 1u64, covered)
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        },
+        false -> nm_ok()
+    }
+}
+
+machine all_cases_covered_loop(
+    covered: @[bool; 8],
+    case_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < case_count && idx < 8u64 {
+        true ->
+            match !covered[idx] {
+                true -> false,
+                false -> all_cases_covered_loop(covered, case_count, idx + 1u64)
+            },
+        false -> true
+    }
+}
+
+public machine check_named_match(
+    input: @NamedMatchInput
+) -> NamedMatchResult
+    terminates?
+{
+    match !input.has_expected_result {
+        true -> NamedMatchResult { status: nm_err_no_result(), boxed_strict_motive: false },
+        false ->
+            match !input.single_valid_match_capture {
+                true -> NamedMatchResult { status: nm_err_bad_capture(), boxed_strict_motive: false },
+                false -> {
+                    mutable covered: [bool; 8];
+                    let st: u64 = check_match_arms_loop(@input.arms, input.arm_count, input.case_count, 0u64, @mutable covered);
+                    match st != nm_ok() {
+                        true -> NamedMatchResult { status: st, boxed_strict_motive: false },
+                        false ->
+                            match all_cases_covered_loop(@covered, input.case_count, 0u64) {
+                                true -> NamedMatchResult {
+                                        status: nm_ok(),
+                                        boxed_strict_motive: input.result_is_strict_sort
+                                    },
+                                false -> NamedMatchResult { status: nm_err_omitted_arm(), boxed_strict_motive: false }
+                            }
+                    }
+                }
+            }
+    }
+}

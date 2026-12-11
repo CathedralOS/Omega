@@ -1,0 +1,481 @@
+public data RecordGraphNode [copy] {
+    self_containing: bool;
+    edge_count: u64;
+    edges: [u64; 4];
+}
+
+public data BlockResult [copy] {
+    count: u64;
+    members: [u64; 8];
+}
+
+public data DataFieldInput [copy] {
+    is_record: bool;
+    record_id: u64;
+    is_callable: bool;
+    callable_mentions_block: bool;
+    callable_param_mentions_block: bool;
+    callable_result_is_record: bool;
+    callable_result_record: u64;
+    callable_param_count: u64;
+    callable_has_erased_or_borrowed: bool;
+}
+
+public data DataFieldResult [copy] {
+    status: u64;
+    field_kind: u64;
+    member_index: u64;
+}
+
+public data GenericAppField [copy] {
+    template_kind: u64;
+    template_param_pos: u64;
+    actual_is_record: bool;
+    actual_record: u64;
+    actual_type_id: u64;
+}
+
+public data GenericAppInput [copy] {
+    param_count: u64;
+    record_id: u64;
+    case_arity_matches: bool;
+    field_count: u64;
+    fields: [GenericAppField; 8];
+}
+
+public machine dt_ok(
+) -> u64 {
+    0u64
+}
+
+public machine err_negative_occurrence(
+) -> u64 {
+    1u64
+}
+
+public machine err_result_contains_block(
+) -> u64 {
+    2u64
+}
+
+public machine err_callable_shape(
+) -> u64 {
+    3u64
+}
+
+public machine err_template_arity(
+) -> u64 {
+    4u64
+}
+
+public machine err_recursive_field(
+) -> u64 {
+    5u64
+}
+
+public machine err_param_conflict(
+) -> u64 {
+    6u64
+}
+
+public machine err_unbound_param(
+) -> u64 {
+    7u64
+}
+
+public machine field_recursive(
+) -> u64 {
+    1u64
+}
+
+public machine field_member(
+) -> u64 {
+    2u64
+}
+
+public machine field_function(
+) -> u64 {
+    3u64
+}
+
+public machine field_payload(
+) -> u64 {
+    4u64
+}
+
+public machine tmpl_recursive(
+) -> u64 {
+    1u64
+}
+
+public machine tmpl_param(
+) -> u64 {
+    2u64
+}
+
+public machine tmpl_closed(
+) -> u64 {
+    3u64
+}
+
+machine in_list_u64_loop(
+    arr: @[u64; 8],
+    count: u64,
+    idx: u64,
+    target: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                false -> in_list_u64_loop(arr, count, idx + 1u64, target)
+            },
+        false -> false
+    }
+}
+
+machine find_pos_u64_loop(
+    arr: @[u64; 8],
+    count: u64,
+    idx: u64,
+    target: u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true ->
+            match arr[idx] == target {
+                true -> idx + 1u64,
+                false -> find_pos_u64_loop(arr, count, idx + 1u64, target)
+            },
+        false -> 0u64
+    }
+}
+
+machine push_edges_loop(
+    graph: @[RecordGraphNode; 8],
+    edges: @[u64; 4],
+    edge_count: u64,
+    idx: u64,
+    reached: @mutable [u64; 8],
+    reached_count: @mutable u64
+) -> bool
+    terminates?
+{
+    match idx < edge_count && idx < 4u64 {
+        true -> {
+            let dst: u64 = edges[idx];
+            let cur: u64 = $reached_count;
+            let self_cont: bool = match dst < 8u64 {
+                true -> graph[dst].self_containing,
+                false -> false
+            };
+            match self_cont && !in_list_u64_loop(@$reached, cur, 0u64, dst) {
+                true -> {
+                    match cur < 8u64 {
+                        true -> {
+                            reached[cur] = dst;
+                            $reached_count = cur + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            push_edges_loop(graph, edges, edge_count, idx + 1u64, reached, reached_count)
+        },
+        false -> true
+    }
+}
+
+machine bfs_reached_loop(
+    graph: @[RecordGraphNode; 8],
+    at: u64,
+    reached: @mutable [u64; 8],
+    reached_count: @mutable u64,
+    fuel: u64
+) -> bool
+    terminates?
+{
+    let cur_cnt: u64 = $reached_count;
+    match at >= cur_cnt || at >= 8u64 || fuel == 0u64 {
+        true -> true,
+        false -> {
+            let node_id: u64 = reached[at];
+            match node_id < 8u64 {
+                true -> {
+                    let node: RecordGraphNode = graph[node_id];
+                    _ = push_edges_loop(graph, @node.edges, node.edge_count, 0u64, reached, reached_count);
+                },
+                false -> {
+                }
+            };
+            bfs_reached_loop(graph, at + 1u64, reached, reached_count, fuel - 1u64)
+        }
+    }
+}
+
+public machine reached_records(
+    graph: @[RecordGraphNode; 8],
+    start: u64
+) -> BlockResult
+    terminates?
+{
+    mutable reached: [u64; 8];
+    reached[0u64] = start;
+    mutable cnt: u64 = 1u64;
+    _ = bfs_reached_loop(graph, 0u64, @mutable reached, @mutable cnt, 16u64);
+    BlockResult { count: cnt, members: reached }
+}
+
+machine insert_u64_sorted_loop(
+    arr: @mutable [u64; 8],
+    pos: u64,
+    val: u64
+) -> bool
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = val;
+            true
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < 8u64 && pos < 8u64 {
+                true ->
+                    match val < arr[prev] {
+                        true -> {
+                            arr[pos] = arr[prev];
+                            insert_u64_sorted_loop(arr, prev, val)
+                        },
+                        false -> {
+                            arr[pos] = val;
+                            true
+                        }
+                    },
+                false -> true
+            }
+        }
+    }
+}
+
+machine filter_mutual_block_loop(
+    graph: @[RecordGraphNode; 8],
+    record: u64,
+    reached: @[u64; 8],
+    reached_count: u64,
+    idx: u64,
+    block: @mutable [u64; 8],
+    block_count: @mutable u64
+) -> bool
+    terminates?
+{
+    match idx < reached_count && idx < 8u64 {
+        true -> {
+            let other: u64 = reached[idx];
+            let mutual: bool = match other == record {
+                true -> true,
+                false -> {
+                    let back: BlockResult = reached_records(graph, other);
+                    in_list_u64_loop(@back.members, back.count, 0u64, record)
+                }
+            };
+            match mutual {
+                true -> {
+                    let cur: u64 = $block_count;
+                    match cur < 8u64 {
+                        true -> {
+                            _ = insert_u64_sorted_loop(block, cur, other);
+                            $block_count = cur + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            filter_mutual_block_loop(graph, record, reached, reached_count, idx + 1u64, block, block_count)
+        },
+        false -> true
+    }
+}
+
+public machine record_block(
+    graph: @[RecordGraphNode; 8],
+    record: u64
+) -> BlockResult
+    terminates?
+{
+    let reached: BlockResult = reached_records(graph, record);
+    // Fast path for non-mutual single-record inductives.
+    match reached.count <= 1u64 {
+        true -> reached,
+        false -> {
+            mutable block: [u64; 8];
+            mutable bcnt: u64 = 0u64;
+            _ = filter_mutual_block_loop(graph, record, @reached.members, reached.count, 0u64, @mutable block, @mutable bcnt);
+            BlockResult { count: bcnt, members: block }
+        }
+    }
+}
+
+public machine classify_data_field(
+    input: @DataFieldInput,
+    records: @[u64; 8],
+    record_count: u64,
+    own: u64
+) -> DataFieldResult
+    terminates?
+{
+    let direct_pos1: u64 = match input.is_record {
+        true -> find_pos_u64_loop(records, record_count, 0u64, input.record_id),
+        false -> 0u64
+    };
+    match direct_pos1 != 0u64 {
+        true -> {
+            let at: u64 = direct_pos1 - 1u64;
+            match at == own {
+                true -> DataFieldResult {
+                        status: dt_ok(),
+                        field_kind: field_recursive(),
+                        member_index: at
+                    },
+                false -> DataFieldResult {
+                        status: dt_ok(),
+                        field_kind: field_member(),
+                        member_index: at
+                    }
+            }
+        },
+        false ->
+            match input.is_callable && input.callable_mentions_block {
+                false -> DataFieldResult {
+                        status: dt_ok(),
+                        field_kind: field_payload(),
+                        member_index: 0u64
+                    },
+                true ->
+                    match input.callable_param_mentions_block {
+                        true -> DataFieldResult {
+                                status: err_negative_occurrence(),
+                                field_kind: 0u64,
+                                member_index: 0u64
+                            },
+                        false -> {
+                            let res_pos1: u64 = match input.callable_result_is_record {
+                                true -> find_pos_u64_loop(records, record_count, 0u64, input.callable_result_record),
+                                false -> 0u64
+                            };
+                            match res_pos1 == 0u64 {
+                                true -> DataFieldResult {
+                                        status: err_result_contains_block(),
+                                        field_kind: 0u64,
+                                        member_index: 0u64
+                                    },
+                                false ->
+                                    match input.callable_param_count != 1u64 || input.callable_has_erased_or_borrowed {
+                                        true -> DataFieldResult {
+                                                status: err_callable_shape(),
+                                                field_kind: 0u64,
+                                                member_index: 0u64
+                                            },
+                                        false -> DataFieldResult {
+                                                status: dt_ok(),
+                                                field_kind: field_function(),
+                                                member_index: res_pos1 - 1u64
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine check_generic_fields_loop(
+    input: @GenericAppInput,
+    idx: u64,
+    bound_present: @mutable [bool; 4],
+    bound_type: @mutable [u64; 4]
+) -> u64
+    terminates?
+{
+    match idx < input.field_count && idx < 8u64 {
+        true -> {
+            let f: GenericAppField = input.fields[idx];
+            match f.template_kind == tmpl_recursive() {
+                true ->
+                    match !f.actual_is_record || f.actual_record != input.record_id {
+                        true -> err_recursive_field(),
+                        false -> check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                    },
+                false ->
+                    match f.template_kind == tmpl_param() {
+                        true -> {
+                            let p: u64 = f.template_param_pos;
+                            match p < 4u64 {
+                                true ->
+                                    match bound_present[p] && bound_type[p] != f.actual_type_id {
+                                        true -> err_param_conflict(),
+                                        false -> {
+                                            bound_present[p] = true;
+                                            bound_type[p] = f.actual_type_id;
+                                            check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                                        }
+                                    },
+                                false -> err_unbound_param()
+                            }
+                        },
+                        false -> check_generic_fields_loop(input, idx + 1u64, bound_present, bound_type)
+                    }
+            }
+        },
+        false -> dt_ok()
+    }
+}
+
+machine all_params_bound_loop(
+    bound_present: @[bool; 4],
+    param_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < param_count && idx < 4u64 {
+        true ->
+            match !bound_present[idx] {
+                true -> false,
+                false -> all_params_bound_loop(bound_present, param_count, idx + 1u64)
+            },
+        false -> true
+    }
+}
+
+public machine check_generic_application(
+    input: @GenericAppInput
+) -> u64
+    terminates?
+{
+    match !input.case_arity_matches {
+        true -> err_template_arity(),
+        false -> {
+            mutable bound_present: [bool; 4];
+            mutable bound_type: [u64; 4];
+            let st: u64 = check_generic_fields_loop(input, 0u64, @mutable bound_present, @mutable bound_type);
+            match st != dt_ok() {
+                true -> st,
+                false ->
+                    match all_params_bound_loop(@bound_present, input.param_count, 0u64) {
+                        true -> dt_ok(),
+                        false -> err_unbound_param()
+                    }
+            }
+        }
+    }
+}

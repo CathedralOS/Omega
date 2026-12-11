@@ -1,0 +1,335 @@
+public data ProductFieldInput [copy] {
+    symbol: u64;
+    kind: u64;
+    universe_level: u64;
+    witness_target_symbol: u64;
+    data_level: u64;
+}
+
+public data ProductResult [copy] {
+    status: u64;
+    max_level: u64;
+}
+
+public data StoredCallableInput [copy] {
+    has_requires: bool;
+    has_erased: bool;
+    has_borrowed: bool;
+    crashes_declared_none: bool;
+    has_service_reach: bool;
+    has_invocations: bool;
+    blocks: bool;
+    suspends: bool;
+    terminates_unconditionally: bool;
+    has_result: bool;
+    param_count: u64;
+}
+
+public data FormalsInput [copy] {
+    has_membership_requires: bool;
+    has_erased: bool;
+    has_named_law_clause: bool;
+    has_borrowed: bool;
+    has_requires: bool;
+    states_law: bool;
+    has_result: bool;
+}
+
+public data DeclareInput [copy] {
+    is_lifted: bool;
+    is_family_theorem: bool;
+    has_result: bool;
+    states_law: bool;
+    is_helper: bool;
+}
+
+public machine vt_ok(
+) -> u64 {
+    0u64
+}
+
+public machine vt_err_not_product(
+) -> u64 {
+    1u64
+}
+
+public machine vt_err_witness_not_earlier(
+) -> u64 {
+    2u64
+}
+
+public machine vt_err_witness_not_sort(
+) -> u64 {
+    3u64
+}
+
+public machine vt_err_callable_denotation(
+) -> u64 {
+    4u64
+}
+
+public machine vt_err_callable_no_result(
+) -> u64 {
+    5u64
+}
+
+public machine vt_err_callable_no_param(
+) -> u64 {
+    6u64
+}
+
+public machine vt_err_membership_req(
+) -> u64 {
+    7u64
+}
+
+public machine vt_err_erased_or_borrowed(
+) -> u64 {
+    8u64
+}
+
+public machine vt_err_premise_no_law(
+) -> u64 {
+    9u64
+}
+
+public machine pf_data(
+) -> u64 {
+    1u64
+}
+
+public machine pf_universe(
+) -> u64 {
+    2u64
+}
+
+public machine pf_witness(
+) -> u64 {
+    3u64
+}
+
+public machine pf_plain_int(
+) -> u64 {
+    4u64
+}
+
+public machine decl_lifted(
+) -> u64 {
+    1u64
+}
+
+public machine decl_family_laws(
+) -> u64 {
+    2u64
+}
+
+public machine decl_laws(
+) -> u64 {
+    3u64
+}
+
+public machine decl_function(
+) -> u64 {
+    4u64
+}
+
+public machine read_unread(
+) -> u64 {
+    0u64
+}
+
+public machine read_reading(
+) -> u64 {
+    1u64
+}
+
+public machine read_refused(
+) -> u64 {
+    2u64
+}
+
+public machine read_done(
+) -> u64 {
+    3u64
+}
+
+public machine begin_start(
+) -> u64 {
+    10u64
+}
+
+public machine begin_cached(
+) -> u64 {
+    11u64
+}
+
+public machine begin_err_cycle(
+) -> u64 {
+    12u64
+}
+
+public machine begin_err_refused_above(
+) -> u64 {
+    13u64
+}
+
+machine find_earlier_field_loop(
+    fields: @[ProductFieldInput; 8],
+    limit: u64,
+    idx: u64,
+    target_symbol: u64
+) -> u64
+    terminates?
+{
+    match idx < limit && idx < 8u64 {
+        true ->
+            match fields[idx].symbol == target_symbol {
+                true -> idx + 1u64,
+                false -> find_earlier_field_loop(fields, limit, idx + 1u64, target_symbol)
+            },
+        false -> 0u64
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a > b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine check_product_fields_loop(
+    fields: @[ProductFieldInput; 8],
+    field_count: u64,
+    idx: u64,
+    max_level: u64
+) -> ProductResult
+    terminates?
+{
+    match idx < field_count && idx < 8u64 {
+        true -> {
+            let f: ProductFieldInput = fields[idx];
+            match f.kind == pf_universe() {
+                true -> {
+                    let succ: u64 = match f.universe_level < 1000u64 {
+                        true -> f.universe_level + 1u64,
+                        false -> 1000u64
+                    };
+                    check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, succ))
+                },
+                false ->
+                    match f.kind == pf_witness() {
+                        true -> {
+                            let pos1: u64 = find_earlier_field_loop(fields, idx, 0u64, f.witness_target_symbol);
+                            match pos1 == 0u64 {
+                                true -> ProductResult { status: vt_err_witness_not_earlier(), max_level: 0u64 },
+                                false -> {
+                                    let at: u64 = pos1 - 1u64;
+                                    match at < 8u64 && fields[at].kind == pf_universe() {
+                                        true -> check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, fields[at].universe_level)),
+                                        false -> ProductResult { status: vt_err_witness_not_sort(), max_level: 0u64 }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match f.kind == pf_data() {
+                                true -> check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, f.data_level)),
+                                false -> check_product_fields_loop(fields, field_count, idx + 1u64, max_level)
+                            }
+                    }
+            }
+        },
+        false -> ProductResult { status: vt_ok(), max_level: max_level }
+    }
+}
+
+public machine check_product_record(
+    fields: @[ProductFieldInput; 8],
+    field_count: u64,
+    case_count: u64
+) -> ProductResult
+    terminates?
+{
+    match field_count == 0u64 || case_count > 0u64 {
+        true -> ProductResult { status: vt_err_not_product(), max_level: 0u64 },
+        false -> check_product_fields_loop(fields, field_count, 0u64, 0u64)
+    }
+}
+
+public machine check_stored_callable_denotation(
+    input: @StoredCallableInput
+) -> u64 {
+    let invalid_denotation: bool = input.has_requires || input.has_erased || input.has_borrowed || !input.crashes_declared_none || input.has_service_reach
+        || input.has_invocations || input.blocks || input.suspends || !input.terminates_unconditionally;
+    match invalid_denotation {
+        true -> vt_err_callable_denotation(),
+        false ->
+            match !input.has_result {
+                true -> vt_err_callable_no_result(),
+                false ->
+                    match input.param_count == 0u64 {
+                        true -> vt_err_callable_no_param(),
+                        false -> vt_ok()
+                    }
+            }
+    }
+}
+
+public machine check_formals(
+    input: @FormalsInput
+) -> u64 {
+    match input.has_membership_requires {
+        true -> vt_err_membership_req(),
+        false ->
+            match (input.has_erased && !input.has_named_law_clause) || input.has_borrowed {
+                true -> vt_err_erased_or_borrowed(),
+                false ->
+                    match input.has_requires && !input.states_law && !input.has_result {
+                        true -> vt_err_premise_no_law(),
+                        false -> vt_ok()
+                    }
+            }
+    }
+}
+
+public machine declare_route(
+    input: @DeclareInput
+) -> u64 {
+    match input.is_lifted {
+        true -> decl_lifted(),
+        false ->
+            match input.is_family_theorem {
+                true -> decl_family_laws(),
+                false ->
+                    match !input.has_result || input.states_law || input.is_helper {
+                        true -> decl_laws(),
+                        false -> decl_function()
+                    }
+            }
+    }
+}
+
+public machine begin_machine_state(
+    slot: @mutable u64
+) -> u64 {
+    let cur: u64 = $slot;
+    match cur == read_unread() {
+        true -> {
+            $slot = read_reading();
+            begin_start()
+        },
+        false ->
+            match cur == read_reading() {
+                true -> begin_err_cycle(),
+                false ->
+                    match cur == read_refused() {
+                        true -> begin_err_refused_above(),
+                        false -> begin_cached()
+                    }
+            }
+    }
+}
