@@ -1,0 +1,576 @@
+// Cleanup home overlay, affine frontier delta, and projected transfer commit.
+// Mirrors `source-rust/subsystems/interpreter/instructions/terminators/cleanup_delta.rs` 1:1.
+
+public const RETIRE_STRUCTURAL: u8 = 0u8;
+public const RETIRE_PACKED_ARRAY: u8 = 1u8;
+public const RETIRE_MALFORMED: u8 = 2u8;
+
+public data FrontierDeltaEntry [copy] {
+    entry_id: u64;
+    is_added: bool;
+}
+
+public data DeltaSearchResult [copy] {
+    found: bool;
+    entry_index: u64;
+    is_added: bool;
+}
+
+public data FrontierMutationResult [copy] {
+    changed: bool;
+    new_delta_count: u64;
+    capacity_exceeded: bool;
+}
+
+// Sorted two-pointer disjointness check mirroring `CleanupHomes::new` (`linear_homes` vs `structural_values`).
+public machine verify_homes_disjoint(
+    linear_places: @[u64],
+    structural_places: @[u64]
+) -> bool
+    reaches none
+{
+    merge_disjoint(linear_places, structural_places, 0u64, 0u64)
+
+    machine advance_structural(
+        structural_places: @[u64],
+        structural_index: u64,
+        linear_place: u64
+    ) -> u64
+        requires structural_index <= structural_places.length
+        ensures result <= structural_places.length
+        terminates by structural_places.length - structural_index
+    {
+        transition structural_index < structural_places.length {
+            false -> structural_index,
+            true ->
+                match structural_places[structural_index] < linear_place {
+                    true -> advance_structural(structural_places, structural_index + 1u64, linear_place),
+                    false -> structural_index
+                }
+        }
+    }
+
+    machine merge_disjoint(
+        linear_places: @[u64],
+        structural_places: @[u64],
+        linear_index: u64,
+        structural_index: u64
+    ) -> bool
+        requires linear_index <= linear_places.length && structural_index <= structural_places.length
+        terminates by linear_places.length - linear_index
+    {
+        transition linear_index < linear_places.length {
+            false -> true,
+            true -> {
+                let linear_place: u64 = linear_places[linear_index];
+                let next_structural: u64 = advance_structural(structural_places, structural_index, linear_place);
+                transition next_structural < structural_places.length {
+                    false -> true,
+                    true ->
+                        match structural_places[next_structural] == linear_place {
+                            true -> false,
+                            false -> merge_disjoint(linear_places, structural_places, linear_index + 1u64, next_structural)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CleanupHomes::retire` + `retiring_structural_home`:
+// retiring a home requires exactly one live home (either structural/linear or packed scalar array).
+public machine classify_retire_home(
+    has_structural_value: bool,
+    has_linear_home: bool,
+    is_removed_structural: bool,
+    has_packed_array: bool,
+    is_retired_packed_array: bool
+) -> u8
+    reaches none
+{
+    let packed_live: bool = has_packed_array && !is_retired_packed_array;
+    let structural_live: bool = !is_removed_structural && (has_structural_value || has_linear_home);
+    match structural_live == packed_live {
+        true -> RETIRE_MALFORMED,
+        false ->
+            match structural_live {
+                true -> RETIRE_STRUCTURAL,
+                false -> RETIRE_PACKED_ARRAY
+            }
+    }
+}
+
+machine binary_search_u64(
+    sorted_entries: @[u64],
+    entry_count: u64,
+    target_entry_id: u64
+) -> bool
+    requires entry_count <= sorted_entries.length
+    reaches none
+{
+    search_range(sorted_entries, entry_count, target_entry_id, 0u64, entry_count, entry_count)
+
+    machine search_range(
+        sorted_entries: @[u64],
+        entry_count: u64,
+        target_entry_id: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> bool
+        requires entry_count <= sorted_entries.length && low_index <= high_index && high_index <= entry_count
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> false,
+            true -> {
+                let half_span: u64 = (high_index - low_index) / 2u64;
+                let middle_index: u64 = low_index + half_span;
+                transition low_index <= middle_index && middle_index < high_index {
+                    false -> false,
+                    true -> {
+                        let candidate_id: u64 = sorted_entries[middle_index];
+                        match candidate_id == target_entry_id {
+                            true -> true,
+                            false ->
+                                match candidate_id < target_entry_id {
+                                    true -> search_range(sorted_entries, entry_count, target_entry_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                                    false -> search_range(sorted_entries, entry_count, target_entry_id, low_index, middle_index, remaining_steps - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_delta_entry(
+    delta_entries: @[FrontierDeltaEntry],
+    delta_count: u64,
+    target_entry_id: u64
+) -> DeltaSearchResult
+    requires delta_count <= delta_entries.length
+    ensures result.entry_index <= delta_count
+    ensures !result.found || result.entry_index < delta_count
+    reaches none
+{
+    search_delta(delta_entries, delta_count, target_entry_id, 0u64, delta_count, delta_count)
+
+    machine search_delta(
+        delta_entries: @[FrontierDeltaEntry],
+        delta_count: u64,
+        target_entry_id: u64,
+        low_index: u64,
+        high_index: u64,
+        remaining_steps: u64
+    ) -> DeltaSearchResult
+        requires delta_count <= delta_entries.length && low_index <= high_index && high_index <= delta_count
+        ensures result.entry_index <= delta_count
+        ensures !result.found || result.entry_index < delta_count
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
+            true -> {
+                let half_span: u64 = (high_index - low_index) / 2u64;
+                let middle_index: u64 = low_index + half_span;
+                transition low_index <= middle_index && middle_index < high_index {
+                    false -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
+                    true -> {
+                        let candidate: FrontierDeltaEntry = delta_entries[middle_index];
+                        match candidate.entry_id == target_entry_id {
+                            true -> DeltaSearchResult {
+                                    found: true,
+                                    entry_index: middle_index,
+                                    is_added: candidate.is_added
+                                },
+                            false ->
+                                match candidate.entry_id < target_entry_id {
+                                    true -> search_delta(delta_entries, delta_count, target_entry_id, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                                    false -> search_delta(delta_entries, delta_count, target_entry_id, low_index, middle_index, remaining_steps - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CleanupFrontier::contains_entry`: overlay delta overrides sorted `base_entries`.
+public machine frontier_contains(
+    base_entries: @[u64],
+    base_count: u64,
+    delta_entries: @[FrontierDeltaEntry],
+    delta_count: u64,
+    target_entry_id: u64
+) -> bool
+    requires base_count <= base_entries.length && delta_count <= delta_entries.length
+    reaches none
+{
+    let delta_lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, target_entry_id);
+    match delta_lookup.found {
+        true -> delta_lookup.is_added,
+        false -> binary_search_u64(base_entries, base_count, target_entry_id)
+    }
+}
+
+machine remove_delta_at(
+    delta_entries: @mutable [FrontierDeltaEntry],
+    delta_count: u64,
+    remove_index: u64
+)
+    requires delta_count <= delta_entries.length && remove_index < delta_count
+    reaches none
+{
+    shift_left(delta_entries, delta_count, remove_index)
+
+    machine shift_left(
+        delta_entries: @mutable [FrontierDeltaEntry],
+        delta_count: u64,
+        write_index: u64
+    )
+        requires delta_count <= delta_entries.length && write_index < delta_count
+        terminates by delta_count - 1u64 - write_index
+    {
+        transition write_index + 1u64 < delta_count {
+            false -> {
+            },
+            true -> {
+                delta_entries[write_index] = delta_entries[write_index + 1u64];
+                shift_left(delta_entries, delta_count, write_index + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_delta_at(
+    delta_entries: @mutable [FrontierDeltaEntry],
+    delta_count: u64,
+    insert_index: u64,
+    new_entry: FrontierDeltaEntry
+)
+    requires delta_count < delta_entries.length && insert_index <= delta_count
+    reaches none
+{
+    shift_right(delta_entries, insert_index, delta_count);
+    delta_entries[insert_index] = new_entry;
+
+    machine shift_right(
+        delta_entries: @mutable [FrontierDeltaEntry],
+        insert_index: u64,
+        cursor_index: u64
+    )
+        requires cursor_index < delta_entries.length && insert_index <= cursor_index
+        terminates by cursor_index - insert_index
+    {
+        transition cursor_index > insert_index {
+            false -> {
+            },
+            true -> {
+                delta_entries[cursor_index] = delta_entries[cursor_index - 1u64];
+                shift_right(delta_entries, insert_index, cursor_index - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `CleanupFrontier::add`.
+public machine frontier_add(
+    base_entries: @[u64],
+    base_count: u64,
+    delta_entries: @mutable [FrontierDeltaEntry],
+    delta_count: u64,
+    entry_id: u64
+) -> FrontierMutationResult
+    requires base_count <= base_entries.length && delta_count <= delta_entries.length
+    ensures result.new_delta_count <= delta_entries.length
+    reaches none
+{
+    let lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, entry_id);
+    match lookup.found {
+        true ->
+            match lookup.is_added {
+                true -> FrontierMutationResult {
+                        changed: false,
+                        new_delta_count: delta_count,
+                        capacity_exceeded: false
+                    },
+                false -> {
+                    remove_delta_at(delta_entries, delta_count, lookup.entry_index);
+                    FrontierMutationResult {
+                        changed: true,
+                        new_delta_count: delta_count - 1u64,
+                        capacity_exceeded: false
+                    }
+                }
+            },
+        false ->
+            match binary_search_u64(base_entries, base_count, entry_id) {
+                true -> FrontierMutationResult {
+                        changed: false,
+                        new_delta_count: delta_count,
+                        capacity_exceeded: false
+                    },
+                false ->
+                    match delta_count < delta_entries.length {
+                        false -> FrontierMutationResult {
+                                changed: false,
+                                new_delta_count: delta_count,
+                                capacity_exceeded: true
+                            },
+                        true -> {
+                            insert_delta_at(delta_entries, delta_count, lookup.entry_index, FrontierDeltaEntry { entry_id: entry_id, is_added: true });
+                            FrontierMutationResult {
+                                changed: true,
+                                new_delta_count: delta_count + 1u64,
+                                capacity_exceeded: false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `CleanupFrontier::discard` (no-op when already tombstoned with `is_added == false`).
+public machine frontier_discard(
+    base_entries: @[u64],
+    base_count: u64,
+    delta_entries: @mutable [FrontierDeltaEntry],
+    delta_count: u64,
+    entry_id: u64
+) -> FrontierMutationResult
+    requires base_count <= base_entries.length && delta_count <= delta_entries.length
+    ensures result.new_delta_count <= delta_entries.length
+    reaches none
+{
+    let lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, entry_id);
+    match lookup.found {
+        true ->
+            match lookup.is_added {
+                true -> {
+                    remove_delta_at(delta_entries, delta_count, lookup.entry_index);
+                    FrontierMutationResult {
+                        changed: true,
+                        new_delta_count: delta_count - 1u64,
+                        capacity_exceeded: false
+                    }
+                },
+                false -> FrontierMutationResult {
+                        changed: false,
+                        new_delta_count: delta_count,
+                        capacity_exceeded: false
+                    }
+            },
+        false ->
+            match binary_search_u64(base_entries, base_count, entry_id) {
+                false -> FrontierMutationResult {
+                        changed: false,
+                        new_delta_count: delta_count,
+                        capacity_exceeded: false
+                    },
+                true ->
+                    match delta_count < delta_entries.length {
+                        false -> FrontierMutationResult {
+                                changed: false,
+                                new_delta_count: delta_count,
+                                capacity_exceeded: true
+                            },
+                        true -> {
+                            insert_delta_at(delta_entries, delta_count, lookup.entry_index, FrontierDeltaEntry { entry_id: entry_id, is_added: false });
+                            FrontierMutationResult {
+                                changed: true,
+                                new_delta_count: delta_count + 1u64,
+                                capacity_exceeded: false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+data MergeCursor [copy] {
+    delta_index: u64;
+    out_count: u64;
+}
+
+// Mirrors `CleanupFrontier::entries` and `ProjectedTransfers::commit`:
+// canonical sorted merge emitting kept base entries and added overlay entries.
+public machine frontier_merge_canonical(
+    base_entries: @[u64],
+    base_count: u64,
+    delta_entries: @[FrontierDeltaEntry],
+    delta_count: u64,
+    merged_out: @mutable [u64]
+) -> u64
+    requires base_count <= base_entries.length && delta_count <= delta_entries.length
+    ensures result <= merged_out.length
+    reaches none
+{
+    merge_base(base_entries, base_count, delta_entries, delta_count, merged_out, 0u64, 0u64, 0u64)
+
+    machine emit_deltas_before(
+        delta_entries: @[FrontierDeltaEntry],
+        delta_count: u64,
+        merged_out: @mutable [u64],
+        limit_entry_id: u64,
+        delta_index: u64,
+        out_count: u64
+    ) -> MergeCursor
+        requires delta_count <= delta_entries.length && delta_index <= delta_count && out_count <= merged_out.length
+        ensures result.delta_index <= delta_count && result.out_count <= merged_out.length
+        terminates by delta_count - delta_index
+    {
+        transition delta_index < delta_count {
+            false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+            true -> {
+                let delta_row: FrontierDeltaEntry = delta_entries[delta_index];
+                match delta_row.entry_id < limit_entry_id {
+                    false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+                    true ->
+                        match delta_row.is_added {
+                            true ->
+                                match out_count < merged_out.length {
+                                    false -> MergeCursor { delta_index: delta_index, out_count: out_count },
+                                    true -> {
+                                        merged_out[out_count] = delta_row.entry_id;
+                                        emit_deltas_before(delta_entries, delta_count, merged_out, limit_entry_id, delta_index + 1u64, out_count + 1u64)
+                                    }
+                                },
+                            false -> emit_deltas_before(delta_entries, delta_count, merged_out, limit_entry_id, delta_index + 1u64, out_count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_remaining_deltas(
+        delta_entries: @[FrontierDeltaEntry],
+        delta_count: u64,
+        merged_out: @mutable [u64],
+        delta_index: u64,
+        out_count: u64
+    ) -> u64
+        requires delta_count <= delta_entries.length && delta_index <= delta_count && out_count <= merged_out.length
+        ensures result <= merged_out.length
+        terminates by delta_count - delta_index
+    {
+        transition delta_index < delta_count {
+            false -> out_count,
+            true -> {
+                let delta_row: FrontierDeltaEntry = delta_entries[delta_index];
+                match delta_row.is_added {
+                    true ->
+                        match out_count < merged_out.length {
+                            false -> out_count,
+                            true -> {
+                                merged_out[out_count] = delta_row.entry_id;
+                                emit_remaining_deltas(delta_entries, delta_count, merged_out, delta_index + 1u64, out_count + 1u64)
+                            }
+                        },
+                    false -> emit_remaining_deltas(delta_entries, delta_count, merged_out, delta_index + 1u64, out_count)
+                }
+            }
+        }
+    }
+
+    machine merge_base(
+        base_entries: @[u64],
+        base_count: u64,
+        delta_entries: @[FrontierDeltaEntry],
+        delta_count: u64,
+        merged_out: @mutable [u64],
+        base_index: u64,
+        delta_index: u64,
+        out_count: u64
+    ) -> u64
+        requires base_count <= base_entries.length
+            && delta_count <= delta_entries.length
+            && base_index <= base_count
+            && delta_index <= delta_count
+            && out_count <= merged_out.length
+        ensures result <= merged_out.length
+        terminates by base_count - base_index
+    {
+        transition base_index < base_count {
+            false -> emit_remaining_deltas(delta_entries, delta_count, merged_out, delta_index, out_count),
+            true -> {
+                let base_id: u64 = base_entries[base_index];
+                let advanced: MergeCursor = emit_deltas_before(delta_entries, delta_count, merged_out, base_id, delta_index, out_count);
+                transition advanced.delta_index < delta_count {
+                    true -> {
+                        let delta_row: FrontierDeltaEntry = delta_entries[advanced.delta_index];
+                        match delta_row.entry_id == base_id {
+                            true ->
+                                match delta_row.is_added {
+                                    true ->
+                                        match advanced.out_count < merged_out.length {
+                                            false -> advanced.out_count,
+                                            true -> {
+                                                merged_out[advanced.out_count] = base_id;
+                                                merge_base(
+                                                    base_entries,
+                                                    base_count,
+                                                    delta_entries,
+                                                    delta_count,
+                                                    merged_out,
+                                                    base_index + 1u64,
+                                                    advanced.delta_index + 1u64,
+                                                    advanced.out_count + 1u64
+                                                )
+                                            }
+                                        },
+                                    false ->
+                                        merge_base(
+                                            base_entries,
+                                            base_count,
+                                            delta_entries,
+                                            delta_count,
+                                            merged_out,
+                                            base_index + 1u64,
+                                            advanced.delta_index + 1u64,
+                                            advanced.out_count
+                                        )
+                                },
+                            false ->
+                                match advanced.out_count < merged_out.length {
+                                    false -> advanced.out_count,
+                                    true -> {
+                                        merged_out[advanced.out_count] = base_id;
+                                        merge_base(
+                                            base_entries,
+                                            base_count,
+                                            delta_entries,
+                                            delta_count,
+                                            merged_out,
+                                            base_index + 1u64,
+                                            advanced.delta_index,
+                                            advanced.out_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    },
+                    false ->
+                        match advanced.out_count < merged_out.length {
+                            false -> advanced.out_count,
+                            true -> {
+                                merged_out[advanced.out_count] = base_id;
+                                merge_base(
+                                    base_entries,
+                                    base_count,
+                                    delta_entries,
+                                    delta_count,
+                                    merged_out,
+                                    base_index + 1u64,
+                                    advanced.delta_index,
+                                    advanced.out_count + 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
