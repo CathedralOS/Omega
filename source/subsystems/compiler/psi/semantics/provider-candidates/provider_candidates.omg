@@ -63,9 +63,7 @@ machine opt_u64_eq(
     a_val: u64,
     b_has: bool,
     b_val: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     a_has == b_has && (!a_has || a_val == b_val)
 }
 
@@ -75,7 +73,7 @@ machine receiver_apps_match_loop(
     service_id: u64
 ) -> bool
     requires idx <= apps.length
-    terminates?
+    terminates by apps.length - idx
 {
     transition idx < apps.length {
         true -> {
@@ -95,9 +93,7 @@ public machine boundary_slot_belongs_to_surface(
     has_owning_service: bool,
     has_service_identity: bool,
     service_identity: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition receiver_apps.length == 0u64 {
         true -> true,
         false -> {
@@ -114,9 +110,7 @@ machine candidate_matches_row(
     provider_id: u64,
     row: QueryRow,
     cand: CandidateRow
-) -> bool
-    terminates?
-{
+) -> bool {
     opt_u64_eq(cand.has_package, cand.package_id, row.has_package, row.package_id) && cand.source_requirement_id == row.requirement_id && cand.source_candidate_id == row.machine_id
         && cand.provider_decl_id == owner_decl_id && cand.provider_id == provider_id && cand.receiving_app_matches && cand.boundary_belongs_to_surface
 }
@@ -135,7 +129,7 @@ machine collect_matching_candidates_loop(
     requires out_positions.length == out_reqs.length
     requires written <= out_positions.length
     ensures result <= out_positions.length
-    terminates?
+    terminates by candidates.length - idx
 {
     transition idx < candidates.length {
         true -> {
@@ -164,7 +158,7 @@ machine insert_u64_loop(
     key: u64
 )
     requires pos < values.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -193,7 +187,7 @@ machine sort_u64_loop(
 )
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -213,7 +207,7 @@ machine has_adjacent_duplicate_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -236,7 +230,6 @@ machine has_duplicate_requirements(
     count: u64
 ) -> bool
     requires count <= reqs.length
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -258,7 +251,7 @@ machine count_serving_instances_loop(
     requires pos_count <= positions.length
     requires idx <= pos_count
     requires acc <= idx
-    terminates?
+    terminates by pos_count - idx
 {
     transition idx < pos_count {
         true -> {
@@ -291,7 +284,7 @@ machine verify_obligations_loop(
 ) -> bool
     requires pos_count <= positions.length
     requires idx <= obligations.length
-    terminates?
+    terminates by obligations.length - idx
 {
     transition idx < obligations.length {
         true -> {
@@ -327,7 +320,6 @@ public machine select_candidate_positions_for_row(
     scratch_reqs: @mutable [u64]
 ) -> SelectionOutcome
     requires out_positions.length == scratch_reqs.length
-    terminates?
 {
     transition owner_non_empty {
         false -> SelectionOutcome { status: SELECT_ERR_EMPTY_OWNER, matched_count: 0u64 },

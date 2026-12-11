@@ -29,9 +29,7 @@ public data OperationRowLookup [copy] {
 }
 
 machine empty_op_row(
-) -> OperationSemanticRow
-    terminates?
-{
+) -> OperationSemanticRow {
     OperationSemanticRow {
         tag: 0u16,
         custody: CUSTODY_LEAF_DENOTATION,
@@ -43,9 +41,7 @@ machine empty_op_row(
 public machine operation_semantic_row_dense(
     canonical_rows: @[OperationSemanticRow],
     tag: u16
-) -> OperationRowLookup
-    terminates?
-{
+) -> OperationRowLookup {
     let idx: u64 = tag as u64;
     transition idx < canonical_rows.length {
         false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() },
@@ -69,7 +65,7 @@ machine exact_row_scan_step(
 ) -> OperationRowLookup
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -99,7 +95,6 @@ public machine exact_operation_semantic_row_in(
     len: u64
 ) -> OperationRowLookup
     requires len <= rows.length
-    terminates?
 {
     exact_row_scan_step(rows, 0u64, len, tag, 0u64, 0u64)
 }

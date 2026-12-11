@@ -83,9 +83,7 @@ public data PlanCorrResult [copy] {
 public machine access_admits_borrow(
     result_access: u8,
     source_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let result_ok: bool = result_access == AR_ACCESS_SHARED || result_access == AR_ACCESS_MUTABLE;
     let source_ok: bool = source_access == AR_ACCESS_SHARED || source_access == AR_ACCESS_MUTABLE;
     result_ok && source_ok && (result_access == AR_ACCESS_SHARED || source_access == AR_ACCESS_MUTABLE)
@@ -95,9 +93,7 @@ public machine access_admits_borrow(
 public machine check_access_reference_gate(
     ref_type: AccessTypeRow,
     source_access: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition ref_type.shape != AR_SHAPE_REFERENCE {
         true -> CORR_BAD_REF_ACCESS,
         false -> {
@@ -114,9 +110,7 @@ public machine check_scalar_descriptor_encoding(
     field: PlanFieldRow,
     source_byte_offset: u64,
     source_width_bits: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !field.has_descriptor {
         true -> true,
         false -> {
@@ -143,7 +137,7 @@ machine find_access_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -164,7 +158,7 @@ machine find_unique_schema_field_step(
     first_idx: u64
 ) -> u64
     requires idx <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition idx == fields.length {
         true -> {
@@ -202,7 +196,7 @@ machine resolve_region_resident_step(
     observation: u8,
     depth_left: u64
 ) -> ResidentResolve
-    terminates?
+    terminates by depth_left
 {
     transition depth_left == 0u64 {
         true -> ResidentResolve {
@@ -285,7 +279,7 @@ machine plan_fields_step(
     requires idx <= len
     requires len <= plan_fields.length
     requires written <= out.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> PlanCorrResult { status: CORR_OK, field_count: written },
@@ -435,7 +429,6 @@ public machine access_ram_plan_correspondence(
     out: @mutable [FieldCorrRow]
 ) -> PlanCorrResult
     requires plan_fields_len <= plan_fields.length
-    terminates?
 {
     transition plan_schema != source_schema || source_contains_access_carrier {
         true -> PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },

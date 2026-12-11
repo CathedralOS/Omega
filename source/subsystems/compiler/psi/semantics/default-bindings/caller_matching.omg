@@ -32,9 +32,7 @@ public machine caller_nominal_matches(
     actual: CallerNominalRow,
     declared: CallerNominalRow,
     expected_revision: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition actual.path_id != declared.path_id {
         true -> false,
         false -> {
@@ -69,7 +67,7 @@ machine match_telescope_step(
 ) -> u8
     requires idx <= len
     requires len <= args.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> CALLER_MATCH,
@@ -104,7 +102,6 @@ public machine machine_caller_application_matches(
     telescope_len: u64
 ) -> u8
     requires telescope_len <= telescope.length
-    terminates?
 {
     transition described_sig != actual_sig {
         true -> CALLER_NO_MATCH,

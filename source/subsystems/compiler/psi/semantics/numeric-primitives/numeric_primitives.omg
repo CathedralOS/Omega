@@ -67,9 +67,7 @@ public data CheckedCandidateResult [copy] {
 
 public machine ieee_kind_is_symmetric(
     ieee_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     ieee_kind == IEEE_EQ || ieee_kind == IEEE_NE
 }
 
@@ -81,9 +79,7 @@ public machine build_comparison_predicate(
     right_format: u8,
     left_key: u64,
     right_key: u64
-) -> NormalizedComparison
-    terminates?
-{
+) -> NormalizedComparison {
     let bad: NormalizedComparison = NormalizedComparison {
         ok: false,
         ieee_kind: 0u8,
@@ -172,9 +168,7 @@ public machine build_comparison_predicate(
 
 public machine is_float_format(
     fmt: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     fmt == FMT_F32 || fmt == FMT_F64
 }
 
@@ -183,9 +177,7 @@ public machine conversion_result_policy(
     src_fmt: u8,
     dst_fmt: u8,
     domain: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition is_float_format(src_fmt) && dst_fmt == FMT_INT {
         false -> POLICY_NONE,
         true -> {
@@ -203,9 +195,7 @@ public machine conversion_has_requires(
     src_fmt: u8,
     dst_fmt: u8,
     domain: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_EXACT
 }
 
@@ -214,18 +204,14 @@ public machine conversion_has_trap_route(
     src_fmt: u8,
     dst_fmt: u8,
     domain: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     is_float_format(src_fmt) && dst_fmt == FMT_INT && domain == DOMAIN_TRAPPING
 }
 
 // Mirrors `ensures` clause multiplicity (2 bidirectional implications for boolean predicates/comparisons, 1 for equations/conversions).
 public machine ensures_clause_count(
     is_bool_predicate_or_cmp: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition is_bool_predicate_or_cmp {
         true -> 2u64,
         false -> 1u64
@@ -240,7 +226,7 @@ machine crash_routes_match_step(
 ) -> bool
     requires idx <= actual.length
     requires actual.length == expected.length
-    terminates?
+    terminates by actual.length - idx
 {
     transition idx == actual.length {
         true -> true,
@@ -271,9 +257,7 @@ machine crash_routes_match_step(
 public machine crash_routes_match(
     actual: @[CrashRouteRow],
     expected: @[CrashRouteRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition actual.length == expected.length {
         false -> false,
         true -> crash_routes_match_step(actual, expected, 0u64)
@@ -292,7 +276,7 @@ machine find_checked_candidate_step(
 ) -> CheckedCandidateResult
     requires idx <= rows.length
     requires found_pos <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition idx == rows.length {
         true -> {
@@ -331,9 +315,7 @@ public machine checked_float_machine_candidate(
     boundary: u32,
     provider_id: u32,
     expected_decl_id: u32
-) -> CheckedCandidateResult
-    terminates?
-{
+) -> CheckedCandidateResult {
     find_checked_candidate_step(rows, 0u64, boundary, provider_id, expected_decl_id, 0u64, rows.length)
 }
 
@@ -353,9 +335,7 @@ public machine validate_boundary_contract(
     result_matches: bool,
     normal_unconditional: bool,
     extra_obligations_empty: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     is_numeric_exec && actual_kind == expected_kind && is_callable_role && contract_nonzero && service_matches_contract && !may_suspend && !may_block
         && is_static_app && scalar_params_match && structural_params_empty && result_matches && normal_unconditional && extra_obligations_empty
 }

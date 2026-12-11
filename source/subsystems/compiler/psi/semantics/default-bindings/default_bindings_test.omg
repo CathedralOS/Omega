@@ -3,8 +3,7 @@ use caller_matching.omg as cm;
 
 public trait PsiSemanticsDefaultBindingsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine zero_defaults_and_type_defaults_dfs_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted by type_id:
     // 1: Primitive (no requires, no restriction)
@@ -111,7 +109,6 @@ machine zero_defaults_and_type_defaults_dfs_test()
 machine displayed_subject_classification_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
-    terminates?
 {
     expect(|db|::classify_displayed_subject(0u64, |db|::SEG_OTHER) == |db|::SUBJ_WHOLE);
     expect(|db|::classify_displayed_subject(1u64, |db|::SEG_REFERENT) == |db|::SUBJ_REFERENT);
@@ -123,7 +120,6 @@ machine displayed_subject_classification_test()
 machine caller_nominal_and_application_matching_test()
     satisfies PsiSemanticsDefaultBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let rev: u64 = 7777u64;
     let pkg_a: |cm|::CallerNominalRow = |cm|::CallerNominalRow {

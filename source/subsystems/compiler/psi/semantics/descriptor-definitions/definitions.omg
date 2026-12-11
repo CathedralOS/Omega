@@ -48,7 +48,7 @@ machine check_dense_step(
     start: u64
 ) -> bool
     requires idx <= ids.length
-    terminates?
+    terminates by ids.length - idx
 {
     transition idx == ids.length {
         true -> true,
@@ -70,9 +70,7 @@ machine check_dense_step(
 // Mirrors `DefinitionRows::new` dense-run detection.
 public machine detect_dense_start(
     ids: @[u64]
-) -> DenseInfo
-    terminates?
-{
+) -> DenseInfo {
     transition ids.length == 0u64 {
         true -> DenseInfo { is_dense: false, start: 0u64 },
         false -> {
@@ -93,26 +91,35 @@ public machine detect_dense_start(
 machine lower_bound_step(
     ids: @[u64],
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= ids.length
+    requires lo <= ids.length
     ensures result <= ids.length
-    terminates?
+    terminates by span
 {
-    transition lo == hi {
+    transition span == 0u64 {
         true -> lo,
         false -> {
-            let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition half < span {
+            transition half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
-                    transition ids[mid] < target {
-                        true -> lower_bound_step(ids, mid + 1u64, hi, target),
-                        false -> lower_bound_step(ids, lo, mid, target)
+                    let rem: u64 = span - half;
+                    transition mid < ids.length {
+                        false -> lo,
+                        true -> {
+                            transition ids[mid] < target {
+                                true -> {
+                                    transition rem >= 1u64 {
+                                        true -> lower_bound_step(ids, mid + 1u64, rem - 1u64, target),
+                                        false -> lo
+                                    }
+                                },
+                                false -> lower_bound_step(ids, lo, half, target)
+                            }
+                        }
                     }
                 }
             }
@@ -123,26 +130,35 @@ machine lower_bound_step(
 machine upper_bound_step(
     ids: @[u64],
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= ids.length
+    requires lo <= ids.length
     ensures result <= ids.length
-    terminates?
+    terminates by span
 {
-    transition lo == hi {
+    transition span == 0u64 {
         true -> lo,
         false -> {
-            let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition half < span {
+            transition half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
-                    transition ids[mid] <= target {
-                        true -> upper_bound_step(ids, mid + 1u64, hi, target),
-                        false -> upper_bound_step(ids, lo, mid, target)
+                    let rem: u64 = span - half;
+                    transition mid < ids.length {
+                        false -> lo,
+                        true -> {
+                            transition ids[mid] <= target {
+                                true -> {
+                                    transition rem >= 1u64 {
+                                        true -> upper_bound_step(ids, mid + 1u64, rem - 1u64, target),
+                                        false -> lo
+                                    }
+                                },
+                                false -> upper_bound_step(ids, lo, half, target)
+                            }
+                        }
                     }
                 }
             }
@@ -155,9 +171,7 @@ public machine lookup_row_range(
     ids: @[u64],
     dense: DenseInfo,
     target: u64
-) -> MatchRange
-    terminates?
-{
+) -> MatchRange {
     transition ids.length == 0u64 {
         true -> MatchRange { start: 0u64, end: 0u64 },
         false -> {
@@ -184,7 +198,7 @@ public machine lookup_row_range(
                 },
                 false -> {
                     let lo: u64 = lower_bound_step(ids, 0u64, ids.length, target);
-                    let hi: u64 = upper_bound_step(ids, lo, ids.length, target);
+                    let hi: u64 = upper_bound_step(ids, lo, ids.length - lo, target);
                     MatchRange { start: lo, end: hi }
                 }
             }
@@ -200,7 +214,7 @@ machine scan_place_needs_step(
     needs_literal: bool
 ) -> PlaceNeeds
     requires idx <= kinds.length
-    terminates?
+    terminates by kinds.length - idx
 {
     transition idx == kinds.length {
         true -> PlaceNeeds {
@@ -224,9 +238,7 @@ machine scan_place_needs_step(
 // Mirrors single-pass place requirement scan in `Definitions::new`.
 public machine scan_place_needs(
     kinds: @[u8]
-) -> PlaceNeeds
-    terminates?
-{
+) -> PlaceNeeds {
     scan_place_needs_step(kinds, 0u64, false, false, false)
 }
 
@@ -247,9 +259,7 @@ public machine resolve_place_definition(
     owner_type: u32,
     has_produced_type: bool,
     produced_type: u32
-) -> ResolvedPlaceDef
-    terminates?
-{
+) -> ResolvedPlaceDef {
     let fail: ResolvedPlaceDef = ResolvedPlaceDef {
         ok: false,
         def_kind: 0u8,
@@ -344,9 +354,7 @@ machine choose_type(
     has_owner_type: bool,
     owner_type: u32,
     produced_type: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition has_owner_type {
         true -> owner_type,
         false -> produced_type

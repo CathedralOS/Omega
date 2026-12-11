@@ -47,9 +47,7 @@ public machine branch_covers(
     pool: @[u32],
     a: ActivationClaimBranchSpan,
     b: ActivationClaimBranchSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let a_st: u64 = a.start;
     let a_ln: u64 = a.len;
     let b_st: u64 = b.start;
@@ -66,9 +64,7 @@ public machine branch_covers(
     machine prefix_eq(
         xs: @[u32],
         ys: @[u32]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match xs.length > ys.length {
             true -> false,
             _ -> eq_loop(xs, ys, 0u64)
@@ -80,7 +76,7 @@ public machine branch_covers(
             i: u64
         ) -> bool
             requires xs.length <= ys.length && i <= xs.length
-            terminates?
+            terminates by xs.length - i
         {
             transition i < xs.length {
                 true ->
@@ -98,9 +94,7 @@ public machine branch_mutually_exclusive(
     pool: @[u32],
     a: ActivationClaimBranchSpan,
     b: ActivationClaimBranchSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
 }
 
@@ -134,9 +128,7 @@ public machine compose_claim_bounds(
     pool: @[u32],
     rows: @[ClaimBoundRow],
     aligned_scratch: @mutable [u64]
-) -> BoundResult
-    terminates?
-{
+) -> BoundResult {
     match aligned_scratch.length < rows.length {
         true -> BoundResult { status: BOUND_ERR_SCRATCH_TOO_SMALL, value: 0u64 },
         _ -> {
@@ -155,7 +147,7 @@ public machine compose_claim_bounds(
         i: u64
     ) -> u8
         requires aligned.length >= rows.length && i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -191,7 +183,7 @@ public machine compose_claim_bounds(
         acc: u64
     ) -> BoundResult
         requires aligned.length >= rows.length && j <= rows.length
-        terminates?
+        terminates by rows.length - j
     {
         transition j < rows.length {
             true ->
@@ -217,7 +209,7 @@ public machine compose_claim_bounds(
         worst: u64
     ) -> BoundResult
         requires aligned.length >= rows.length && i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {

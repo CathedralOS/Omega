@@ -3,8 +3,7 @@ use byte_carriers.omg as bc;
 
 public trait PsiSemanticsMembershipPresentationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine membership_presentation_leaf_and_parent_chain_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
-    terminates?
 {
     // Carrier 1 (source): D1 (sem=100, leaf), D2 (sem=200, requires [100])
     // Carrier 2 (dest):   D3 (sem=100, leaf), D4 (sem=200, requires [100])
@@ -90,7 +88,6 @@ machine membership_presentation_leaf_and_parent_chain_test()
 machine membership_presentation_cycle_and_ambiguity_rejection_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
-    terminates?
 {
     // Cyclic required memberships: sem 100 requires [100] -> must fail same_presented_theory!
     mutable reqs: [u32; 2];
@@ -142,7 +139,6 @@ machine membership_presentation_cycle_and_ambiguity_rejection_test()
 machine byte_carriers_layout_width_and_bounds_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
     crashes? Trap
-    terminates?
 {
     expect(|bc|::byte_carrier_fits_at(8u64, 8u64, 16u64));
     expect(!|bc|::byte_carrier_fits_at(9u64, 8u64, 16u64));

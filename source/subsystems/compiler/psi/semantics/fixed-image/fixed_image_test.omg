@@ -4,15 +4,13 @@ use fixed_image.omg as fi;
 
 public trait PsiSemanticsFixedImageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,9 +22,7 @@ machine assert_true(
 }
 
 machine clean_obligations(
-) -> |fi|::ObligationFlags
-    terminates?
-{
+) -> |fi|::ObligationFlags {
     |fi|::ObligationFlags {
         unconditional_termination: true,
         has_numeric_intrinsic: false,
@@ -49,9 +45,7 @@ machine clean_obligations(
 }
 
 machine clean_header(
-) -> |fi|::FixedImageHeaderFlags
-    terminates?
-{
+) -> |fi|::FixedImageHeaderFlags {
     |fi|::FixedImageHeaderFlags {
         binding_is_compiler_intrinsic: true,
         has_numeric_intrinsic: false,
@@ -82,7 +76,6 @@ machine clean_header(
 machine fixed_image_selection_and_custody_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
-    terminates?
 {
     let uefi_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
         provider_declaration: 10u64,
@@ -172,7 +165,6 @@ machine fixed_image_selection_and_custody_test()
 machine fixed_image_obligations_and_operations_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
-    terminates?
 {
     let obs: |fi|::ObligationFlags = clean_obligations();
     let hdr: |fi|::FixedImageHeaderFlags = clean_header();
@@ -281,7 +273,6 @@ machine fixed_image_obligations_and_operations_test()
 machine wasm_primitive_signatures_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap
-    terminates?
 {
     let grow_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
         structural_param_count: 0u64,

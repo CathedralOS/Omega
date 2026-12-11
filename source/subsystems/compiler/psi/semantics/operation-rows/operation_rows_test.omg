@@ -3,8 +3,7 @@ use byte_sequence_predicates.omg as bsp;
 
 public trait PsiSemanticsOperationRowsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine operation_semantic_row_o1_and_uniqueness_test()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
-    terminates?
 {
     mutable table: [|ops|::OperationSemanticRow; 4];
     table[0u64] = |ops|::OperationSemanticRow {
@@ -69,7 +67,6 @@ machine operation_semantic_row_o1_and_uniqueness_test()
 machine byte_predicate_implication_and_theory_match_test()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
-    terminates?
 {
     expect(|bsp|::byte_predicates_implied(3u64, 7u64));
     expect(!|bsp|::byte_predicates_implied(9u64, 7u64));
@@ -114,7 +111,6 @@ machine byte_predicate_implication_and_theory_match_test()
 machine byte_qualification_predicates_and_carrier_test()
     satisfies PsiSemanticsOperationRowsTests::run
     crashes? Trap
-    terminates?
 {
     mutable domains: [|bsp|::ByteDomainRow; 2];
     domains[0u64] = |bsp|::ByteDomainRow {

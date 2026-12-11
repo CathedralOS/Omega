@@ -4,15 +4,13 @@ use provider_candidates.omg as pc;
 
 public trait PsiSemanticsProviderCandidatesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine provider_candidate_selection_and_dedup_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
-    terminates?
 {
     let row: |pc|::QueryRow = |pc|::QueryRow {
         requirement_id: 100u64,
@@ -109,7 +106,6 @@ machine provider_candidate_selection_and_dedup_test()
 machine provider_candidate_duplicate_and_obligation_failure_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
-    terminates?
 {
     let row: |pc|::QueryRow = |pc|::QueryRow {
         requirement_id: 100u64,
@@ -167,7 +163,6 @@ machine provider_candidate_duplicate_and_obligation_failure_test()
 machine boundary_slot_surface_membership_test()
     satisfies PsiSemanticsProviderCandidatesTests::run
     crashes? Trap
-    terminates?
 {
     let apps: [|pc|::ReceiverAppRow; 2] = [
         |pc|::ReceiverAppRow { application_id: 10u64, trait_name_id: 100u64 },

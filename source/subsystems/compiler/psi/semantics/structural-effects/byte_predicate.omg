@@ -31,9 +31,7 @@ public machine byte_predicate_equation(
     field_id: u64,
     predicate_id: u64,
     result_value_id: u64
-) -> BytePredicateEqResult
-    terminates?
-{
+) -> BytePredicateEqResult {
     let none_res: BytePredicateEqResult = BytePredicateEqResult {
         valid: false,
         root_place: 0u64,

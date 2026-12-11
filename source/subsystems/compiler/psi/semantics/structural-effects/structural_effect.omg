@@ -57,9 +57,7 @@ public data LiveFieldEntry [copy] {
 
 public machine required_result_multiplicity(
     frontier: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (frontier == FRONTIER_NATIVE_REF_CARRIER || frontier == FRONTIER_LOAN_REF_CARRIER) {
         true -> MULT_AFFINE,
         false -> MULT_ANY
@@ -68,9 +66,7 @@ public machine required_result_multiplicity(
 
 public machine goal_for_action(
     action: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (action == ACT_STORE_BYTE_SEQ) {
         true -> GOAL_BYTE_LEN_OWNER_CAP,
         false -> {
@@ -110,9 +106,7 @@ public machine goal_for_action(
 public machine validate_structural_effect_result(
     expected_shape: u8,
     actual_result_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (expected_shape == RES_UNIT) {
         true -> {
             actual_result_kind == OP_RES_UNIT
@@ -164,7 +158,7 @@ machine find_live_byte_field_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition (idx == fields.length) {
         true -> false,
@@ -182,9 +176,7 @@ public machine byte_sequence_field_path_valid(
     parent_is_record_or_mixed: bool,
     fields: @[LiveFieldEntry],
     field_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (!parent_is_record_or_mixed) {
         true -> false,
         false -> find_live_byte_field_loop(fields, field_id, 0u64)

@@ -38,9 +38,7 @@ public data CutReplayResult [copy] {
 
 public machine classify_call_write_effect(
     q: CallEffectQuery
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (q.has_exact_writes) {
         true -> EFFECT_EXACT_WRITES,
         false -> {
@@ -61,9 +59,7 @@ public machine should_skip_derivation(
     has_storage_derivations: bool,
     is_storage_derivation_hit: bool,
     is_producer_dest: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     is_producer_dest || (has_storage_derivations && is_storage_derivation_hit)
 }
 
@@ -77,7 +73,7 @@ machine replay_linear_steps_loop(
     budget: u64
 ) -> CutReplayResult
     requires idx <= steps.length
-    terminates?
+    terminates by budget
 {
     transition (idx == steps.length) {
         true -> CutReplayResult { error: REPLAY_ERR_MISSING, qual_mask: 0u64, req_mask: 0u64 },
@@ -119,8 +115,6 @@ public machine replay_payload_to_cut(
     initial_qual_mask: u64,
     initial_req_mask: u64,
     budget: u64
-) -> CutReplayResult
-    terminates?
-{
+) -> CutReplayResult {
     replay_linear_steps_loop(steps, cut_pos, cut_kind, 0u64, initial_qual_mask, initial_req_mask, budget)
 }

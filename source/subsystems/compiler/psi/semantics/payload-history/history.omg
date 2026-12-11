@@ -45,7 +45,7 @@ machine publish_slots_loop(
 )
     requires count <= slots.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -77,7 +77,6 @@ public machine state_publish_requirements(
 ) -> HistoryState
     requires state.slot_count <= slots.length
     ensures result.slot_count <= slots.length
-    terminates?
 {
     // Empty ambient requirements fast path: skip scanning contracts.
     transition (state.scalar_req_mask == 0u64) {
@@ -106,7 +105,7 @@ machine find_slot_loop(
     requires count <= slots.length
     requires idx <= count
     ensures result <= slots.length
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> slots.length,
@@ -127,7 +126,6 @@ public machine state_materialize_contract(
     extra_pred_mask: u64
 ) -> ContractSlot
     requires state.slot_count <= slots.length
-    terminates?
 {
     let idx: u64 = find_slot_loop(slots, state.slot_count, place_id, 0u64);
     transition (idx >= state.slot_count) {
@@ -161,7 +159,7 @@ machine meet_slots_loop(
     requires dst_count <= dst_slots.length
     requires arr_count <= arr_slots.length
     requires idx <= dst_count
-    terminates?
+    terminates by dst_count - idx
 {
     transition (idx == dst_count) {
         true -> changed,
@@ -246,7 +244,6 @@ public machine state_meet(
 ) -> MeetResult
     requires dst_state.slot_count <= dst_slots.length
     requires arr_state.slot_count <= arr_slots.length
-    terminates?
 {
     let common_shared: u64 = dst_state.shared_req_mask & arr_state.shared_req_mask;
     let common_scalar: u64 = dst_state.scalar_req_mask & arr_state.scalar_req_mask;

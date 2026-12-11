@@ -18,9 +18,7 @@ public machine byte_carrier_fits_at(
     layout_size: u64,
     offset: u64,
     byte_extent: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition offset <= byte_extent {
         false -> false,
         true -> {
@@ -33,9 +31,7 @@ public machine byte_carrier_fits_at(
 public machine leaf_scalar_byte_width(
     kind: u8,
     bit_width: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition kind == LEAF_BOOL {
         true -> 1u64,
         false -> {
@@ -55,9 +51,7 @@ public machine byte_sequence_access_width(
     is_address: bool,
     has_qualifications: bool,
     bit_width: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition !is_unsigned_int || is_address || has_qualifications {
         true -> 0u64,
         false -> {
@@ -87,9 +81,7 @@ public machine byte_operation_bounds_hold(
     end: u64,
     length: u64,
     fixed_extent: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op_kind == OP_BYTE_RW {
         true -> {
             transition access_width == 1u64 {
