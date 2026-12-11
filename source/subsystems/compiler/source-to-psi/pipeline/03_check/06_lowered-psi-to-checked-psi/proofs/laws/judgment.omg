@@ -1,0 +1,461 @@
+// Stage 06 mathematical signature carrier prefixes, failure classification,
+// site resolution, and law judgment verdict partitioning.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/judgment.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/laws.rs
+
+public const SEARCH_STEPS: u64 = 65536u64;
+public const SEARCH_COMPUTING: u64 = 1048576u64;
+
+public const CAUSE_NO_DERIVATION: u8 = 0u8;
+public const CAUSE_BUDGET_EXHAUSTED: u8 = 1u8;
+public const CAUSE_INDEX_EXPANSION_EXHAUSTED: u8 = 2u8;
+public const CAUSE_KERNEL_REFUSED: u8 = 3u8;
+
+public const BUDGET_NONE: u8 = 0u8;
+public const BUDGET_SEARCH_STEPS: u8 = 1u8;
+public const BUDGET_KERNEL_STEPS: u8 = 2u8;
+public const BUDGET_INDEX_EXPANSION: u8 = 3u8;
+
+public const SEARCH_ERR_NO_PROOF: u8 = 0u8;
+public const SEARCH_ERR_BUDGET: u8 = 1u8;
+public const SEARCH_ERR_KERNEL: u8 = 2u8;
+
+public const UNCITED_SEARCH: u8 = 0u8;
+public const UNCITED_PREMISE: u8 = 1u8;
+public const UNCITED_DESCENT: u8 = 2u8;
+
+public const REFUSAL_UNPROVED_LAW: u8 = 0u8;
+public const REFUSAL_INCOMPLETE_LAW_PROOF: u8 = 1u8;
+
+public const ENTRY_OTHER: u8 = 0u8;
+public const ENTRY_DATA: u8 = 1u8;
+public const ENTRY_RECORD: u8 = 2u8;
+public const ENTRY_QUOTIENT: u8 = 3u8;
+
+public const DECL_OTHER: u8 = 0u8;
+public const DECL_INDUCTIVE: u8 = 1u8;
+
+public const LAW_PROOF_DIRECT: u8 = 0u8;
+public const LAW_PROOF_CASES: u8 = 1u8;
+public const LAW_PROOF_APPLIED_CASES: u8 = 2u8;
+public const LAW_PROOF_FAMILY: u8 = 3u8;
+public const LAW_PROOF_INTEGERS: u8 = 4u8;
+public const LAW_PROOF_ASSUMED: u8 = 5u8;
+
+public const OUTCOME_PROVED: u8 = 0u8;
+public const OUTCOME_FAILED: u8 = 1u8;
+
+public const NO_SPAN: u64 = 18446744073709551615u64;
+public const NO_CASE: u64 = 18446744073709551615u64;
+public const NO_THEOREM: u64 = 18446744073709551615u64;
+
+public data SignatureEntrySpec [copy] {
+    entry_kind: u8;
+    type_identity_id: u64;
+}
+
+public data DeclarationSpec [copy] {
+    decl_kind: u8;
+    num_mutual: u64;
+    mutual_index: u64;
+    num_constructors: u64;
+    is_pi: bool;
+}
+
+public data DataCarrierPrefix [copy] {
+    entry_position: u64;
+    type_identity_id: u64;
+    prefix_end: u64;
+}
+
+public data CarrierPrefixResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data LawFailure [copy] {
+    has_case: bool;
+    case_index: u64;
+    cause: u8;
+    has_call: bool;
+    call_span: u64;
+}
+
+public data LawCaseSite [copy] {
+    has_source: bool;
+    source_span: u64;
+}
+
+public data LawOutcomeInput [copy] {
+    statement_row: u64;
+    proof_kind: u8;
+    has_source: bool;
+    source_span: u64;
+    case_site_start: u64;
+    case_site_len: u64;
+    outcome: u8;
+    has_theorem: bool;
+    theorem_symbol: u64;
+    failure: LawFailure;
+}
+
+public data UnprovedLawRecord [copy] {
+    statement_row: u64;
+    has_site: bool;
+    site_span: u64;
+    cause: u8;
+    refusal_kind: u8;
+    is_descent_refusal: bool;
+}
+
+public data LawVerdictSummary [copy] {
+    ok: bool;
+    proved_count: u64;
+    theorem_count: u64;
+    unproved_count: u64;
+}
+
+public machine cause_is_incomplete(
+    cause: u8
+) -> bool {
+    match cause == CAUSE_BUDGET_EXHAUSTED {
+        true -> true,
+        false -> cause == CAUSE_INDEX_EXPANSION_EXHAUSTED
+    }
+}
+
+public machine refusal_kind_for_cause(
+    cause: u8
+) -> u8 {
+    match cause_is_incomplete(cause) {
+        true -> REFUSAL_INCOMPLETE_LAW_PROOF,
+        false -> REFUSAL_UNPROVED_LAW
+    }
+}
+
+public machine budget_limit_to_cause(
+    budget_kind: u8
+) -> u8 {
+    match budget_kind == BUDGET_INDEX_EXPANSION {
+        true -> CAUSE_INDEX_EXPANSION_EXHAUSTED,
+        false -> CAUSE_BUDGET_EXHAUSTED
+    }
+}
+
+public machine failure_from_search_error(
+    has_case: bool,
+    case_index: u64,
+    err_kind: u8,
+    budget_kind: u8
+) -> LawFailure {
+    let cause: u8 = match err_kind == SEARCH_ERR_BUDGET {
+        true -> budget_limit_to_cause(budget_kind),
+        false ->
+            match err_kind == SEARCH_ERR_NO_PROOF {
+                true -> CAUSE_NO_DERIVATION,
+                false -> CAUSE_KERNEL_REFUSED
+            }
+    };
+    LawFailure {
+        has_case: has_case,
+        case_index: case_index,
+        cause: cause,
+        has_call: false,
+        call_span: NO_SPAN
+    }
+}
+
+public machine uncited_to_failure(
+    uncited_kind: u8,
+    has_case: bool,
+    case_index: u64,
+    search_err_kind: u8,
+    budget_kind: u8,
+    descent_call_span: u64,
+    descent_has_budget: bool
+) -> LawFailure {
+    match uncited_kind == UNCITED_SEARCH {
+        true -> failure_from_search_error(has_case, case_index, search_err_kind, budget_kind),
+        false ->
+            match uncited_kind == UNCITED_PREMISE {
+                true -> LawFailure {
+                        has_case: has_case,
+                        case_index: case_index,
+                        cause: CAUSE_NO_DERIVATION,
+                        has_call: false,
+                        call_span: NO_SPAN
+                    },
+                false ->
+                    LawFailure {
+                        has_case: has_case,
+                        case_index: case_index,
+                        cause: match descent_has_budget {
+                            true -> budget_limit_to_cause(budget_kind),
+                            false -> CAUSE_NO_DERIVATION
+                        },
+                        has_call: true,
+                        call_span: descent_call_span
+                    }
+            }
+    }
+}
+
+public machine entry_is_carrier(
+    entry_kind: u8
+) -> bool {
+    match entry_kind == ENTRY_DATA {
+        true -> true,
+        false ->
+            match entry_kind == ENTRY_RECORD {
+                true -> true,
+                false -> entry_kind == ENTRY_QUOTIENT
+            }
+    }
+}
+
+public machine signature_step_budget(
+    decl_count: u64,
+    default_steps: u64
+) -> u64
+    requires decl_count <= 1048576u64
+    requires default_steps <= 1048576u64
+{
+    default_steps * (decl_count + 1u64)
+}
+
+// Computes the exact declaration prefix `[0..prefix_end)` for every data,
+// record, and quotient entry in signature order (mirrors `judgment.rs::carriers`).
+machine compute_carrier_prefixes_step(
+    entries: @[SignatureEntrySpec],
+    decls: @[DeclarationSpec],
+    pos: u64,
+    out: @mutable [DataCarrierPrefix],
+    out_len: u64
+) -> CarrierPrefixResult
+    requires pos <= entries.length
+    requires out_len <= out.length
+    requires decls.length <= 4611686018427387903u64
+    terminates?
+{
+    match pos < entries.length {
+        false -> CarrierPrefixResult { ok: true, count: out_len },
+        true -> {
+            let entry: SignatureEntrySpec = entries[pos];
+            match entry_is_carrier(entry.entry_kind) {
+                false -> compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len),
+                true ->
+                    match out_len < out.length {
+                        false -> CarrierPrefixResult { ok: false, count: out_len },
+                        true ->
+                            match pos < decls.length {
+                                false -> CarrierPrefixResult { ok: false, count: out_len },
+                                true -> {
+                                    let decl: DeclarationSpec = decls[pos];
+                                    match decl.decl_kind == DECL_INDUCTIVE {
+                                        true ->
+                                            match decl.mutual_index <= pos && decl.num_mutual <= 1048576u64 && decl.num_constructors <= 1048576u64 {
+                                                false -> CarrierPrefixResult { ok: false, count: out_len },
+                                                true -> {
+                                                    let base: u64 = pos - decl.mutual_index;
+                                                    let span: u64 = 2u64 * decl.num_mutual + decl.num_constructors;
+                                                    match base <= decls.length && span <= decls.length - base {
+                                                        false -> CarrierPrefixResult { ok: false, count: out_len },
+                                                        true -> {
+                                                            let prefix_end: u64 = base + span;
+                                                            out[out_len] = DataCarrierPrefix {
+                                                                entry_position: pos,
+                                                                type_identity_id: entry.type_identity_id,
+                                                                prefix_end: prefix_end
+                                                            };
+                                                            compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let prefix_end: u64 = pos + 1u64;
+                                            out[out_len] = DataCarrierPrefix {
+                                                entry_position: pos,
+                                                type_identity_id: entry.type_identity_id,
+                                                prefix_end: prefix_end
+                                            };
+                                            compute_carrier_prefixes_step(entries, decls, pos + 1u64, out, out_len + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_carrier_prefixes(
+    entries: @[SignatureEntrySpec],
+    decls: @[DeclarationSpec],
+    out: @mutable [DataCarrierPrefix]
+) -> CarrierPrefixResult
+    requires decls.length <= 4611686018427387903u64
+    terminates?
+{
+    compute_carrier_prefixes_step(entries, decls, 0u64, out, 0u64)
+}
+
+public machine law_has_case_scripts(
+    proof_kind: u8
+) -> bool {
+    match proof_kind == LAW_PROOF_CASES {
+        true -> true,
+        false ->
+            match proof_kind == LAW_PROOF_APPLIED_CASES {
+                true -> true,
+                false -> proof_kind == LAW_PROOF_FAMILY
+            }
+    }
+}
+
+// Resolves diagnostic site for a failed law following `laws.rs` precedence:
+// 1. recursive descent call span (`failure.has_call`)
+// 2. failing case arm span (for Cases, AppliedCases, Family)
+// 3. law source span fallback
+public machine resolve_failure_site(
+    law: LawOutcomeInput,
+    case_sites: @[LawCaseSite]
+) -> LawCaseSite {
+    match law.failure.has_call {
+        true -> LawCaseSite { has_source: true, source_span: law.failure.call_span },
+        false ->
+            match law.failure.has_case && law_has_case_scripts(law.proof_kind) {
+                true ->
+                    match law.failure.case_index < law.case_site_len && law.case_site_start <= case_sites.length && law.failure.case_index < case_sites.length - law.case_site_start {
+                        true -> {
+                            let site: LawCaseSite = case_sites[law.case_site_start + law.failure.case_index];
+                            match site.has_source {
+                                true -> site,
+                                false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+                            }
+                        },
+                        false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+                    },
+                false -> LawCaseSite { has_source: law.has_source, source_span: law.source_span }
+            }
+    }
+}
+
+// Partitions checked law outcomes into proved laws, retained indexed-data
+// theorems (kept even when another law fails), and unproved refusal records.
+machine partition_law_judgments_step(
+    laws: @[LawOutcomeInput],
+    case_sites: @[LawCaseSite],
+    pos: u64,
+    theorems_out: @mutable [u64],
+    theorem_len: u64,
+    unproved_out: @mutable [UnprovedLawRecord],
+    unproved_len: u64,
+    proved_count: u64
+) -> LawVerdictSummary
+    requires pos <= laws.length
+    requires theorem_len <= theorems_out.length
+    requires unproved_len <= unproved_out.length
+    requires proved_count <= laws.length
+    terminates?
+{
+    match pos < laws.length {
+        false -> LawVerdictSummary {
+                ok: unproved_len == 0u64,
+                proved_count: proved_count,
+                theorem_count: theorem_len,
+                unproved_count: unproved_len
+            },
+        true -> {
+            let law: LawOutcomeInput = laws[pos];
+            match law.proof_kind == LAW_PROOF_ASSUMED {
+                true -> partition_law_judgments_step(laws, case_sites, pos + 1u64, theorems_out, theorem_len, unproved_out, unproved_len, proved_count),
+                false ->
+                    match law.outcome == OUTCOME_PROVED {
+                        true -> {
+                            let next_proved: u64 = match proved_count < laws.length {
+                                true -> proved_count + 1u64,
+                                false -> proved_count
+                            };
+                            match law.has_theorem && theorem_len < theorems_out.length {
+                                true -> {
+                                    theorems_out[theorem_len] = law.theorem_symbol;
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        pos + 1u64,
+                                        theorems_out,
+                                        theorem_len + 1u64,
+                                        unproved_out,
+                                        unproved_len,
+                                        next_proved
+                                    )
+                                },
+                                false ->
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        pos + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len,
+                                        next_proved
+                                    )
+                            }
+                        },
+                        false -> {
+                            let resolved: LawCaseSite = resolve_failure_site(law, case_sites);
+                            match unproved_len < unproved_out.length {
+                                true -> {
+                                    unproved_out[unproved_len] = UnprovedLawRecord {
+                                        statement_row: law.statement_row,
+                                        has_site: resolved.has_source,
+                                        site_span: resolved.source_span,
+                                        cause: law.failure.cause,
+                                        refusal_kind: refusal_kind_for_cause(law.failure.cause),
+                                        is_descent_refusal: law.failure.has_call
+                                    };
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        pos + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len + 1u64,
+                                        proved_count
+                                    )
+                                },
+                                false ->
+                                    partition_law_judgments_step(
+                                        laws,
+                                        case_sites,
+                                        pos + 1u64,
+                                        theorems_out,
+                                        theorem_len,
+                                        unproved_out,
+                                        unproved_len,
+                                        proved_count
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine partition_law_judgments(
+    laws: @[LawOutcomeInput],
+    case_sites: @[LawCaseSite],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [UnprovedLawRecord]
+) -> LawVerdictSummary
+    terminates?
+{
+    partition_law_judgments_step(laws, case_sites, 0u64, theorems_out, 0u64, unproved_out, 0u64, 0u64)
+}
