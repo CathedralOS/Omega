@@ -1,0 +1,180 @@
+use structural_transfers.omg as st;
+
+public trait StructuralTransfersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_move_structural_value_rules()
+    satisfies StructuralTransfersTests::run
+    crashes? Trap
+{
+    let move_ok: |st|::MoveStructuralSpec = |st|::MoveStructuralSpec {
+        has_structural_result: true,
+        source_slot: 1u64,
+        result_slot: 2u64,
+        source_access: |st|::ACCESS_OWNED,
+        source_path_empty: true,
+        result_multiplicity: |st|::MULT_AFFINE,
+        result_has_empty_path_claim: false,
+        result_has_establishments: false,
+        source_is_param: true,
+        source_param_access: |st|::ACCESS_OWNED,
+        has_whole_multiplicity: true,
+        whole_multiplicity: |st|::MULT_AFFINE,
+        has_root: true,
+        has_static_projection: true,
+        selected_type: 10u64,
+        result_type: 10u64,
+        has_projected_override: false,
+        projected_override_type: 0u64,
+        is_fresh_op_result: true,
+        has_declared_contract: true,
+        move_preserves_quals: true,
+        moved_owner_carries: false,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    let move_borrowed_param: |st|::MoveStructuralSpec = |st|::MoveStructuralSpec {
+        has_structural_result: true,
+        source_slot: 1u64,
+        result_slot: 2u64,
+        source_access: |st|::ACCESS_OWNED,
+        source_path_empty: true,
+        result_multiplicity: |st|::MULT_AFFINE,
+        result_has_empty_path_claim: false,
+        result_has_establishments: false,
+        source_is_param: true,
+        source_param_access: |st|::ACCESS_MUTABLE_BORROW,
+        has_whole_multiplicity: true,
+        whole_multiplicity: |st|::MULT_AFFINE,
+        has_root: true,
+        has_static_projection: true,
+        selected_type: 10u64,
+        result_type: 10u64,
+        has_projected_override: false,
+        projected_override_type: 0u64,
+        is_fresh_op_result: true,
+        has_declared_contract: true,
+        move_preserves_quals: true,
+        moved_owner_carries: false,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    let move_routed_missing: |st|::MoveStructuralSpec = |st|::MoveStructuralSpec {
+        has_structural_result: true,
+        source_slot: 1u64,
+        result_slot: 2u64,
+        source_access: |st|::ACCESS_OWNED,
+        source_path_empty: true,
+        result_multiplicity: |st|::MULT_AFFINE,
+        result_has_empty_path_claim: false,
+        result_has_establishments: false,
+        source_is_param: true,
+        source_param_access: |st|::ACCESS_OWNED,
+        has_whole_multiplicity: true,
+        whole_multiplicity: |st|::MULT_AFFINE,
+        has_root: true,
+        has_static_projection: true,
+        selected_type: 10u64,
+        result_type: 10u64,
+        has_projected_override: false,
+        projected_override_type: 0u64,
+        is_fresh_op_result: true,
+        has_declared_contract: true,
+        move_preserves_quals: true,
+        moved_owner_carries: false,
+        current_source_memberships_ok: false,
+        byte_transfer_ok: true
+    };
+    let move_override_ok: |st|::MoveStructuralSpec = |st|::MoveStructuralSpec {
+        has_structural_result: true,
+        source_slot: 1u64,
+        result_slot: 2u64,
+        source_access: |st|::ACCESS_OWNED,
+        source_path_empty: false,
+        result_multiplicity: |st|::MULT_AFFINE,
+        result_has_empty_path_claim: false,
+        result_has_establishments: false,
+        source_is_param: true,
+        source_param_access: |st|::ACCESS_OWNED,
+        has_whole_multiplicity: true,
+        whole_multiplicity: |st|::MULT_LINEAR,
+        has_root: true,
+        has_static_projection: true,
+        selected_type: 10u64,
+        result_type: 20u64,
+        has_projected_override: true,
+        projected_override_type: 20u64,
+        is_fresh_op_result: true,
+        has_declared_contract: true,
+        move_preserves_quals: false,
+        moved_owner_carries: true,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    require_true(|st|::validate_move_structural_value(move_ok) == |st|::ERR_OK);
+    require_true(|st|::validate_move_structural_value(move_borrowed_param) == |st|::ERR_MOVE_CUSTODY);
+    require_true(|st|::validate_move_structural_value(move_routed_missing) == |st|::ERR_CURRENT_SOURCE_MEMBERSHIPS);
+    require_true(|st|::validate_move_structural_value(move_override_ok) == |st|::ERR_OK);
+}
+
+public machine test_structural_leaf_copy_rules()
+    satisfies StructuralTransfersTests::run
+    crashes? Trap
+{
+    let copy_ok: |st|::LeafCopySpec = |st|::LeafCopySpec {
+        has_structural_result: true,
+        is_structural_leaf_copy: true,
+        result_multiplicity: |st|::MULT_AFFINE,
+        carrier_copyable: true,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_has_quals: true,
+        result_has_projected_quals: false,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    let case_copy_with_quals: |st|::LeafCopySpec = |st|::LeafCopySpec {
+        has_structural_result: true,
+        is_structural_leaf_copy: false,
+        result_multiplicity: |st|::MULT_UNRESTRICTED,
+        carrier_copyable: true,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_has_quals: true,
+        result_has_projected_quals: false,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    let copy_noncopyable_affine: |st|::LeafCopySpec = |st|::LeafCopySpec {
+        has_structural_result: true,
+        is_structural_leaf_copy: true,
+        result_multiplicity: |st|::MULT_AFFINE,
+        carrier_copyable: false,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_has_quals: false,
+        result_has_projected_quals: false,
+        current_source_memberships_ok: true,
+        byte_transfer_ok: true
+    };
+    require_true(|st|::validate_structural_leaf_copy(copy_ok) == |st|::ERR_OK);
+    require_true(|st|::validate_structural_leaf_copy(case_copy_with_quals) == |st|::ERR_CASE_LEAF_COPY_MEMBERSHIPS);
+    require_true(|st|::validate_structural_leaf_copy(copy_noncopyable_affine) == |st|::ERR_LEAF_COPY_CUSTODY);
+}
