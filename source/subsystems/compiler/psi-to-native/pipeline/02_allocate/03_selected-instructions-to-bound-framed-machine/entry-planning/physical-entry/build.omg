@@ -1,0 +1,10 @@
+// Build plan for Native Stage 03 physical entry and stack switch planning.
+
+use physical_entry_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_physical_entry" };
+    _ = builder.tests.group::<|test_mod|::Stage03PhysicalEntryTests::run>();
+}
