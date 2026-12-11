@@ -253,7 +253,7 @@ impl TerminalExecution<'_> {
         &self,
         owner: &TerminalStructuralValue,
         captured: &[CapturedNormalQualification],
-        changed: &[(StructuralRuntimePlace, StructuralCaseId)],
+        changed: &[(&StructuralRuntimePlace, StructuralCaseId)],
     ) -> Result<(), TerminalInterpretError> {
         for row in captured
             .iter()
@@ -278,7 +278,7 @@ impl TerminalExecution<'_> {
                 }
                 let returned = changed
                     .iter()
-                    .find(|(place, _)| *place == home)
+                    .find(|(place, _)| **place == home)
                     .map_or(actual.case, |(_, case)| *case);
                 if actual.case != *expected {
                     if returned == *expected {

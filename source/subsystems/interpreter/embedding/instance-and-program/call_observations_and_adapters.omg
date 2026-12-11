@@ -1,0 +1,404 @@
+// Compiler call-observation selection, O(log S) direct-call observation range
+// dispatch, observation storage-lease charge calculation, import adapter
+// admission (`TerminalScalarImport` / `TerminalUnitImport`), and normal-return
+// inactive case-preservation guard.
+// Mirrors `source-rust/subsystems/interpreter/embedding/call_observations.rs`,
+// `source-rust/subsystems/interpreter/embedding/adapters.rs`, and
+// `source-rust/subsystems/interpreter/embedding/boundary_effects/normal_qualifications.rs`.
+// Parameter kinds (`BoundaryParameterKind`).
+public const PARAMETER_KIND_SCALAR: u8 = 0u8;
+public const PARAMETER_KIND_STRUCTURAL: u8 = 1u8;
+
+// Adapter admission status codes (`adapters.rs::TerminalAdapterError`).
+public const ADAPTER_OK: u8 = 0u8;
+public const ADAPTER_ERR_EXTERNAL_COMPLETION: u8 = 1u8;
+public const ADAPTER_ERR_STRUCTURAL_PARAMETERS: u8 = 2u8;
+public const ADAPTER_ERR_RESULT_KIND: u8 = 3u8;
+
+// Call observation status codes.
+public const OBSERVE_OK: u8 = 0u8;
+public const OBSERVE_ERR_ALREADY_INSTALLED: u8 = 1u8;
+public const OBSERVE_ERR_UNORDERED_OR_DUPLICATE: u8 = 2u8;
+public const OBSERVE_ERR_CHARGE_OVERFLOW: u8 = 3u8;
+public const OBSERVE_ERR_UNSUPPORTED_ARGUMENT: u8 = 4u8;
+
+// Normal case-preservation status codes (`normal_qualifications.rs::validate_normal_case_preservation`).
+public const CASE_PRESERVE_OK: u8 = 0u8;
+public const CASE_PRESERVE_ERR_ESTABLISHES_UNCAPTURED: u8 = 1u8;
+
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data CallObservationKey [copy] {
+    caller_machine_id: u32;
+    operation_id: u32;
+    callee_machine_id: u32;
+    argument_position: u32;
+}
+
+public data CallObservationRange [copy] {
+    start_index: u64;
+    match_count: u64;
+}
+
+public data ObservationChargeResult [copy] {
+    status: u8;
+    cells: u64;
+    bytes: u64;
+}
+
+public data InactiveQualificationStep [copy] {
+    expected_case_id: u32;
+    actual_case_id: u32;
+    returned_case_id: u32;
+}
+
+// Mirrors `call_observations.rs::select_call_observations` carrier index
+// calculation: counts prior parameters of the same kind before `argument_position`.
+public machine count_prior_parameters_of_kind(
+    parameter_order: @[u8],
+    argument_position: u64,
+    target_kind: u8
+) -> u64
+    requires argument_position <= parameter_order.length
+    reaches none
+{
+    scan_prefix(parameter_order, argument_position, target_kind, 0u64, 0u64)
+
+    machine scan_prefix(
+        order: @[u8],
+        limit_index: u64,
+        kind: u8,
+        scan_index: u64,
+        matched_count: u64
+    ) -> u64
+        requires limit_index <= order.length && scan_index <= limit_index && matched_count <= scan_index
+        terminates by limit_index - scan_index
+    {
+        transition scan_index < limit_index {
+            false -> matched_count,
+            true ->
+                match order[scan_index] == kind {
+                    true -> scan_prefix(order, limit_index, kind, scan_index + 1u64, matched_count + 1u64),
+                    false -> scan_prefix(order, limit_index, kind, scan_index + 1u64, matched_count)
+                }
+        }
+    }
+}
+
+machine call_key_less_than(
+    left: CallObservationKey,
+    right: CallObservationKey
+) -> bool
+    reaches none
+{
+    match left.caller_machine_id != right.caller_machine_id {
+        true -> left.caller_machine_id < right.caller_machine_id,
+        false ->
+            match left.operation_id != right.operation_id {
+                true -> left.operation_id < right.operation_id,
+                false ->
+                    match left.callee_machine_id != right.callee_machine_id {
+                        true -> left.callee_machine_id < right.callee_machine_id,
+                        false -> left.argument_position < right.argument_position
+                    }
+            }
+    }
+}
+
+machine call_site_less_than(
+    entry: CallObservationKey,
+    caller_machine_id: u32,
+    operation_id: u32,
+    callee_machine_id: u32
+) -> bool
+    reaches none
+{
+    match entry.caller_machine_id != caller_machine_id {
+        true -> entry.caller_machine_id < caller_machine_id,
+        false ->
+            match entry.operation_id != operation_id {
+                true -> entry.operation_id < operation_id,
+                false -> entry.callee_machine_id < callee_machine_id
+            }
+    }
+}
+
+machine call_site_equals(
+    entry: CallObservationKey,
+    caller_machine_id: u32,
+    operation_id: u32,
+    callee_machine_id: u32
+) -> bool
+    reaches none
+{
+    entry.caller_machine_id == caller_machine_id && entry.operation_id == operation_id && entry.callee_machine_id == callee_machine_id
+}
+
+// Mirrors `call_observations.rs::select_call_observations` sorted uniqueness check.
+public machine validate_sorted_observation_selectors(
+    already_installed: bool,
+    selectors: @[CallObservationKey]
+) -> u8
+    reaches none
+{
+    match already_installed {
+        true -> OBSERVE_ERR_ALREADY_INSTALLED,
+        false ->
+            match selectors.length <= 1u64 {
+                true -> OBSERVE_OK,
+                false ->
+                    match check_strict_order(selectors, 1u64) {
+                        true -> OBSERVE_OK,
+                        false -> OBSERVE_ERR_UNORDERED_OR_DUPLICATE
+                    }
+            }
+    }
+
+    machine check_strict_order(
+        entries: @[CallObservationKey],
+        scan_index: u64
+    ) -> bool
+        requires scan_index >= 1u64 && scan_index <= entries.length
+        terminates by entries.length - scan_index
+    {
+        transition scan_index < entries.length {
+            false -> true,
+            true ->
+                match call_key_less_than(entries[scan_index - 1u64], entries[scan_index]) {
+                    false -> false,
+                    true -> check_strict_order(entries, scan_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `call_observations.rs::observe_direct_call`: locates the contiguous
+// `[start_index, start_index + match_count)` slice of selectors matching
+// `(caller_machine_id, operation_id, callee_machine_id)` in `O(log S + K)`.
+public machine find_call_observation_range(
+    sorted_selectors: @[CallObservationKey],
+    caller_machine_id: u32,
+    operation_id: u32,
+    callee_machine_id: u32
+) -> CallObservationRange
+    reaches none
+{
+    let start_index: u64 = lower_bound_site(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, 0u64, sorted_selectors.length);
+    match start_index >= sorted_selectors.length {
+        true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
+        false -> {
+            let match_count: u64 = count_matching_site(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, start_index, 0u64);
+            CallObservationRange { start_index: start_index, match_count: match_count }
+        }
+    }
+
+    machine lower_bound_site(
+        entries: @[CallObservationKey],
+        caller_id: u32,
+        op_id: u32,
+        callee_id: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        terminates by remaining_span
+    {
+        transition remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let right_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= U64_MAXIMUM - low_index {
+                    false -> low_index,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match middle_index < entries.length {
+                            false -> low_index,
+                            true ->
+                                match call_site_less_than(entries[middle_index], caller_id, op_id, callee_id) {
+                                    true ->
+                                        match right_span >= 1u64 {
+                                            true -> lower_bound_site(entries, caller_id, op_id, callee_id, middle_index + 1u64, right_span - 1u64),
+                                            false -> low_index
+                                        },
+                                    false -> lower_bound_site(entries, caller_id, op_id, callee_id, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_matching_site(
+        entries: @[CallObservationKey],
+        caller_id: u32,
+        op_id: u32,
+        callee_id: u32,
+        scan_index: u64,
+        matched_count: u64
+    ) -> u64
+        requires scan_index <= entries.length && matched_count <= scan_index
+        terminates by entries.length - scan_index
+    {
+        transition scan_index < entries.length {
+            false -> matched_count,
+            true ->
+                match call_site_equals(entries[scan_index], caller_id, op_id, callee_id) {
+                    false -> matched_count,
+                    true -> count_matching_site(entries, caller_id, op_id, callee_id, scan_index + 1u64, matched_count + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `call_observations.rs::capture_call_argument` overflow-checked cell
+// and byte charge accounting for retaining one observed argument value.
+public machine compute_observation_storage_charge(
+    field_count: u64,
+    base_record_bytes: u64,
+    value_entry_bytes: u64,
+    per_field_bytes: u64
+) -> ObservationChargeResult
+    reaches none
+{
+    match field_count > U64_MAXIMUM - 2u64 {
+        true -> ObservationChargeResult {
+                status: OBSERVE_ERR_CHARGE_OVERFLOW,
+                cells: 0u64,
+                bytes: 0u64
+            },
+        false ->
+            match value_entry_bytes > U64_MAXIMUM - base_record_bytes {
+                true -> ObservationChargeResult {
+                        status: OBSERVE_ERR_CHARGE_OVERFLOW,
+                        cells: 0u64,
+                        bytes: 0u64
+                    },
+                false -> {
+                    let fixed_bytes: u64 = base_record_bytes + value_entry_bytes;
+                    let product: u128 = (field_count as u128) * (per_field_bytes as u128);
+                    match product >(U64_MAXIMUM as u128) {
+                        true -> ObservationChargeResult {
+                                status: OBSERVE_ERR_CHARGE_OVERFLOW,
+                                cells: 0u64,
+                                bytes: 0u64
+                            },
+                        false -> {
+                            let field_bytes: u64 = product as u64;
+                            match field_bytes > U64_MAXIMUM - fixed_bytes {
+                                true -> ObservationChargeResult {
+                                        status: OBSERVE_ERR_CHARGE_OVERFLOW,
+                                        cells: 0u64,
+                                        bytes: 0u64
+                                    },
+                                false -> ObservationChargeResult {
+                                        status: OBSERVE_OK,
+                                        cells: field_count + 2u64,
+                                        bytes: fixed_bytes + field_bytes
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `adapters.rs::TerminalScalarImport::for_import` and `TerminalUnitImport::for_import`.
+public machine admit_plain_import_adapter(
+    is_normal_completion: bool,
+    structural_parameter_count: u64,
+    expects_scalar_result: bool,
+    result_is_scalar: bool,
+    result_is_unit: bool
+) -> u8
+    reaches none
+{
+    match !is_normal_completion {
+        true -> ADAPTER_ERR_EXTERNAL_COMPLETION,
+        false ->
+            match structural_parameter_count != 0u64 {
+                true -> ADAPTER_ERR_STRUCTURAL_PARAMETERS,
+                false -> {
+                    let result_matches: bool = match expects_scalar_result {
+                        true -> result_is_scalar,
+                        false -> result_is_unit
+                    };
+                    match result_matches {
+                        true -> ADAPTER_OK,
+                        false -> ADAPTER_ERR_RESULT_KIND
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `adapters.rs::check_scalar_arguments`: exact count and per-position type equality.
+public machine check_adapter_scalar_arguments(
+    expected_scalar_types: @[u32],
+    actual_scalar_types: @[u32]
+) -> bool
+    reaches none
+{
+    match expected_scalar_types.length != actual_scalar_types.length {
+        true -> false,
+        false -> compare_types(expected_scalar_types, actual_scalar_types, 0u64)
+    }
+
+    machine compare_types(
+        expected: @[u32],
+        actual: @[u32],
+        argument_index: u64
+    ) -> bool
+        requires expected.length == actual.length && argument_index <= expected.length
+        terminates by expected.length - argument_index
+    {
+        transition argument_index < expected.length {
+            false -> true,
+            true ->
+                match expected[argument_index] != actual[argument_index] {
+                    true -> false,
+                    false -> compare_types(expected, actual, argument_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `normal_qualifications.rs::validate_normal_case_preservation`:
+// walks case steps along an inactive captured normal qualification path.
+// If any step had `actual != expected` and the host changed it to `returned == expected`,
+// refuses the transition as establishing an uncaptured normal membership.
+public machine validate_inactive_case_preservation_path(
+    steps: @[InactiveQualificationStep]
+) -> u8
+    reaches none
+{
+    walk_steps(steps, 0u64)
+
+    machine walk_steps(
+        path_steps: @[InactiveQualificationStep],
+        step_index: u64
+    ) -> u8
+        requires step_index <= path_steps.length
+        terminates by path_steps.length - step_index
+    {
+        transition step_index < path_steps.length {
+            false -> CASE_PRESERVE_OK,
+            true -> {
+                let step: InactiveQualificationStep = path_steps[step_index];
+                match step.actual_case_id != step.expected_case_id {
+                    true ->
+                        match step.returned_case_id == step.expected_case_id {
+                            true -> CASE_PRESERVE_ERR_ESTABLISHES_UNCAPTURED,
+                            false -> CASE_PRESERVE_OK
+                        },
+                    false ->
+                        match step.returned_case_id != step.expected_case_id {
+                            true -> CASE_PRESERVE_OK,
+                            false -> walk_steps(path_steps, step_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
