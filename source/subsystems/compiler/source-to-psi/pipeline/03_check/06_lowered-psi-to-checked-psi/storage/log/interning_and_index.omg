@@ -1,0 +1,565 @@
+// Stage 06 storage log: place-table interning verification, native write
+// ceiling lookup, block log ranges, and flat root-indexed reaching-write queries.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/log/log.rs (`places_are_interned`, `native_write_ceiling`,
+// `index_reaching_writes`, `reaching_writes_rev`), using zero-heap caller-owned
+// buffers and O(log N) binary-search partition points.
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+// PlaceOrigin tags.
+public const ORIGIN_ROOT: u64 = 0u64;
+public const ORIGIN_PROJECTION: u64 = 1u64;
+
+// Interning check status codes.
+public const INTERN_OK: u64 = 0u64;
+public const INTERN_BAD_ROOT_ROW: u64 = 1u64;
+public const INTERN_UNLISTED_PLACE: u64 = 2u64;
+public const INTERN_BAD_CHILD_PARENT: u64 = 3u64;
+public const INTERN_UNSORTED_CHILDREN: u64 = 4u64;
+
+public data RootEntry [copy] {
+    root_id: u64;
+    place_id: u64;
+}
+
+public data PlaceRow [copy] {
+    origin_kind: u64;
+    origin_root_or_parent: u64;
+    seg_kind: u64;
+    seg_payload: u64;
+    child_offset: u64;
+    child_len: u64;
+}
+
+public data WriteCeiling [copy] {
+    valid: bool;
+    permits_borrow_upgrade: bool;
+    permits_raw_memory_write: bool;
+}
+
+public data LogRowSummary [copy] {
+    block_slot: u64;
+    position: u64;
+    first_root: u64;
+    last_root: u64;
+    stored_kind: u64;
+}
+
+public data BlockLogRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data RootWriteBucket [copy] {
+    root_id: u64;
+    offset: u64;
+    len: u64;
+}
+
+public data ReachingSlice [copy] {
+    use_single_root: bool;
+    start: u64;
+    end: u64;
+}
+
+machine seg_pair_less_than(
+    a_kind: u64,
+    a_payload: u64,
+    b_kind: u64,
+    b_payload: u64
+) -> bool {
+    a_kind < b_kind || (a_kind == b_kind && a_payload < b_payload)
+}
+
+machine find_root_place(
+    roots: @[RootEntry],
+    root_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < roots.length {
+        false -> NOT_FOUND,
+        true ->
+            match roots[idx].root_id == root_id {
+                true -> roots[idx].place_id,
+                false -> find_root_place(roots, root_id, idx + 1u64)
+            }
+    }
+}
+
+machine verify_roots_step(
+    roots: @[RootEntry],
+    places: @[PlaceRow],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < roots.length {
+        false -> true,
+        true -> {
+            let entry: RootEntry = roots[idx];
+            match entry.place_id < places.length {
+                false -> false,
+                true -> {
+                    let row: PlaceRow = places[entry.place_id];
+                    match row.origin_kind == ORIGIN_ROOT && row.origin_root_or_parent == entry.root_id {
+                        false -> false,
+                        true -> verify_roots_step(roots, places, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_indexed_flags(
+    indexed: @mutable [bool],
+    idx: u64
+)
+    terminates?
+{
+    match idx < indexed.length {
+        false -> {
+        },
+        true -> {
+            indexed[idx] = false;
+            clear_indexed_flags(indexed, idx + 1u64)
+        }
+    }
+}
+
+machine verify_children_step(
+    place_id: u64,
+    places: @[PlaceRow],
+    children_pool: @[u64],
+    indexed: @mutable [bool],
+    base_offset: u64,
+    child_len: u64,
+    offset: u64,
+    has_prev: bool,
+    prev_kind: u64,
+    prev_payload: u64
+) -> u64
+    requires base_offset <= children_pool.length && child_len <= children_pool.length - base_offset
+    requires offset <= child_len
+    terminates?
+{
+    match offset < child_len {
+        false -> INTERN_OK,
+        true -> {
+            let child_id: u64 = children_pool[base_offset + offset];
+            match child_id < places.length && child_id < indexed.length {
+                false -> INTERN_BAD_CHILD_PARENT,
+                true -> {
+                    let crow: PlaceRow = places[child_id];
+                    match crow.origin_kind == ORIGIN_PROJECTION && crow.origin_root_or_parent == place_id {
+                        false -> INTERN_BAD_CHILD_PARENT,
+                        true -> {
+                            let ordered: bool = !has_prev || seg_pair_less_than(prev_kind, prev_payload, crow.seg_kind, crow.seg_payload);
+                            match ordered {
+                                false -> INTERN_UNSORTED_CHILDREN,
+                                true -> {
+                                    indexed[child_id] = true;
+                                    verify_children_step(
+                                        place_id,
+                                        places,
+                                        children_pool,
+                                        indexed,
+                                        base_offset,
+                                        child_len,
+                                        offset + 1u64,
+                                        true,
+                                        crow.seg_kind,
+                                        crow.seg_payload
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_places_step(
+    roots: @[RootEntry],
+    places: @[PlaceRow],
+    children_pool: @[u64],
+    indexed: @mutable [bool],
+    place_id: u64
+) -> u64
+    requires places.length <= indexed.length
+    terminates?
+{
+    match place_id < places.length {
+        false -> INTERN_OK,
+        true -> {
+            let row: PlaceRow = places[place_id];
+            let listed: bool = match row.origin_kind == ORIGIN_ROOT {
+                true -> find_root_place(roots, row.origin_root_or_parent, 0u64) == place_id,
+                false -> row.origin_root_or_parent < place_id && indexed[place_id]
+            };
+            match listed {
+                false -> INTERN_UNLISTED_PLACE,
+                true ->
+                    match row.child_offset <= children_pool.length && row.child_len <= children_pool.length - row.child_offset {
+                        false -> INTERN_BAD_CHILD_PARENT,
+                        true -> {
+                            let status: u64 = verify_children_step(
+                                place_id,
+                                places,
+                                children_pool,
+                                indexed,
+                                row.child_offset,
+                                row.child_len,
+                                0u64,
+                                false,
+                                0u64,
+                                0u64
+                            );
+                            match status == INTERN_OK {
+                                false -> status,
+                                true -> verify_places_step(roots, places, children_pool, indexed, place_id + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `log.rs::places_are_interned`.
+public machine places_are_interned(
+    roots: @[RootEntry],
+    places: @[PlaceRow],
+    children_pool: @[u64],
+    indexed_scratch: @mutable [bool]
+) -> u64
+    terminates?
+{
+    match places.length <= indexed_scratch.length {
+        false -> INTERN_UNLISTED_PLACE,
+        true ->
+            match verify_roots_step(roots, places, 0u64) {
+                false -> INTERN_BAD_ROOT_ROW,
+                true -> {
+                    clear_indexed_flags(indexed_scratch, 0u64);
+                    verify_places_step(roots, places, children_pool, indexed_scratch, 0u64)
+                }
+            }
+    }
+}
+
+// Binary search in a sorted slice of service IDs.
+public machine sorted_contains_u64(
+    sorted: @[u64],
+    needle: u64
+) -> bool
+    terminates?
+{
+    sorted_contains_step(sorted, needle, 0u64, sorted.length)
+}
+
+machine sorted_contains_step(
+    sorted: @[u64],
+    needle: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires lo <= hi && hi <= sorted.length
+    terminates?
+{
+    match lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u64 = sorted[mid];
+            match val == needle {
+                true -> true,
+                false ->
+                    match val < needle {
+                        true -> sorted_contains_step(sorted, needle, mid + 1u64, hi),
+                        false -> sorted_contains_step(sorted, needle, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `log.rs::Storage::native_write_ceiling`.
+public machine native_write_ceiling(
+    has_contract: bool,
+    service_reach: @[u64],
+    has_upgrade_service: bool,
+    upgrade_service_id: u64,
+    has_raw_write_service: bool,
+    raw_write_service_id: u64
+) -> WriteCeiling
+    terminates?
+{
+    match has_contract {
+        false -> WriteCeiling {
+                valid: false,
+                permits_borrow_upgrade: false,
+                permits_raw_memory_write: false
+            },
+        true ->
+            match service_reach.length == 0u64 {
+                true -> WriteCeiling {
+                        valid: true,
+                        permits_borrow_upgrade: false,
+                        permits_raw_memory_write: false
+                    },
+                false -> {
+                    let can_upgrade: bool = has_upgrade_service && sorted_contains_u64(service_reach, upgrade_service_id);
+                    let can_raw_write: bool = has_raw_write_service && sorted_contains_u64(service_reach, raw_write_service_id);
+                    WriteCeiling {
+                        valid: true,
+                        permits_borrow_upgrade: can_upgrade,
+                        permits_raw_memory_write: can_raw_write
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `log.rs::index_reaching_writes` block log-range computation.
+public machine build_block_log_ranges(
+    log: @[LogRowSummary],
+    ranges: @mutable [BlockLogRange]
+)
+    terminates?
+{
+    reset_ranges_step(ranges, 0u64);
+    fill_ranges_step(log, ranges, 0u64);
+}
+
+machine reset_ranges_step(
+    ranges: @mutable [BlockLogRange],
+    idx: u64
+)
+    terminates?
+{
+    match idx < ranges.length {
+        false -> {
+        },
+        true -> {
+            ranges[idx] = BlockLogRange { start: 0u64, end: 0u64 };
+            reset_ranges_step(ranges, idx + 1u64)
+        }
+    }
+}
+
+machine fill_ranges_step(
+    log: @[LogRowSummary],
+    ranges: @mutable [BlockLogRange],
+    idx: u64
+)
+    terminates?
+{
+    match idx < log.length {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = log[idx].block_slot;
+            match slot < ranges.length {
+                false -> {
+                },
+                true -> {
+                    let cur: BlockLogRange = ranges[slot];
+                    match cur.start == cur.end {
+                        true -> {
+                            ranges[slot] = BlockLogRange { start: idx, end: idx + 1u64 };
+                        },
+                        false -> {
+                            ranges[slot] = BlockLogRange { start: cur.start, end: idx + 1u64 };
+                        }
+                    }
+                }
+            };
+            fill_ranges_step(log, ranges, idx + 1u64)
+        }
+    }
+}
+
+// Partition point: count of entries in `log[start..end]` with `position <= up_to`.
+public machine partition_log_range_by_pos(
+    log: @[LogRowSummary],
+    start: u64,
+    end: u64,
+    up_to: u64
+) -> u64
+    requires start <= end && end <= log.length
+    terminates?
+{
+    partition_log_range_step(log, start, end, up_to)
+}
+
+machine partition_log_range_step(
+    log: @[LogRowSummary],
+    lo: u64,
+    hi: u64,
+    up_to: u64
+) -> u64
+    requires lo <= hi && hi <= log.length
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match log[mid].position <= up_to {
+                true -> partition_log_range_step(log, mid + 1u64, hi, up_to),
+                false -> partition_log_range_step(log, lo, mid, up_to)
+            }
+        }
+    }
+}
+
+// Partition point over a flat root-write bucket slice `bucket_indices[start..end]`.
+public machine partition_bucket_by_pos(
+    log: @[LogRowSummary],
+    bucket_indices: @[u64],
+    start: u64,
+    end: u64,
+    up_to: u64
+) -> u64
+    requires start <= end && end <= bucket_indices.length
+    terminates?
+{
+    partition_bucket_step(log, bucket_indices, start, end, up_to)
+}
+
+machine partition_bucket_step(
+    log: @[LogRowSummary],
+    bucket_indices: @[u64],
+    lo: u64,
+    hi: u64,
+    up_to: u64
+) -> u64
+    requires lo <= hi && hi <= bucket_indices.length
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let log_idx: u64 = bucket_indices[mid];
+            match log_idx < log.length && log[log_idx].position <= up_to {
+                true -> partition_bucket_step(log, bucket_indices, mid + 1u64, hi, up_to),
+                false -> partition_bucket_step(log, bucket_indices, lo, mid, up_to)
+            }
+        }
+    }
+}
+
+// Lookup root bucket in sorted `buckets` (linear fast path for <= 8, binary search otherwise).
+public machine find_root_bucket(
+    buckets: @[RootWriteBucket],
+    root_id: u64
+) -> u64
+    terminates?
+{
+    match buckets.length <= 8u64 {
+        true -> find_root_bucket_linear(buckets, root_id, 0u64),
+        false -> find_root_bucket_binary(buckets, root_id, 0u64, buckets.length)
+    }
+}
+
+machine find_root_bucket_linear(
+    buckets: @[RootWriteBucket],
+    root_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < buckets.length {
+        false -> NOT_FOUND,
+        true ->
+            match buckets[idx].root_id == root_id {
+                true -> idx,
+                false -> find_root_bucket_linear(buckets, root_id, idx + 1u64)
+            }
+    }
+}
+
+machine find_root_bucket_binary(
+    buckets: @[RootWriteBucket],
+    root_id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= buckets.length
+    terminates?
+{
+    match lo < hi {
+        false -> NOT_FOUND,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: u64 = buckets[mid].root_id;
+            match cur == root_id {
+                true -> mid,
+                false ->
+                    match cur < root_id {
+                        true -> find_root_bucket_binary(buckets, root_id, mid + 1u64, hi),
+                        false -> find_root_bucket_binary(buckets, root_id, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `log.rs::Storage::reaching_writes_rev` slice selection.
+public machine select_reaching_writes_slice(
+    log: @[LogRowSummary],
+    block_range: BlockLogRange,
+    block_buckets: @[RootWriteBucket],
+    bucket_indices: @[u64],
+    watched_first_root: u64,
+    watched_last_root: u64,
+    up_to: u64
+) -> ReachingSlice
+    terminates?
+{
+    match watched_first_root == watched_last_root {
+        true -> {
+            let bidx: u64 = find_root_bucket(block_buckets, watched_first_root);
+            match bidx < block_buckets.length {
+                false -> ReachingSlice { use_single_root: true, start: 0u64, end: 0u64 },
+                true -> {
+                    let b: RootWriteBucket = block_buckets[bidx];
+                    match b.offset <= bucket_indices.length && b.len <= bucket_indices.length - b.offset {
+                        false -> ReachingSlice { use_single_root: true, start: 0u64, end: 0u64 },
+                        true -> {
+                            let b_end: u64 = b.offset + b.len;
+                            let clipped_end: u64 = match up_to == NOT_FOUND {
+                                true -> b_end,
+                                false -> partition_bucket_by_pos(log, bucket_indices, b.offset, b_end, up_to)
+                            };
+                            ReachingSlice { use_single_root: true, start: b.offset, end: clipped_end }
+                        }
+                    }
+                }
+            }
+        },
+        false ->
+            match block_range.start <= block_range.end && block_range.end <= log.length {
+                false -> ReachingSlice { use_single_root: false, start: 0u64, end: 0u64 },
+                true -> {
+                    let clipped_end: u64 = match up_to == NOT_FOUND {
+                        true -> block_range.end,
+                        false -> partition_log_range_by_pos(log, block_range.start, block_range.end, up_to)
+                    };
+                    ReachingSlice {
+                        use_single_root: false,
+                        start: block_range.start,
+                        end: clipped_end
+                    }
+                }
+            }
+    }
+}
