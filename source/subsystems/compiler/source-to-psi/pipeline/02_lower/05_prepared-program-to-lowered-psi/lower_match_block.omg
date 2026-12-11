@@ -1783,8 +1783,9 @@ public machine lower_nested_match(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let e: |lcor|::ExprResult = match c < 4090 && |lcor|::tok_kind(ts, c) == |lex|::TOK_MATCH {
-                true -> |lcal|::lower_rec_field_match(src, prog, mono, ts, c, base, res_ty, ir),
+            let e: |lcor|::ExprResult = match {
+                c < 4088 && |lcor|::tok_kind(ts, c) == |lex|::TOK_TRANSITION -> lower_nested_match(src, prog, mono, prov, ts, c, base, res_ty, ir),
+                c < 4090 && |lcor|::tok_kind(ts, c) == |lex|::TOK_MATCH -> |lcal|::lower_rec_field_match(src, prog, mono, ts, c, base, res_ty, ir),
                 _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, res_ty, ir)
             };
             transition e.val_id > 0 && e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_RBRACE {
