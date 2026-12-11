@@ -63,7 +63,7 @@ impl Program<'_> {
     /// Whether a field of this declaration, or of one of its cases, has the
     /// declaration itself as its type.
     pub(crate) fn contains_itself_directly(&self, data: &DataDefinition) -> bool {
-        self.field_declarations(data).contains(&data.symbol)
+        self.any_field_declaration(data, &mut |symbol| symbol == data.symbol)
     }
 
     /// Whether the declaration contains itself: a field of it, or of one of
@@ -81,54 +81,72 @@ impl Program<'_> {
         self.reaches(declaration, declaration.symbol, &mut Vec::new())
     }
 
-    /// Each declaration a field of `data`, or of one of its cases, names.
-    fn field_declarations(&self, data: &DataDefinition) -> Vec<SymbolHandle> {
+    /// Visit each declaration a field of `data`, or of one of its cases, names,
+    /// stopping at the first declaration accepted by `visit`.
+    fn any_field_declaration(
+        &self,
+        data: &DataDefinition,
+        visit: &mut dyn FnMut(SymbolHandle) -> bool,
+    ) -> bool {
         let typed = self.typed;
-        let mut named = Vec::new();
         for member in typed.data_members(data) {
             match member {
-                DataMember::Field(field) => self.names_through(field.type_reference, &mut named),
+                DataMember::Field(field) => {
+                    if self.any_names_through(field.type_reference, visit) {
+                        return true;
+                    }
+                }
                 DataMember::Variant(variant) => {
                     for field in typed.data_payload_fields(variant) {
-                        self.names_through(field.type_reference, &mut named);
+                        if self.any_names_through(field.type_reference, visit) {
+                            return true;
+                        }
                     }
                 }
             }
         }
-        named
+        false
     }
 
-    /// The declarations a field's type names: the data it names, or, for a
+    /// Visit the declarations a field's type names: the data it names, or, for a
     /// callable (`data Branch = machine(index: u64) -> Tree ..`), every
     /// declaration its parameters and its result name. A field holding a
     /// callable whose result is the data holds a child for each argument;
     /// one whose parameter names the data is a negative occurrence, which
     /// the signature refuses at the declaration.
-    fn names_through(&self, reference: TypeReferenceHandle, named: &mut Vec<SymbolHandle>) {
+    fn any_names_through(
+        &self,
+        reference: TypeReferenceHandle,
+        visit: &mut dyn FnMut(SymbolHandle) -> bool,
+    ) -> bool {
         if let Some(symbol) = self.names_data(reference) {
-            named.push(symbol);
+            if visit(symbol) {
+                return true;
+            }
             // An application names its type arguments too: `Rose`, holding
             // a `Seq<Rose>`, reaches itself through `Seq` (a nested
             // inductive).
             let table = &self.typed.type_reference_table;
             if let TypeReferenceNode::Generic { arguments, .. } = table.type_reference(reference) {
                 for &argument in table.type_reference_handles(*arguments) {
-                    self.names_through(argument, named);
+                    if self.any_names_through(argument, visit) {
+                        return true;
+                    }
                 }
             }
-            return;
+            return false;
         }
         if !reference.is_valid() {
-            return;
+            return false;
         }
         let typed = self.typed;
         let TypeReferenceNode::Callable { contract } =
             typed.type_reference_table.type_reference(reference)
         else {
-            return;
+            return false;
         };
         if !typed.runtime_callable_contracts.is_valid(*contract) {
-            return;
+            return false;
         }
         let signature = &typed.runtime_callable_contract(*contract).signature;
         for parameter in typed
@@ -136,9 +154,11 @@ impl Program<'_> {
             .span(signature.parameters)
             .unwrap_or_default()
         {
-            self.names_through(parameter.type_reference, named);
+            if self.any_names_through(parameter.type_reference, visit) {
+                return true;
+            }
         }
-        self.names_through(signature.return_type, named);
+        self.any_names_through(signature.return_type, visit)
     }
 
     fn reaches(
@@ -147,23 +167,18 @@ impl Program<'_> {
         target: SymbolHandle,
         visited: &mut Vec<SymbolHandle>,
     ) -> bool {
-        for symbol in self.field_declarations(data) {
+        self.any_field_declaration(data, &mut |symbol| {
             if symbol == target {
                 return true;
             }
             if visited.contains(&symbol) {
-                continue;
+                return false;
             }
             visited.push(symbol);
-            if self
-                .typed
+            self.typed
                 .unique_data_definition_by_symbol(symbol)
                 .is_some_and(|next| self.reaches(next, target, visited))
-            {
-                return true;
-            }
-        }
-        false
+        })
     }
 
     /// Whether a type is a callable whose parameters or result name data
@@ -178,9 +193,7 @@ impl Program<'_> {
         {
             return false;
         }
-        let mut named = Vec::new();
-        self.names_through(reference, &mut named);
-        named.into_iter().any(|symbol| {
+        self.any_names_through(reference, &mut |symbol| {
             self.typed
                 .unique_data_definition_by_symbol(symbol)
                 .is_some_and(|data| self.is_mathematical_data(data))
@@ -241,13 +254,17 @@ impl Program<'_> {
                         && self.mathematical_within(carrier, visiting)
                 });
         }
+        let typed = self.typed;
+        let members = typed.data_members(data);
+        if members.is_empty() {
+            return false;
+        }
         // A declaration reached again through other declarations is being
         // decided further up; it adds nothing here.
         if visiting.contains(&data.symbol) {
             return false;
         }
         visiting.push(data.symbol);
-        let typed = self.typed;
         // An erased field has no layout, so mathematical data held in one
         // takes none from its record: the record is stored without it
         // (contracts.md: "Erased fields need not enter the executable
@@ -260,7 +277,7 @@ impl Program<'_> {
                         .and_then(|symbol| typed.unique_data_definition_by_symbol(symbol))
                         .is_some_and(|field| self.mathematical_within(field, visiting)))
         };
-        let found = typed.data_members(data).iter().any(|member| match member {
+        let found = members.iter().any(|member| match member {
             DataMember::Field(field) => mathematical(field, visiting),
             DataMember::Variant(variant) => typed
                 .data_payload_fields(variant)
@@ -292,11 +309,7 @@ impl Program<'_> {
         let template = typed
             .unique_data_definition_by_symbol(symbol)
             .ok_or("generic mathematical data lost its template")?;
-        let parameters: Vec<SymbolHandle> = typed
-            .data_type_parameters(template)
-            .iter()
-            .map(|parameter| parameter.symbol)
-            .collect();
+        let parameters = typed.data_type_parameters(template);
         let count = u32::try_from(parameters.len())
             .map_err(|_| "generic mathematical data with too many parameters")?;
         let parameter = |reference: TypeReferenceHandle| match typed
@@ -304,17 +317,19 @@ impl Program<'_> {
             .type_reference(reference)
         {
             TypeReferenceNode::Named { symbol, .. } => {
-                parameters.iter().position(|known| known == symbol)
+                parameters.iter().position(|known| known.symbol == *symbol)
             }
             _ => None,
         };
-        let mut cases = Vec::new();
-        for member in typed.data_members(template).iter() {
+        let members = typed.data_members(template);
+        let mut cases = Vec::with_capacity(members.len());
+        for member in members.iter() {
             let DataMember::Variant(variant) = member else {
                 return Err("generic data that contains itself outside a case");
             };
-            let mut fields = Vec::new();
-            for field in typed.data_payload_fields(variant).iter() {
+            let payload_fields = typed.data_payload_fields(variant);
+            let mut fields = Vec::with_capacity(payload_fields.len());
+            for field in payload_fields.iter() {
                 if is_erased_field(field) {
                     return Err("generic data that contains itself with an erased field");
                 }
@@ -341,7 +356,7 @@ impl Program<'_> {
                         );
                     }
                     TemplateField::Recursive
-                } else if self.names_parameter(reference, &parameters) {
+                } else if !parameters.is_empty() && self.names_parameter(reference, parameters) {
                     return Err("generic data with a field whose type applies a parameter");
                 } else {
                     TemplateField::Closed
@@ -354,10 +369,16 @@ impl Program<'_> {
     }
 
     /// Whether the type names any of `parameters`, at any depth.
-    fn names_parameter(&self, reference: TypeReferenceHandle, parameters: &[SymbolHandle]) -> bool {
+    fn names_parameter(
+        &self,
+        reference: TypeReferenceHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    ) -> bool {
         let table = &self.typed.type_reference_table;
         match table.type_reference(reference) {
-            TypeReferenceNode::Named { symbol, .. } => parameters.contains(symbol),
+            TypeReferenceNode::Named { symbol, .. } => {
+                parameters.iter().any(|known| known.symbol == *symbol)
+            }
             TypeReferenceNode::Generic { arguments, .. } => table
                 .type_reference_handles(*arguments)
                 .iter()
@@ -492,21 +513,28 @@ impl Program<'_> {
                     {
                         return false;
                     }
-                    let binders = self
-                        .typed
-                        .data_type_parameters
-                        .span_or_empty(definition.binders)
-                        .iter()
-                        .map(|binder| binder.symbol)
-                        .collect::<Vec<_>>();
                     // A finite family such as Option<T> still depends on an
                     // arbitrary carrier. Its identity is checked under T's
                     // kernel binder, even though the family is not recursive.
-                    if self.proof_only_type(carrier.type_reference)
-                        || (!binders.is_empty()
-                            && self
-                                .typed
-                                .type_reference_mentions_any(carrier.type_reference, &binders))
+                    if self.proof_only_type(carrier.type_reference) {
+                        return true;
+                    }
+                    let binder_params = self
+                        .typed
+                        .data_type_parameters
+                        .span_or_empty(definition.binders);
+                    let binders = if binder_params.is_empty() {
+                        Vec::new()
+                    } else {
+                        binder_params
+                            .iter()
+                            .map(|binder| binder.symbol)
+                            .collect::<Vec<_>>()
+                    };
+                    if !binders.is_empty()
+                        && self
+                            .typed
+                            .type_reference_mentions_any(carrier.type_reference, &binders)
                     {
                         return true;
                     }
@@ -577,6 +605,9 @@ impl Program<'_> {
             return None;
         }
         let contract = contracts.iter().next()?;
+        if contract.kind != SignatureContractKind::Ensures {
+            return None;
+        }
         let facts = typed.proof_facts.span(contract.facts)?;
         if facts.len() != 1 {
             return None;
@@ -587,9 +618,8 @@ impl Program<'_> {
             return None;
         };
         let (_, definition) = self.mathematical_definition(call.target_symbol)?;
-        (contract.kind == SignatureContractKind::Ensures
-            && self.kernel_term_proposition(definition))
-        .then_some(expression)
+        self.kernel_term_proposition(definition)
+            .then_some(expression)
     }
 
     /// The trait a machine satisfies a requirement of, with the data each of
@@ -672,14 +702,9 @@ impl Program<'_> {
         if own {
             return true;
         }
-        let mut enclosing = typed.symbols.get(machine.symbol).parent;
-        while enclosing.is_valid() && typed.symbols.symbols().nodes().is_valid(enclosing) {
-            if let Some(outer) = typed.machine_by_symbol(enclosing) {
-                return outer.symbol != machine.symbol && self.proof_machine(outer);
-            }
-            enclosing = typed.symbols.get(enclosing).parent;
-        }
-        false
+        self.enclosing_machine(machine.symbol)
+            .and_then(|enclosing| typed.machine_by_symbol(enclosing))
+            .is_some_and(|outer| self.proof_machine(outer))
     }
 }
 
