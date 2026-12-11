@@ -5,6 +5,13 @@ use crate::{ObjectForeignCall, ObjectPublication};
 use std::borrow::Cow;
 use target_vocabulary::{FixedActivationAction, NormalizedForeignCallMechanism};
 
+fn is_fixed_activation_call(call: &ObjectForeignCall) -> bool {
+    matches!(
+        call.binding.mechanism,
+        NormalizedForeignCallMechanism::FixedActivation(_)
+    )
+}
+
 /// Replay each issued routine against the placed call and its reached worker.
 /// Programs without activation calls share the original bytes.
 pub fn resolved_text<'a>(
@@ -14,16 +21,11 @@ pub fn resolved_text<'a>(
     let original = source.object().text_section.bytes();
     let fields = &source.object().unresolved_fixed_activation_calls;
     let routines = source.fixed_activations();
-    let fixed_calls: Vec<_> = calls
+    let fixed_call_count = calls
         .iter()
-        .filter(|call| {
-            matches!(
-                call.binding.mechanism,
-                NormalizedForeignCallMechanism::FixedActivation(_)
-            )
-        })
-        .collect();
-    if fields.len() != fixed_calls.len() {
+        .filter(|call| is_fixed_activation_call(call))
+        .count();
+    if fields.len() != fixed_call_count {
         return Err(Error::Mismatch(
             "fixed call field roster differs from its physical calls",
         ));
@@ -32,7 +34,24 @@ pub fn resolved_text<'a>(
         return Ok(Cow::Borrowed(original));
     }
     let arch = source.text().target.architecture;
-    let mut resolved = original.to_vec();
+    let align_slack = usize::from(arch == target::Architecture::Aarch64) * 3;
+    let extra_capacity = routines.iter().try_fold(0usize, |acc, routine| {
+        let mut total = acc
+            .checked_add(routine.bytes().len())?
+            .checked_add(align_slack)?;
+        for stub in routine.split_switch_stubs() {
+            total = total
+                .checked_add(stub.bytes.len())?
+                .checked_add(align_slack)?;
+        }
+        Some(total)
+    });
+    let mut resolved = Vec::with_capacity(
+        extra_capacity
+            .and_then(|extra| original.len().checked_add(extra))
+            .unwrap_or(original.len()),
+    );
+    resolved.extend_from_slice(original);
     let mut offsets = Vec::with_capacity(routines.len());
     for routine in routines {
         let NormalizedForeignCallMechanism::FixedActivation(call) = &routine.binding().mechanism
@@ -41,8 +60,9 @@ pub fn resolved_text<'a>(
                 "local activation routine lost its selected boundary",
             ));
         };
-        if !fixed_calls
+        if !calls
             .iter()
+            .filter(|physical| is_fixed_activation_call(physical))
             .any(|physical| &physical.binding == routine.binding())
             || !source
                 .installation_authority()
@@ -157,8 +177,9 @@ pub fn resolved_text<'a>(
     }
     for field in fields {
         let offset = host(field.field_section_offset)?;
-        let mut matching = fixed_calls.iter().filter(|call| {
-            call.machine == field.caller
+        let mut matching = calls.iter().filter(|call| {
+            is_fixed_activation_call(call)
+                && call.machine == field.caller
                 && call.owner == target_vocabulary::CallSiteOwner::from(field.invocation_site)
                 && call.text_offset == offset
         });
@@ -203,6 +224,36 @@ pub fn resolved_text<'a>(
     Ok(Cow::Owned(resolved))
 }
 
+fn write_x86_rel32(text: &mut [u8], field: usize, end: usize, target: usize) -> Result<(), Error> {
+    let displacement = i64::try_from(target)
+        .map_err(|_| Error::Overflow)?
+        .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
+        .and_then(|delta| i32::try_from(delta).ok())
+        .ok_or(Error::Overflow)?;
+    text[field..end].copy_from_slice(&displacement.to_le_bytes());
+    Ok(())
+}
+
+fn write_aarch64_branch26(
+    text: &mut [u8],
+    field: usize,
+    end: usize,
+    target: usize,
+    opcode_base: u32,
+) -> Result<(), Error> {
+    let delta = i64::try_from(target)
+        .map_err(|_| Error::Overflow)?
+        .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
+        .ok_or(Error::Overflow)?;
+    let words = delta / 4;
+    if !(-(1 << 25)..(1 << 25)).contains(&words) {
+        return Err(Error::Overflow);
+    }
+    let instruction = opcode_base | ((words as u32) & 0x03ff_ffff);
+    text[field..end].copy_from_slice(&instruction.to_le_bytes());
+    Ok(())
+}
+
 /// All offsets are section-relative. Only the selected four-byte operand may change.
 fn resolve_call(
     arch: target::Architecture,
@@ -219,13 +270,7 @@ fn resolve_call(
                     "fixed activation does not have the issued call field",
                 ));
             }
-            let displacement = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
-                .and_then(|delta| i32::try_from(delta).ok())
-                .ok_or(Error::Overflow)?;
-            text[field..end].copy_from_slice(&displacement.to_le_bytes());
-            Ok(())
+            write_x86_rel32(text, field, end, target)
         }
         target::Architecture::Aarch64 => {
             let end = field.checked_add(4).ok_or(Error::Overflow)?;
@@ -237,17 +282,7 @@ fn resolve_call(
                     "fixed activation does not have the issued AArch64 bl field",
                 ));
             }
-            let delta = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
-                .ok_or(Error::Overflow)?;
-            let words = delta / 4;
-            if !(-(1 << 25)..(1 << 25)).contains(&words) {
-                return Err(Error::Overflow);
-            }
-            let instruction = 0x9400_0000_u32 | ((words as u32) & 0x03ff_ffff);
-            text[field..end].copy_from_slice(&instruction.to_le_bytes());
-            Ok(())
+            write_aarch64_branch26(text, field, end, target, 0x9400_0000)
         }
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
             "WebAssembly does not use machine call fields",
@@ -270,13 +305,7 @@ fn resolve_branch(
                     "split switch stub does not have the issued jmp field",
                 ));
             }
-            let displacement = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
-                .and_then(|delta| i32::try_from(delta).ok())
-                .ok_or(Error::Overflow)?;
-            text[field..end].copy_from_slice(&displacement.to_le_bytes());
-            Ok(())
+            write_x86_rel32(text, field, end, target)
         }
         target::Architecture::Aarch64 => {
             let end = field.checked_add(4).ok_or(Error::Overflow)?;
@@ -288,17 +317,7 @@ fn resolve_branch(
                     "split switch stub does not have the issued AArch64 b field",
                 ));
             }
-            let delta = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
-                .ok_or(Error::Overflow)?;
-            let words = delta / 4;
-            if !(-(1 << 25)..(1 << 25)).contains(&words) {
-                return Err(Error::Overflow);
-            }
-            let instruction = 0x1400_0000_u32 | ((words as u32) & 0x03ff_ffff);
-            text[field..end].copy_from_slice(&instruction.to_le_bytes());
-            Ok(())
+            write_aarch64_branch26(text, field, end, target, 0x1400_0000)
         }
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
             "WebAssembly does not use machine branch fields",
@@ -321,13 +340,7 @@ fn retarget_call(
                     "split switch site is not an x86-64 direct call",
                 ));
             }
-            let displacement = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
-                .and_then(|delta| i32::try_from(delta).ok())
-                .ok_or(Error::Overflow)?;
-            text[field..end].copy_from_slice(&displacement.to_le_bytes());
-            Ok(())
+            write_x86_rel32(text, field, end, target)
         }
         target::Architecture::Aarch64 => {
             let end = field.checked_add(4).ok_or(Error::Overflow)?;
@@ -343,17 +356,7 @@ fn retarget_call(
                     "split switch site is not an AArch64 bl instruction",
                 ));
             }
-            let delta = i64::try_from(target)
-                .map_err(|_| Error::Overflow)?
-                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
-                .ok_or(Error::Overflow)?;
-            let words = delta / 4;
-            if !(-(1 << 25)..(1 << 25)).contains(&words) {
-                return Err(Error::Overflow);
-            }
-            let instruction = 0x9400_0000_u32 | ((words as u32) & 0x03ff_ffff);
-            text[field..end].copy_from_slice(&instruction.to_le_bytes());
-            Ok(())
+            write_aarch64_branch26(text, field, end, target, 0x9400_0000)
         }
         target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
             "WebAssembly does not use machine call retargeting",

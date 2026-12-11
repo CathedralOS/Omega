@@ -1,0 +1,245 @@
+// Local fixed-activation call, split-switch branch, and retarget patching.
+// 1:1 port of encoding-and-layout/src/body_object/fixed_activations.rs.
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const AARCH64_BL_OPCODE: u32 = 0x94000000u32;
+public const AARCH64_B_OPCODE: u32 = 0x14000000u32;
+public const AARCH64_BRANCH_MASK: u32 = 0xfc000000u32;
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let b3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    b0 | b1 | b2 | b3
+}
+
+machine write_u32_le(
+    bytes: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    bytes[offset] = (value & 0xffu32) as u8;
+    bytes[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    bytes[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    bytes[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
+}
+
+machine patch_x86_rel32(
+    text: @mutable [u8],
+    field: u64,
+    target: u64
+) -> bool
+    requires text.length >= 4u64 && field <= text.length - 4u64
+{
+    let end: u64 = field + 4u64;
+    match target >= end {
+        true -> {
+            let diff: u64 = target -end;
+            match diff <= 0x7fffffffu64 {
+                false -> false,
+                true -> {
+                    write_u32_le(text, field, diff as u32);
+                    true
+                }
+            }
+        },
+        false -> {
+            let diff: u64 = end - target;
+            match diff > 0u64 && diff <= 0x80000000u64 {
+                false -> false,
+                true -> {
+                    let encoded: u64 = 0x100000000u64 - diff;
+                    write_u32_le(text, field, encoded as u32);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine patch_aarch64_branch26(
+    text: @mutable [u8],
+    field: u64,
+    target: u64,
+    opcode_base: u32
+) -> bool
+    requires text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64
+{
+    match target >= field {
+        true -> {
+            let words: u64 = (target -field) / 4u64;
+            match words <= 0x01ffffffu64 {
+                false -> false,
+                true -> {
+                    write_u32_le(text, field, opcode_base | (words as u32));
+                    true
+                }
+            }
+        },
+        false -> {
+            let words: u64 = (field - target) / 4u64;
+            match words > 0u64 && words <= 0x02000000u64 {
+                false -> false,
+                true -> {
+                    let imm26: u64 = 0x04000000u64 - words;
+                    write_u32_le(text, field, opcode_base | (imm26 as u32));
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_call(
+    arch: u64,
+    text: @mutable [u8],
+    field: u64,
+    target: u64
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true ->
+            match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
+                false -> false,
+                true -> {
+                    let opcode_off: u64 = field - 1u64;
+                    let is_empty_call: bool = text[opcode_off] == 0xe8u8 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
+                        && text[field + 3u64] == 0u8;
+                    match is_empty_call {
+                        false -> false,
+                        true -> patch_x86_rel32(text, field, target)
+                    }
+                }
+            },
+        false ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                        false -> false,
+                        true ->
+                            match read_u32_le(@text[..], field) == AARCH64_BL_OPCODE {
+                                false -> false,
+                                true -> patch_aarch64_branch26(text, field, target, AARCH64_BL_OPCODE)
+                            }
+                    },
+                false -> false
+            }
+    }
+}
+
+public machine resolve_branch(
+    arch: u64,
+    text: @mutable [u8],
+    field: u64,
+    target: u64
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true ->
+            match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
+                false -> false,
+                true -> {
+                    let opcode_off: u64 = field - 1u64;
+                    let is_empty_jmp: bool = text[opcode_off] == 0xe9u8 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
+                        && text[field + 3u64] == 0u8;
+                    match is_empty_jmp {
+                        false -> false,
+                        true -> patch_x86_rel32(text, field, target)
+                    }
+                }
+            },
+        false ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                        false -> false,
+                        true ->
+                            match read_u32_le(@text[..], field) == AARCH64_B_OPCODE {
+                                false -> false,
+                                true -> patch_aarch64_branch26(text, field, target, AARCH64_B_OPCODE)
+                            }
+                    },
+                false -> false
+            }
+    }
+}
+
+public machine retarget_call(
+    arch: u64,
+    text: @mutable [u8],
+    field: u64,
+    target: u64
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true ->
+            match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
+                false -> false,
+                true ->
+                    match text[field - 1u64] == 0xe8u8 {
+                        false -> false,
+                        true -> patch_x86_rel32(text, field, target)
+                    }
+            },
+        false ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match text.length >= 4u64 && field <= text.length - 4u64 && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                        false -> false,
+                        true ->
+                            match (read_u32_le(@text[..], field) & AARCH64_BRANCH_MASK) == AARCH64_BL_OPCODE {
+                                false -> false,
+                                true -> patch_aarch64_branch26(text, field, target, AARCH64_BL_OPCODE)
+                            }
+                    },
+                false -> false
+            }
+    }
+}
+
+public machine validate_fixed_activation_field_layout(
+    arch: u64,
+    opcode_off: u64,
+    field_off: u64,
+    next_off: u64,
+    byte_width: u64,
+    addend: i64,
+    text_len: u64
+) -> bool {
+    match byte_width == 4u64 && addend == 0i64 && text_len >= 4u64 && field_off <= text_len - 4u64 {
+        false -> false,
+        true ->
+            match arch == ARCH_X86_64 {
+                true -> field_off >= 1u64 && field_off - 1u64 == opcode_off && next_off >= field_off && next_off - field_off == 4u64,
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        true -> opcode_off == field_off && next_off == field_off,
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine validate_worker_call_offset(
+    arch: u64,
+    offset: u64,
+    routine_len: u64
+) -> bool {
+    match routine_len >= 4u64 && offset <= routine_len - 4u64 {
+        false -> false,
+        true ->
+            match arch == ARCH_X86_64 {
+                true -> offset > 0u64,
+                false -> arch == ARCH_AARCH64
+            }
+    }
+}
