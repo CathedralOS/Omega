@@ -3,6 +3,7 @@ use native_borrows.omg as borrows;
 use storage_and_writes.omg as storage_writes;
 use terminators.omg as term_flow;
 use calls.omg as call_flow;
+use operations.omg as operation_flow;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -545,4 +546,100 @@ public machine test_calls_selection_realizations_restorations_and_opaque_occupan
     require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, true, false, false, false, false));
     require_true(|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_MUTABLE_BORROW, false, true, false, true, true));
     require_true(!|call_flow|::opaque_call_skips_slot_overwrite(|storage_writes|::ACCESS_OWNED, true, true, true, true, true));
+}
+
+public machine test_operations_authority_reference_capture_and_array_shapes()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Borrow/view formations do not copy parent authority derivations; general/copy operations do.
+    require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_GENERAL));
+    require_true(|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_REFERENCE));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_BORROW_AT));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_UPGRADE_MUTABILITY));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW));
+    require_true(!|operation_flow|::operation_copies_authority_derivations(|operation_flow|::FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW));
+
+    // 2. Erased-lifetime retainer origination applies to local record/case constructors under BorrowedStorage.
+    require_true(|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        false
+    ));
+    require_true(|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        false
+    ));
+    require_true(!|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_BORROWED_STORAGE,
+        true,
+        true
+    ));
+    require_true(!|operation_flow|::originates_erased_lifetime_retainer(
+        |operation_flow|::FLOW_OPERATION_ESTABLISH_RECORD,
+        |flow_core|::SLOT_KIND_ACCESS_ORIGINS,
+        true,
+        false
+    ));
+
+    // 3. Reference capture storage & view reborrow classification.
+    let inline_view: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        false,
+        |operation_flow|::COLLECTION_STORAGE_INLINE,
+        false,
+        true,
+        true
+    );
+    require_true(inline_view.captures_storage && inline_view.records_storage_derivation && !inline_view.sets_view_reborrow && !inline_view.forgets_address);
+
+    let reborrowed_mutable_view: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        true,
+        |operation_flow|::COLLECTION_STORAGE_BORROWED,
+        true,
+        true,
+        false
+    );
+    require_true(!reborrowed_mutable_view.captures_storage && !reborrowed_mutable_view.records_storage_derivation && reborrowed_mutable_view.sets_view_reborrow
+        && reborrowed_mutable_view.view_reborrow_access == |storage_writes|::ACCESS_MUTABLE_BORROW && reborrowed_mutable_view.forgets_address);
+
+    // 4. Structural array constructor classification.
+    let shared_view_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_SHARED_OR_PLAIN_VIEW,
+        0u64,
+        3u64
+    );
+    let fixed_match_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_LITERAL,
+        3u64,
+        3u64
+    );
+    let fixed_mismatch_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_LITERAL,
+        4u64,
+        3u64
+    );
+    let mutable_view_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_MUTABLE_VIEW,
+        0u64,
+        3u64
+    );
+    let applied_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
+        |operation_flow|::ARRAY_SHAPE_FIXED_APPLICATION,
+        0u64,
+        3u64
+    );
+
+    require_true(shared_view_array.valid && shared_view_array.uses_stored_origination);
+    require_true(fixed_match_array.valid && !fixed_match_array.uses_stored_origination);
+    require_true(!fixed_mismatch_array.valid);
+    require_true(!mutable_view_array.valid);
+    require_true(applied_array.valid && applied_array.uses_stored_origination);
 }
