@@ -105,20 +105,14 @@ impl PackageLockTarget {
     }
 
     fn validate(&self) -> Result<(), Error> {
-        if self
-            .source
-            .catalog_dependencies()
-            .iter()
-            .any(|input| input.observer.member().is_none())
-        {
-            return Err(Error::WorkspaceRootInput);
+        let mut has_preparation = false;
+        for dependency in self.source.catalog_dependencies() {
+            if dependency.observer.member().is_none() {
+                return Err(Error::WorkspaceRootInput);
+            }
+            has_preparation |= dependency.preparation.is_some();
         }
-        if self
-            .source
-            .catalog_dependencies()
-            .iter()
-            .any(|dependency| dependency.preparation.is_some())
-        {
+        if has_preparation {
             return Err(Error::MultipleBuildEntries);
         }
         let roster =
@@ -129,6 +123,9 @@ impl PackageLockTarget {
         if self.occurrences.len() != roster.occurrence_count() {
             return Err(Error::OccurrenceCoverage);
         }
+        let expected_execution_profile = self.execution_profile();
+        let target_profile = self.target();
+        let mut source_identities: Option<Vec<semantic_vocabulary::PackageKeyIdentity>> = None;
         let mut occurrences = self.occurrences.iter();
         for coverage in roster.coverages() {
             for purpose in coverage.purposes() {
@@ -140,24 +137,36 @@ impl PackageLockTarget {
                     return Err(Error::OccurrenceCoverage);
                 }
                 occurrence.validate()?;
-                if occurrence
-                    .compilation()
-                    .semantic_bindings()
-                    .iter()
-                    .any(|binding| {
-                        !self
-                            .source
-                            .packages()
-                            .iter()
-                            .any(|package| package.key().identity() == binding.package())
-                    })
-                {
-                    return Err(Error::SourceCoverage);
+                let semantic_bindings = occurrence.compilation().semantic_bindings();
+                if !semantic_bindings.is_empty() {
+                    let identities = match source_identities.as_ref() {
+                        Some(identities) => identities,
+                        None => {
+                            let mut ids = Vec::new();
+                            crate::reserve!(ids, self.source.packages().len(), Error);
+                            ids.extend(
+                                self.source
+                                    .packages()
+                                    .iter()
+                                    .map(|package| package.key().identity()),
+                            );
+                            if ids.len() > 1 {
+                                ids.sort_unstable();
+                            }
+                            source_identities.insert(ids)
+                        }
+                    };
+                    if semantic_bindings
+                        .iter()
+                        .any(|binding| identities.binary_search(&binding.package()).is_err())
+                    {
+                        return Err(Error::SourceCoverage);
+                    }
                 }
-                if context.build_execution_profile() != self.execution_profile() {
+                if context.build_execution_profile() != expected_execution_profile {
                     return Err(Error::ExecutionProfileMismatch);
                 }
-                if *purpose == DependencyPurpose::Product && context.target() != self.target() {
+                if *purpose == DependencyPurpose::Product && context.target() != target_profile {
                     return Err(Error::TargetMismatch);
                 }
             }
@@ -213,9 +222,10 @@ impl PackageLock {
         let mut packages = 0usize;
         let mut requests = 0usize;
         let mut decisions = 0usize;
-        for target in &self.targets {
+        let mut per_target_requests = 0usize;
+        for (index, target) in self.targets.iter().enumerate() {
             target.validate()?;
-            if !first.source.same_source_graph(&target.source) {
+            if index > 0 && !first.source.same_source_graph(&target.source) {
                 return Err(Error::SourceGraphMismatch);
             }
             packages = packages
@@ -224,18 +234,21 @@ impl PackageLock {
             decisions = decisions
                 .checked_add(target.decisions.decisions().len())
                 .ok_or(Error::CountLimitExceeded)?;
-            requests = requests
-                .checked_add(target.source.dependency_requests().len())
-                .ok_or(Error::CountLimitExceeded)?;
-            for package in target.source.packages() {
-                let projection = target
-                    .source
-                    .package_dependency_projection(package.key())
-                    .ok_or(Error::SourceCoverage)?;
-                requests = requests
-                    .checked_add(projection.authored_request_count())
-                    .ok_or(Error::CountLimitExceeded)?;
+            if index == 0 {
+                per_target_requests = target.source.dependency_requests().len();
+                for package in target.source.packages() {
+                    let projection = target
+                        .source
+                        .package_dependency_projection(package.key())
+                        .ok_or(Error::SourceCoverage)?;
+                    per_target_requests = per_target_requests
+                        .checked_add(projection.authored_request_count())
+                        .ok_or(Error::CountLimitExceeded)?;
+                }
             }
+            requests = requests
+                .checked_add(per_target_requests)
+                .ok_or(Error::CountLimitExceeded)?;
         }
         if packages > limits.maximum_packages
             || requests > limits.maximum_dependency_requests

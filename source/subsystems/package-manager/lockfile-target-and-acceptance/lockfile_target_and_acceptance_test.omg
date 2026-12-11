@@ -1,0 +1,641 @@
+use occurrence_and_acceptance.omg as oa;
+use lockfile_target_validation.omg as ltv;
+
+public trait LockfileTargetAndAcceptanceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_occ(
+) -> |oa|::PolicyOccurrenceInfo {
+    |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 0u64,
+        acceptance_target_id: 0u64,
+        context_purpose: |oa|::PURPOSE_PRODUCT,
+        context_target_id: 0u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 0u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    }
+}
+
+machine empty_nb(
+) -> |oa|::NativeBindingRow {
+    |oa|::NativeBindingRow {
+        target_name_id: 0u64,
+        supplier_package_id: 0u64,
+        eval_valid: 1u64
+    }
+}
+
+machine empty_target(
+) -> |ltv|::LockTargetSummary {
+    |ltv|::LockTargetSummary {
+        target_identity: 0u64,
+        source_graph_hash: 0u64,
+        pkg_count: 0u64,
+        dep_request_count: 0u64,
+        authored_request_sum: 0u64,
+        decision_count: 0u64,
+        target_valid: 1u64
+    }
+}
+
+public machine test_policy_occurrence_and_acceptance_projection()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    // DomainIssuance requires no initial/update decision or present audit; change audit always true.
+    assert_true(|oa|::row_initial_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|oa|::row_update_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|oa|::row_audit_recommended_when_present(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
+    assert_true(|oa|::row_audit_recommended_on_change() == 1u64);
+    assert_true(|oa|::row_initial_requires_decision(|oa|::ROW_KIND_CAPABILITY) == 1u64);
+
+    let r0: |oa|::AcceptanceRow = |oa|::AcceptanceRow { kind: 0u64, key_id: 0u64, text_hash: 0u64 };
+    mutable rows: [|oa|::AcceptanceRow; 16] = [
+        |oa|::AcceptanceRow {
+            kind: |oa|::ROW_KIND_RUNTIME_CONSENT,
+            key_id: 20u64,
+            text_hash: 1u64
+        },
+        |oa|::AcceptanceRow {
+            kind: |oa|::ROW_KIND_DOMAIN_ISSUANCE,
+            key_id: 5u64,
+            text_hash: 2u64
+        },
+        |oa|::AcceptanceRow {
+            kind: |oa|::ROW_KIND_CAPABILITY,
+            key_id: 99u64,
+            text_hash: 3u64
+        },
+        |oa|::AcceptanceRow {
+            kind: |oa|::ROW_KIND_RUNTIME_CONSENT,
+            key_id: 10u64,
+            text_hash: 4u64
+        },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    let proj: |oa|::AcceptanceProjectSummary = |oa|::project_acceptance_rows(@mutable rows, 4u64);
+    assert_true(proj.sort_runs == 1u64);
+    assert_true(proj.runtime_consent_count == 3u64);
+    assert_true(rows[0].kind == |oa|::ROW_KIND_DOMAIN_ISSUANCE);
+    assert_true(rows[1].kind == |oa|::ROW_KIND_CAPABILITY);
+    assert_true(rows[2].kind == |oa|::ROW_KIND_RUNTIME_CONSENT && rows[2].key_id == 10u64);
+    assert_true(rows[3].kind == |oa|::ROW_KIND_RUNTIME_CONSENT && rows[3].key_id == 20u64);
+
+    // Single-row projection skips sort.
+    let single_proj: |oa|::AcceptanceProjectSummary = |oa|::project_acceptance_rows(@mutable rows, 1u64);
+    assert_true(single_proj.sort_runs == 0u64);
+
+    let nb0: |oa|::NativeBindingRow = empty_nb();
+    let nbs: [|oa|::NativeBindingRow; 16] = [
+        |oa|::NativeBindingRow {
+            target_name_id: 7u64,
+            supplier_package_id: 100u64,
+            eval_valid: 1u64
+        },
+        |oa|::NativeBindingRow {
+            target_name_id: 7u64,
+            supplier_package_id: 100u64,
+            eval_valid: 0u64
+        },
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0
+    ];
+
+    let good_prod: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_PRODUCT,
+        context_target_id: 7u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 1u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(good_prod, @nbs) == |oa|::LOCK_OK);
+
+    // Build occurrence with native bindings rejected immediately in O(1).
+    let bad_build_nb: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_BUILD,
+        context_target_id: 7u64,
+        has_build_exec_profile: 1u64,
+        build_exec_profile_id: 7u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 1u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(bad_build_nb, @nbs) == |oa|::ERR_OCCURRENCE_COVERAGE);
+
+    // Invalid native binding evaluation rejected.
+    let bad_eval_prod: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_PRODUCT,
+        context_target_id: 7u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 2u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(bad_eval_prod, @nbs) == |oa|::ERR_OCCURRENCE_COVERAGE);
+
+    // Build occurrence with mismatched execution profile rejected with TargetMismatch.
+    let bad_build_exec: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_BUILD,
+        context_target_id: 7u64,
+        has_build_exec_profile: 1u64,
+        build_exec_profile_id: 8u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 0u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|oa|::validate_policy_occurrence(bad_build_exec, @nbs) == |oa|::ERR_TARGET_MISMATCH);
+}
+
+public machine test_lock_target_validation_and_lazy_identity_index()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    let c0: |ltv|::CatalogInputRow = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
+    // Precedence check: entry 0 has_preparation=1, entry 1 has_member=0 -> WorkspaceRootInput wins!
+    let bad_cats: [|ltv|::CatalogInputRow; 16] = [
+        |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 1u64 },
+        |ltv|::CatalogInputRow { has_member: 0u64, has_preparation: 0u64 },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+    let ok_cats: [|ltv|::CatalogInputRow; 16] = [c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0];
+    let rs0: |ltv|::RosterSlot = |ltv|::RosterSlot { package_identity: 0u64, purpose: 0u64 };
+    let roster: [|ltv|::RosterSlot; 16] = [
+        |ltv|::RosterSlot { package_identity: 300u64, purpose: |oa|::PURPOSE_PRODUCT },
+        |ltv|::RosterSlot { package_identity: 100u64, purpose: |oa|::PURPOSE_BUILD },
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0,
+        rs0
+    ];
+    let o0: |oa|::PolicyOccurrenceInfo = empty_occ();
+    let nb0: |oa|::NativeBindingRow = empty_nb();
+    let nbs: [|oa|::NativeBindingRow; 16] = [
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0,
+        nb0
+    ];
+    // Unsorted source package identities to prove lazy sort + binary search.
+    let src_ids: [u64; 16] = [
+        300u64,
+        100u64,
+        200u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let sbs: [u64; 16] = [
+        200u64,
+        300u64,
+        999u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // 1. Occurrences with NO semantic bindings -> 0 identity index builds!
+    let occs_no_sb: [|oa|::PolicyOccurrenceInfo; 16] = [
+        |oa|::PolicyOccurrenceInfo {
+            acceptance_package_id: 300u64,
+            acceptance_target_id: 1u64,
+            context_purpose: |oa|::PURPOSE_PRODUCT,
+            context_target_id: 1u64,
+            has_build_exec_profile: 1u64,
+            build_exec_profile_id: 2u64,
+            native_binding_offset: 0u64,
+            native_binding_count: 0u64,
+            semantic_binding_offset: 0u64,
+            semantic_binding_count: 0u64
+        },
+        |oa|::PolicyOccurrenceInfo {
+            acceptance_package_id: 100u64,
+            acceptance_target_id: 2u64,
+            context_purpose: |oa|::PURPOSE_BUILD,
+            context_target_id: 2u64,
+            has_build_exec_profile: 1u64,
+            build_exec_profile_id: 2u64,
+            native_binding_offset: 0u64,
+            native_binding_count: 0u64,
+            semantic_binding_offset: 0u64,
+            semantic_binding_count: 0u64
+        },
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0
+    ];
+
+    let r_cat_prec: |ltv|::LockTargetValidationResult = |ltv|::validate_lock_target(
+        @bad_cats,
+        2u64,
+        @roster,
+        2u64,
+        @occs_no_sb,
+        2u64,
+        @nbs,
+        @sbs,
+        @src_ids,
+        3u64,
+        1u64,
+        77u64,
+        77u64
+    );
+    assert_true(r_cat_prec.status == |oa|::ERR_WORKSPACE_ROOT_INPUT);
+
+    let r_no_sb: |ltv|::LockTargetValidationResult = |ltv|::validate_lock_target(
+        @ok_cats,
+        1u64,
+        @roster,
+        2u64,
+        @occs_no_sb,
+        2u64,
+        @nbs,
+        @sbs,
+        @src_ids,
+        3u64,
+        1u64,
+        77u64,
+        77u64
+    );
+    assert_true(r_no_sb.status == |oa|::LOCK_OK);
+    assert_true(r_no_sb.identity_index_builds == 0u64);
+    assert_true(r_no_sb.binding_binary_searches == 0u64);
+
+    // 2. Occurrences WITH semantic bindings -> index built ONCE and reused across both occurrences!
+    let occs_with_sb: [|oa|::PolicyOccurrenceInfo; 16] = [
+        |oa|::PolicyOccurrenceInfo {
+            acceptance_package_id: 300u64,
+            acceptance_target_id: 1u64,
+            context_purpose: |oa|::PURPOSE_PRODUCT,
+            context_target_id: 1u64,
+            has_build_exec_profile: 1u64,
+            build_exec_profile_id: 2u64,
+            native_binding_offset: 0u64,
+            native_binding_count: 0u64,
+            semantic_binding_offset: 0u64,
+            semantic_binding_count: 1u64
+        },
+        |oa|::PolicyOccurrenceInfo {
+            acceptance_package_id: 100u64,
+            acceptance_target_id: 2u64,
+            context_purpose: |oa|::PURPOSE_BUILD,
+            context_target_id: 2u64,
+            has_build_exec_profile: 1u64,
+            build_exec_profile_id: 2u64,
+            native_binding_offset: 0u64,
+            native_binding_count: 0u64,
+            semantic_binding_offset: 1u64,
+            semantic_binding_count: 1u64
+        },
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0
+    ];
+    let r_with_sb: |ltv|::LockTargetValidationResult = |ltv|::validate_lock_target(
+        @ok_cats,
+        1u64,
+        @roster,
+        2u64,
+        @occs_with_sb,
+        2u64,
+        @nbs,
+        @sbs,
+        @src_ids,
+        3u64,
+        1u64,
+        77u64,
+        77u64
+    );
+    assert_true(r_with_sb.status == |oa|::LOCK_OK);
+    assert_true(r_with_sb.identity_index_builds == 1u64);
+    assert_true(r_with_sb.binding_binary_searches == 2u64);
+
+    // 3. Unknown semantic binding package -> ERR_SOURCE_COVERAGE.
+    let occs_bad_sb: [|oa|::PolicyOccurrenceInfo; 16] = [
+        |oa|::PolicyOccurrenceInfo {
+            acceptance_package_id: 300u64,
+            acceptance_target_id: 1u64,
+            context_purpose: |oa|::PURPOSE_PRODUCT,
+            context_target_id: 1u64,
+            has_build_exec_profile: 1u64,
+            build_exec_profile_id: 2u64,
+            native_binding_offset: 0u64,
+            native_binding_count: 0u64,
+            semantic_binding_offset: 2u64,
+            semantic_binding_count: 1u64
+        },
+        occs_with_sb[1],
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0
+    ];
+    let r_bad_sb: |ltv|::LockTargetValidationResult = |ltv|::validate_lock_target(
+        @ok_cats,
+        1u64,
+        @roster,
+        2u64,
+        @occs_bad_sb,
+        2u64,
+        @nbs,
+        @sbs,
+        @src_ids,
+        3u64,
+        1u64,
+        77u64,
+        77u64
+    );
+    assert_true(r_bad_sb.status == |oa|::ERR_SOURCE_COVERAGE);
+
+    // 4. Decision source subject mismatch -> ERR_DECISION_SOURCE_MISMATCH.
+    let r_bad_dec: |ltv|::LockTargetValidationResult = |ltv|::validate_lock_target(
+        @ok_cats,
+        1u64,
+        @roster,
+        2u64,
+        @occs_no_sb,
+        2u64,
+        @nbs,
+        @sbs,
+        @src_ids,
+        3u64,
+        1u64,
+        77u64,
+        88u64
+    );
+    assert_true(r_bad_dec.status == |oa|::ERR_DECISION_SOURCE_MISMATCH);
+}
+
+public machine test_package_lock_multi_target_validation_and_lookup()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+    terminates?
+{
+    let t0: |ltv|::LockTargetSummary = empty_target();
+    let limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {
+        maximum_targets: 8u64,
+        maximum_packages: 100u64,
+        maximum_dependency_requests: 100u64,
+        maximum_decisions: 100u64
+    };
+
+    let targets: [|ltv|::LockTargetSummary; 16] = [
+        |ltv|::LockTargetSummary {
+            target_identity: 10u64,
+            source_graph_hash: 555u64,
+            pkg_count: 4u64,
+            dep_request_count: 3u64,
+            authored_request_sum: 5u64,
+            decision_count: 2u64,
+            target_valid: 1u64
+        },
+        |ltv|::LockTargetSummary {
+            target_identity: 20u64,
+            source_graph_hash: 555u64,
+            pkg_count: 4u64,
+            dep_request_count: 3u64,
+            authored_request_sum: 5u64,
+            decision_count: 1u64,
+            target_valid: 1u64
+        },
+        |ltv|::LockTargetSummary {
+            target_identity: 30u64,
+            source_graph_hash: 555u64,
+            pkg_count: 4u64,
+            dep_request_count: 3u64,
+            authored_request_sum: 5u64,
+            decision_count: 3u64,
+            target_valid: 1u64
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+
+    // Empty targets rejected.
+    let r_empty: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock(@targets, 0u64, limits);
+    assert_true(r_empty.status == |oa|::ERR_EMPTY_TARGETS);
+
+    // 3 matching targets: 2 same_graph checks (skipping index 0) and 4 projection lookups (only on index 0!).
+    let r_ok: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock(@targets, 3u64, limits);
+    assert_true(r_ok.status == |oa|::LOCK_OK);
+    assert_true(r_ok.same_graph_checks == 2u64);
+    assert_true(r_ok.projection_lookups == 4u64);
+    assert_true(r_ok.total_packages == 12u64);
+    assert_true(r_ok.total_requests == 24u64);
+    assert_true(r_ok.total_decisions == 6u64);
+
+    // Binary search target lookup.
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 10u64) == 0u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 20u64) == 1u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 30u64) == 2u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 25u64) == 16u64);
+
+    // Unordered targets rejected.
+    let bad_order: [|ltv|::LockTargetSummary; 16] = [
+        targets[1],
+        targets[0],
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    assert_true(|ltv|::validate_package_lock(@bad_order, 2u64, limits).status == |oa|::ERR_TARGET_ORDER);
+
+    // Source graph mismatch on target 1 rejected.
+    let bad_graph: [|ltv|::LockTargetSummary; 16] = [
+        targets[0],
+        |ltv|::LockTargetSummary {
+            target_identity: 20u64,
+            source_graph_hash: 999u64,
+            pkg_count: 4u64,
+            dep_request_count: 3u64,
+            authored_request_sum: 5u64,
+            decision_count: 1u64,
+            target_valid: 1u64
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    assert_true(|ltv|::validate_package_lock(@bad_graph, 2u64, limits).status == |oa|::ERR_SOURCE_GRAPH_MISMATCH);
+}

@@ -60,13 +60,19 @@ impl PackagePolicyOccurrence {
     }
 
     pub(super) fn validate(&self) -> Result<(), PackageLockError> {
-        if self.compilation.native_bindings.iter().any(|binding| {
-            self.context.purpose() != DependencyPurpose::Product
-                || binding.target != self.context.target().target_name()
-                || binding.supplier_package != self.acceptance.package()
-                || binding.evaluation.validate().is_err()
-        }) {
-            return Err(PackageLockError::OccurrenceCoverage);
+        if !self.compilation.native_bindings.is_empty() {
+            if self.context.purpose() != DependencyPurpose::Product {
+                return Err(PackageLockError::OccurrenceCoverage);
+            }
+            let target_name = self.context.target().target_name();
+            let package = self.acceptance.package();
+            if self.compilation.native_bindings.iter().any(|binding| {
+                binding.target != target_name
+                    || binding.supplier_package != package
+                    || binding.evaluation.validate().is_err()
+            }) {
+                return Err(PackageLockError::OccurrenceCoverage);
+            }
         }
         if self.context.target() != self.acceptance.target()
             || (self.context.purpose() == DependencyPurpose::Build
@@ -102,7 +108,9 @@ impl PackagePolicyAcceptance {
             .into_iter()
             .map(PackageAcceptanceRow::from_row)
             .collect();
-        rows.sort_unstable_by_key(|row| (row.kind, row.key));
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|row| (row.kind, row.key));
+        }
         Ok((
             Self {
                 package: policy.package(),

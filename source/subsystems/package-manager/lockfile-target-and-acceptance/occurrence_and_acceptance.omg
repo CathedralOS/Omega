@@ -1,0 +1,347 @@
+// 1:1 Omega port of `lockfile/acceptance.rs`:
+// - `PackageAcceptanceRow` decision/audit/consent predicates
+// - `PackagePolicyAcceptance::project` (guarded sort by `(kind, key_id)`) & `terminal_permissions`
+// - `PackagePolicyOccurrence::validate` (O(1) non-product native-binding guard, hoisted target/package checks)
+
+public const PURPOSE_PRODUCT: u64 = 0u64;
+public const PURPOSE_BUILD: u64 = 1u64;
+
+public const ROW_KIND_DOMAIN_ISSUANCE: u64 = 0u64;
+public const ROW_KIND_CAPABILITY: u64 = 1u64;
+public const ROW_KIND_NATIVE_EVAL: u64 = 2u64;
+public const ROW_KIND_RUNTIME_CONSENT: u64 = 3u64;
+
+public const LOCK_OK: u64 = 0u64;
+public const ERR_OCCURRENCE_COVERAGE: u64 = 1u64;
+public const ERR_TARGET_MISMATCH: u64 = 2u64;
+public const ERR_WORKSPACE_ROOT_INPUT: u64 = 3u64;
+public const ERR_MULTIPLE_BUILD_ENTRIES: u64 = 4u64;
+public const ERR_SOURCE_COVERAGE: u64 = 5u64;
+public const ERR_EXECUTION_PROFILE_MISMATCH: u64 = 6u64;
+public const ERR_DECISION_SOURCE_MISMATCH: u64 = 7u64;
+public const ERR_EMPTY_TARGETS: u64 = 8u64;
+public const ERR_COUNT_LIMIT_EXCEEDED: u64 = 9u64;
+public const ERR_TARGET_ORDER: u64 = 10u64;
+public const ERR_SOURCE_GRAPH_MISMATCH: u64 = 11u64;
+
+public data AcceptanceRow [copy] {
+    kind: u64;
+    key_id: u64;
+    text_hash: u64;
+}
+
+public data AcceptanceProjectSummary [copy] {
+    row_count: u64;
+    runtime_consent_count: u64;
+    sort_runs: u64;
+}
+
+public data NativeBindingRow [copy] {
+    target_name_id: u64;
+    supplier_package_id: u64;
+    eval_valid: u64;
+}
+
+public data PolicyOccurrenceInfo [copy] {
+    acceptance_package_id: u64;
+    acceptance_target_id: u64;
+    context_purpose: u64;
+    context_target_id: u64;
+    has_build_exec_profile: u64;
+    build_exec_profile_id: u64;
+    native_binding_offset: u64;
+    native_binding_count: u64;
+    semantic_binding_offset: u64;
+    semantic_binding_count: u64;
+}
+
+public machine row_initial_requires_decision(
+    kind: u64
+) -> u64 {
+    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+        true -> {
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+public machine row_update_requires_decision(
+    kind: u64
+) -> u64 {
+    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+        true -> {
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+public machine row_audit_recommended_when_present(
+    kind: u64
+) -> u64 {
+    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+        true -> {
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+public machine row_audit_recommended_on_change(
+) -> u64 {
+    1u64
+}
+
+public machine row_requires_runtime_consent(
+    kind: u64
+) -> u64 {
+    transition (kind == ROW_KIND_RUNTIME_CONSENT || kind == ROW_KIND_CAPABILITY) {
+        true -> {
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine row_lt(
+    left: AcceptanceRow,
+    right: AcceptanceRow
+) -> u64 {
+    transition (left.kind < right.kind) {
+        true -> {
+            1u64
+        },
+        false -> {
+            transition (left.kind > right.kind) {
+                true -> {
+                    0u64
+                },
+                false -> {
+                    transition (left.key_id < right.key_id) {
+                        true -> {
+                            1u64
+                        },
+                        false -> {
+                            0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_rows_inner(
+    rows: @mutable [AcceptanceRow; 16],
+    j: u64,
+    key: AcceptanceRow
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let p_row: AcceptanceRow = rows[prev];
+            let lt: u64 = row_lt(key, p_row);
+            transition (lt == 1u64) {
+                true -> {
+                    rows[j] = p_row;
+                    sort_rows_inner(rows, prev, key)
+                },
+                false -> {
+                    rows[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    rows[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_rows_loop(
+    rows: @mutable [AcceptanceRow; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: AcceptanceRow = rows[i];
+            let _: u64 = sort_rows_inner(rows, i, key);
+            sort_rows_loop(rows, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine count_runtime_consent_loop(
+    rows: @[AcceptanceRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    acc: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64 && acc < 16u64) {
+        true -> {
+            let r: AcceptanceRow = rows[idx];
+            let inc: u64 = row_requires_runtime_consent(r.kind);
+            transition (inc == 1u64) {
+                true -> {
+                    count_runtime_consent_loop(rows, idx + 1u64, count, rem - 1u64, acc + 1u64)
+                },
+                false -> {
+                    count_runtime_consent_loop(rows, idx + 1u64, count, rem - 1u64, acc)
+                }
+            }
+        },
+        false -> {
+            acc
+        }
+    }
+}
+
+public machine project_acceptance_rows(
+    rows: @mutable [AcceptanceRow; 16],
+    count: u64
+) -> AcceptanceProjectSummary {
+    transition (count > 1u64) {
+        true -> {
+            let _: u64 = sort_rows_loop(rows, 1u64, count, 16u64);
+            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 16u64, 0u64);
+            AcceptanceProjectSummary {
+                row_count: count,
+                runtime_consent_count: consent,
+                sort_runs: 1u64
+            }
+        },
+        false -> {
+            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 16u64, 0u64);
+            AcceptanceProjectSummary {
+                row_count: count,
+                runtime_consent_count: consent,
+                sort_runs: 0u64
+            }
+        }
+    }
+}
+
+machine check_native_bindings_loop(
+    bindings: @[NativeBindingRow; 16],
+    offset: u64,
+    idx: u64,
+    count: u64,
+    rem: u64,
+    expected_target: u64,
+    expected_pkg: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && offset <= 16u64 && idx < 16u64) {
+        true -> {
+            let slot: u64 = offset + idx;
+            transition (slot < 16u64) {
+                true -> {
+                    let b: NativeBindingRow = bindings[slot];
+                    transition (b.target_name_id != expected_target || b.supplier_package_id != expected_pkg || b.eval_valid == 0u64) {
+                        true -> {
+                            ERR_OCCURRENCE_COVERAGE
+                        },
+                        false -> {
+                            check_native_bindings_loop(bindings, offset, idx + 1u64, count, rem - 1u64, expected_target, expected_pkg)
+                        }
+                    }
+                },
+                false -> {
+                    ERR_OCCURRENCE_COVERAGE
+                }
+            }
+        },
+        false -> {
+            LOCK_OK
+        }
+    }
+}
+
+public machine validate_policy_occurrence(
+    occ: PolicyOccurrenceInfo,
+    native_bindings: @[NativeBindingRow; 16]
+) -> u64 {
+    let nb_count: u64 = occ.native_binding_count;
+    let purpose: u64 = occ.context_purpose;
+    let ctx_target: u64 = occ.context_target_id;
+    let acc_target: u64 = occ.acceptance_target_id;
+    let acc_pkg: u64 = occ.acceptance_package_id;
+    let nb_status: u64 = validate_occ_native_bindings(nb_count, purpose, occ.native_binding_offset, ctx_target, acc_pkg, native_bindings);
+    transition (nb_status != LOCK_OK) {
+        true -> {
+            nb_status
+        },
+        false -> {
+            transition (ctx_target != acc_target) {
+                true -> {
+                    ERR_TARGET_MISMATCH
+                },
+                false -> {
+                    transition (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile == 0u64 || occ.build_exec_profile_id != acc_target)) {
+                        true -> {
+                            ERR_TARGET_MISMATCH
+                        },
+                        false -> {
+                            LOCK_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_occ_native_bindings(
+    nb_count: u64,
+    purpose: u64,
+    offset: u64,
+    expected_target: u64,
+    expected_pkg: u64,
+    native_bindings: @[NativeBindingRow; 16]
+) -> u64 {
+    transition (nb_count > 0u64) {
+        true -> {
+            transition (purpose != PURPOSE_PRODUCT) {
+                true -> {
+                    ERR_OCCURRENCE_COVERAGE
+                },
+                false -> {
+                    check_native_bindings_loop(native_bindings, offset, 0u64, nb_count, 16u64, expected_target, expected_pkg)
+                }
+            }
+        },
+        false -> {
+            LOCK_OK
+        }
+    }
+}
