@@ -1,3 +1,4 @@
+use occurrences.omg as occ;
 use review_set.omg as rs;
 use semantic_bindings.omg as sb;
 
@@ -358,4 +359,101 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
     bufs.review_set.reviews[0u64].candidates[0u64].has_settled_permissions = false;
     let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
     assert_true(bad.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad.consumer == 10u32 && bad.role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE);
+}
+
+public machine test_occurrence_handoff_custody_budget_and_service_audit_propagation(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    bufs.review_set.count = 0u64;
+
+    // 1. Retained policy canonical byte budget gate
+    let within_budget: |occ|::ReservePolicyBytesResult = |occ|::reserve_retained_policy_bytes(1000u64, 2500u64);
+    assert_true(within_budget.ok && within_budget.total_bytes == 3500u64);
+    let over_budget: |occ|::ReservePolicyBytesResult = |occ|::reserve_retained_policy_bytes(|occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES, 1u64);
+    assert_true(!over_budget.ok);
+
+    // 2. Dependency build-handoff custody & component-description validation
+    mutable handoff: |occ|::DependencyHandoffRecord = |occ|::DependencyHandoffRecord {
+        present: true,
+        in_closure: true,
+        custody_resolution_id: 700u64,
+        review_resolution_id: 700u64,
+        bundle_package_identity: 42u64,
+        bundle_purpose: |occ|::OCC_PURPOSE_PRODUCT,
+        bundle_target_profile: 7u64,
+        bundle_source_commitment: 900u64,
+        review_source_commitment: 900u64,
+        review_handoff_commitment: 900u64,
+        has_component_description: true,
+        component_description_package: 42u64
+    };
+    let ok_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+        |occ|::HandoffCheckVerdict::Ok -> true,
+        _ -> false
+    };
+    assert_true(ok_handoff);
+
+    // Component description identity mismatch on matching Product target refused
+    handoff.component_description_package = 99u64;
+    let bad_desc: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+        |occ|::HandoffCheckVerdict::BuildHandoffCustodyMismatch -> true,
+        _ -> false
+    };
+    assert_true(bad_desc);
+    handoff.component_description_package = 42u64;
+
+    // Missing build handoff refused
+    handoff.present = false;
+    let missing_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+        |occ|::HandoffCheckVerdict::MissingBuildHandoff -> true,
+        _ -> false
+    };
+    assert_true(missing_handoff);
+
+    // 3. Service audit propagation: no-op fast path, update path, and budget exceeded refusal
+    mutable summaries: [|occ|::RetainedReviewSummary; 2] = [
+        |occ|::RetainedReviewSummary {
+            package_id: 1u32,
+            purpose: |occ|::OCC_PURPOSE_PRODUCT,
+            service_audit_digest: 55u64,
+            policy_canonical_bytes: 100u64,
+            reencoded_policy_bytes: 100u64
+        },
+        |occ|::RetainedReviewSummary {
+            package_id: 2u32,
+            purpose: |occ|::OCC_PURPOSE_PRODUCT,
+            service_audit_digest: 55u64,
+            policy_canonical_bytes: 200u64,
+            reencoded_policy_bytes: 250u64
+        }
+    ];
+    let noop_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    let noop_ok: bool = match noop_outcome.verdict {
+        |occ|::ServiceAuditPropagationVerdict::Ok -> true,
+        _ -> false
+    };
+    assert_true(noop_ok && noop_outcome.updated_count == 0u64 && noop_outcome.total_policy_bytes == 300u64);
+
+    // Divergent dependency audit digest propagates root digest & updates canonical bytes
+    summaries[1u64].service_audit_digest = 99u64;
+    let updated_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    let updated_ok: bool = match updated_outcome.verdict {
+        |occ|::ServiceAuditPropagationVerdict::Ok -> true,
+        _ -> false
+    };
+    assert_true(updated_ok && updated_outcome.updated_count == 1u64 && updated_outcome.total_policy_bytes == 350u64);
+    assert_true(summaries[1u64].service_audit_digest == 55u64 && summaries[1u64].policy_canonical_bytes == 250u64);
+
+    // Exceeding retained policy byte budget after re-encoding is refused
+    summaries[1u64].service_audit_digest = 99u64;
+    summaries[1u64].reencoded_policy_bytes = |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES;
+    let budget_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 2u64, 1u32, 300u64);
+    let budget_err: bool = match budget_outcome.verdict {
+        |occ|::ServiceAuditPropagationVerdict::RetainedPolicyBudgetExceeded -> true,
+        _ -> false
+    };
+    assert_true(budget_err);
 }
