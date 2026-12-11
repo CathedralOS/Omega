@@ -8,7 +8,6 @@ public data Sha256 {
     buffer: [u8; 64];
     buffer_len: u64;
     total_bytes: u64;
-    w: [u32; 64];
 }
 
 data State8 [copy] {
@@ -81,10 +80,12 @@ machine be_u32(
     wshl32(b0 as u32, 24u8) | wshl32(b1 as u32, 16u8) | wshl32(b2 as u32, 8u8) | (b3 as u32)
 }
 
-machine round_k(
-    idx: u64
-) -> u32
-    requires idx < 64u64
+machine compress_block_slice(
+    state: @mutable [u32; 8],
+    block: @[u8],
+    offset: u64
+)
+    requires offset <= block.length && block.length - offset >= 64u64
 {
     let k: [u32; 64] = [
         0x428a_2f98u32,
@@ -152,41 +153,31 @@ machine round_k(
         0xbef9_a3f7u32,
         0xc671_78f2u32
     ];
-    k[idx]
-}
-
-machine compress_block_slice(
-    h: @mutable Sha256,
-    block: @[u8],
-    offset: u64
-)
-    requires offset <= block.length && block.length - offset >= 64u64
-{
     let blk: @[u8] = @block[offset..offset + 64u64];
-    load_words(h, blk, 0u64);
-    expand_words(h, 16u64);
+    mutable schedule: [u32; 16];
+    load_words(@mutable schedule, blk, 0u64);
     let init_s: State8 = State8 {
-        a: h.state [0u64],
-        b: h.state [1u64],
-        c: h.state [2u64],
-        d: h.state [3u64],
-        e: h.state [4u64],
-        f: h.state [5u64],
-        g: h.state [6u64],
-        h: h.state [7u64]
+        a: state [0u64],
+        b: state [1u64],
+        c: state [2u64],
+        d: state [3u64],
+        e: state [4u64],
+        f: state [5u64],
+        g: state [6u64],
+        h: state [7u64]
     };
-    let fin: State8 = run_rounds(@h.w, init_s, 0u64);
-    h.state [0u64] = wadd32(h.state [0u64], fin.a);
-    h.state [1u64] = wadd32(h.state [1u64], fin.b);
-    h.state [2u64] = wadd32(h.state [2u64], fin.c);
-    h.state [3u64] = wadd32(h.state [3u64], fin.d);
-    h.state [4u64] = wadd32(h.state [4u64], fin.e);
-    h.state [5u64] = wadd32(h.state [5u64], fin.f);
-    h.state [6u64] = wadd32(h.state [6u64], fin.g);
-    h.state [7u64] = wadd32(h.state [7u64], fin.h);
+    let fin: State8 = run_rounds(@mutable schedule, @k, init_s, 0u64);
+    state [0u64] = wadd32(state [0u64], fin.a);
+    state [1u64] = wadd32(state [1u64], fin.b);
+    state [2u64] = wadd32(state [2u64], fin.c);
+    state [3u64] = wadd32(state [3u64], fin.d);
+    state [4u64] = wadd32(state [4u64], fin.e);
+    state [5u64] = wadd32(state [5u64], fin.f);
+    state [6u64] = wadd32(state [6u64], fin.g);
+    state [7u64] = wadd32(state [7u64], fin.h);
 
     machine load_words(
-        h: @mutable Sha256,
+        schedule: @mutable [u32; 16],
         blk: @[u8],
         i: u64
     )
@@ -197,30 +188,8 @@ machine compress_block_slice(
         transition i < 16u64 {
             true -> {
                 let p: u64 = i * 4u64;
-                h.w[i] = be_u32(blk[p], blk[p + 1u64], blk[p + 2u64], blk[p + 3u64]);
-                load_words(h, blk, i + 1u64)
-            },
-            _ -> done()
-        }
-        machine done() {
-        }
-    }
-
-    machine expand_words(
-        h: @mutable Sha256,
-        i: u64
-    )
-        requires i >= 16u64 && i <= 64u64
-        terminates by 64u64 - i
-    {
-        transition i < 64u64 {
-            true -> {
-                let w15: u32 = h.w[i - 15u64];
-                let w2: u32 = h.w[i - 2u64];
-                let s0: u32 = ror32(w15, 7u8) ^ ror32(w15, 18u8) ^ (w15 >> 3u8);
-                let s1: u32 = ror32(w2, 17u8) ^ ror32(w2, 19u8) ^ (w2 >> 10u8);
-                h.w[i] = wadd32(wadd32(h.w[i - 16u64], s0), wadd32(h.w[i - 7u64], s1));
-                expand_words(h, i + 1u64)
+                schedule[i] = be_u32(blk[p], blk[p + 1u64], blk[p + 2u64], blk[p + 3u64]);
+                load_words(schedule, blk, i + 1u64)
             },
             _ -> done()
         }
@@ -229,7 +198,8 @@ machine compress_block_slice(
     }
 
     machine run_rounds(
-        w: @[u32; 64],
+        schedule: @mutable [u32; 16],
+        k: @[u32; 64],
         s: State8,
         i: u64
     ) -> State8
@@ -238,9 +208,23 @@ machine compress_block_slice(
     {
         transition i < 64u64 {
             true -> {
+                let word: u32 = match i < 16u64 {
+                    true -> schedule[i],
+                    _ -> {
+                        let slot: u64 = i & 15u64;
+                        let w15: u32 = schedule[(i + 1u64) & 15u64];
+                        let w7: u32 = schedule[(i + 9u64) & 15u64];
+                        let w2: u32 = schedule[(i + 14u64) & 15u64];
+                        let s0: u32 = ror32(w15, 7u8) ^ ror32(w15, 18u8) ^ (w15 >> 3u8);
+                        let s1: u32 = ror32(w2, 17u8) ^ ror32(w2, 19u8) ^ (w2 >> 10u8);
+                        let next_w: u32 = wadd32(wadd32(schedule[slot], s0), wadd32(w7, s1));
+                        schedule[slot] = next_w;
+                        next_w
+                    }
+                };
                 let big_s1: u32 = ror32(s.e, 6u8) ^ ror32(s.e, 11u8) ^ ror32(s.e, 25u8);
                 let ch: u32 = s.g ^ (s.e & (s.f ^ s.g));
-                let t1: u32 = wadd32(wadd32(wadd32(s.h, big_s1), ch), wadd32(round_k(i), w[i]));
+                let t1: u32 = wadd32(wadd32(wadd32(s.h, big_s1), ch), wadd32(k[i], word));
                 let big_s0: u32 = ror32(s.a, 2u8) ^ ror32(s.a, 13u8) ^ ror32(s.a, 22u8);
                 let maj: u32 = (s.a & (s.b | s.c)) | (s.b & s.c);
                 let t2: u32 = wadd32(big_s0, maj);
@@ -254,7 +238,7 @@ machine compress_block_slice(
                     g: s.f,
                     h: s.g
                 };
-                run_rounds(w, next_s, i + 1u64)
+                run_rounds(schedule, k, next_s, i + 1u64)
             },
             _ -> s
         }
@@ -264,8 +248,7 @@ machine compress_block_slice(
 machine compress_buffered(
     h: @mutable Sha256
 ) {
-    let blk: [u8; 64] = h.buffer;
-    compress_block_slice(h, @blk[..], 0u64);
+    compress_block_slice(@mutable h.state, @h.buffer[..], 0u64);
 }
 
 public machine sha256_init(
@@ -350,7 +333,7 @@ public machine sha256_update(
     {
         transition data.length - pos >= 64u64 {
             true -> {
-                compress_block_slice(h, data, pos);
+                compress_block_slice(@mutable h.state, data, pos);
                 compress_chunks(h, data, pos + 64u64)
             },
             _ -> pos

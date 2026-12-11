@@ -306,6 +306,13 @@ machine test_domain_digest_encoder_blake3_and_framing(
     let right_d: [u8; 32] = |dde|::dde_finish(@bufs.dde_b);
 
     require_true(!bytes_eq(@left_d[..], 32, @right_d[..]));
+
+    // Empty-slice `dde_bytes` & `dde_content` match explicit length-only framing.
+    |dde|::dde_init(@mutable bufs.dde_a, @dom[..]);
+    |dde|::dde_bytes(@mutable bufs.dde_a, @empty_dom[0u64..0u64]);
+    let emp_a: [u8; 32] = |dde|::dde_finish(@bufs.dde_a);
+    let emp_b: [u8; 32] = |dde|::dde_content(@mutable bufs.dde_b, @dom[..], @empty_dom[0u64..0u64]);
+    require_true(bytes_eq(@emp_a[..], 32u64, @emp_b[..]));
 }
 
 machine test_sha1_checked_fips_vectors_and_shambles_collision(
@@ -397,4 +404,20 @@ machine test_sha256_fips_180_4_vectors_and_streaming(
     |sha256|::sha256_update(@mutable bufs.sha256, @v112[80u64..112u64]);
     let d3_stream: [u8; 32] = |sha256|::sha256_finalize(@mutable bufs.sha256);
     require_true(bytes_eq(@d3_stream[..], 32u64, @d3_one[..]));
+
+    // Exact 64-byte single-block and 55-byte single-block padding boundaries
+    // match streaming across split updates.
+    let d55_one: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @v112[0u64..55u64]);
+    |sha256|::sha256_init(@mutable bufs.sha256);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[0u64..23u64]);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[23u64..55u64]);
+    let d55_stream: [u8; 32] = |sha256|::sha256_finalize(@mutable bufs.sha256);
+    require_true(bytes_eq(@d55_stream[..], 32u64, @d55_one[..]));
+
+    let d64_one: [u8; 32] = |sha256|::sha256_digest(@mutable bufs.sha256, @v112[0u64..64u64]);
+    |sha256|::sha256_init(@mutable bufs.sha256);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[0u64..31u64]);
+    |sha256|::sha256_update(@mutable bufs.sha256, @v112[31u64..64u64]);
+    let d64_stream: [u8; 32] = |sha256|::sha256_finalize(@mutable bufs.sha256);
+    require_true(bytes_eq(@d64_stream[..], 32u64, @d64_one[..]));
 }

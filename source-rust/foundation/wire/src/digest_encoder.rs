@@ -7,7 +7,9 @@ impl DomainDigestEncoder {
     #[inline]
     pub fn new(domain: &[u8]) -> Self {
         let mut digest = crate::crypto::blake3::Hasher::new();
-        digest.update(domain);
+        if !domain.is_empty() {
+            digest.update(domain);
+        }
         Self(digest)
     }
 
@@ -49,7 +51,9 @@ impl DomainDigestEncoder {
     /// Appends a field whose width or boundary is already defined by the format.
     #[inline]
     pub fn raw(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
+        if !bytes.is_empty() {
+            self.0.update(bytes);
+        }
     }
 
     /// Appends a little-endian `u64` byte length followed by the field.
@@ -105,10 +109,16 @@ pub fn content_identity(content: &[u8]) -> [u8; 32] {
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = vec![0u8; bytes.len() * 2];
-    for (pair, &byte) in encoded.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
-        pair[0] = DIGITS[(byte >> 4) as usize];
-        pair[1] = DIGITS[(byte & 0xf) as usize];
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    let mut chunk_buf = [0u8; 64];
+    for chunk in bytes.chunks(32) {
+        for (index, &byte) in chunk.iter().enumerate() {
+            chunk_buf[index * 2] = DIGITS[(byte >> 4) as usize];
+            chunk_buf[index * 2 + 1] = DIGITS[(byte & 0xf) as usize];
+        }
+        let text = std::str::from_utf8(&chunk_buf[..chunk.len() * 2])
+            .expect("lowercase ASCII hex digits are valid UTF-8");
+        encoded.push_str(text);
     }
-    String::from_utf8(encoded).expect("lowercase ASCII hex digits are valid UTF-8")
+    encoded
 }

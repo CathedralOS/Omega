@@ -19,7 +19,11 @@ public machine dde_init(
     domain: @[u8]
 ) {
     |blake3|::reset(@mutable enc.hasher);
-    |blake3|::update_slice(@mutable enc.hasher, domain);
+    match domain.length > 0u64 {
+        true -> |blake3|::update_slice(@mutable enc.hasher, domain),
+        _ -> {
+        }
+    }
 }
 
 public machine dde_finish(
@@ -79,7 +83,11 @@ public machine dde_raw(
     enc: @mutable DomainDigestEncoder,
     bytes: @[u8]
 ) {
-    |blake3|::update_slice(@mutable enc.hasher, bytes);
+    match bytes.length > 0u64 {
+        true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
+        _ -> {
+        }
+    }
 }
 
 // Appends a little-endian `u64` byte length followed by the field bytes.
@@ -88,7 +96,11 @@ public machine dde_bytes(
     bytes: @[u8]
 ) {
     dde_len(enc, bytes.length);
-    |blake3|::update_slice(@mutable enc.hasher, bytes);
+    match bytes.length > 0u64 {
+        true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
+        _ -> {
+        }
+    }
 }
 
 public machine dde_optional_bytes(
