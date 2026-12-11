@@ -1,0 +1,214 @@
+use git_workspace_session_and_declarations.omg as mod;
+
+public trait GitWorkspaceSessionAndDeclarationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_limits_and_root_member_budgets()
+    satisfies GitWorkspaceSessionAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
+    let bad_total: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+        maximum_members: 4u64,
+        maximum_declaration_bytes: 300u64,
+        maximum_total_declaration_bytes: 200u64
+    };
+    assert_eq_u64(|mod|::validate_workspace_declaration_limits(source_limits, bad_total), |mod|::ERR_BOUNDARY_INVALID);
+
+    let decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
+        maximum_members: 4u64,
+        maximum_declaration_bytes: 250u64,
+        maximum_total_declaration_bytes: 600u64
+    };
+    let empty_entry: |mod|::DeclarationEntry = |mod|::DeclarationEntry { member_id: 0u64, kind: |mod|::ENTRY_KIND_FILE, size: 0u64 };
+    let valid_members: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 120u64 },
+        |mod|::DeclarationEntry { member_id: 20u64, kind: |mod|::ENTRY_KIND_FILE, size: 180u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 150u64, @valid_members, 2u64);
+    assert_eq_u64(ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(ok.remaining_total_bytes, 450u64);
+    assert_eq_u64(ok.accepted_count, 2u64);
+
+    let dup_members: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 50u64 },
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 50u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let dup_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @dup_members, 2u64);
+    assert_eq_u64(dup_res.status, |mod|::ERR_DUPLICATE_MEMBER);
+
+    let sym_members: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry {
+            member_id: 10u64,
+            kind: |mod|::ENTRY_KIND_SYMLINK,
+            size: 20u64
+        },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let sym_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @sym_members, 1u64);
+    assert_eq_u64(sym_res.status, |mod|::ERR_NOT_REGULAR_FILE);
+
+    let oversized_members: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 260u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let over_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @oversized_members, 1u64);
+    assert_eq_u64(over_res.status, |mod|::ERR_TOO_MANY_BYTES);
+}
+
+public machine test_catalog_roster_and_custody_selection()
+    satisfies GitWorkspaceSessionAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let roster: [u64; 8] = [101u64, 202u64, 303u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 3u64, 202u64), |mod|::STATUS_OK);
+    assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 3u64, 999u64), |mod|::ERR_MEMBER_ABSENT);
+    assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 0u64, 101u64), |mod|::ERR_MEMBER_ABSENT);
+}
+
+public machine test_inventory_policy_filtering_and_symlink_tracking()
+    satisfies GitWorkspaceSessionAndDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: |mod|::InventoryEntry = |mod|::InventoryEntry {
+        kind: |mod|::ENTRY_KIND_TREE,
+        root_seg: |mod|::SEG_ORDINARY,
+        child_seg: |mod|::SEG_ORDINARY,
+        leaf_seg: |mod|::SEG_ORDINARY,
+        byte_len: 0u64
+    };
+    let entries_no_sym: [|mod|::InventoryEntry; 8] = [
+        // Kept: ordinary root file
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_FILE,
+            root_seg: |mod|::SEG_ORDINARY,
+            child_seg: |mod|::SEG_ORDINARY,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 100u64
+        },
+        // Excluded: root build output/control file
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_FILE,
+            root_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
+            child_seg: |mod|::SEG_ORDINARY,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 999u64
+        },
+        // Kept: nested file with control/output name is NOT excluded
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_FILE,
+            root_seg: |mod|::SEG_ORDINARY,
+            child_seg: |mod|::SEG_BUILD_OUTPUT_OR_CONTROL,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 250u64
+        },
+        // Excluded: nested .git directory
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_FILE,
+            root_seg: |mod|::SEG_ORDINARY,
+            child_seg: |mod|::SEG_DOT_GIT,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 500u64
+        },
+        // Kept: directory
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_TREE,
+            root_seg: |mod|::SEG_ORDINARY,
+            child_seg: |mod|::SEG_ORDINARY,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 0u64
+        },
+        empty,
+        empty,
+        empty
+    ];
+    let summary_no_sym: |mod|::InventorySummary = |mod|::summarize_catalog_inventory(@entries_no_sym, 5u64);
+    assert_eq_u64(summary_no_sym.kept_entries, 3u64);
+    assert_eq_u64(summary_no_sym.file_count, 2u64);
+    assert_eq_u64(summary_no_sym.byte_count, 350u64);
+    assert_eq_bool(summary_no_sym.has_symlink, false);
+
+    let entries_with_sym: [|mod|::InventoryEntry; 8] = [
+        |mod|::InventoryEntry {
+            kind: |mod|::ENTRY_KIND_SYMLINK,
+            root_seg: |mod|::SEG_ORDINARY,
+            child_seg: |mod|::SEG_ORDINARY,
+            leaf_seg: |mod|::SEG_ORDINARY,
+            byte_len: 12u64
+        },
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty,
+        empty
+    ];
+    let summary_sym: |mod|::InventorySummary = |mod|::summarize_catalog_inventory(@entries_with_sym, 1u64);
+    assert_eq_u64(summary_sym.kept_entries, 1u64);
+    assert_eq_u64(summary_sym.file_count, 1u64);
+    assert_eq_u64(summary_sym.byte_count, 0u64);
+    assert_eq_bool(summary_sym.has_symlink, true);
+}
