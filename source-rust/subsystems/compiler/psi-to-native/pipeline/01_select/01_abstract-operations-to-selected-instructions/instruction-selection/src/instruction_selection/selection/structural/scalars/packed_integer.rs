@@ -86,12 +86,12 @@ pub(crate) fn emit_checked_crypto_round(
     };
     let input_count = if *round == Round::Sha256Rounds2 { 3 } else { 2 };
     if call.arguments.len() != input_count
+        || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
         || call.suspension_crossing.is_some()
         || !call.claim_transfers.is_empty()
         || !call.requirement_obligations.is_empty()
         || !call.crash_continuations.is_empty()
         || !call.access_bindings.is_empty()
-        || !row.ownership.is_empty()
         || !crypto_lane_record(source, result.structural_type, lane_bits)
     {
         return Ok(false);
