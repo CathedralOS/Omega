@@ -907,8 +907,12 @@ machine preserves_argument_tags(
             let safe: bool = match instruction.op {
                 |psi|::OP_CALL -> {
                     let callee: u64 = instruction.arg0;
-                    callee > 0 && callee < |arena|::MAX_DECLS && callee != body.decl_id && (program.write_frames.frame_flags[callee] & |arena|::WFRAMEF_PUBLISHED) != 0
-                        && (program.write_frames.param_write_mask[callee] == 0 || (program.write_frames.frame_flags[callee] & |ptab|::WFRAMEF_PRESERVES_TAGS) != 0)
+                    let published: bool = callee > 0 && callee < |arena|::MAX_DECLS && callee != body.decl_id && (program.write_frames.frame_flags[callee] & |arena|::WFRAMEF_PUBLISHED) != 0
+                        && (program.write_frames.param_write_mask[callee] == 0 || (program.write_frames.frame_flags[callee] & |ptab|::WFRAMEF_PRESERVES_TAGS) != 0);
+                    // Passing only scalar values cannot give the callee a
+                    // route to replace a borrowed sum in this frame.
+                    published || (callee > 0 && callee < |arena|::MAX_DECLS && program.effects.decl_reaches[callee] == 0 && program.effects.decl_invokes[callee] == 0
+                        && scalar_arguments(body, instruction.arg1, instruction.imm))
                 },
                 |psi|::OP_DEREF_FIELD_WRITE -> (instruction.imm & 4294967295u64) > 0,
                 |psi|::OP_STORE -> instruction.dst > 0 && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL,
@@ -918,6 +922,27 @@ machine preserves_argument_tags(
             };
             transition safe {
                 true -> preserves_argument_tags(program, body, index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine scalar_arguments(
+    body: @|psi|::TerminalMachine,
+    slot: u64,
+    remaining: u64
+) -> bool
+    terminates?
+{
+    transition {
+        remaining == 0 -> true,
+        slot > 0 && slot < |psi|::MAX_CALL_ARGS -> {
+            let value: u64 = body.call_args[slot];
+            transition value > 0 && value < |psi|::MAX_VALS && (|psi|::is_uint_width(body.vals[value].type_id) || |psi|::is_sint_width(body.vals[value].type_id)
+                    || body.vals[value].type_id == |psi|::TY_BOOL) {
+                true -> scalar_arguments(body, slot + 1, remaining - 1),
                 _ -> false
             }
         },

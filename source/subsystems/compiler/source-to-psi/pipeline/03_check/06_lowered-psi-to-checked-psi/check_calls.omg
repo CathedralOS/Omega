@@ -2928,7 +2928,7 @@ machine finalize_call_ret_pure(
     requires dst < |psi|::MAX_VALS
     terminates?
 {
-    match ok && !is_contract_call && (argc == 0 || (argc == 1 && first_a > 0 && first_a < 512)) && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
+    match ok && !is_contract_call && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
         true -> inherit_prior_pure_call(prog, ir, idx, callee_id, first_a, argc, dst, ty, cs),
         _ -> {
         }
@@ -2943,9 +2943,8 @@ machine finalize_call_ret_pure(
     ok
 }
 
-// Pure 1-arg scalar call congruence: when an earlier call in the same block or entry block
-// invokes the same `reaches none` / `crashes none` machine on an argument with the exact same
-// `val_key` (or exact constant), inherit its bounds and value identity into `dst`.
+// An earlier pure call can witness the same result only if all arguments
+// agree, including erased operands used in mathematical identities.
 machine inherit_prior_pure_call(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2965,9 +2964,17 @@ machine inherit_prior_pure_call(
     let ret_scalar: bool = |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) || |psi|::is_float_type(ty) || ty == |psi|::TY_BOOL;
     transition {
         pure_c && argument_count == 0 && ret_scalar -> {
-            let previous_value: u64 = find_prior_pure_call(ir, cs, idx, callee_id, 0);
+            let previous_value: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: 0, count: 0 });
             match previous_value > 0 && previous_value < |psi|::MAX_VALS && previous_value != dst && ir.vals[previous_value].type_id == ty {
                 true -> apply_prev_pure_call(dst, previous_value, ty, cs),
+                _ -> {
+                }
+            }
+        },
+        pure_c && (ty == |psi|::TY_INT || ty == |psi|::TY_NAT) && math_inputs(ir, first_a, argument_count) -> {
+            let previous: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: first_a, count: argument_count });
+            match previous > 0 && previous < |psi|::MAX_VALS && previous != dst && ir.vals[previous].type_id == ty {
+                true -> apply_prev_pure_call(dst, previous, ty, cs),
                 _ -> {
                 }
             }
@@ -2975,7 +2982,7 @@ machine inherit_prior_pure_call(
         pure_c && argument_count == 1 && first_a > 0 && first_a < 512 -> {
             let a0: u64 = ir.call_args[first_a];
             match a0 > 0 && a0 < |psi|::MAX_VALS {
-                true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, a0, dst, ty, cs),
+                true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, first_a, a0, dst, ty, cs),
                 _ -> {
                 }
             }
@@ -2985,11 +2992,32 @@ machine inherit_prior_pure_call(
     }
 }
 
+machine math_inputs(
+    ir: @|psi|::TerminalMachine,
+    slot: u64,
+    remaining: u64
+) -> bool
+    terminates?
+{
+    transition {
+        remaining == 0 -> true,
+        slot > 0 && slot < 512 -> {
+            let value: u64 = ir.call_args[slot];
+            transition value > 0 && value < |psi|::MAX_VALS && (ir.vals[value].type_id == |psi|::TY_NAT || ir.vals[value].type_id == |psi|::TY_INT) {
+                true -> math_inputs(ir, slot + 1, remaining - 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 machine inherit_prior_pure_call_arg(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     idx: u64,
     callee_id: u64,
+    first: u64,
     a0: u64,
     dst: u64,
     ty: u16,
@@ -3005,7 +3033,7 @@ machine inherit_prior_pure_call_arg(
         && |psi|::int_bit_width(ty) > 1);
     transition arg_sc && ret_sc {
         true -> {
-            let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, a0);
+            let prev: u64 = find_prior_pure_call(ir, cs, idx, callee_id, CallInputs { first: first, count: 1 });
             match prev > 0 && prev < |psi|::MAX_VALS && prev != dst && ir.vals[prev].type_id == ty {
                 true -> apply_prev_pure_call(dst, prev, ty, cs),
                 _ -> {
@@ -3087,6 +3115,7 @@ machine same_pure_call_arg(
         a == b -> true,
         ty != ir.vals[b].type_id -> false,
         |psi|::is_float_type(ty) -> same_float_call_arg(ir, cs, a, b),
+        ty == |psi|::TY_INT || ty == |psi|::TY_NAT -> (same_k || (|crel|::has_rel_le(ir, cs, a, b) && |crel|::has_rel_le(ir, cs, b, a))),
         _ -> (same_k || same_c)
     }
 }
@@ -3118,40 +3147,55 @@ machine same_float_call_arg(
         && cs.place_ver[pa] == 0)
 }
 
+data CallInputs [copy] {
+    first: u64;
+    count: u64;
+}
+
 machine match_pure_call_at(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
-    j: u64,
+    index: u64,
     callee_id: u64,
-    a0: u64
+    inputs: CallInputs
 ) -> u64
-    requires j < |psi|::MAX_INSTS, a0 < |psi|::MAX_VALS
+    requires index < |psi|::MAX_INSTS
     terminates?
 {
-    let ins: |psi|::Inst = ir.insts[j];
-    let contract: u64 = ir.inst_contract[j];
-    transition {
-        a0 == 0 && ins.op == |psi|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 0 && ins.dst > 0 && ins.dst < |psi|::MAX_VALS ->
-            match cs.val_known[ins.dst] == 1 {
-                true -> ins.dst,
-                _ -> 0
-            },
-        a0 > 0 && ins.op == |psi|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 1 && ins.arg1 > 0 && ins.arg1 < 512 && ins.dst > 0 && ins.dst < |psi|::MAX_VALS ->
-            match cs.val_known[ins.dst] == 1 {
-                true -> {
-                    let pa0: u64 = ir.call_args[ins.arg1];
-                    match pa0 > 0 && pa0 < |psi|::MAX_VALS {
-                        true ->
-                            match same_pure_call_arg(ir, cs, a0, pa0) {
-                                true -> ins.dst,
-                                _ -> 0
-                            },
-                        _ -> 0
-                    }
-                },
-                _ -> 0
-            },
+    let instruction: |psi|::Inst = ir.insts[index];
+    let contract: u64 = ir.inst_contract[index];
+    transition instruction.op == |psi|::OP_CALL && instruction.arg0 == callee_id && (contract == 0 || contract == callee_id) && instruction.imm == inputs.count
+            && instruction.dst > 0 && instruction.dst < |psi|::MAX_VALS && cs.val_known[instruction.dst] == 1 && same_inputs(
+            ir,
+            cs,
+            inputs.first,
+            instruction.arg1,
+            inputs.count
+        ) {
+        true -> instruction.dst,
         _ -> 0
+    }
+    machine same_inputs(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        current: u64,
+        previous: u64,
+        remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining == 0 -> true,
+            current > 0 && current < 512 && previous > 0 && previous < 512 -> {
+                let left: u64 = ir.call_args[current];
+                let right: u64 = ir.call_args[previous];
+                transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && same_pure_call_arg(ir, cs, left, right) {
+                    true -> same_inputs(ir, cs, current + 1, previous + 1, remaining - 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 }
 
@@ -3160,18 +3204,17 @@ machine find_prior_pure_call(
     cs: @|cst|::CheckState,
     idx: u64,
     callee_id: u64,
-    a0: u64
+    inputs: CallInputs
 ) -> u64
-    requires a0 < |psi|::MAX_VALS
     terminates?
 {
     let sb: u64 = match idx > 1 && idx < |psi|::MAX_INSTS {
-        true -> scan_pure_call_sb(ir, cs, idx - 1, callee_id, a0, 0),
+        true -> scan_pure_call_sb(ir, cs, idx - 1, callee_id, inputs, 0),
         _ -> 0
     };
     transition sb > 0 {
         true -> sb,
-        _ -> scan_pure_call_b1(ir, cs, idx, callee_id, a0)
+        _ -> scan_pure_call_b1(ir, cs, idx, callee_id, inputs)
     }
 }
 
@@ -3180,14 +3223,13 @@ machine scan_pure_call_sb(
     cs: @|cst|::CheckState,
     j: u64,
     callee_id: u64,
-    a0: u64,
+    inputs: CallInputs,
     steps: u64
 ) -> u64
-    requires a0 < |psi|::MAX_VALS
     terminates?
 {
     transition j > 0 && j < |psi|::MAX_INSTS && steps < 96 {
-        true -> step_pure_call_sb(ir, cs, j, callee_id, a0, steps),
+        true -> step_pure_call_sb(ir, cs, j, callee_id, inputs, steps),
         _ -> 0
     }
 }
@@ -3197,22 +3239,22 @@ machine step_pure_call_sb(
     cs: @|cst|::CheckState,
     j: u64,
     callee_id: u64,
-    a0: u64,
+    inputs: CallInputs,
     steps: u64
 ) -> u64
-    requires j < |psi|::MAX_INSTS, a0 < |psi|::MAX_VALS, steps < 96
+    requires j < |psi|::MAX_INSTS, steps < 96
     terminates?
 {
     let op: u8 = ir.insts[j].op;
     let is_end: bool = op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_RETURN || op == |psi|::OP_UNREACHABLE;
     let hit: u64 = match is_end {
         true -> 0,
-        _ -> match_pure_call_at(ir, cs, j, callee_id, a0)
+        _ -> match_pure_call_at(ir, cs, j, callee_id, inputs)
     };
     transition {
         is_end -> 0,
         hit > 0 -> hit,
-        j > 1 -> scan_pure_call_sb(ir, cs, j - 1, callee_id, a0, steps + 1),
+        j > 1 -> scan_pure_call_sb(ir, cs, j - 1, callee_id, inputs, steps + 1),
         _ -> 0
     }
 }
@@ -3222,9 +3264,8 @@ machine scan_pure_call_b1(
     cs: @|cst|::CheckState,
     idx: u64,
     callee_id: u64,
-    a0: u64
+    inputs: CallInputs
 ) -> u64
-    requires a0 < |psi|::MAX_VALS
     terminates?
 {
     let b1_first: u64 = match ir.block_count >= 1 {
@@ -3244,7 +3285,7 @@ machine scan_pure_call_b1(
         _ -> ir.inst_count
     };
     transition b1_first > 0 {
-        true -> walk_pure_call_b1(ir, cs, b1_first, b1_end, idx, callee_id, a0),
+        true -> walk_pure_call_b1(ir, cs, b1_first, b1_end, idx, callee_id, inputs),
         _ -> 0
     }
 }
@@ -3256,13 +3297,12 @@ machine walk_pure_call_b1(
     end_k: u64,
     idx: u64,
     callee_id: u64,
-    a0: u64
+    inputs: CallInputs
 ) -> u64
-    requires a0 < |psi|::MAX_VALS
     terminates?
 {
     transition k < end_k && k < idx && k < |psi|::MAX_INSTS {
-        true -> step_pure_call_b1(ir, cs, k, end_k, idx, callee_id, a0),
+        true -> step_pure_call_b1(ir, cs, k, end_k, idx, callee_id, inputs),
         _ -> 0
     }
 }
@@ -3274,15 +3314,15 @@ machine step_pure_call_b1(
     end_k: u64,
     idx: u64,
     callee_id: u64,
-    a0: u64
+    inputs: CallInputs
 ) -> u64
-    requires k < |psi|::MAX_INSTS, a0 < |psi|::MAX_VALS
+    requires k < |psi|::MAX_INSTS
     terminates?
 {
-    let hit: u64 = match_pure_call_at(ir, cs, k, callee_id, a0);
+    let hit: u64 = match_pure_call_at(ir, cs, k, callee_id, inputs);
     transition hit > 0 {
         true -> hit,
-        _ -> walk_pure_call_b1(ir, cs, k + 1, end_k, idx, callee_id, a0)
+        _ -> walk_pure_call_b1(ir, cs, k + 1, end_k, idx, callee_id, inputs)
     }
 }
 

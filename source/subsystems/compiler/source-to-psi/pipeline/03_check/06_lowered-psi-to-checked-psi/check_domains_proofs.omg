@@ -2245,9 +2245,18 @@ public machine check_get_tag_inst(
         terminates?
     {
         let slot: u64 = |cint|::place_slot(ir, pid);
-        transition slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 {
-            true -> record(dst, pid, cs),
-            _ -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok)
+        // A tag read through a whole returned loan observes the current case
+        // of its root. Keep the snapshot identity so a later write kills it.
+        let loan: u64 = cs.place_loan_id[pid] as u64;
+        let root: u64 = match ins.imm == 1 && loan > 0 && loan < 32 && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_root_is_recast[loan] == 0 {
+            true -> cs.loan_root[loan] as u64,
+            _ -> 0
+        };
+        transition {
+            slot == 0 || slot >= |psi|::MAX_PLACES || cs.place_live[slot] != 1 -> |cint|::reject(cs, |cst|::CHK_UNINIT_READ, idx, ins.src_tok),
+            root > 0 && root < |psi|::MAX_PLACES && loan < 32 && cs.place_live[root] == 1 && ir.places[root].type_id == ir.places[pid].elem_type && |psi|::is_data_type(ir.places[root].type_id) && cs.loan_field_mask[loan] == |cown|::all_fields_mask(ir, root) ->
+                record(dst, root, cs),
+            _ -> record(dst, pid, cs)
         }
     }
     machine record(

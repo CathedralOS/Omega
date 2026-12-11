@@ -3182,8 +3182,11 @@ machine try_qual_call(
             ts,
             cur + 5
         ) == |lex|::TOK_LPAREN;
-        transition is_q {
-            true -> chk_fl(src, prog, ts, cur, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+        let name: u64 = |lcor|::ctok_abs_start(ts, cur, base);
+        transition {
+            is_q -> chk_fl(src, prog, ts, cur, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+            cur < 4093 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN && !|lcor|::span_eq(src, name, |lcor|::ctok_len(ts, cur), "old") && (exp_ty == |psi|::TY_NAT || exp_ty == |psi|::TY_INT) ->
+                try_unqual_call(src, prog, ts, cur, exp_ty, name, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> lower_contract_plain_leaf(src, prog, ts, cur, base, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
         machine chk_fl(
@@ -8349,7 +8352,7 @@ machine lower_content_identity(
             transition before > 1 && before < |psi|::MAX_INSTS {
                 true -> {
                     let instruction: |psi|::Inst = ir.insts[before - 1];
-                    transition instruction.op == |psi|::OP_MOVE && instruction.arg0 == place && instruction.imm == |psi|::FIELD_WHOLE {
+                    transition instruction.op == |psi|::OP_MOVE && instruction.arg0 == place && instruction.arg1 == |psi|::FIELD_WHOLE {
                         true -> true,
                         _ -> consumed(ir, place, before - 1)
                     }
@@ -8554,7 +8557,14 @@ machine lower_content_identity(
         let order_b: u64 = emit_and(emit_and(order_b_s, order_b_m, position, ir), order_b_e, position, ir);
         let well_a: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, first_start, first_end, 0, position, ir);
         let well_b: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, second_start, second_end, 0, position, ir);
-        emit_and(emit_or(order_a, order_b, position, ir), emit_and(well_a, well_b, position, ir), position, ir)
+        // An empty half-open interval contributes no elements. Its endpoint
+        // need not be adjacent to the other, unchanged interval.
+        let first_empty: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, first_start, first_end, 0, position, ir);
+        let second_empty: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, second_start, second_end, 0, position, ir);
+        let first_only: u64 = emit_and(second_empty, emit_and(order_a_s, order_b_e, position, ir), position, ir);
+        let second_only: u64 = emit_and(first_empty, emit_and(order_b_s, order_a_e, position, ir), position, ir);
+        let covered: u64 = emit_or(emit_or(order_a, order_b, position, ir), emit_or(first_only, second_only, position, ir), position, ir);
+        emit_and(covered, emit_and(well_a, well_b, position, ir), position, ir)
     }
 
     machine emit_interval_eq_2_2(
@@ -8671,7 +8681,7 @@ machine lower_content_identity(
         src: @[u8],
         program: @|pops|::ProgramArena,
         tokens: @|lex|::SmallTokenStream,
-        cursor: u64,
+        first_token: u64,
         is_interval: bool,
         position: u64,
         base: u64,
@@ -8683,6 +8693,12 @@ machine lower_content_identity(
     ) -> ContentTermResult
         terminates?
     {
+        let qualified: bool = first_token < 4084 && |lcor|::ctok_kind(tokens, first_token) == |lex|::TOK_PIPE && |lcor|::ctok_kind(tokens, first_token + 1) == |lex|::TOK_IDENT
+            && |lcor|::ctok_kind(tokens, first_token + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(tokens, first_token + 3) == |lex|::TOK_COLON2;
+        let cursor: u64 = match qualified && first_token < 4084 {
+            true -> first_token + 4,
+            _ -> first_token
+        };
         let header_ok: bool = cursor < 4088 && |lcor|::ctok_kind(tokens, cursor) == |lex|::TOK_IDENT && |lcor|::ctok_kind(tokens, cursor + 1) == |lex|::TOK_COLON2
             && |lcor|::ctok_kind(tokens, cursor + 2) == |lex|::TOK_IDENT && |lcor|::span_eq(
             src,
@@ -8711,7 +8727,21 @@ machine lower_content_identity(
             _ -> 0
         };
         let projection_decl: u64 = match header_ok && content_end > domain_start {
-            true -> |arena|::lookup_decl_scoped(src, program, 0, scope_file, |arena|::DECL_MACHINE, false, domain_start, content_end - domain_start),
+            true ->
+                match qualified && first_token < 4084 {
+                    true ->
+                        |lcor|::lookup_qualified_decl(
+                            src,
+                            program,
+                            scope_file,
+                            |lcor|::ctok_abs_start(tokens, first_token + 1, base),
+                            |lcor|::ctok_len(tokens, first_token + 1),
+                            domain_start,
+                            content_end - domain_start,
+                            |arena|::DECL_MACHINE
+                        ),
+                    _ -> |arena|::lookup_decl_scoped(src, program, 0, scope_file, |arena|::DECL_MACHINE, false, domain_start, content_end - domain_start)
+                },
             _ -> 0
         };
         let arg_start: u64 = match header_ok {
@@ -8742,7 +8772,7 @@ machine lower_content_identity(
                             tokens,
                             domain_start,
                             domain_len,
-                            scope_file,
+                            program.decls[projection_decl].file_id,
                             subject_token,
                             has_old,
                             position,
@@ -8760,7 +8790,7 @@ machine lower_content_identity(
                             projection_decl,
                             domain_start,
                             domain_len,
-                            scope_file,
+                            program.decls[projection_decl].file_id,
                             subject_token,
                             has_old,
                             position,

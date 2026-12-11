@@ -280,7 +280,16 @@ public machine check_read_inst(
         cs.val_callable_decl[dst] = cs.val_callable_decl[cur_v];
         cs.val_known[dst] = 1;
         match ir.places[pid].kind == |psi|::PLACE_LOCAL && ir.places[pid].mutable_flag == 0 {
-            true -> refine_widening_cast(prog, ir, dst, cur_v, cs),
+            true -> {
+                // A local copy observes its stored SSA value, including a
+                // descriptor length captured before a state transition.
+                match ir.vals[dst].type_id == ir.vals[cur_v].type_id && |psi|::int_bit_width(ir.vals[dst].type_id) > 1 {
+                    true -> |crel|::record_val_alias(dst, cur_v, cs),
+                    _ -> {
+                    }
+                };
+                refine_widening_cast(prog, ir, dst, cur_v, cs);
+            },
             _ -> {
             }
         };
@@ -2911,7 +2920,13 @@ public machine check_index_read_inst(
                 let iw_disj: bool = iw_same && (ins.imm != imm || (iw_k_ok && iw_k_val != c_idx));
                 let safe_skip: bool = fw_disj || iw_disj || |cint|::is_non_mutating_for_place(ir, ins, pid);
                 let next_cf: bool = saw_cf || ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
-                let cp_src_raw: u64 = match ins.op == |psi|::OP_STORE && ins.dst == pid {
+                // A whole-array field write packs the byte count above the
+                // destination offset. Follow the source at the copy point
+                // only when the indexed observation spans that exact array.
+                let count: u64 = imm >> 40;
+                let field_copy: bool = !saw_cf && off_ok && is_fw_op && ins.dst == pid && ins.type_id == |psi|::TY_ARRAY && (ins.imm & 4294967295u64) == arr_off
+                    && (ins.imm >> 32) == count * stride && c_idx < count;
+                let cp_src_raw: u64 = match (ins.op == |psi|::OP_STORE || field_copy) && ins.dst == pid {
                     true -> ins.arg0,
                     _ -> 0
                 };
@@ -2931,6 +2946,16 @@ public machine check_index_read_inst(
                 };
                 let cp_imm: bool = cp_src > 0 && cp_src < 128 && cp_src != pid && ir.places[cp_src].mutable_flag == 0;
                 let read_instruction: u64 = |psi|::defining_inst(ir, cp_src_unw, k);
+                let field_block: u64 = match field_copy && cp_src > 0 && cp_src < |psi|::MAX_PLACES && cp_src != pid && ir.places[cp_src].type_id == |psi|::TY_ARRAY
+                        && ir.places[cp_src].elem_type == eff_ty && ir.places[cp_src].field_count == count && |psi|::scalar_byte_size(eff_ty) == stride
+                        && read_instruction > 0 && read_instruction < |psi|::MAX_INSTS && ir.insts[read_instruction].op == |psi|::OP_READ && |psi|::observed_place_unchanged(
+                        ir,
+                        read_instruction + 1,
+                        k
+                    ) {
+                    true -> |psi|::block_start(ir, ir.vals[dst].def_inst, 1),
+                    _ -> 0
+                };
                 let destination_slot: u64 = |cint|::place_slot(ir, pid);
                 let copy_block: u64 = match !saw_cf && imm == 0 && cp_src > 0 && cp_src < 128 && cp_src != pid && !cp_imm && |psi|::strip_domains(
                         prog,
@@ -2947,7 +2972,10 @@ public machine check_index_read_inst(
                     (fw_hit || fw_off_hit) && ins.arg0 < 1024 -> copy_const_val(dst, ins.arg0, cmin, cmax, cs),
                     iw_hit && ins.arg1 < 1024 -> copy_const_val(dst, ins.arg1, cmin, cmax, cs),
                     (ir_hit || fr_hit) && ins.dst < 1024 -> copy_const_val(dst, ins.dst, cmin, cmax, cs),
-                    cp_imm && cp_src < 128 -> scan_const_elem(prog, ir, k, first_instruction, dst, cp_src, c_idx, eff_ty, imm, cmin, cmax, next_cf, cs),
+                    field_block > 0 && read_instruction >= field_block && cp_src < 128 ->
+                        scan_const_elem(prog, ir, read_instruction, field_block, dst, cp_src, c_idx, eff_ty, 0, cmin, cmax, false, cs),
+                    !field_copy && cp_imm && cp_src < 128 ->
+                        scan_const_elem(prog, ir, k, first_instruction, dst, cp_src, c_idx, eff_ty, imm, cmin, cmax, next_cf, cs),
                     // A copied element can use facts observed on the source before
                     // the copy, within the block that owns both observations.
                     same_snapshot_block && cp_src < 128 -> scan_const_elem(prog, ir, k, copy_block, dst, cp_src, c_idx, eff_ty, imm, cmin, cmax, false, cs),
