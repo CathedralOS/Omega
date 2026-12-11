@@ -477,12 +477,33 @@ impl Program<'_> {
         owner: SymbolHandle,
         reference: TypeReferenceHandle,
     ) -> Checked<()> {
-        if !reference.is_valid() {
+        if !reference.is_valid()
+            || !self
+                .typed
+                .type_reference_table
+                .contains_type_reference(reference)
+        {
             return Ok(());
         }
+        match self.typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Generic { .. } | TypeReferenceNode::ConstExpression(_) => {}
+            _ => return Ok(()),
+        }
         let mut operators = Vec::new();
-        let mut types = vec![reference];
-        while let Some(current) = types.pop() {
+        let mut type_inline = [TypeReferenceHandle::default(); 16];
+        let mut type_inline_len = 1usize;
+        type_inline[0] = reference;
+        let mut type_spill = Vec::new();
+        let mut expr_inline = [crate::source_state::expression::ExpressionHandle::default(); 16];
+        let mut expr_spill = Vec::new();
+        while let Some(current) = if let Some(handle) = type_spill.pop() {
+            Some(handle)
+        } else if type_inline_len > 0 {
+            type_inline_len -= 1;
+            Some(type_inline[type_inline_len])
+        } else {
+            None
+        } {
             if !self
                 .typed
                 .type_reference_table
@@ -492,15 +513,40 @@ impl Program<'_> {
             }
             match self.typed.type_reference_table.type_reference(current) {
                 TypeReferenceNode::Generic { arguments, .. } => {
-                    types.extend_from_slice(
-                        self.typed
-                            .type_reference_table
-                            .type_reference_handles(*arguments),
-                    );
+                    for &arg in self
+                        .typed
+                        .type_reference_table
+                        .type_reference_handles(*arguments)
+                    {
+                        if type_inline_len < type_inline.len() {
+                            type_inline[type_inline_len] = arg;
+                            type_inline_len += 1;
+                        } else {
+                            type_spill.push(arg);
+                        }
+                    }
                 }
                 TypeReferenceNode::ConstExpression(root) => {
-                    let mut expressions = vec![*root];
-                    while let Some(expr) = expressions.pop() {
+                    if !self.typed.expression_table.expression_is_valid(*root) {
+                        continue;
+                    }
+                    let ExpressionNode::Binary(root_binary) =
+                        self.typed.expression_table.expression(*root)
+                    else {
+                        continue;
+                    };
+                    operators.push(*root);
+                    let mut expr_inline_len = 2usize;
+                    expr_inline[0] = root_binary.left;
+                    expr_inline[1] = root_binary.right;
+                    while let Some(expr) = if let Some(handle) = expr_spill.pop() {
+                        Some(handle)
+                    } else if expr_inline_len > 0 {
+                        expr_inline_len -= 1;
+                        Some(expr_inline[expr_inline_len])
+                    } else {
+                        None
+                    } {
                         if !self.typed.expression_table.expression_is_valid(expr) {
                             continue;
                         }
@@ -508,8 +554,14 @@ impl Program<'_> {
                             self.typed.expression_table.expression(expr)
                         {
                             operators.push(expr);
-                            expressions.push(binary.left);
-                            expressions.push(binary.right);
+                            for child in [binary.left, binary.right] {
+                                if expr_inline_len < expr_inline.len() {
+                                    expr_inline[expr_inline_len] = child;
+                                    expr_inline_len += 1;
+                                } else {
+                                    expr_spill.push(child);
+                                }
+                            }
                         }
                     }
                 }
