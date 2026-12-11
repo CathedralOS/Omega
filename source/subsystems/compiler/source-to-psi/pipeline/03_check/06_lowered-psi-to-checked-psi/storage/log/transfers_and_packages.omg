@@ -1,0 +1,393 @@
+// Stage 06 storage log: pure-value projection checks, extent-descriptor
+// non-mutation DFS, call identity-transfer eligibility, and package field moves.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/log/{log.rs, package_fields.rs}, adopting O(1) dense visited
+// arrays (instead of linear Vec::contains) and zero-heap output buffers.
+
+use interning_and_index.omg as idx;
+
+// Segment kinds for pure-value projection checks.
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIXED_INDEX: u64 = 2u64;
+public const SEG_RUNTIME_INDEX: u64 = 3u64;
+public const SEG_EXTENT: u64 = 4u64;
+public const SEG_REFERENT: u64 = 5u64;
+public const SEG_FIXED_RANGE: u64 = 6u64;
+public const SEG_REPR_VIEW: u64 = 7u64;
+public const SEG_ANY_ELEMENT: u64 = 8u64;
+public const SEG_UNKNOWN_CONTENTS: u64 = 9u64;
+
+// StructuralTypeShape kinds for `type_cannot_mutate_extent_descriptor`.
+public const SHAPE_SCALAR: u64 = 0u64;
+public const SHAPE_REF: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_COMPOSITE: u64 = 3u64;
+public const SHAPE_ACCESS_VIEW_RECORD: u64 = 4u64;
+public const SHAPE_OTHER: u64 = 5u64;
+
+// StructuralAccess kinds.
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+// StructuralFieldType kinds for composite traversal.
+public const FIELD_SCALAR_OR_ERASED: u64 = 0u64;
+public const FIELD_STRUCTURAL: u64 = 1u64;
+public const FIELD_ATOMIC_OR_BYTES: u64 = 2u64;
+
+// Package event kinds (mirrors TerminalPackageEvent).
+public const PKG_EVENT_CONSTRUCT: u64 = 0u64;
+public const PKG_EVENT_PROJECT: u64 = 1u64;
+public const PKG_EVENT_OTHER: u64 = 2u64;
+
+// Package field move statuses.
+public const PKG_MOVE_OK: u64 = 0u64;
+public const PKG_MOVE_FOREIGN: u64 = 1u64;
+
+public data ProjectionStep [copy] {
+    seg_kind: u64;
+    is_fixed_array_parent: bool;
+}
+
+public data TypeShapeNode [copy] {
+    shape_kind: u64;
+    ref_access: u64;
+    child_type: u64;
+    field_offset: u64;
+    field_len: u64;
+}
+
+public data CompositeFieldEdge [copy] {
+    field_kind: u64;
+    structural_type: u64;
+}
+
+public data PackageSiteKey [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    event_kind: u64;
+    project_field_id: u64;
+    checked_field_type: u64;
+}
+
+public data RecordFieldMeta [copy] {
+    field_id: u64;
+    identity: u64;
+    decl_identity: u64;
+    relevance: u64;
+    is_erased: bool;
+}
+
+public data PairedFieldMove [copy] {
+    source_field_id: u64;
+    dest_field_id: u64;
+}
+
+public data PackageFieldMoveOutcome [copy] {
+    status: u64;
+    emitted: u64;
+}
+
+// Mirrors `log.rs::Storage::is_pure_value_projection`.
+public machine is_pure_value_projection(
+    steps: @[ProjectionStep]
+) -> bool
+    terminates?
+{
+    is_pure_value_projection_step(steps, 0u64)
+}
+
+machine is_pure_value_projection_step(
+    steps: @[ProjectionStep],
+    pos: u64
+) -> bool
+    terminates?
+{
+    match pos < steps.length {
+        false -> true,
+        true -> {
+            let s: ProjectionStep = steps[pos];
+            match s.seg_kind == SEG_FIELD || s.seg_kind == SEG_CASE {
+                true -> is_pure_value_projection_step(steps, pos + 1u64),
+                false ->
+                    match s.seg_kind == SEG_EXTENT {
+                        true -> pos + 1u64 == steps.length,
+                        false ->
+                            match (s.seg_kind == SEG_FIXED_INDEX || s.seg_kind == SEG_RUNTIME_INDEX) && s.is_fixed_array_parent {
+                                true -> is_pure_value_projection_step(steps, pos + 1u64),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine clear_visited_bools(
+    visited: @mutable [bool],
+    i: u64
+)
+    terminates?
+{
+    match i < visited.length {
+        false -> {
+        },
+        true -> {
+            visited[i] = false;
+            clear_visited_bools(visited, i + 1u64)
+        }
+    }
+}
+
+// Mirrors `log.rs::Storage::type_cannot_mutate_extent_descriptor`, using an O(1)
+// dense `visited` array and caller-owned DFS stack (zero heap allocation).
+public machine type_cannot_mutate_extent_descriptor(
+    root_type: u64,
+    nodes: @[TypeShapeNode],
+    field_edges: @[CompositeFieldEdge],
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> bool
+    terminates?
+{
+    match root_type < nodes.length && nodes.length <= visited.length && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            clear_visited_bools(visited, 0u64);
+            stack[0u64] = root_type;
+            extent_descriptor_dfs(nodes, field_edges, visited, stack, 1u64)
+        }
+    }
+}
+
+machine push_composite_fields(
+    field_edges: @[CompositeFieldEdge],
+    base_offset: u64,
+    field_len: u64,
+    offset: u64,
+    nodes_len: u64,
+    stack: @mutable [u64],
+    top: u64
+) -> u64
+    requires base_offset <= field_edges.length && field_len <= field_edges.length - base_offset
+    requires offset <= field_len
+    terminates?
+{
+    match offset < field_len {
+        false -> top,
+        true -> {
+            let edge: CompositeFieldEdge = field_edges[base_offset + offset];
+            match edge.field_kind == FIELD_SCALAR_OR_ERASED {
+                true -> push_composite_fields(field_edges, base_offset, field_len, offset + 1u64, nodes_len, stack, top),
+                false ->
+                    match edge.field_kind == FIELD_STRUCTURAL && edge.structural_type < nodes_len && top < stack.length {
+                        false -> |idx|::NOT_FOUND,
+                        true -> {
+                            stack[top] = edge.structural_type;
+                            push_composite_fields(field_edges, base_offset, field_len, offset + 1u64, nodes_len, stack, top + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine extent_descriptor_dfs(
+    nodes: @[TypeShapeNode],
+    field_edges: @[CompositeFieldEdge],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    top: u64
+) -> bool
+    requires nodes.length <= visited.length && top <= stack.length
+    terminates?
+{
+    match top == 0u64 {
+        true -> true,
+        false -> {
+            let next_top: u64 = top - 1u64;
+            let ty: u64 = stack[next_top];
+            match ty < nodes.length {
+                false -> false,
+                true ->
+                    match visited[ty] {
+                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
+                        false -> {
+                            visited[ty] = true;
+                            let node: TypeShapeNode = nodes[ty];
+                            match node.shape_kind == SHAPE_SCALAR {
+                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
+                                false ->
+                                    match node.shape_kind == SHAPE_REF {
+                                        true ->
+                                            match node.ref_access == ACCESS_SHARED {
+                                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
+                                                false ->
+                                                    match (node.ref_access == ACCESS_MUTABLE || node.ref_access == ACCESS_WRITE_ONLY) && node.child_type < nodes.length
+                                                            && nodes[node.child_type].shape_kind == SHAPE_ACCESS_VIEW_RECORD {
+                                                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
+                                                        false -> false
+                                                    }
+                                            },
+                                        false ->
+                                            match node.shape_kind == SHAPE_FIXED_ARRAY {
+                                                true ->
+                                                    match node.child_type < nodes.length && next_top < stack.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            stack[next_top] = node.child_type;
+                                                            extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top + 1u64)
+                                                        }
+                                                    },
+                                                false ->
+                                                    match (node.shape_kind == SHAPE_COMPOSITE || node.shape_kind == SHAPE_ACCESS_VIEW_RECORD)
+                                                            && node.field_offset <= field_edges.length && node.field_len <= field_edges.length - node.field_offset {
+                                                        false -> false,
+                                                        true -> {
+                                                            let pushed_top: u64 = push_composite_fields(
+                                                                field_edges,
+                                                                node.field_offset,
+                                                                node.field_len,
+                                                                0u64,
+                                                                nodes.length,
+                                                                stack,
+                                                                next_top
+                                                            );
+                                                            match pushed_top <= stack.length {
+                                                                false -> false,
+                                                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, pushed_top)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `log.rs::Storage::call_identity_transfers` per-clause admissibility check.
+public machine call_identity_transfer_eligible(
+    is_float_meaning: bool,
+    identity_valid: bool,
+    left_root: u64,
+    right_root: u64,
+    result_formal_place: u64,
+    arg_formal_access: u64,
+    dest_pure: bool,
+    source_pure: bool
+) -> bool {
+    let one_side_is_result: bool = (left_root == result_formal_place && right_root != result_formal_place) || (right_root == result_formal_place
+        && left_root != result_formal_place);
+    let access_ok: bool = arg_formal_access == ACCESS_OWNED || arg_formal_access == ACCESS_SHARED;
+    !is_float_meaning && identity_valid && one_side_is_result && access_ok && dest_pure && source_pure
+}
+
+// Binary search in sorted `(machine_id, operation_id)` package site catalog.
+public machine find_package_site(
+    catalog: @[PackageSiteKey],
+    machine_id: u64,
+    operation_id: u64
+) -> u64
+    terminates?
+{
+    find_package_site_step(catalog, machine_id, operation_id, 0u64, catalog.length)
+}
+
+machine find_package_site_step(
+    catalog: @[PackageSiteKey],
+    machine_id: u64,
+    operation_id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= catalog.length
+    terminates?
+{
+    match lo < hi {
+        false -> |idx|::NOT_FOUND,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let s: PackageSiteKey = catalog[mid];
+            match s.machine_id == machine_id && s.operation_id == operation_id {
+                true -> mid,
+                false ->
+                    match s.machine_id < machine_id || (s.machine_id == machine_id && s.operation_id < operation_id) {
+                        true -> find_package_site_step(catalog, machine_id, operation_id, mid + 1u64, hi),
+                        false -> find_package_site_step(catalog, machine_id, operation_id, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `package_fields.rs::Storage::package_field_moves` field pairing & checks.
+public machine collect_package_field_moves(
+    event_kind: u64,
+    from_type: u64,
+    to_type: u64,
+    checked_field_type: u64,
+    left_decl_identity: u64,
+    right_decl_identity: u64,
+    supplied_fields: @[RecordFieldMeta],
+    declared_fields: @[RecordFieldMeta],
+    out_moves: @mutable [PairedFieldMove]
+) -> PackageFieldMoveOutcome
+    terminates?
+{
+    match from_type == to_type {
+        true -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: 0u64 },
+        false -> {
+            let concrete: u64 = match event_kind == PKG_EVENT_CONSTRUCT {
+                true -> from_type,
+                false -> to_type
+            };
+            let carrier_ok: bool = checked_field_type == concrete && left_decl_identity != 0u64 && left_decl_identity == right_decl_identity && supplied_fields.length == declared_fields.length;
+            match carrier_ok {
+                false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: 0u64 },
+                true -> pair_record_fields_step(supplied_fields, declared_fields, out_moves, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine pair_record_fields_step(
+    supplied: @[RecordFieldMeta],
+    declared: @[RecordFieldMeta],
+    out_moves: @mutable [PairedFieldMove],
+    i: u64,
+    emitted: u64
+) -> PackageFieldMoveOutcome
+    requires supplied.length == declared.length
+    terminates?
+{
+    match i < supplied.length {
+        false -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: emitted },
+        true -> {
+            let inp: RecordFieldMeta = supplied[i];
+            let outp: RecordFieldMeta = declared[i];
+            let decl_ok: bool = inp.identity == outp.identity && inp.decl_identity != 0u64 && inp.decl_identity == outp.decl_identity && inp.relevance == outp.relevance;
+            match decl_ok {
+                false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: emitted },
+                true ->
+                    match inp.field_id != outp.field_id && !inp.is_erased {
+                        false -> pair_record_fields_step(supplied, declared, out_moves, i + 1u64, emitted),
+                        true ->
+                            match emitted < out_moves.length {
+                                false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: emitted },
+                                true -> {
+                                    out_moves[emitted] = PairedFieldMove { source_field_id: inp.field_id, dest_field_id: outp.field_id };
+                                    pair_record_fields_step(supplied, declared, out_moves, i + 1u64, emitted + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

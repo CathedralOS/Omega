@@ -1,0 +1,369 @@
+// Verification tests for Stage 06 storage log (place interning, write ceiling,
+// block/root write indexing, pure-value projections, extent-descriptor safety,
+// call identity transfers, and package field moves).
+
+use interning_and_index.omg as idx;
+use transfers_and_packages.omg as tp;
+
+public trait StorageLogTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_places_are_interned_valid_and_refusals()
+    satisfies StorageLogTests::run
+    crashes? Trap
+    terminates?
+{
+    // Place 0 = Root(10) with sorted children [1 (Field 2), 2 (Field 5)].
+    let roots: [|idx|::RootEntry; 1] = [|idx|::RootEntry { root_id: 10u64, place_id: 0u64 }];
+    let places: [|idx|::PlaceRow; 3] = [
+        |idx|::PlaceRow {
+            origin_kind: |idx|::ORIGIN_ROOT,
+            origin_root_or_parent: 10u64,
+            seg_kind: 0u64,
+            seg_payload: 0u64,
+            child_offset: 0u64,
+            child_len: 2u64
+        },
+        |idx|::PlaceRow {
+            origin_kind: |idx|::ORIGIN_PROJECTION,
+            origin_root_or_parent: 0u64,
+            seg_kind: |tp|::SEG_FIELD,
+            seg_payload: 2u64,
+            child_offset: 0u64,
+            child_len: 0u64
+        },
+        |idx|::PlaceRow {
+            origin_kind: |idx|::ORIGIN_PROJECTION,
+            origin_root_or_parent: 0u64,
+            seg_kind: |tp|::SEG_FIELD,
+            seg_payload: 5u64,
+            child_offset: 0u64,
+            child_len: 0u64
+        }
+    ];
+    let sorted_children: [u64; 2] = [1u64, 2u64];
+    let unsorted_children: [u64; 2] = [2u64, 1u64];
+    mutable scratch: [bool; 4] = [false, false, false, false];
+
+    assert_true(|idx|::places_are_interned(@roots[..], @places[..], @sorted_children[..], @mutable scratch[..]) == |idx|::INTERN_OK);
+    assert_true(|idx|::places_are_interned(@roots[..], @places[..], @unsorted_children[..], @mutable scratch[..]) == |idx|::INTERN_UNSORTED_CHILDREN);
+
+    // Unlisted projection (parent does not list child 2) -> INTERN_UNLISTED_PLACE.
+    let bad_places: [|idx|::PlaceRow; 3] = [
+        |idx|::PlaceRow {
+            origin_kind: |idx|::ORIGIN_ROOT,
+            origin_root_or_parent: 10u64,
+            seg_kind: 0u64,
+            seg_payload: 0u64,
+            child_offset: 0u64,
+            child_len: 1u64
+        },
+        places[1u64],
+        places[2u64]
+    ];
+    assert_true(|idx|::places_are_interned(@roots[..], @bad_places[..], @sorted_children[..], @mutable scratch[..]) == |idx|::INTERN_UNLISTED_PLACE);
+}
+
+public machine test_native_write_ceiling_and_reaching_writes_index()
+    satisfies StorageLogTests::run
+    crashes? Trap
+    terminates?
+{
+    let reach: [u64; 3] = [10u64, 25u64, 40u64];
+    let c1: |idx|::WriteCeiling = |idx|::native_write_ceiling(true, @reach[..], true, 25u64, true, 99u64);
+    assert_true(c1.valid && c1.permits_borrow_upgrade && !c1.permits_raw_memory_write);
+    let c2: |idx|::WriteCeiling = |idx|::native_write_ceiling(true, @reach[0u64..0u64], true, 25u64, true, 40u64);
+    assert_true(c2.valid && !c2.permits_borrow_upgrade && !c2.permits_raw_memory_write);
+    let c3: |idx|::WriteCeiling = |idx|::native_write_ceiling(false, @reach[..], true, 25u64, true, 40u64);
+    assert_true(!c3.valid);
+
+    // Log across 2 blocks: block 0 has log rows [0..3], block 1 has [3..5].
+    let log: [|idx|::LogRowSummary; 5] = [
+        |idx|::LogRowSummary {
+            block_slot: 0u64,
+            position: 1u64,
+            first_root: 10u64,
+            last_root: 10u64,
+            stored_kind: 1u64
+        },
+        |idx|::LogRowSummary {
+            block_slot: 0u64,
+            position: 2u64,
+            first_root: 20u64,
+            last_root: 20u64,
+            stored_kind: 1u64
+        },
+        |idx|::LogRowSummary {
+            block_slot: 0u64,
+            position: 5u64,
+            first_root: 10u64,
+            last_root: 10u64,
+            stored_kind: 1u64
+        },
+        |idx|::LogRowSummary {
+            block_slot: 1u64,
+            position: 1u64,
+            first_root: 10u64,
+            last_root: 20u64,
+            stored_kind: 1u64
+        },
+        |idx|::LogRowSummary {
+            block_slot: 1u64,
+            position: 4u64,
+            first_root: 10u64,
+            last_root: 10u64,
+            stored_kind: 1u64
+        }
+    ];
+    mutable ranges: [|idx|::BlockLogRange; 2] = [
+        |idx|::BlockLogRange { start: 0u64, end: 0u64 },
+        |idx|::BlockLogRange { start: 0u64, end: 0u64 }
+    ];
+    |idx|::build_block_log_ranges(@log[..], @mutable ranges[..]);
+    assert_true(ranges[0u64].start == 0u64 && ranges[0u64].end == 3u64);
+    assert_true(ranges[1u64].start == 3u64 && ranges[1u64].end == 5u64);
+
+    // Block 0 buckets: root 10 -> [0, 2], root 20 -> [1].
+    let buckets: [|idx|::RootWriteBucket; 2] = [
+        |idx|::RootWriteBucket { root_id: 10u64, offset: 0u64, len: 2u64 },
+        |idx|::RootWriteBucket { root_id: 20u64, offset: 2u64, len: 1u64 }
+    ];
+    let bucket_indices: [u64; 3] = [0u64, 2u64, 1u64];
+
+    // Single-root query for root 10 up_to position 3 -> clips to [0..1] (row 0 at pos 1; row 2 at pos 5 excluded).
+    let s1: |idx|::ReachingSlice = |idx|::select_reaching_writes_slice(@log[..], ranges[0u64], @buckets[..], @bucket_indices[..], 10u64, 10u64, 3u64);
+    assert_true(s1.use_single_root && s1.start == 0u64 && s1.end == 1u64);
+
+    // Multi-root query (watched_first_root != watched_last_root) up_to position 2 -> clips block_range [0..3] to [0..2].
+    let s2: |idx|::ReachingSlice = |idx|::select_reaching_writes_slice(@log[..], ranges[0u64], @buckets[..], @bucket_indices[..], 10u64, 20u64, 2u64);
+    assert_true(!s2.use_single_root && s2.start == 0u64 && s2.end == 2u64);
+}
+
+public machine test_pure_value_projection_and_extent_descriptor_safety()
+    satisfies StorageLogTests::run
+    crashes? Trap
+    terminates?
+{
+    let pure_path: [|tp|::ProjectionStep; 3] = [
+        |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIELD, is_fixed_array_parent: false },
+        |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIXED_INDEX, is_fixed_array_parent: true },
+        |tp|::ProjectionStep { seg_kind: |tp|::SEG_EXTENT, is_fixed_array_parent: false }
+    ];
+    assert_true(|tp|::is_pure_value_projection(@pure_path[..]));
+
+    // Extent not in final position or indexing a non-FixedArray (view) fails.
+    let bad_extent_mid: [|tp|::ProjectionStep; 2] = [
+        |tp|::ProjectionStep { seg_kind: |tp|::SEG_EXTENT, is_fixed_array_parent: false },
+        |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIELD, is_fixed_array_parent: false }
+    ];
+    assert_true(!|tp|::is_pure_value_projection(@bad_extent_mid[..]));
+
+    let bad_view_index: [|tp|::ProjectionStep; 1] = [|tp|::ProjectionStep { seg_kind: |tp|::SEG_FIXED_INDEX, is_fixed_array_parent: false }];
+    assert_true(!|tp|::is_pure_value_projection(@bad_view_index[..]));
+
+    // Type graph for extent-descriptor safety:
+    // 0: Scalar
+    // 1: AccessView record (scalar field)
+    // 2: @mutable ref -> 1 (SAFE: mutable ref to AccessView cannot mutate Extent descriptor)
+    // 3: @mutable ref -> 0 (UNSAFE: mutable ref to non-AccessView)
+    // 4: Composite containing [Scalar, Structural(2)] (SAFE)
+    // 5: Composite containing [Atomic] (UNSAFE)
+    let nodes: [|tp|::TypeShapeNode; 6] = [
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_SCALAR,
+            ref_access: 0u64,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_ACCESS_VIEW_RECORD,
+            ref_access: 0u64,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 1u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_REF,
+            ref_access: |tp|::ACCESS_MUTABLE,
+            child_type: 1u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_REF,
+            ref_access: |tp|::ACCESS_MUTABLE,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 0u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_COMPOSITE,
+            ref_access: 0u64,
+            child_type: 0u64,
+            field_offset: 0u64,
+            field_len: 2u64
+        },
+        |tp|::TypeShapeNode {
+            shape_kind: |tp|::SHAPE_COMPOSITE,
+            ref_access: 0u64,
+            child_type: 0u64,
+            field_offset: 2u64,
+            field_len: 1u64
+        }
+    ];
+    let edges: [|tp|::CompositeFieldEdge; 3] = [
+        |tp|::CompositeFieldEdge {
+            field_kind: |tp|::FIELD_SCALAR_OR_ERASED,
+            structural_type: 0u64
+        },
+        |tp|::CompositeFieldEdge { field_kind: |tp|::FIELD_STRUCTURAL, structural_type: 2u64 },
+        |tp|::CompositeFieldEdge {
+            field_kind: |tp|::FIELD_ATOMIC_OR_BYTES,
+            structural_type: 0u64
+        }
+    ];
+    mutable visited: [bool; 6] = [false, false, false, false, false, false];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|tp|::type_cannot_mutate_extent_descriptor(4u64, @nodes[..], @edges[..], @mutable visited[..], @mutable stack[..]));
+    assert_true(!|tp|::type_cannot_mutate_extent_descriptor(3u64, @nodes[..], @edges[..], @mutable visited[..], @mutable stack[..]));
+    assert_true(!|tp|::type_cannot_mutate_extent_descriptor(5u64, @nodes[..], @edges[..], @mutable visited[..], @mutable stack[..]));
+}
+
+public machine test_package_field_moves_and_call_identity_transfers()
+    satisfies StorageLogTests::run
+    crashes? Trap
+    terminates?
+{
+    // Call identity transfer eligibility: Owned/Shared allowed; Mutable and float-meaning rejected.
+    assert_true(|tp|::call_identity_transfer_eligible(false, true, 90u64, 10u64, 90u64, |tp|::ACCESS_SHARED, true, true));
+    assert_true(!|tp|::call_identity_transfer_eligible(true, true, 90u64, 10u64, 90u64, |tp|::ACCESS_SHARED, true, true));
+    assert_true(!|tp|::call_identity_transfer_eligible(false, true, 90u64, 10u64, 90u64, |tp|::ACCESS_MUTABLE, true, true));
+
+    // Binary search in sorted `(machine_id, operation_id)` package site catalog.
+    let catalog: [|tp|::PackageSiteKey; 3] = [
+        |tp|::PackageSiteKey {
+            machine_id: 1u64,
+            operation_id: 4u64,
+            event_kind: |tp|::PKG_EVENT_CONSTRUCT,
+            project_field_id: 0u64,
+            checked_field_type: 100u64
+        },
+        |tp|::PackageSiteKey {
+            machine_id: 2u64,
+            operation_id: 2u64,
+            event_kind: |tp|::PKG_EVENT_PROJECT,
+            project_field_id: 7u64,
+            checked_field_type: 200u64
+        },
+        |tp|::PackageSiteKey {
+            machine_id: 2u64,
+            operation_id: 9u64,
+            event_kind: |tp|::PKG_EVENT_CONSTRUCT,
+            project_field_id: 0u64,
+            checked_field_type: 300u64
+        }
+    ];
+    assert_true(|tp|::find_package_site(@catalog[..], 2u64, 2u64) == 1u64);
+    assert_true(|tp|::find_package_site(@catalog[..], 2u64, 5u64) == |idx|::NOT_FOUND);
+
+    // Package field move pairing: skips equal field IDs and erased fields, emits differing non-erased pair.
+    let supplied: [|tp|::RecordFieldMeta; 3] = [
+        |tp|::RecordFieldMeta {
+            field_id: 1u64,
+            identity: 10u64,
+            decl_identity: 50u64,
+            relevance: 1u64,
+            is_erased: false
+        },
+        |tp|::RecordFieldMeta {
+            field_id: 2u64,
+            identity: 11u64,
+            decl_identity: 51u64,
+            relevance: 0u64,
+            is_erased: true
+        },
+        |tp|::RecordFieldMeta {
+            field_id: 3u64,
+            identity: 12u64,
+            decl_identity: 52u64,
+            relevance: 1u64,
+            is_erased: false
+        }
+    ];
+    let declared: [|tp|::RecordFieldMeta; 3] = [
+        |tp|::RecordFieldMeta {
+            field_id: 1u64,
+            identity: 10u64,
+            decl_identity: 50u64,
+            relevance: 1u64,
+            is_erased: false
+        },
+        |tp|::RecordFieldMeta {
+            field_id: 22u64,
+            identity: 11u64,
+            decl_identity: 51u64,
+            relevance: 0u64,
+            is_erased: true
+        },
+        |tp|::RecordFieldMeta {
+            field_id: 33u64,
+            identity: 12u64,
+            decl_identity: 52u64,
+            relevance: 1u64,
+            is_erased: false
+        }
+    ];
+    mutable out_moves: [|tp|::PairedFieldMove; 4] = [
+        |tp|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
+        |tp|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
+        |tp|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 },
+        |tp|::PairedFieldMove { source_field_id: 0u64, dest_field_id: 0u64 }
+    ];
+    let ok: |tp|::PackageFieldMoveOutcome = |tp|::collect_package_field_moves(
+        |tp|::PKG_EVENT_CONSTRUCT,
+        100u64,
+        101u64,
+        100u64,
+        777u64,
+        777u64,
+        @supplied[..],
+        @declared[..],
+        @mutable out_moves[..]
+    );
+    assert_true(ok.status == |tp|::PKG_MOVE_OK && ok.emitted == 1u64);
+    assert_true(out_moves[0u64].source_field_id == 3u64 && out_moves[0u64].dest_field_id == 33u64);
+
+    // Mismatched declaration identity refuses with PKG_MOVE_FOREIGN.
+    let bad: |tp|::PackageFieldMoveOutcome = |tp|::collect_package_field_moves(
+        |tp|::PKG_EVENT_CONSTRUCT,
+        100u64,
+        101u64,
+        100u64,
+        777u64,
+        888u64,
+        @supplied[..],
+        @declared[..],
+        @mutable out_moves[..]
+    );
+    assert_true(bad.status == |tp|::PKG_MOVE_FOREIGN);
+}
