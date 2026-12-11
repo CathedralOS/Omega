@@ -1812,19 +1812,30 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: neon_q28_30_clobbers,
     });
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON,
-        operands: vec![
-            allocatable(0, RegisterOperandAccess::Use, GPR64),
-            allocatable(1, RegisterOperandAccess::Use, GPR64),
-            allocatable(2, RegisterOperandAccess::Use, GPR64),
-            allocatable(3, RegisterOperandAccess::Use, GPR64),
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: units(&["q0", "q1", "q2", "q3", "q4"]),
-    });
+    for (key, scratch_views) in [
+        (
+            crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_NEON,
+            ["q0", "q1", "q2", "q3", "q4"].as_slice(),
+        ),
+        (
+            crate::AARCH64_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4,
+            ["q0", "q1", "q2", "q3", "q4", "q5"].as_slice(),
+        ),
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, RegisterOperandAccess::Use, GPR64),
+                allocatable(1, RegisterOperandAccess::Use, GPR64),
+                allocatable(2, RegisterOperandAccess::Use, GPR64),
+                allocatable(3, RegisterOperandAccess::Use, GPR64),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(scratch_views),
+        });
+    }
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
         key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
@@ -1838,18 +1849,52 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: units(&["q31"]),
     });
+    for (key, scratch_views) in [
+        (
+            crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
+            ["q27", "q28", "q29", "q30", "q31"].as_slice(),
+        ),
+        (
+            crate::AARCH64_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4_REG,
+            ["q26", "q27", "q28", "q29", "q30", "q31"].as_slice(),
+        ),
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(2, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(3, RegisterOperandAccess::Def, VECTOR128),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(scratch_views),
+        });
+    }
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
-        key: crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
+        key: crate::AARCH64_PACKED_CONVERT_F16X4_F32X4_REG,
         operands: vec![
             allocatable(0, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(2, RegisterOperandAccess::Use, VECTOR128),
-            allocatable(3, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, VECTOR128),
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: units(&["q27", "q28", "q29", "q30", "q31"]),
+        clobbers: units(&["x9"]),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_PACKED_TBL_U8X16_RAW_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: units(&["q31"]),
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),

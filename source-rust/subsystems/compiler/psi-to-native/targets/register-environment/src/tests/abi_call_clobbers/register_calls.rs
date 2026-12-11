@@ -5,10 +5,10 @@ uses/defs, and caller-saved clobber set of its target calling convention.
 */
 
 use super::{
-    Architecture, NativeTarget, baseline_target_register_environment, scalar_abi_cases,
-    units_for_names,
+    Architecture, baseline_target_register_environment, scalar_abi_cases, units_for_names,
 };
 use register_model::RegisterOperandAccess;
+use target::ObjectFormat;
 
 #[test]
 fn every_register_call_arity_retains_exact_target_abi() {
@@ -16,35 +16,34 @@ fn every_register_call_arity_retains_exact_target_abi() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let selected_keys = environment.selected_keys();
         let mut integer_arguments = case.arguments.to_vec();
-        let darwin = case.target.object_format != target::ObjectFormat::Elf;
-        let mut mixed = selected_keys.call_unit_mixed.as_slice();
-        if case.target.architecture == Architecture::Aarch64 {
-            integer_arguments.extend(["x9", "x10", "x11", "x12", "x13", "x14", "x15"]);
-            let vector = target_aarch64::aarch64_vector128_unit_call_keys(darwin);
-            mixed = mixed
-                .strip_suffix(vector.as_slice())
-                .expect("vector unit rows");
-        }
+        let darwin = case.target.object_format != ObjectFormat::Elf;
+        let (vector_units, expected_vector_keys) =
+            if case.target.architecture == Architecture::Aarch64 {
+                integer_arguments.extend(["x9", "x10", "x11", "x12", "x13", "x14", "x15"]);
+                (
+                    target_aarch64::aarch64_vector128_unit_call_keys(darwin),
+                    target_aarch64::aarch64_vector128_scalar_call_keys(darwin),
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+        let mixed = selected_keys
+            .call_unit_mixed
+            .strip_suffix(vector_units.as_slice())
+            .expect("vector unit rows");
         let (keys, scalar_results) = selected_keys
             .call_scalar
             .split_at(integer_arguments.len() + 1);
         let expected_floating_keys = match case.target.architecture {
             Architecture::X86_64 => target_x86_64::x86_64_float_scalar_call_keys(
-                case.target == NativeTarget::windows_x64(),
+                case.target.object_format == ObjectFormat::Coff,
             ),
             Architecture::Aarch64 => target_aarch64::aarch64_float_scalar_call_keys(darwin),
             Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };
         let (floating_keys, vector_keys) = scalar_results.split_at(expected_floating_keys.len());
         assert_eq!(floating_keys, expected_floating_keys);
-        if case.target.architecture == Architecture::Aarch64 {
-            assert_eq!(
-                vector_keys,
-                target_aarch64::aarch64_vector128_scalar_call_keys(darwin)
-            );
-        } else {
-            assert!(vector_keys.is_empty());
-        }
+        assert_eq!(vector_keys, expected_vector_keys);
         let generic = environment.constraint(case.call).unwrap();
         for (arity, key) in keys.iter().copied().enumerate() {
             let row = environment.constraint(key).unwrap();
@@ -86,22 +85,41 @@ fn every_register_call_arity_retains_exact_target_abi() {
                 );
             }
         }
-        let float_name = match case.target.architecture {
-            Architecture::X86_64 => "xmm0",
-            Architecture::Aarch64 => "d0",
-            Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
-        };
-        let expected_inputs = selected_keys
+        let float_name = case.float_result;
+        let floating_inputs = selected_keys
             .call_unit
             .iter()
             .take(case.arguments.len() + 1)
             .chain(mixed)
             .copied()
             .map(|key| (key, float_name))
-            .chain(mixed.iter().copied().map(|key| (key, case.result)))
-            .collect::<Vec<_>>();
-        assert_eq!(floating_keys.len(), expected_inputs.len());
-        for (key, (input_key, result_name)) in floating_keys.iter().copied().zip(expected_inputs) {
+            .chain(mixed.iter().copied().map(|key| (key, case.result)));
+        // AArch64 vector inputs support both scalar result banks for up to eight
+        // integer arguments. The private arities support an integer result only.
+        let ordinary_vector_count = (case.arguments.len() + 1) * 8;
+        let vector_inputs = vector_units
+            .iter()
+            .take(ordinary_vector_count)
+            .copied()
+            .map(|key| (key, case.result))
+            .chain(
+                vector_units
+                    .iter()
+                    .take(ordinary_vector_count)
+                    .copied()
+                    .map(|key| (key, float_name)),
+            )
+            .chain(
+                vector_units
+                    .iter()
+                    .skip(ordinary_vector_count)
+                    .copied()
+                    .map(|key| (key, case.result)),
+            );
+        let expected_inputs = floating_inputs.chain(vector_inputs).collect::<Vec<_>>();
+        let selected_scalar_keys = floating_keys.iter().chain(vector_keys).copied();
+        assert_eq!(selected_scalar_keys.clone().count(), expected_inputs.len());
+        for (key, (input_key, result_name)) in selected_scalar_keys.zip(expected_inputs) {
             let row = environment.constraint(key).unwrap();
             let input = environment.constraint(input_key).unwrap();
             let result = environment
