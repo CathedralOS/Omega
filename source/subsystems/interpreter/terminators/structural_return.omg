@@ -167,3 +167,80 @@ machine cleanup_scan(
         }
     }
 }
+
+public const RETURN_ACCESS_OWNED: u64 = 0u64;
+public const RETURN_ACCESS_SHARED_BORROW: u64 = 1u64;
+public const RETURN_ACCESS_MUTABLE_BORROW: u64 = 2u64;
+
+public const RETURN_MULTIPLICITY_UNRESTRICTED: u64 = 0u64;
+public const RETURN_MULTIPLICITY_AFFINE: u64 = 1u64;
+public const RETURN_MULTIPLICITY_LINEAR: u64 = 2u64;
+
+public const CARRIED_RETURN_UNRESTRICTED: u64 = 0u64;
+public const CARRIED_RETURN_AFFINE: u64 = 1u64;
+public const CARRIED_RETURN_LINEAR: u64 = 2u64;
+public const CARRIED_RETURN_MALFORMED: u64 = 3u64;
+
+public data BorrowedDescriptorReturnInput [copy] {
+    signature_multiplicity: u64;
+    signature_qualifications_empty: bool;
+    signature_projected_qualifications_valid: bool;
+    signature_projected_subset_of_value: bool;
+    active_returned_claims_empty: bool;
+    value_qualifications_empty: bool;
+    value_projected_qualifications_valid: bool;
+    has_arrival_parameter: bool;
+    parameter_access: u64;
+    parameter_multiplicity: u64;
+    parameter_is_view_descriptor: bool;
+    presentation_unchanged: bool;
+    parameter_qualifications_empty: bool;
+    parameter_projected_qualifications_valid: bool;
+    has_mutable_element_view: bool;
+    is_borrowed_byte_view_with_mutable_referent: bool;
+}
+
+public data CarriedMultiplicityInput [copy] {
+    is_borrowed_descriptor: bool;
+    signature_multiplicity: u64;
+    signature_accepts_affine_carrier: bool;
+    has_argument_origin: bool;
+    origin_type_matches_signature: bool;
+    origin_multiplicity_matches_carrier: bool;
+    origin_access: u64;
+    origin_multiplicity: u64;
+}
+
+// Mirrors `borrowed_descriptor` classification in `structural_return.rs`.
+public machine is_borrowed_descriptor_return(
+    return_input: BorrowedDescriptorReturnInput
+) -> bool {
+    let parameter_valid: bool = return_input.has_arrival_parameter && return_input.parameter_access == RETURN_ACCESS_MUTABLE_BORROW && return_input.parameter_multiplicity == RETURN_MULTIPLICITY_UNRESTRICTED
+        && return_input.parameter_is_view_descriptor && return_input.presentation_unchanged && return_input.parameter_qualifications_empty && return_input.parameter_projected_qualifications_valid;
+    let backing_valid: bool = return_input.has_mutable_element_view || return_input.is_borrowed_byte_view_with_mutable_referent;
+    return_input.signature_multiplicity == RETURN_MULTIPLICITY_AFFINE && return_input.signature_qualifications_empty && return_input.signature_projected_qualifications_valid
+        && return_input.signature_projected_subset_of_value && return_input.active_returned_claims_empty && return_input.value_qualifications_empty
+        && return_input.value_projected_qualifications_valid && parameter_valid && backing_valid
+}
+
+// Mirrors `carried_multiplicity` resolution in `structural_return.rs`.
+public machine resolve_carried_return_multiplicity(
+    multiplicity_input: CarriedMultiplicityInput
+) -> u64 {
+    match multiplicity_input.is_borrowed_descriptor {
+        true -> CARRIED_RETURN_UNRESTRICTED,
+        false ->
+            match multiplicity_input.signature_multiplicity == RETURN_MULTIPLICITY_UNRESTRICTED && multiplicity_input.signature_accepts_affine_carrier {
+                true ->
+                    match multiplicity_input.has_argument_origin && multiplicity_input.origin_type_matches_signature && multiplicity_input.origin_multiplicity_matches_carrier {
+                        false -> CARRIED_RETURN_MALFORMED,
+                        true ->
+                            match multiplicity_input.origin_access == RETURN_ACCESS_OWNED {
+                                true -> multiplicity_input.origin_multiplicity,
+                                false -> multiplicity_input.signature_multiplicity
+                            }
+                    },
+                false -> multiplicity_input.signature_multiplicity
+            }
+    }
+}

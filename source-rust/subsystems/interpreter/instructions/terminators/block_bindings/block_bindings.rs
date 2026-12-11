@@ -324,7 +324,7 @@ impl BlockBindings {
             match action {
                 TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
                     terminal_semantics::nominal_cleanup::owned_target(
-                        types.values(),
+                        types,
                         execution.program.machines().values(),
                         cleanup,
                     )
@@ -854,7 +854,7 @@ impl TerminalExecution<'_> {
                     }
                 }
                 terminal_psi::reading_borrow_pair_pattern!()
-                    if view_descriptor_parameter(parameter, types.values()) =>
+                    if view_descriptor_parameter(parameter, types) =>
                 {
                     if !self.block_parameter_is_declared(target, parameter)
                         || frontier_has_place(&self.live_affine_frontier, parameter.place)
@@ -871,7 +871,7 @@ impl TerminalExecution<'_> {
                 StructuralAccess::SharedBorrow
                 | StructuralAccess::MutableBorrow
                 | StructuralAccess::WriteOnlyBorrow
-                    if borrowed_storage_parameter(parameter, types.values()) =>
+                    if borrowed_storage_parameter(parameter, types) =>
                 {
                     if parameter.multiplicity != StructuralMultiplicity::Unrestricted
                         || self.live_affine_discard_at(parameter.place).is_some()

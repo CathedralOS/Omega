@@ -162,3 +162,82 @@ machine test_structural_return_range_frontier()
     assert_true(|sr|::cleanup_touches_source(acts, 3u64, 5u64));
     assert_true(!|sr|::cleanup_touches_source(acts, 3u64, 4u64));
 }
+
+machine test_borrowed_descriptor_and_carried_multiplicity()
+    satisfies InterpreterTerminatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_borrowed: |sr|::BorrowedDescriptorReturnInput = |sr|::BorrowedDescriptorReturnInput {
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+        signature_qualifications_empty: true,
+        signature_projected_qualifications_valid: true,
+        signature_projected_subset_of_value: true,
+        active_returned_claims_empty: true,
+        value_qualifications_empty: true,
+        value_projected_qualifications_valid: true,
+        has_arrival_parameter: true,
+        parameter_access: |sr|::RETURN_ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        parameter_is_view_descriptor: true,
+        presentation_unchanged: true,
+        parameter_qualifications_empty: true,
+        parameter_projected_qualifications_valid: true,
+        has_mutable_element_view: false,
+        is_borrowed_byte_view_with_mutable_referent: true
+    };
+    let shared_param_borrowed: |sr|::BorrowedDescriptorReturnInput = |sr|::BorrowedDescriptorReturnInput {
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+        signature_qualifications_empty: true,
+        signature_projected_qualifications_valid: true,
+        signature_projected_subset_of_value: true,
+        active_returned_claims_empty: true,
+        value_qualifications_empty: true,
+        value_projected_qualifications_valid: true,
+        has_arrival_parameter: true,
+        parameter_access: |sr|::RETURN_ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        parameter_is_view_descriptor: true,
+        presentation_unchanged: true,
+        parameter_qualifications_empty: true,
+        parameter_projected_qualifications_valid: true,
+        has_mutable_element_view: true,
+        is_borrowed_byte_view_with_mutable_referent: false
+    };
+    assert_true(|sr|::is_borrowed_descriptor_return(valid_borrowed));
+    assert_true(!|sr|::is_borrowed_descriptor_return(shared_param_borrowed));
+
+    let borrowed_carried: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+        is_borrowed_descriptor: true,
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+        signature_accepts_affine_carrier: false,
+        has_argument_origin: false,
+        origin_type_matches_signature: false,
+        origin_multiplicity_matches_carrier: false,
+        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+    };
+    let owned_affine_transfer: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+        is_borrowed_descriptor: false,
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_accepts_affine_carrier: true,
+        has_argument_origin: true,
+        origin_type_matches_signature: true,
+        origin_multiplicity_matches_carrier: true,
+        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+    };
+    let bad_origin_transfer: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+        is_borrowed_descriptor: false,
+        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_accepts_affine_carrier: true,
+        has_argument_origin: true,
+        origin_type_matches_signature: false,
+        origin_multiplicity_matches_carrier: true,
+        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+    };
+    assert_true(|sr|::resolve_carried_return_multiplicity(borrowed_carried) == |sr|::CARRIED_RETURN_UNRESTRICTED);
+    assert_true(|sr|::resolve_carried_return_multiplicity(owned_affine_transfer) == |sr|::CARRIED_RETURN_AFFINE);
+    assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_transfer) == |sr|::CARRIED_RETURN_MALFORMED);
+}

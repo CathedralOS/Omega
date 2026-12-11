@@ -165,9 +165,9 @@ impl TerminalExecution<'_> {
             let StructuralTypeShape::ByteSequence(carrier) = &declaration.shape else {
                 continue;
             };
-            if terminal_semantics::borrowed_storage_parameter(parameter, types.values())
+            if terminal_semantics::borrowed_storage_parameter(parameter, types)
                 && terminal_semantics::stored_reference_access(&declaration.shape).is_some()
-                && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types.values())
+                && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types)
                     .is_none()
             {
                 continue;
@@ -254,12 +254,10 @@ impl TerminalExecution<'_> {
                 continue;
             }
             let is_borrowed_storage =
-                terminal_semantics::borrowed_storage_parameter(parameter, types.values());
+                terminal_semantics::borrowed_storage_parameter(parameter, types);
             let borrowed_ceiling = if is_borrowed_storage {
-                let ceiling = terminal_semantics::borrowed_storage_reference_ceiling(
-                    parameter,
-                    types.values(),
-                );
+                let ceiling =
+                    terminal_semantics::borrowed_storage_reference_ceiling(parameter, types);
                 if ceiling.is_none() {
                     continue;
                 }
@@ -272,7 +270,7 @@ impl TerminalExecution<'_> {
             if stored.opaque_identity != resolved.opaque_identity
                 || stored.path != resolved.path
                 || !terminal_semantics::borrowed_referent_matches(
-                    types.values(),
+                    types,
                     stored.structural_type,
                     resolved.structural_type,
                 )
@@ -507,7 +505,7 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalInterpretError> {
         let program = std::sync::Arc::clone(&self.program);
         let callee = terminal_semantics::nominal_cleanup::owned_target(
-            program.structural_types().values(),
+            program.structural_types(),
             program.machines().values(),
             cleanup,
         )
