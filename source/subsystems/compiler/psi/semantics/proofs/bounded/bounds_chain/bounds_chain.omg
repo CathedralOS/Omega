@@ -1,0 +1,573 @@
+// 1:1 port of `bounded_denotation/arithmetic/bounds/chain.rs`:
+// Relative translation (Branch R), endpoint chain pre-loop gating & parity,
+// exact/saturating/wrapping/bitwise/shift step propagation (Branch C),
+// and tail conclusion admissibility.
+
+public const OP_ADD: u64 = 1u64;
+public const OP_SUB: u64 = 2u64;
+public const OP_MUL: u64 = 3u64;
+public const OP_DIV: u64 = 4u64;
+public const OP_REM: u64 = 5u64;
+public const OP_BIT_AND: u64 = 6u64;
+public const OP_BIT_OR: u64 = 7u64;
+public const OP_SAT_ADD: u64 = 8u64;
+public const OP_SAT_SUB_UNSIGNED: u64 = 9u64;
+public const OP_SAT_SUB_SIGNED: u64 = 10u64;
+public const OP_WRAP_ADD: u64 = 11u64;
+public const OP_WRAP_ADD_BACKWARD: u64 = 12u64;
+public const OP_SHL: u64 = 13u64;
+public const OP_SHR: u64 = 14u64;
+
+public const REL_REJECTED: u64 = 0u64;
+public const REL_ROOT_LT_TARGET: u64 = 1u64;
+public const REL_TARGET_LT_ROOT: u64 = 2u64;
+
+public const TAIL_REJECTED: u64 = 0u64;
+public const TAIL_EXACT: u64 = 1u64;
+public const TAIL_SAME_STRICT_TRANS: u64 = 2u64;
+public const TAIL_STRICT_FROM_NONSTRICT: u64 = 3u64;
+public const TAIL_NONSTRICT_FROM_STRICT_EXACT: u64 = 4u64;
+public const TAIL_NONSTRICT_FROM_STRICT_TRANS: u64 = 5u64;
+
+public data ChainStep [copy] {
+    op: u64;
+    arg: i64;
+    is_sub: bool;
+    no_wrap_proven: bool;
+}
+
+public data ChainState [copy] {
+    valid: bool;
+    val: i64;
+    lower: bool;
+}
+
+machine clamp_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_sub_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a - b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_mul_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a * b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_range_i64(
+    lo: i64,
+    hi: i64,
+    v: i64
+) -> i64 {
+    transition v < lo {
+        true -> lo,
+        false -> {
+            transition v > hi {
+                true -> hi,
+                false -> v
+            }
+        }
+    }
+}
+
+machine abs_bounded_i64(
+    v: i64
+) -> i64 {
+    transition v >= -1000000i64 && v <= 1000000i64 {
+        true -> {
+            transition v < 0i64 {
+                true -> {
+                    0i64 - v
+                },
+                false -> v
+            }
+        },
+        false -> 0i64
+    }
+}
+
+machine bit_length_nonneg_loop(
+    v: i64,
+    acc: i64
+) -> i64
+    terminates?
+{
+    transition v <= 0i64 || acc >= 30i64 {
+        true -> acc,
+        false -> {
+            transition v <= 1000000i64 {
+                true -> bit_length_nonneg_loop(v / 2i64, acc + 1i64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine pow2_small_loop(
+    k: i64,
+    acc: i64
+) -> i64
+    terminates?
+{
+    transition k <= 0i64 || acc >= 500000i64 {
+        true -> acc,
+        false -> {
+            transition k <= 20i64 && acc >= 0i64 {
+                true -> pow2_small_loop(k - 1i64, acc * 2i64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine floor_div_pow2_loop(
+    v: i64,
+    k: i64
+) -> i64
+    terminates?
+{
+    transition k <= 0i64 || k > 16i64 {
+        true -> v,
+        false -> {
+            transition v >= -1000000i64 && v <= 1000000i64 {
+                true -> {
+                    transition v >= 0i64 {
+                        true -> floor_div_pow2_loop(v / 2i64, k - 1i64),
+                        false -> floor_div_pow2_loop((v - 1i64) / 2i64, k - 1i64)
+                    }
+                },
+                false -> 0i64
+            }
+        }
+    }
+}
+
+public machine step_supports_strict(
+    op: u64
+) -> bool {
+    op == OP_ADD || op == OP_SUB || op == OP_WRAP_ADD || op == OP_WRAP_ADD_BACKWARD
+}
+
+public machine step_reverses_order(
+    step: ChainStep
+) -> bool {
+    (step.op == OP_MUL || step.op == OP_DIV) && step.arg < 0i64
+}
+
+public machine parity_matches_goal(
+    start_lower: bool,
+    reversals: u64,
+    goal_lower: bool
+) -> bool {
+    let flips: bool = (reversals & 1u64) == 1u64;
+    (start_lower != flips) == goal_lower
+}
+
+machine step_signed_delta(
+    step: ChainStep,
+    active: bool
+) -> i64 {
+    transition active {
+        false -> 0i64,
+        true -> {
+            transition step.op == OP_SUB || step.op == OP_WRAP_ADD_BACKWARD || (step.op == OP_WRAP_ADD && step.is_sub) {
+                true -> clamp_sub_i64(0i64, step.arg),
+                false -> step.arg
+            }
+        }
+    }
+}
+
+machine max_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine wrapping_next_val(
+    cur_val: i64,
+    arg: i64,
+    is_sub: bool
+) -> i64 {
+    transition is_sub {
+        true -> clamp_sub_i64(cur_val, arg),
+        false -> clamp_add_i64(cur_val, arg)
+    }
+}
+
+machine tail_le_ok(
+    goal_lower: bool,
+    cur_val: i64,
+    g_val: i64
+) -> bool {
+    transition goal_lower {
+        true -> {
+            g_val <= cur_val
+        },
+        false -> {
+            cur_val <= g_val
+        }
+    }
+}
+
+machine tail_lt_ok(
+    goal_lower: bool,
+    cur_val: i64,
+    g_val: i64
+) -> bool {
+    transition goal_lower {
+        true -> {
+            g_val < cur_val
+        },
+        false -> {
+            cur_val < g_val
+        }
+    }
+}
+
+public machine relative_translation_route(
+    goal_root_lt_target: bool,
+    step0: ChainStep,
+    step1: ChainStep,
+    len: u64
+) -> u64 {
+    let ok0: bool = len < 1u64 || step_supports_strict(step0.op);
+    let ok1: bool = len < 2u64 || step_supports_strict(step1.op);
+    transition ok0 && ok1 {
+        false -> REL_REJECTED,
+        true -> {
+            let d0: i64 = step_signed_delta(step0, len >= 1u64);
+            let d1: i64 = step_signed_delta(step1, len >= 2u64);
+            let disp: i64 = clamp_add_i64(d0, d1);
+            transition goal_root_lt_target && disp > 0i64 {
+                true -> REL_ROOT_LT_TARGET,
+                false -> {
+                    transition !goal_root_lt_target && disp < 0i64 {
+                        true -> REL_TARGET_LT_ROOT,
+                        false -> REL_REJECTED
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine eval_chain_step(
+    state: ChainState,
+    step: ChainStep,
+    strict: bool,
+    is_signed: bool,
+    lo: i64,
+    hi: i64
+) -> ChainState
+    terminates?
+{
+    transition !state.valid {
+        true -> state,
+        false -> {
+            transition strict && !step_supports_strict(step.op) {
+                true -> ChainState { valid: false, val: 0i64, lower: state.lower },
+                false -> {
+                    transition step.op == OP_ADD {
+                        true -> ChainState {
+                                valid: true,
+                                val: clamp_add_i64(state.val, step.arg),
+                                lower: state.lower
+                            },
+                        false -> {
+                            transition step.op == OP_SUB {
+                                true -> ChainState {
+                                        valid: true,
+                                        val: clamp_sub_i64(state.val, step.arg),
+                                        lower: state.lower
+                                    },
+                                false -> {
+                                    transition step.op == OP_MUL {
+                                        true -> {
+                                            transition step.arg == 0i64 {
+                                                true -> ChainState { valid: true, val: 0i64, lower: state.lower },
+                                                false -> {
+                                                    let next_lower: bool = state.lower != (step.arg < 0i64);
+                                                    ChainState {
+                                                        valid: true,
+                                                        val: clamp_mul_i64(state.val, step.arg),
+                                                        lower: next_lower
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition step.op == OP_REM {
+                                                true -> {
+                                                    let c_abs: i64 = abs_bounded_i64(step.arg);
+                                                    transition c_abs <= 0i64 {
+                                                        true -> ChainState { valid: false, val: 0i64, lower: state.lower },
+                                                        false -> {
+                                                            let max_mag: i64 = clamp_sub_i64(c_abs, 1i64);
+                                                            transition state.lower {
+                                                                true -> {
+                                                                    transition is_signed && state.val < 0i64 {
+                                                                        true -> ChainState { valid: true, val: clamp_sub_i64(0i64, max_mag), lower: true },
+                                                                        false -> ChainState { valid: true, val: 0i64, lower: true }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition is_signed && state.val <= 0i64 {
+                                                                        true -> ChainState { valid: true, val: 0i64, lower: false },
+                                                                        false -> {
+                                                                            transition !is_signed && state.val <= max_mag {
+                                                                                true -> ChainState { valid: true, val: state.val, lower: false },
+                                                                                false -> ChainState { valid: true, val: max_mag, lower: false }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition step.op == OP_BIT_AND {
+                                                        true -> {
+                                                            transition step.arg < 0i64 {
+                                                                true -> ChainState { valid: false, val: 0i64, lower: state.lower },
+                                                                false -> {
+                                                                    transition state.lower {
+                                                                        true -> ChainState { valid: true, val: 0i64, lower: true },
+                                                                        false -> ChainState { valid: true, val: step.arg, lower: false }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition step.op == OP_BIT_OR {
+                                                                true -> {
+                                                                    transition step.arg < 0i64 {
+                                                                        true -> ChainState { valid: false, val: 0i64, lower: state.lower },
+                                                                        false -> {
+                                                                            transition state.lower {
+                                                                                true -> ChainState { valid: true, val: state.val, lower: true },
+                                                                                false -> {
+                                                                                    transition state.val < 0i64 {
+                                                                                        true -> ChainState { valid: true, val: -1i64, lower: false },
+                                                                                        false -> {
+                                                                                            let w1: i64 = bit_length_nonneg_loop(state.val, 0i64);
+                                                                                            let w2: i64 = bit_length_nonneg_loop(step.arg, 0i64);
+                                                                                            let width: i64 = max_i64(w1, w2);
+                                                                                            let max_v: i64 = clamp_sub_i64(pow2_small_loop(width, 1i64), 1i64);
+                                                                                            ChainState { valid: true, val: max_v, lower: false }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition step.op == OP_SAT_ADD {
+                                                                        true ->
+                                                                            ChainState {
+                                                                                valid: true,
+                                                                                val: clamp_range_i64(lo, hi, clamp_add_i64(state.val, step.arg)),
+                                                                                lower: state.lower
+                                                                            },
+                                                                        false -> {
+                                                                            transition step.op == OP_SAT_SUB_UNSIGNED {
+                                                                                true ->
+                                                                                    ChainState {
+                                                                                        valid: true,
+                                                                                        val: clamp_range_i64(0i64, hi, clamp_sub_i64(state.val, step.arg)),
+                                                                                        lower: state.lower
+                                                                                    },
+                                                                                false -> {
+                                                                                    transition step.op == OP_SAT_SUB_SIGNED {
+                                                                                        true ->
+                                                                                            ChainState {
+                                                                                                valid: true,
+                                                                                                val: clamp_range_i64(lo, hi, clamp_sub_i64(state.val, step.arg)),
+                                                                                                lower: state.lower
+                                                                                            },
+                                                                                        false -> {
+                                                                                            transition step.op == OP_WRAP_ADD {
+                                                                                                true -> {
+                                                                                                    let next_val: i64 = wrapping_next_val(
+                                                                                                        state.val,
+                                                                                                        step.arg,
+                                                                                                        step.is_sub
+                                                                                                    );
+                                                                                                    transition step.no_wrap_proven || (!strict
+                                                                                                            && !state.lower && next_val >= hi)
+                                                                                                            || (!strict && state.lower && next_val <= lo) {
+                                                                                                        true ->
+                                                                                                            ChainState {
+                                                                                                                valid: true,
+                                                                                                                val: next_val,
+                                                                                                                lower: state.lower
+                                                                                                            },
+                                                                                                        false ->
+                                                                                                            ChainState {
+                                                                                                                valid: false,
+                                                                                                                val: 0i64,
+                                                                                                                lower: state.lower
+                                                                                                            }
+                                                                                                    }
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    transition step.op == OP_WRAP_ADD_BACKWARD {
+                                                                                                        true -> {
+                                                                                                            let split_ok: bool = (step.arg > 0i64
+                                                                                                                && state.lower && state.val <= hi)
+                                                                                                                || (step.arg < 0i64 && !state.lower
+                                                                                                                && state.val >= lo);
+                                                                                                            transition step.no_wrap_proven || split_ok {
+                                                                                                                true ->
+                                                                                                                    ChainState {
+                                                                                                                        valid: true,
+                                                                                                                        val: clamp_sub_i64(state.val, step.arg),
+                                                                                                                        lower: state.lower
+                                                                                                                    },
+                                                                                                                false ->
+                                                                                                                    ChainState {
+                                                                                                                        valid: false,
+                                                                                                                        val: 0i64,
+                                                                                                                        lower: state.lower
+                                                                                                                    }
+                                                                                                            }
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            transition step.op == OP_SHL {
+                                                                                                                true -> {
+                                                                                                                    let scale: i64 = pow2_small_loop(
+                                                                                                                        step.arg,
+                                                                                                                        1i64
+                                                                                                                    );
+                                                                                                                    ChainState {
+                                                                                                                        valid: true,
+                                                                                                                        val: clamp_mul_i64(state.val, scale),
+                                                                                                                        lower: state.lower
+                                                                                                                    }
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                    transition step.op == OP_SHR {
+                                                                                                                        true ->
+                                                                                                                            ChainState {
+                                                                                                                                valid: true,
+                                                                                                                                val: floor_div_pow2_loop(
+                                                                                                                                    state.val,
+                                                                                                                                    step.arg
+                                                                                                                                ),
+                                                                                                                                lower: state.lower
+                                                                                                                            },
+                                                                                                                        false ->
+                                                                                                                            ChainState {
+                                                                                                                                valid: false,
+                                                                                                                                val: 0i64,
+                                                                                                                                lower: state.lower
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_chain_tail(
+    cur_val: i64,
+    g_val: i64,
+    cur_lower: bool,
+    goal_lower: bool,
+    strict: bool,
+    goal_strict: bool
+) -> u64 {
+    transition cur_lower != goal_lower {
+        true -> TAIL_REJECTED,
+        false -> {
+            transition cur_val == g_val && strict == goal_strict {
+                true -> TAIL_EXACT,
+                false -> {
+                    transition strict == goal_strict {
+                        true -> {
+                            transition tail_le_ok(goal_lower, cur_val, g_val) {
+                                true -> TAIL_SAME_STRICT_TRANS,
+                                false -> TAIL_REJECTED
+                            }
+                        },
+                        false -> {
+                            transition !strict && goal_strict {
+                                true -> {
+                                    transition tail_lt_ok(goal_lower, cur_val, g_val) {
+                                        true -> TAIL_STRICT_FROM_NONSTRICT,
+                                        false -> TAIL_REJECTED
+                                    }
+                                },
+                                false -> {
+                                    transition cur_val == g_val {
+                                        true -> TAIL_NONSTRICT_FROM_STRICT_EXACT,
+                                        false -> {
+                                            transition tail_le_ok(goal_lower, cur_val, g_val) {
+                                                true -> TAIL_NONSTRICT_FROM_STRICT_TRANS,
+                                                false -> TAIL_REJECTED
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
