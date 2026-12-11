@@ -27,6 +27,15 @@ impl RequestedDynamicElfImage {
         self.emission.output()
     }
 
+    /// Instruction ranges that implement explicit process exits inside this image.
+    pub fn linux_x64_process_exit_sites(&self) -> impl Iterator<Item = std::ops::Range<u64>> + '_ {
+        crate::image::image_output::linux_x64_process_exit_sites(
+            self.artifact.target(),
+            self.artifact.boundary_settlements(),
+            self.output(),
+        )
+    }
+
     /// Return addresses of this image's never-returning foreign calls; see
     /// [`linux_x64_foreign_exit_returns`](crate::image::image_output::linux_x64_foreign_exit_returns).
     pub fn linux_x64_process_exit_returns(&self) -> Vec<u64> {

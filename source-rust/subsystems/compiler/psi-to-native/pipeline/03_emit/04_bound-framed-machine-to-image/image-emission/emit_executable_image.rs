@@ -655,23 +655,7 @@ impl ExecutableImage {
     /// fixed-address executable. The host can attribute an observed system
     /// call to its Omega operation even when a unit return also exits zero.
     pub fn linux_x64_process_exit_sites(&self) -> impl Iterator<Item = std::ops::Range<u64>> + '_ {
-        self.boundary_settlements.iter().filter_map(|site| {
-            if self.target != NativeTarget::linux_x64()
-                || !matches!(
-                    site.settlement.realization,
-                    target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
-                )
-            {
-                return None;
-            }
-            let start = self
-                .output
-                .final_image_layout
-                .text_address
-                .checked_add(u64::try_from(site.text_offset).ok()?)?;
-            let end = start.checked_add(u64::try_from(site.settlement.byte_count).ok()?)?;
-            Some(start..end)
-        })
+        linux_x64_process_exit_sites(self.target, &self.boundary_settlements, &self.output)
     }
 
     /// Return addresses of this image's never-returning foreign calls; see
@@ -703,6 +687,29 @@ impl ExecutableImage {
     pub const fn final_image_symbol_digest(&self) -> image::FinalImageSymbolDigest {
         self.final_image_symbol_digest
     }
+}
+
+pub(crate) fn linux_x64_process_exit_sites<'image>(
+    target: NativeTarget,
+    settlements: &'image [ObjectBoundarySettlement],
+    output: &'image EmittedImageOutput,
+) -> impl Iterator<Item = std::ops::Range<u64>> + 'image {
+    settlements.iter().filter_map(move |site| {
+        if target != NativeTarget::linux_x64()
+            || !matches!(
+                site.settlement.realization,
+                target_vocabulary::BoundaryRealization::HostedExitProcessI32(_)
+            )
+        {
+            return None;
+        }
+        let start = output
+            .final_image_layout
+            .text_address
+            .checked_add(u64::try_from(site.text_offset).ok()?)?;
+        let end = start.checked_add(u64::try_from(site.settlement.byte_count).ok()?)?;
+        Some(start..end)
+    })
 }
 
 /// Return addresses of the foreign calls that never return normally, such as
