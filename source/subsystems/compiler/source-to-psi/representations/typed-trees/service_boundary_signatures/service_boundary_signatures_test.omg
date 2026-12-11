@@ -1,0 +1,80 @@
+use service_boundary_signatures.omg as sigs;
+
+public trait ServiceBoundarySignaturesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_calling_selection_and_telescope_ordinals()
+    satisfies ServiceBoundarySignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let vocabs: [u64; 2] = [10u64, 20u64];
+    let reqs_none: [u64; 2] = [1u64, 2u64];
+    let sel_none: |sigs|::CallingSelection = |sigs|::select_calling_relationship(@reqs_none[..], @vocabs[..]);
+    require_true(sel_none.status == |sigs|::CALLING_REL_NONE && sel_none.count == 0u64);
+
+    let reqs_one: [u64; 3] = [1u64, 20u64, 3u64];
+    let sel_one: |sigs|::CallingSelection = |sigs|::select_calling_relationship(@reqs_one[..], @vocabs[..]);
+    require_true(sel_one.status == |sigs|::CALLING_REL_UNIQUE && sel_one.first_index == 1u64 && sel_one.count == 1u64);
+
+    let reqs_two: [u64; 3] = [10u64, 5u64, 20u64];
+    let sel_two: |sigs|::CallingSelection = |sigs|::select_calling_relationship(@reqs_two[..], @vocabs[..]);
+    require_true(sel_two.status == |sigs|::CALLING_REL_AMBIGUOUS && sel_two.first_index == 0u64 && sel_two.count == 2u64);
+
+    // Direct callbacks occupy native ordinals 1 and 3; 3 runtime params get 0, 2, 4.
+    let direct: [u64; 2] = [1u64, 3u64];
+    mutable runtime_out: [u64; 3] = [0u64, 0u64, 0u64];
+    let layout: |sigs|::TelescopeLayoutOutcome = |sigs|::layout_boundary_native_ordinals(@direct[..], @mutable runtime_out[..]);
+    require_true(layout.status == |sigs|::TELESCOPE_OK && layout.total_native == 5u64 && layout.runtime_assigned == 3u64);
+    require_true(runtime_out[0u64] == 0u64 && runtime_out[1u64] == 2u64 && runtime_out[2u64] == 4u64);
+
+    // Duplicate direct callback ordinal rejects.
+    let dup_direct: [u64; 2] = [1u64, 1u64];
+    let dup_layout: |sigs|::TelescopeLayoutOutcome = |sigs|::layout_boundary_native_ordinals(@dup_direct[..], @mutable runtime_out[..]);
+    require_true(dup_layout.status == |sigs|::TELESCOPE_DUPLICATE_ORDINAL);
+
+    // Out-of-bounds direct ordinal rejects.
+    let oob_direct: [u64; 1] = [4u64];
+    let oob_layout: |sigs|::TelescopeLayoutOutcome = |sigs|::layout_boundary_native_ordinals(@oob_direct[..], @mutable runtime_out[..]);
+    require_true(oob_layout.status == |sigs|::TELESCOPE_ORDINAL_OOB);
+}
+
+machine test_sorted_abi_row_index()
+    satisfies ServiceBoundarySignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero_entry: |sigs|::AbiRowIndexEntry = |sigs|::AbiRowIndexEntry { signature_id: 0u64, row_index: 0u64 };
+    mutable index: [|sigs|::AbiRowIndexEntry; 4] = [zero_entry, zero_entry, zero_entry, zero_entry];
+
+    let len1: u64 = |sigs|::lookup_or_insert_abi_row(@mutable index[..], 0u64, 300u64, 0u64);
+    require_true(len1 == 1u64);
+    let len2: u64 = |sigs|::lookup_or_insert_abi_row(@mutable index[..], 1u64, 100u64, 1u64);
+    require_true(len2 == 2u64);
+    let len3: u64 = |sigs|::lookup_or_insert_abi_row(@mutable index[..], 2u64, 200u64, 2u64);
+    require_true(len3 == 3u64);
+    // Duplicate signature_id does not grow the index.
+    let len4: u64 = |sigs|::lookup_or_insert_abi_row(@mutable index[..], 3u64, 200u64, 99u64);
+    require_true(len4 == 3u64);
+    require_true(index[0u64].signature_id == 100u64 && index[0u64].row_index == 1u64);
+    require_true(index[1u64].signature_id == 200u64 && index[1u64].row_index == 2u64);
+    require_true(index[2u64].signature_id == 300u64 && index[2u64].row_index == 0u64);
+}
