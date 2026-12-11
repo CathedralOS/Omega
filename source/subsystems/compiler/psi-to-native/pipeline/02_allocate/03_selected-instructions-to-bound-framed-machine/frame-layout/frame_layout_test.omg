@@ -1,0 +1,418 @@
+use callee_save_storage.omg as cs;
+use frame_layout.omg as fl;
+
+public trait FrameLayoutTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u16(
+    actual: u16,
+    expected: u16
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_callee_save_storage_derivation()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3 catalog groups:
+    //   group 0 (GPR rbx, 8 bytes align 8): units [3]
+    //   group 1 (GPR r12, 8 bytes align 8): units [12]
+    //   group 2 (XMM6, 16 bytes align 16): units [20, 21]
+    let group_units: [u16; 4] = [3u16, 12u16, 20u16, 21u16];
+    let groups: [|cs|::StorageGroupSpec; 3] = [
+        |cs|::StorageGroupSpec {
+            group_id: 0u16,
+            storage_view: 3u16,
+            unit_start: 0u64,
+            unit_end: 1u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        },
+        |cs|::StorageGroupSpec {
+            group_id: 1u16,
+            storage_view: 12u16,
+            unit_start: 1u64,
+            unit_end: 2u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        },
+        |cs|::StorageGroupSpec {
+            group_id: 2u16,
+            storage_view: 20u16,
+            unit_start: 2u64,
+            unit_end: 4u64,
+            size_bytes: 16u64,
+            alignment_bytes: 16u64
+        }
+    ];
+    let zs: |cs|::CalleeSaveSlotOut = |cs|::CalleeSaveSlotOut {
+        slot_id: 0u16,
+        storage_group: 0u16,
+        storage_view: 0u16,
+        abstract_offset_bytes: 0u64,
+        size_bytes: 0u64,
+        alignment_bytes: 0u64,
+        modified_count: 0u64
+    };
+    mutable out_slots: [|cs|::CalleeSaveSlotOut; 4] = [zs, zs, zs, zs];
+
+    // Modified: rbx (unit 3) + xmm6 (unit 21). Group 0 at offset 0 (size 8), Group 2 aligned to 16 (size 16) -> total 32, max_align 16.
+    let mod_ok: [u16; 2] = [3u16, 21u16];
+    let r1: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(@mod_ok[..], 2u64, @groups[..], 3u64, @group_units[..], @mutable out_slots[..]);
+    assert_eq_u8(r1.status, |cs|::STORAGE_OK);
+    assert_eq_u64(r1.slot_count, 2u64);
+    assert_eq_u64(r1.abstract_area_bytes, 32u64);
+    assert_eq_u64(r1.abstract_area_alignment, 16u64);
+    assert_eq_u64(out_slots[0u64].abstract_offset_bytes, 0u64);
+    assert_eq_u64(out_slots[1u64].abstract_offset_bytes, 16u64);
+
+    // Unknown modified unit (99) refuses with STORAGE_ERR_UNKNOWN_UNIT and reports unit 99.
+    let mod_bad: [u16; 2] = [3u16, 99u16];
+    let r2: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(@mod_bad[..], 2u64, @groups[..], 3u64, @group_units[..], @mutable out_slots[..]);
+    assert_eq_u8(r2.status, |cs|::STORAGE_ERR_UNKNOWN_UNIT);
+    assert_eq_u16(r2.unknown_unit, 99u16);
+}
+
+public machine test_sysv_amd64_red_zone_and_call_frames()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let sysv: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_SYSV_AMD64,
+        continuation_kind: |fl|::CUSTODY_CALLER_STACK,
+        preservation_placement: |fl|::PRESERVE_ABOVE_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 8u64,
+        red_zone_bytes: 128u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let empty_out: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 0u64, invocation_site: 0u64, is_value_copy: false, abi_stack_byte_offset: 0u32, byte_size: 8u32, alignment: 8u32 }];
+    let empty_loans: [u64; 1] = [0u64];
+    let zc: |fl|::CalleeSaveFrameSlot = |fl|::CalleeSaveFrameSlot {
+        abstract_slot: 0u16,
+        storage_view: 0u16,
+        frame_offset_bytes: 0u64,
+        size_bytes: 8u64,
+        alignment_bytes: 8u64
+    };
+    mutable cs_slots: [|fl|::CalleeSaveFrameSlot; 2] = [zc, zc];
+    let zl: |fl|::PlacedLocalSlot = |fl|::PlacedLocalSlot {
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        size_bytes: 0u32,
+        alignment_bytes: 0u32
+    };
+    mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
+
+    // 1. Leaf function with 24 bytes of spill-only locals -> fits inside 128-byte red zone!
+    //    frame_size = 24, red_zone_resident = 24, committed = 0.
+    let spills: [|fl|::LocalSlotIn; 2] = [
+        |fl|::LocalSlotIn {
+            slot_id: 1u64,
+            is_spill: true,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |fl|::LocalSlotIn {
+            slot_id: 2u64,
+            is_spill: true,
+            byte_size: 16u32,
+            alignment: 8u32
+        }
+    ];
+    let r_rz: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        sysv,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @spills[..],
+        2u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_rz.status, |fl|::LAYOUT_OK);
+    assert_eq_u64(r_rz.frame_size_bytes, 24u64);
+    assert_eq_u64(r_rz.red_zone_resident_bytes, 24u64);
+    assert_eq_u64(r_rz.committed_bytes, 0u64);
+
+    // 2. Same locals WITH contains_call = true -> no red zone, aligned to residue 8 mod 16 (24 -> 24, committed = 24).
+    //    With 16 bytes of locals (16 -> residue 8 mod 16 = 24).
+    let call_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 1u64, is_spill: false, byte_size: 16u32, alignment: 8u32 }];
+    let r_call: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        sysv,
+        |fl|::POLICY_STANDARD,
+        true,
+        false,
+        @empty_out[..],
+        0u64,
+        @call_local[..],
+        1u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_call.status, |fl|::LAYOUT_OK);
+    assert_eq_u64(r_call.frame_size_bytes, 24u64);
+    assert_eq_u64(r_call.red_zone_resident_bytes, 0u64);
+    assert_eq_u64(r_call.committed_bytes, 24u64);
+    assert_eq_u64(r_call.return_offset_bytes, 24u64);
+}
+
+public machine test_microsoft_x64_shadow_and_stack_probe()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let win64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_MICROSOFT_X64,
+        continuation_kind: |fl|::CUSTODY_CALLER_STACK,
+        preservation_placement: |fl|::PRESERVE_ABOVE_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 8u64,
+        red_zone_bytes: 0u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let zc: |fl|::CalleeSaveFrameSlot = |fl|::CalleeSaveFrameSlot {
+        abstract_slot: 0u16,
+        storage_view: 0u16,
+        frame_offset_bytes: 0u64,
+        size_bytes: 8u64,
+        alignment_bytes: 8u64
+    };
+    mutable cs_slots: [|fl|::CalleeSaveFrameSlot; 1] = [zc];
+    let zl: |fl|::PlacedLocalSlot = |fl|::PlacedLocalSlot {
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        size_bytes: 0u32,
+        alignment_bytes: 0u32
+    };
+    mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
+    let empty_loans: [u64; 1] = [0u64];
+
+    // 1. Outgoing arg at offset 32 (size 8 -> outgoing_extent = 40), plus 8192-byte local:
+    //    local at 40, local_extent = 8232 -> aligned to residue 8 mod 16 = 8232!
+    //    committed = 8232 > 4096 -> probe_touches = div_ceil(8232, 4096) = 3!
+    let out_ok: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 1u64, invocation_site: 10u64, is_value_copy: false, abi_stack_byte_offset: 32u32, byte_size: 8u32, alignment: 8u32 }];
+    let big_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 5u64, is_spill: false, byte_size: 8192u32, alignment: 8u32 }];
+    let r1: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        win64,
+        |fl|::POLICY_STANDARD,
+        true,
+        false,
+        @out_ok[..],
+        1u64,
+        @big_local[..],
+        1u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r1.status, |fl|::LAYOUT_OK);
+    assert_eq_u32(r1.outgoing_shadow_bytes, 32u32);
+    assert_eq_u64(r1.outgoing_byte_size, 40u64);
+    assert_eq_u64(r1.frame_size_bytes, 8232u64);
+    assert_eq_u32(r1.probe_touches, 3u32);
+
+    // 2. Overlapping outgoing args at the same invocation site refuse LAYOUT_ERR_NON_CANONICAL.
+    let out_overlap: [|fl|::OutgoingArgSlotIn; 2] = [
+        |fl|::OutgoingArgSlotIn {
+            slot_id: 1u64,
+            invocation_site: 10u64,
+            is_value_copy: false,
+            abi_stack_byte_offset: 32u32,
+            byte_size: 16u32,
+            alignment: 8u32
+        },
+        |fl|::OutgoingArgSlotIn {
+            slot_id: 2u64,
+            invocation_site: 10u64,
+            is_value_copy: false,
+            abi_stack_byte_offset: 40u32,
+            byte_size: 8u32,
+            alignment: 8u32
+        }
+    ];
+    let r_bad: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        win64,
+        |fl|::POLICY_STANDARD,
+        true,
+        false,
+        @out_overlap[..],
+        2u64,
+        @big_local[..],
+        0u64,
+        @empty_loans[..],
+        0u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_bad.status, |fl|::LAYOUT_ERR_NON_CANONICAL);
+}
+
+public machine test_arm64_link_register_and_low_preservation()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+    terminates?
+{
+    let arm64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_AAPCS64,
+        continuation_kind: |fl|::CUSTODY_LINK_REGISTER,
+        preservation_placement: |fl|::PRESERVE_BELOW_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 0u64,
+        red_zone_bytes: 0u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let empty_out: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 0u64, invocation_site: 0u64, is_value_copy: false, abi_stack_byte_offset: 0u32, byte_size: 8u32, alignment: 8u32 }];
+    let locals: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 7u64, is_spill: false, byte_size: 16u32, alignment: 16u32 }];
+    let loans_ok: [u64; 1] = [7u64];
+    let loans_missing: [u64; 1] = [99u64];
+    let zl: |fl|::PlacedLocalSlot = |fl|::PlacedLocalSlot {
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        size_bytes: 0u32,
+        alignment_bytes: 0u32
+    };
+    mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
+
+    // 1. Calling ARM64 function with 1 callee-save slot (8B at abstract 0) + BelowLocals:
+    //    preservation_offset = 0, link_offset = 8, locals_offset = 16 -> local 7 placed at 16 (size 16) -> frame_size = 32!
+    mutable cs_slots: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 19u16, frame_offset_bytes: 0u64, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    let r_call: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        arm64,
+        |fl|::POLICY_STANDARD,
+        true,
+        false,
+        @empty_out[..],
+        0u64,
+        @locals[..],
+        1u64,
+        @loans_ok[..],
+        1u64,
+        8u64,
+        @mutable cs_slots[..],
+        1u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_call.status, |fl|::LAYOUT_OK);
+    assert_eq_u8(r_call.return_custody_kind, |fl|::RET_SAVED_LINK);
+    assert_eq_u64(r_call.return_offset_bytes, 8u64);
+    assert_eq_u64(placed[0u64].frame_offset_bytes, 16u64);
+    assert_eq_u64(r_call.frame_size_bytes, 32u64);
+
+    // 2. Leaf ARM64 function without link write -> LiveLinkRegister, frame_size = 16!
+    let r_leaf: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        arm64,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @locals[..],
+        1u64,
+        @loans_ok[..],
+        1u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_leaf.status, |fl|::LAYOUT_OK);
+    assert_eq_u8(r_leaf.return_custody_kind, |fl|::RET_LIVE_LINK);
+    assert_eq_u64(r_leaf.frame_size_bytes, 16u64);
+
+    // 3. Stable address loan naming an unplaced local refuses LAYOUT_ERR_NON_CANONICAL.
+    let r_bad_loan: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        arm64,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @locals[..],
+        1u64,
+        @loans_missing[..],
+        1u64,
+        0u64,
+        @mutable cs_slots[..],
+        0u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_bad_loan.status, |fl|::LAYOUT_ERR_NON_CANONICAL);
+}
