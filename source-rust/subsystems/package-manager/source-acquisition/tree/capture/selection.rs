@@ -241,7 +241,6 @@ pub(super) fn capture_members(
             let leaf = ancestor_path
                 .file_name()
                 .expect("nonempty ancestor relative path");
-            let display = root.join(&ancestor_path);
             let parent_dir = open_dirs.open(parent, root)?;
             let metadata = match parent_dir.symlink_metadata(leaf) {
                 Ok(metadata) => metadata,
@@ -249,7 +248,7 @@ pub(super) fn capture_members(
                     reachable = false;
                     break;
                 }
-                Err(error) => return Err(io_error(&display, error)),
+                Err(error) => return Err(io_error(&root.join(&ancestor_path), error)),
             };
             if !metadata.is_dir() {
                 reachable = false;
@@ -257,7 +256,7 @@ pub(super) fn capture_members(
             }
             if ancestor_path.components().count() > limits.max_depth {
                 return Err(SourceResolveError::TooDeep {
-                    path: display,
+                    path: root.join(&ancestor_path),
                     limit: limits.max_depth,
                 });
             }
@@ -285,7 +284,6 @@ pub(super) fn capture_members(
             let leaf = declared_path
                 .file_name()
                 .expect("nonempty declared relative path");
-            let display = root.join(&declared_path);
             let parent_dir = open_dirs.open(parent, root)?;
             match parent_dir.symlink_metadata(leaf) {
                 Ok(metadata) => Some((
@@ -295,7 +293,7 @@ pub(super) fn capture_members(
                     metadata,
                 )),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(io_error(&display, error)),
+                Err(error) => return Err(io_error(&root.join(&declared_path), error)),
             }
         } else {
             None
@@ -396,20 +394,7 @@ pub(super) fn capture_members(
     let mut pending_leaves = explicit_leaves.len();
 
     if !explicit_leaves.is_empty() {
-        for chunk in explicit_leaves.chunks(8) {
-            let mut batch = Vec::with_capacity(chunk.len());
-            for item in chunk {
-                batch.push(ChildWork {
-                    parent_directory: Arc::clone(&item.parent_directory),
-                    parent_relative: item.parent_relative.clone(),
-                    relative_path: item.relative_path.clone(),
-                    leaf_name: item.leaf_name.clone(),
-                    hint: item.hint,
-                    expected_opening: item.expected_opening.clone(),
-                });
-            }
-            initial_tasks.push(CaptureTask::LeafBatch(batch));
-        }
+        push_leaf_batches(explicit_leaves, &mut initial_tasks);
     }
 
     if initial_dirs.len() == 1 {
@@ -552,7 +537,7 @@ fn list_and_partition_directory(
         let file_type = entry.file_type().ok();
         raw_entries.push((name, file_type));
     }
-    raw_entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+    raw_entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     let all_names: Vec<OsString> = raw_entries.iter().map(|(name, _)| name.clone()).collect();
     for pair in all_names.windows(2) {
         if pair[0] == pair[1] {
@@ -625,7 +610,7 @@ fn run_capture_task(
             let (child_dirs, leaves) =
                 list_and_partition_directory(dir, root, limits, policy, budget, output)?;
             if parallel && leaves.len() >= 16 {
-                let mut batches = Vec::new();
+                let mut batches = Vec::with_capacity(leaves.len().div_ceil(8));
                 push_leaf_batches(leaves, &mut batches);
                 queue.push_many(batches);
             } else {
@@ -823,8 +808,22 @@ fn process_child(
 }
 
 fn path_is_excluded(policy: SourceTreePolicy, path: &Path) -> bool {
-    let mut prefix = PathBuf::new();
-    for component in path.components() {
+    let mut components = path.components();
+    let Some(first) = components.next() else {
+        return false;
+    };
+    if excluded_from_capture(policy, Path::new(""), first.as_os_str()) {
+        return true;
+    }
+    let Some(second) = components.next() else {
+        return false;
+    };
+    let mut prefix = PathBuf::from(first.as_os_str());
+    if excluded_from_capture(policy, &prefix, second.as_os_str()) {
+        return true;
+    }
+    prefix.push(second.as_os_str());
+    for component in components {
         if excluded_from_capture(policy, &prefix, component.as_os_str()) {
             return true;
         }
@@ -836,12 +835,29 @@ fn path_is_excluded(policy: SourceTreePolicy, path: &Path) -> bool {
 fn native_capture_path_is_canonical(path: &[u8]) -> bool {
     #[cfg(unix)]
     {
-        !path.is_empty()
-            && !path.starts_with(b"/")
-            && !path.contains(&0)
-            && !path
-                .split(|byte| *byte == b'/')
-                .any(|component| component.is_empty() || matches!(component, b"." | b".."))
+        if path.is_empty() {
+            return false;
+        }
+        let mut comp_len: usize = 0;
+        let mut dot_count: usize = 0;
+        for &byte in path {
+            if byte == 0 {
+                return false;
+            }
+            if byte == b'/' {
+                if comp_len == 0 || (dot_count == comp_len && (comp_len == 1 || comp_len == 2)) {
+                    return false;
+                }
+                comp_len = 0;
+                dot_count = 0;
+            } else {
+                comp_len += 1;
+                if byte == b'.' {
+                    dot_count += 1;
+                }
+            }
+        }
+        comp_len > 0 && !(dot_count == comp_len && (comp_len == 1 || comp_len == 2))
     }
     #[cfg(not(unix))]
     crate::source_acquisition::selection::canonical_filesystem_metadata_path_is_canonical(

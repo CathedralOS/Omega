@@ -1,0 +1,10 @@
+use tree_filesystem_and_capture_selection_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "package_manager_tree_filesystem_and_capture_selection"
+    };
+    _ = builder.tests.group::<|tests|::TreeFilesystemAndCaptureSelectionTests::run>();
+}
