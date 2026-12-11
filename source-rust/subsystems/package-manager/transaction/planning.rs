@@ -72,10 +72,10 @@ pub(super) fn update(
             ));
         };
         let mut replaced = false;
-        for edge in subject.dependency_requests().iter().filter(|edge| {
-            edge.requester() == subject.root().selected().key()
-                && edge.selected().key().source_lineage() == selected.source_lineage()
-        }) {
+        for edge in root_dependency_requests(subject)
+            .iter()
+            .filter(|edge| edge.selected().key().source_lineage() == selected.source_lineage())
+        {
             let CanonicalDependencySourceRequest::Git {
                 explicit_alias,
                 repository,
@@ -179,20 +179,30 @@ fn source_request(
     }
 }
 
+fn root_dependency_requests(
+    subject: &CanonicalSourceClosureSubject,
+) -> &[crate::resolution::graph::CanonicalDependencySourceSelection] {
+    let root_key = subject.root().selected().key();
+    let requests = subject.dependency_requests();
+    let start = requests.partition_point(|edge| edge.requester() < root_key);
+    let end = start + requests[start..].partition_point(|edge| edge.requester() == root_key);
+    &requests[start..end]
+}
+
 fn select_packages(
     subject: &CanonicalSourceClosureSubject,
     names: &[String],
 ) -> Result<Vec<PackageKey>, PackageCommandError> {
     let root_key = subject.root().selected().key();
+    let root_edges = root_dependency_requests(subject);
     let mut selected = Vec::with_capacity(names.len());
     let mut aliased = Vec::new();
     for name in names {
         aliased.clear();
         aliased.extend(
-            subject
-                .dependency_requests()
+            root_edges
                 .iter()
-                .filter(|edge| edge.requester() == root_key && edge.alias().as_str() == name)
+                .filter(|edge| edge.alias().as_str() == name)
                 .map(|edge| edge.selected().key()),
         );
         if aliased.is_empty() {
@@ -216,8 +226,10 @@ fn select_packages(
             }
             selected.push(package.clone());
         } else {
-            aliased.sort_unstable();
-            aliased.dedup();
+            if aliased.len() > 1 {
+                aliased.sort_unstable();
+                aliased.dedup();
+            }
             for &package in &aliased {
                 if selected.contains(package) {
                     return Err(failure(format!(

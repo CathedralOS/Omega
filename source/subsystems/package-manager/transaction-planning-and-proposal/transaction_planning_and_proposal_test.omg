@@ -1,0 +1,179 @@
+// Functional tests for `pm_transaction_planning_and_proposal`.
+
+use transaction_planning_and_proposal.omg as tp;
+
+public data Bufs {
+    root_edges: [|tp|::RootDepEdge; 4];
+    packages: [|tp|::ClosurePackage; 4];
+    names: [u64; 3];
+    scratch: [u64; 4];
+    out_selected: [u64; 4];
+    targets: [u64; 4];
+    accepted_digests: [u64; 5];
+    requested_digests: [u64; 2];
+    out_indices: [u64; 4];
+}
+
+public trait TransactionPlanningAndProposalTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_network_source_and_planning(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    require_true(|tp|::is_network_source("https://github.com/CathedralOS/Omega.git"));
+    require_true(|tp|::is_network_source("git@github.com:CathedralOS/Omega.git"));
+    require_true(!|tp|::is_network_source("file:///tmp/local_pkg"));
+    require_true(!|tp|::is_network_source("../local_pkg"));
+    require_true(!|tp|::is_network_source("user@no-colon-here"));
+
+    // Setup root pkg 100 with edges:
+    // alias 1 -> pkg 200 (Product), alias 1 -> pkg 200 (Build duplicate deduped), alias 2 -> pkg 300
+    bufs.root_edges[0] = |tp|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
+    bufs.root_edges[1] = |tp|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
+    bufs.root_edges[2] = |tp|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
+    bufs.root_edges[3] = |tp|::RootDepEdge { alias_id: 3, selected_pkg_id: 400 };
+
+    // Packages: root=100(name 10), 200(name 20), 300(name 30), 400(name 30 ambiguous!)
+    bufs.packages[0] = |tp|::ClosurePackage { pkg_id: 100, name_id: 10 };
+    bufs.packages[1] = |tp|::ClosurePackage { pkg_id: 200, name_id: 20 };
+    bufs.packages[2] = |tp|::ClosurePackage { pkg_id: 300, name_id: 30 };
+    bufs.packages[3] = |tp|::ClosurePackage { pkg_id: 400, name_id: 30 };
+
+    // Select by root alias 1 and unique package name 20? Wait: both resolve to pkg 200 -> duplicate!
+    bufs.names[0] = 1;
+    bufs.names[1] = 20;
+    let dup: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..2],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(dup.status == |tp|::SELECT_ERR_DUPLICATE);
+
+    // Select alias 1 and alias 2 -> [200, 300]
+    bufs.names[0] = 1;
+    bufs.names[1] = 2;
+    let ok: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..2],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(ok.status == |tp|::SELECT_OK && ok.selected_len == 2);
+    require_true(bufs.out_selected[0] == 200 && bufs.out_selected[1] == 300);
+
+    // Ambiguous package name 30 rejected
+    bufs.names[0] = 30;
+    let ambig: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..1],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(ambig.status == |tp|::SELECT_ERR_AMBIGUOUS_NAME);
+
+    // Missing name 99 rejected
+    bufs.names[0] = 99;
+    let miss: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..1],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(miss.status == |tp|::SELECT_ERR_NO_MATCH);
+
+    // `--to` update request invariants
+    require_true(|tp|::validate_update_revision_request(true, 2, true, 1) == |tp|::UPDATE_ERR_TO_NEEDS_ONE);
+    require_true(|tp|::validate_update_revision_request(false, 1, false, 0) == |tp|::UPDATE_ERR_MISSING_LOCK);
+    require_true(|tp|::validate_update_revision_request(true, 1, true, 0) == |tp|::UPDATE_ERR_NO_ROOT_GIT_EDGE);
+    require_true(|tp|::validate_update_revision_request(true, 1, true, 2) == |tp|::UPDATE_OK);
+}
+
+machine test_proposal_targets_envelope_and_source_diff(
+    bufs: @mutable Bufs
+)
+    satisfies TransactionPlanningAndProposalTests::run
+    crashes? Trap
+{
+    bufs.targets[0] = 10;
+    bufs.targets[1] = 20;
+    bufs.targets[2] = 30;
+    require_true(|tp|::validate_proposal_targets(@bufs.targets[0..3], 10) == |tp|::TARGETS_OK);
+    require_true(|tp|::validate_proposal_targets(@bufs.targets[0..3], 20) == |tp|::TARGETS_ERR_SOURCE_NOT_FIRST);
+    require_true(|tp|::validate_proposal_targets(@bufs.targets[0..0], 10) == |tp|::TARGETS_ERR_BOUNDS);
+    bufs.targets[1] = 30;
+    require_true(|tp|::validate_proposal_targets(@bufs.targets[0..3], 10) == |tp|::TARGETS_ERR_ORDER);
+
+    require_true(|tp|::validate_proposal_envelope(false, 0, |tp|::REFRESH_ALL) == |tp|::ENVELOPE_ERR_EMPTY);
+    require_true(|tp|::validate_proposal_envelope(false, 1, |tp|::REFRESH_SELECTED_NONEMPTY) == |tp|::ENVELOPE_OK);
+    require_true(|tp|::validate_proposal_envelope(true, 0, |tp|::REFRESH_ALL) == |tp|::ENVELOPE_ERR_MUST_PRESERVE_REVISIONS);
+    require_true(|tp|::validate_proposal_envelope(true, 0, |tp|::REFRESH_SELECTED_EMPTY) == |tp|::ENVELOPE_OK);
+
+    // Resume refresh matching with early exit once all requested digests match
+    bufs.accepted_digests[0] = 10;
+    bufs.accepted_digests[1] = 20;
+    bufs.accepted_digests[2] = 30;
+    bufs.accepted_digests[3] = 40;
+    bufs.accepted_digests[4] = 50;
+    bufs.requested_digests[0] = 20;
+    bufs.requested_digests[1] = 40;
+
+    let rm: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(@bufs.accepted_digests[..], @bufs.requested_digests[..], @mutable bufs.out_indices[..]);
+    require_true(rm.ok && rm.matched_len == 2);
+    require_true(bufs.out_indices[0] == 1 && bufs.out_indices[1] == 3);
+
+    bufs.requested_digests[1] = 99;
+    let rm_bad: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[..],
+        @bufs.requested_digests[..],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!rm_bad.ok);
+
+    // Baseline binary search lookup & output budget guard
+    let lk1: |tp|::LookupResult = |tp|::find_baseline_package(@bufs.accepted_digests[..], 40);
+    require_true(lk1.found && lk1.index == 3);
+    let lk2: |tp|::LookupResult = |tp|::find_baseline_package(@bufs.accepted_digests[..], 35);
+    require_true(!lk2.found);
+
+    require_true(|tp|::can_append_source_diff(|tp|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 10));
+    require_true(!|tp|::can_append_source_diff(|tp|::MAXIMUM_SOURCE_DIFF_BYTES - 10, 11));
+}

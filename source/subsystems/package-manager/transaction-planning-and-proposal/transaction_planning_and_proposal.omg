@@ -1,0 +1,510 @@
+/*
+Package command planning, proposal validation/resume matching, and source-diff
+baseline lookup and output budget checks.
+
+1:1 port of:
+  - `transaction/planning.rs` (`is_network_source`, `select_packages` over the
+    root's requester-partitioned dependency edges, and `--to` update invariants)
+  - `transaction/proposal.rs` (`validate_targets`, `resume_updates` early-exit
+    matching, and `recover` source/build-request/refresh consistency checks)
+  - `transaction/source_review/source_review.rs` (O(log N) binary-search baseline
+    package lookup and 8 MiB `MAXIMUM_OUTPUT_BYTES` output budget guard)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+// Proposal target limits (`proposal.rs`)
+public const MAXIMUM_TARGETS: u64 = 32;
+
+// Source-diff output limit (`source_review.rs::MAXIMUM_OUTPUT_BYTES`)
+public const MAXIMUM_SOURCE_DIFF_BYTES: u64 = 8388608;
+
+// Refresh selection modes (`proposal.rs`)
+public const REFRESH_ALL: u8 = 0;
+public const REFRESH_SELECTED_EMPTY: u8 = 1;
+public const REFRESH_SELECTED_NONEMPTY: u8 = 2;
+
+// Target validation status (`proposal.rs::validate_targets`)
+public const TARGETS_OK: u8 = 0;
+public const TARGETS_ERR_BOUNDS: u8 = 1;
+public const TARGETS_ERR_ORDER: u8 = 2;
+public const TARGETS_ERR_SOURCE_NOT_FIRST: u8 = 3;
+
+// Proposal envelope status (`proposal.rs::recover`)
+public const ENVELOPE_OK: u8 = 0;
+public const ENVELOPE_ERR_EMPTY: u8 = 1;
+public const ENVELOPE_ERR_MUST_PRESERVE_REVISIONS: u8 = 2;
+
+// Package selection status (`planning.rs::select_packages`)
+public const SELECT_OK: u8 = 0;
+public const SELECT_ERR_NO_MATCH: u8 = 1;
+public const SELECT_ERR_AMBIGUOUS_NAME: u8 = 2;
+public const SELECT_ERR_DUPLICATE: u8 = 3;
+public const SELECT_ERR_BUFFER_TOO_SMALL: u8 = 4;
+
+// Update revision check status (`planning.rs::update`)
+public const UPDATE_OK: u8 = 0;
+public const UPDATE_ERR_TO_NEEDS_ONE: u8 = 1;
+public const UPDATE_ERR_MISSING_LOCK: u8 = 2;
+public const UPDATE_ERR_NO_ROOT_GIT_EDGE: u8 = 3;
+
+public data RootDepEdge [copy] {
+    alias_id: u64;
+    selected_pkg_id: u64;
+}
+
+public data ClosurePackage [copy] {
+    pkg_id: u64;
+    name_id: u64;
+}
+
+public data SelectResult [copy] {
+    status: u8;
+    selected_len: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data ResumeMatchResult [copy] {
+    ok: bool;
+    matched_len: u64;
+}
+
+// =========================================================================
+// 1. Network source classification (`planning.rs::is_network_source`)
+// =========================================================================
+
+machine starts_with_file_scheme(
+    s: @[u8]
+) -> bool {
+    transition s.length >= 7 {
+        true -> {
+            s[0] == 102 && s[1] == 105 && s[2] == 108 && s[3] == 101 && s[4] == 58 && s[5] == 47 && s[6] == 47
+        },
+        false -> false
+    }
+}
+
+machine contains_scheme_sep_loop(
+    s: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition s.length >= 3 && idx <= s.length - 3 {
+        true -> {
+            match s[idx] == 58 && s[idx + 1] == 47 && s[idx + 2] == 47 {
+                true -> true,
+                false -> contains_scheme_sep_loop(s, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine contains_byte_from(
+    s: @[u8],
+    needle: u8,
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        true -> {
+            match s[idx] == needle {
+                true -> true,
+                false -> contains_byte_from(s, needle, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine has_at_then_colon_loop(
+    s: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        true -> {
+            match s[idx] == 64 {
+                true -> contains_byte_from(s, 58, idx + 1),
+                false -> has_at_then_colon_loop(s, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine is_network_source(
+    source: @[u8]
+) -> bool {
+    let has_non_file_scheme: bool = contains_scheme_sep_loop(source, 0) && !starts_with_file_scheme(source);
+    has_non_file_scheme || has_at_then_colon_loop(source, 0)
+}
+
+// =========================================================================
+// 2. Update package selection & `--to` checks (`planning.rs`)
+// =========================================================================
+
+machine contains_u64_prefix(
+    items: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u64_prefix(items, len, target, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine collect_aliased_edges(
+    root_edges: @[RootDepEdge],
+    alias_id: u64,
+    idx: u64,
+    scratch: @mutable [u64],
+    count: u64
+) -> u64
+    requires idx <= root_edges.length, count <= scratch.length
+    ensures result <= scratch.length
+    terminates by root_edges.length - idx
+{
+    transition idx < root_edges.length {
+        true -> {
+            let e: RootDepEdge = root_edges[idx];
+            match e.alias_id == alias_id {
+                true -> {
+                    match contains_u64_prefix(scratch, count, e.selected_pkg_id, 0) {
+                        true -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count),
+                        false -> {
+                            transition count < scratch.length {
+                                true -> {
+                                    scratch[count] = e.selected_pkg_id;
+                                    collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count + 1)
+                                },
+                                false -> count
+                            }
+                        }
+                    }
+                },
+                false -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count)
+            }
+        },
+        false -> count
+    }
+}
+
+machine append_unique_selected(
+    src: @[u64],
+    src_len: u64,
+    idx: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> SelectResult
+    requires src_len <= src.length, idx <= src_len, out_len <= out.length
+    ensures result.selected_len <= out.length
+    terminates by src_len - idx
+{
+    transition idx < src_len {
+        true -> {
+            let pkg: u64 = src[idx];
+            match contains_u64_prefix(out, out_len, pkg, 0) {
+                true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
+                false -> {
+                    transition out_len < out.length {
+                        true -> {
+                            out[out_len] = pkg;
+                            append_unique_selected(src, src_len, idx + 1, out, out_len + 1)
+                        },
+                        false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
+                    }
+                }
+            }
+        },
+        false -> SelectResult { status: SELECT_OK, selected_len: out_len }
+    }
+}
+
+public data NameMatch [copy] {
+    match_count: u64;
+    matched_pkg_id: u64;
+}
+
+machine find_non_root_by_name(
+    root_pkg_id: u64,
+    packages: @[ClosurePackage],
+    name_id: u64,
+    idx: u64,
+    found_count: u64,
+    matched_pkg: u64
+) -> NameMatch
+    requires idx <= packages.length, found_count <= 2
+    terminates by packages.length - idx
+{
+    transition idx < packages.length {
+        true -> {
+            let p: ClosurePackage = packages[idx];
+            match p.pkg_id != root_pkg_id && p.name_id == name_id {
+                true -> {
+                    match found_count == 0 {
+                        true -> find_non_root_by_name(root_pkg_id, packages, name_id, idx + 1, 1, p.pkg_id),
+                        false -> NameMatch { match_count: 2, matched_pkg_id: matched_pkg }
+                    }
+                },
+                false -> find_non_root_by_name(root_pkg_id, packages, name_id, idx + 1, found_count, matched_pkg)
+            }
+        },
+        false -> NameMatch { match_count: found_count, matched_pkg_id: matched_pkg }
+    }
+}
+
+machine select_update_packages_loop(
+    root_pkg_id: u64,
+    root_edges: @[RootDepEdge],
+    packages: @[ClosurePackage],
+    names: @[u64],
+    idx: u64,
+    scratch: @mutable [u64],
+    out: @mutable [u64],
+    out_len: u64
+) -> SelectResult
+    requires idx <= names.length, out_len <= out.length
+    terminates by names.length - idx
+{
+    transition idx < names.length {
+        true -> {
+            let name_id: u64 = names[idx];
+            let aliased_len: u64 = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
+            match aliased_len == 0 {
+                true -> {
+                    let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, name_id, 0, 0, 0);
+                    match nm.match_count == 0 {
+                        true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
+                        false ->
+                            match nm.match_count > 1 {
+                                true -> SelectResult { status: SELECT_ERR_AMBIGUOUS_NAME, selected_len: 0 },
+                                false ->
+                                    match contains_u64_prefix(out, out_len, nm.matched_pkg_id, 0) {
+                                        true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
+                                        false -> {
+                                            transition out_len < out.length {
+                                                true -> {
+                                                    out[out_len] = nm.matched_pkg_id;
+                                                    select_update_packages_loop(root_pkg_id, root_edges, packages, names, idx + 1, scratch, out, out_len + 1)
+                                                },
+                                                false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0 }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false -> {
+                    let app: SelectResult = append_unique_selected(scratch, aliased_len, 0, out, out_len);
+                    match app.status == SELECT_OK {
+                        true -> select_update_packages_loop(root_pkg_id, root_edges, packages, names, idx + 1, scratch, out, app.selected_len),
+                        false -> app
+                    }
+                }
+            }
+        },
+        false -> SelectResult { status: SELECT_OK, selected_len: out_len }
+    }
+}
+
+public machine select_update_packages(
+    root_pkg_id: u64,
+    root_edges: @[RootDepEdge],
+    packages: @[ClosurePackage],
+    names: @[u64],
+    scratch: @mutable [u64],
+    out: @mutable [u64]
+) -> SelectResult {
+    select_update_packages_loop(root_pkg_id, root_edges, packages, names, 0, scratch, out, 0)
+}
+
+public machine validate_update_revision_request(
+    has_revision: bool,
+    requested_count: u64,
+    has_accepted_lock: bool,
+    matching_root_git_edges: u64
+) -> u8 {
+    match has_revision && requested_count != 1 {
+        true -> UPDATE_ERR_TO_NEEDS_ONE,
+        false ->
+            match requested_count > 0 && !has_accepted_lock {
+                true -> UPDATE_ERR_MISSING_LOCK,
+                false ->
+                    match has_revision && matching_root_git_edges == 0 {
+                        true -> UPDATE_ERR_NO_ROOT_GIT_EDGE,
+                        false -> UPDATE_OK
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// 3. Proposal target validation, envelope & resume matching (`proposal.rs`)
+// =========================================================================
+
+machine strictly_ascending_u64(
+    items: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    transition items.length > 0 && idx < items.length - 1 {
+        true -> {
+            match items[idx] < items[idx + 1] {
+                true -> strictly_ascending_u64(items, idx + 1),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine validate_proposal_targets(
+    targets: @[u64],
+    source_target: u64
+) -> u8 {
+    transition targets.length == 0 || targets.length > MAXIMUM_TARGETS {
+        true -> TARGETS_ERR_BOUNDS,
+        false -> {
+            match !strictly_ascending_u64(targets, 0) {
+                true -> TARGETS_ERR_ORDER,
+                false ->
+                    match targets[0] != source_target {
+                        true -> TARGETS_ERR_SOURCE_NOT_FIRST,
+                        false -> TARGETS_OK
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_proposal_envelope(
+    has_source: bool,
+    build_requests_len: u64,
+    refresh_mode: u8
+) -> u8 {
+    match !has_source {
+        true ->
+            match build_requests_len == 0 {
+                true -> ENVELOPE_ERR_EMPTY,
+                false -> ENVELOPE_OK
+            },
+        false ->
+            match refresh_mode != REFRESH_SELECTED_EMPTY {
+                true -> ENVELOPE_ERR_MUST_PRESERVE_REVISIONS,
+                false -> ENVELOPE_OK
+            }
+    }
+}
+
+machine u64_bsearch(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> LookupResult
+    requires hi <= sorted.length, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let v: u64 = sorted[mid];
+                    match v == target {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match v < target {
+                                true -> u64_bsearch(sorted, target, mid + 1, hi, rem - 1),
+                                false -> u64_bsearch(sorted, target, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: 0 }
+            }
+        },
+        false -> LookupResult { found: false, index: 0 }
+    }
+}
+
+machine match_resume_loop(
+    accepted_digests: @[u64],
+    requested_sorted: @[u64],
+    idx: u64,
+    out_indices: @mutable [u64],
+    matched: u64
+) -> ResumeMatchResult
+    requires idx <= accepted_digests.length, matched <= out_indices.length, matched <= requested_sorted.length
+    terminates by accepted_digests.length - idx
+{
+    transition idx < accepted_digests.length && matched < requested_sorted.length {
+        true -> {
+            let lk: LookupResult = u64_bsearch(requested_sorted, accepted_digests[idx], 0, requested_sorted.length, requested_sorted.length);
+            match lk.found {
+                true -> {
+                    transition matched < out_indices.length {
+                        true -> {
+                            out_indices[matched] = idx;
+                            match_resume_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched + 1)
+                        },
+                        false -> ResumeMatchResult { ok: false, matched_len: matched }
+                    }
+                },
+                false -> match_resume_loop(accepted_digests, requested_sorted, idx + 1, out_indices, matched)
+            }
+        },
+        false -> ResumeMatchResult { ok: matched == requested_sorted.length, matched_len: matched }
+    }
+}
+
+public machine match_resume_refresh_keys(
+    accepted_digests: @[u64],
+    requested_sorted: @[u64],
+    out_indices: @mutable [u64]
+) -> ResumeMatchResult {
+    transition requested_sorted.length == 0 {
+        true -> ResumeMatchResult { ok: true, matched_len: 0 },
+        false -> match_resume_loop(accepted_digests, requested_sorted, 0, out_indices, 0)
+    }
+}
+
+// =========================================================================
+// 4. Baseline binary-search lookup & source-diff budget (`source_review.rs`)
+// =========================================================================
+
+public machine find_baseline_package(
+    sorted_baseline_keys: @[u64],
+    target_key: u64
+) -> LookupResult {
+    u64_bsearch(sorted_baseline_keys, target_key, 0, sorted_baseline_keys.length, sorted_baseline_keys.length)
+}
+
+public machine can_append_source_diff(
+    current_len: u64,
+    additional_len: u64
+) -> bool {
+    current_len <= MAXIMUM_SOURCE_DIFF_BYTES && additional_len <= MAXIMUM_SOURCE_DIFF_BYTES - current_len
+}

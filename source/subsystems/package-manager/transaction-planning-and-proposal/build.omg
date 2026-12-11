@@ -1,0 +1,8 @@
+use transaction_planning_and_proposal_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_transaction_planning_and_proposal" };
+    _ = builder.tests.group::<|test|::TransactionPlanningAndProposalTests::run, |test|::with_bufs>();
+}
