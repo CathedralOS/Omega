@@ -53,7 +53,9 @@ impl MachineSidecarIndex {
             let mut rows = program
                 .requirement_invocation_signature_rows()
                 .collect::<Vec<_>>();
-            rows.sort_by_key(|(owner, _)| sidecar_symbol_key(*owner));
+            if rows.len() > 1 {
+                rows.sort_by_key(|(owner, _)| sidecar_symbol_key(*owner));
+            }
             rows
         });
         sidecar_symbol_rows(rows, owner)
@@ -122,9 +124,11 @@ impl MachineSidecarIndex {
                 .collect::<Vec<_>>();
             // The live census appends retained-only handles. Within a supplier,
             // references visit all applications in their original arena order.
-            rows.sort_unstable_by_key(|(owner, handle)| {
-                (sidecar_symbol_key(*owner), handle.arena_index())
-            });
+            if rows.len() > 1 {
+                rows.sort_unstable_by_key(|(owner, handle)| {
+                    (sidecar_symbol_key(*owner), handle.arena_index())
+                });
+            }
             rows
         });
         for &(_, handle) in sidecar_symbol_rows(rows, owner) {
@@ -322,19 +326,21 @@ pub(super) fn visit_static_argument_with_product_head(
     // A named data argument already selects its declaration through its
     // type occurrence. The occurrence retains the supplying invocation even
     // when a generic callable forwards it across a source boundary.
-    let named_data = program.symbols.symbols().nodes().is_valid(argument.symbol)
-        && program.symbols.get(argument.symbol).kind == symbols::SymbolKind::Data
-        && program
-            .type_reference_table
-            .contains_type_reference(argument.type_reference)
-        && matches!(program.type_reference_node(argument.type_reference),
-            TypeReferenceNode::Named { symbol, .. }
-            | TypeReferenceNode::Generic { base_symbol: symbol, .. }
-            if *symbol == argument.symbol);
     if let Some(application) = designated {
         retained.product_application_head(application, argument.symbol);
-    } else if argument.symbol != SymbolHandle::invalid() && !named_data {
-        visit_callable_symbol(program, retained, argument.symbol);
+    } else if argument.symbol != SymbolHandle::invalid() {
+        let named_data = program.symbols.symbols().nodes().is_valid(argument.symbol)
+            && program.symbols.get(argument.symbol).kind == symbols::SymbolKind::Data
+            && program
+                .type_reference_table
+                .contains_type_reference(argument.type_reference)
+            && matches!(program.type_reference_node(argument.type_reference),
+                TypeReferenceNode::Named { symbol, .. }
+                | TypeReferenceNode::Generic { base_symbol: symbol, .. }
+                if *symbol == argument.symbol);
+        if !named_data {
+            visit_callable_symbol(program, retained, argument.symbol);
+        }
     }
     visit_type_reference(program, retained, argument.type_reference);
     if program
@@ -363,6 +369,9 @@ pub fn visit_static_machine_bindings(
     retained: &mut impl TypedReferences,
     application: StaticMachineApplicationHandle,
 ) {
+    if !retained.derived_declaration_references() || !application.is_valid() {
+        return;
+    }
     visit_static_machine_bindings_inner(
         program,
         retained,
@@ -382,6 +391,9 @@ pub fn visit_specialization_bindings(
     retained: &mut impl TypedReferences,
     application: StaticMachineApplicationHandle,
 ) {
+    if !retained.derived_declaration_references() || !application.is_valid() {
+        return;
+    }
     visit_static_machine_bindings_inner(
         program,
         retained,
@@ -444,9 +456,7 @@ fn visit_static_machine_bindings_inner(
             retained.authored_selection(occurrence);
         }
     }
-    if let Some(selection) = &program
-        .static_machine_application(application)
-        .conformance_selection
+    if let Some(selection) = &source.conformance_selection
         && let Some(selected) = selection.application.as_deref()
     {
         visit_closed_conformance_inner(program, retained, selected, visited);
@@ -502,6 +512,9 @@ pub fn visit_closed_conformance(
     retained: &mut impl TypedReferences,
     application: &crate::source_state::ClosedConformanceApplication,
 ) {
+    if !retained.derived_declaration_references() {
+        return;
+    }
     visit_closed_conformance_inner(
         program,
         retained,
@@ -577,32 +590,38 @@ pub(super) fn visit_declaration_dependencies(
     } else {
         visit_product_operand_inputs(program, retained, owner);
     }
-    for (_, selected) in program
-        .data_implementation_applications
-        .iter()
-        .filter(|(_, selected)| selected.lexical_owner == owner)
-    {
-        visit_type_reference(program, retained, selected.source_application);
-        visit_type_reference(program, retained, selected.argument);
-        visit_static_machine_bindings(program, retained, selected.supplying_application);
-        visit_closed_conformance(program, retained, &selected.application);
-        for (_, capture) in program
-            .captured_machine_applications
+    let has_captures = !program.captured_machine_applications.is_empty();
+    if !program.data_implementation_applications.is_empty() {
+        for (_, selected) in program
+            .data_implementation_applications
             .iter()
-            .filter(|(_, capture)| {
-                capture.conformance_application == selected.application
-                    && program
-                        .static_machine_application(capture.supplying_application)
-                        .lexical_owner
-                        == owner
-            })
+            .filter(|(_, selected)| selected.lexical_owner == owner)
         {
-            for body in &capture.declarations {
-                if program
-                    .owned_conformance_realization(body.template)
-                    .is_some()
+            visit_type_reference(program, retained, selected.source_application);
+            visit_type_reference(program, retained, selected.argument);
+            visit_static_machine_bindings(program, retained, selected.supplying_application);
+            visit_closed_conformance(program, retained, &selected.application);
+            if has_captures {
+                for (_, capture) in
+                    program
+                        .captured_machine_applications
+                        .iter()
+                        .filter(|(_, capture)| {
+                            program
+                                .static_machine_application(capture.supplying_application)
+                                .lexical_owner
+                                == owner
+                                && capture.conformance_application == selected.application
+                        })
                 {
-                    visit_symbol(retained, body.instance);
+                    for body in &capture.declarations {
+                        if program
+                            .owned_conformance_realization(body.template)
+                            .is_some()
+                        {
+                            visit_symbol(retained, body.instance);
+                        }
+                    }
                 }
             }
         }
@@ -624,17 +643,17 @@ pub(super) fn visit_declaration_dependencies(
         visit_type_reference(program, retained, selected.argument);
         visit_static_machine_bindings(program, retained, selected.supplying_application);
         visit_closed_conformance(program, retained, &selected.application);
-        if !program.captured_machine_applications.is_empty() {
+        if has_captures {
             for (_, capture) in
                 program
                     .captured_machine_applications
                     .iter()
                     .filter(|(_, capture)| {
-                        capture.conformance_application == selected.application
-                            && program
-                                .static_machine_application(capture.supplying_application)
-                                .lexical_owner
-                                == owner
+                        program
+                            .static_machine_application(capture.supplying_application)
+                            .lexical_owner
+                            == owner
+                            && capture.conformance_application == selected.application
                     })
             {
                 for body in &capture.declarations {

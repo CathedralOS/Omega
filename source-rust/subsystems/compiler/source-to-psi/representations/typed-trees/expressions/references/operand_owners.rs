@@ -51,10 +51,22 @@ impl ProgramOperandOwners {
             if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
                 continue;
             }
-            owners.clear();
-            owners.extend(propagator.owners.expressions.owners(expression));
-            for &owner in &owners {
-                propagator.reset(owner);
+            let mut iter = propagator.owners.expressions.owners(expression);
+            let Some(first) = iter.next() else {
+                continue;
+            };
+            if let Some(second) = iter.next() {
+                owners.clear();
+                owners.push(first);
+                owners.push(second);
+                owners.extend(iter);
+                for &owner in &owners {
+                    propagator.reset(owner);
+                    visit_expression_children(program, &mut propagator, expression);
+                }
+            } else {
+                drop(iter);
+                propagator.reset(first);
                 visit_expression_children(program, &mut propagator, expression);
             }
         }
@@ -74,13 +86,24 @@ impl ProgramOperandOwners {
         {
             return;
         }
-        let owners = self.types.owners(reference).collect::<Vec<_>>();
-        if owners.is_empty() {
+        let mut iter = self.types.owners(reference);
+        let Some(first) = iter.next() else {
             return;
-        }
-        let mut propagator = OperandOwnerPropagator::new(self);
-        for owner in owners {
-            propagator.reset(owner);
+        };
+        if let Some(second) = iter.next() {
+            let mut owners = Vec::with_capacity(4);
+            owners.push(first);
+            owners.push(second);
+            owners.extend(iter);
+            let mut propagator = OperandOwnerPropagator::new(self);
+            for owner in owners {
+                propagator.reset(owner);
+                visit_type_reference_children(program, &mut propagator, reference, None);
+            }
+        } else {
+            drop(iter);
+            let mut propagator = OperandOwnerPropagator::new(self);
+            propagator.reset(first);
             visit_type_reference_children(program, &mut propagator, reference, None);
         }
     }
@@ -158,10 +181,22 @@ impl ProgramOperandOwners {
             {
                 continue;
             }
-            owners.clear();
-            owners.extend(propagator.owners.types.owners(reference));
-            for &owner in &owners {
-                propagator.reset(owner);
+            let mut iter = propagator.owners.types.owners(reference);
+            let Some(first) = iter.next() else {
+                continue;
+            };
+            if let Some(second) = iter.next() {
+                owners.clear();
+                owners.push(first);
+                owners.push(second);
+                owners.extend(iter);
+                for &owner in &owners {
+                    propagator.reset(owner);
+                    visit_type_reference_children(program, &mut propagator, reference, None);
+                }
+            } else {
+                drop(iter);
+                propagator.reset(first);
                 visit_type_reference_children(program, &mut propagator, reference, None);
             }
         }

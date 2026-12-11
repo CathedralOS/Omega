@@ -1,0 +1,99 @@
+use scoped_occurrences_table.omg as sot;
+use sidecar_symbol_index.omg as ssi;
+
+public trait ScopedOccurrencesAndSidecarsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scoped_occurrences_insert_dedup_owners_and_clear()
+    satisfies ScopedOccurrencesAndSidecarsTests::run
+    crashes? Trap
+{
+    mutable heads: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_row: |sot|::ScopedRow = |sot|::ScopedRow { owner: 0u64, ref_slot: 0u64, ref_gen: 0u64, next_link: 0u64 };
+    mutable rows: [|sot|::ScopedRow; 6] = [
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+
+    let r1: |sot|::InsertScopedResult = |sot|::scoped_occurrences_insert(@mutable heads[..], @mutable rows[..], 0u64, 10u64, 2u64, 1u64);
+    require_true(r1.inserted && r1.new_row_count == 1u64);
+
+    // Exact duplicate (owner=10, slot=2, gen=1) is dropped.
+    let r1_dup: |sot|::InsertScopedResult = |sot|::scoped_occurrences_insert(@mutable heads[..], @mutable rows[..], 1u64, 10u64, 2u64, 1u64);
+    require_true(!r1_dup.inserted && r1_dup.new_row_count == 1u64);
+
+    // Single owner fast-path classification.
+    let c1: |sot|::OwnerCardinalityResult = |sot|::classify_handle_owners(@heads[..], @rows[..], 1u64, 2u64, 1u64);
+    require_true(c1.cardinality == |sot|::OWNER_CARD_SINGLE && c1.first_owner == 10u64);
+
+    // Different generation at same slot does not collide with gen=1.
+    let r2: |sot|::InsertScopedResult = |sot|::scoped_occurrences_insert(@mutable heads[..], @mutable rows[..], 1u64, 20u64, 2u64, 2u64);
+    require_true(r2.inserted && r2.new_row_count == 2u64);
+    let c1_still: |sot|::OwnerCardinalityResult = |sot|::classify_handle_owners(@heads[..], @rows[..], 2u64, 2u64, 1u64);
+    require_true(c1_still.cardinality == |sot|::OWNER_CARD_SINGLE && c1_still.first_owner == 10u64);
+
+    // Second owner for (slot=2, gen=1) upgrades cardinality to MULTI.
+    let r3: |sot|::InsertScopedResult = |sot|::scoped_occurrences_insert(@mutable heads[..], @mutable rows[..], 2u64, 30u64, 2u64, 1u64);
+    require_true(r3.inserted && r3.new_row_count == 3u64);
+    let c_multi: |sot|::OwnerCardinalityResult = |sot|::classify_handle_owners(@heads[..], @rows[..], 3u64, 2u64, 1u64);
+    require_true(c_multi.cardinality == |sot|::OWNER_CARD_MULTI && c_multi.first_owner == 10u64);
+
+    // Touched-slot clearing resets heads[2] back to 0.
+    |sot|::clear_touched_heads_loop(@mutable heads[..], @rows[..], 3u64, 0u64);
+    require_true(heads[2u64] == 0u64);
+}
+
+public machine test_sidecar_equal_range_and_single_pass_app_partition()
+    satisfies ScopedOccurrencesAndSidecarsTests::run
+    crashes? Trap
+{
+    mutable sidecar: [|ssi|::SidecarEntry; 5] = [
+        |ssi|::SidecarEntry { sym_idx: 20u64, sym_gen: 1u64, row_handle: 201u64 },
+        |ssi|::SidecarEntry { sym_idx: 10u64, sym_gen: 1u64, row_handle: 101u64 },
+        |ssi|::SidecarEntry { sym_idx: 20u64, sym_gen: 1u64, row_handle: 202u64 },
+        |ssi|::SidecarEntry { sym_idx: 30u64, sym_gen: 2u64, row_handle: 301u64 },
+        |ssi|::SidecarEntry { sym_idx: 20u64, sym_gen: 1u64, row_handle: 203u64 }
+    ];
+    |ssi|::sort_sidecar_rows_loop(@mutable sidecar[..], 5u64, 1u64);
+
+    let r20: |ssi|::SidecarRange = |ssi|::sidecar_symbol_rows_range(@sidecar[..], 5u64, 20u64, 1u64);
+    require_true(r20.start == 1u64 && r20.end == 4u64 && sidecar[1u64].row_handle == 201u64 && sidecar[2u64].row_handle == 202u64 && sidecar[3u64].row_handle == 203u64);
+
+    let r_miss: |ssi|::SidecarRange = |ssi|::sidecar_symbol_rows_range(@sidecar[..], 5u64, 25u64, 1u64);
+    require_true(r_miss.start == r_miss.end);
+
+    require_true(|ssi|::sidecar_symbol_key(1u64, 7u64) == 4294967303u64);
+
+    let candidates: [|ssi|::AppCandidate; 4] = [
+        |ssi|::AppCandidate { handle: 1u64, in_set: true, has_conformance: false },
+        |ssi|::AppCandidate { handle: 2u64, in_set: false, has_conformance: true },
+        |ssi|::AppCandidate { handle: 3u64, in_set: true, has_conformance: true },
+        |ssi|::AppCandidate { handle: 4u64, in_set: true, has_conformance: true }
+    ];
+    mutable out_conf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_inv: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let counts: |ssi|::PartitionCounts = |ssi|::partition_program_applications(@candidates[..], 4u64, @mutable out_conf[..], @mutable out_inv[..]);
+    require_true(counts.conformance_count == 2u64 && counts.invocation_count == 3u64 && out_conf[0u64] == 3u64 && out_conf[1u64] == 4u64 && out_inv[0u64] == 1u64
+        && out_inv[1u64] == 3u64 && out_inv[2u64] == 4u64);
+}
