@@ -141,7 +141,7 @@ use crate::register_model::{
     canonical_aarch64_physical_register_model_identity, validated_aarch64_physical_register_model,
 };
 use crate::register_model::{AARCH64_ACCESSOR_READ, AARCH64_ACCESSOR_WRITE};
-use crate::register_model::{float_scalar_calls, indirect_results, mixed_calls};
+use crate::register_model::{call_keys, float_scalar_calls, indirect_results, mixed_calls};
 use crate::{
     aarch64_aapcs64_mixed_unit_call_keys, aarch64_darwin_mixed_unit_call_keys,
     aarch64_float_scalar_call_keys, aarch64_float_scalar_return_keys,
@@ -2189,12 +2189,7 @@ pub fn aarch64_register_constraint_catalog(
 
     for is_darwin in [false, true] {
         let conv = if is_darwin { darwin } else { aapcs };
-        for (index, key) in aarch64_register_aggregate_call_keys(is_darwin)
-            .into_iter()
-            .enumerate()
-        {
-            let arity = index % 9;
-            let result_count = index / 9 + 1;
+        for (key, arity, result_count) in call_keys::register_aggregate_call_shapes(is_darwin) {
             constraints.push(register_call_row(
                 key,
                 conv,

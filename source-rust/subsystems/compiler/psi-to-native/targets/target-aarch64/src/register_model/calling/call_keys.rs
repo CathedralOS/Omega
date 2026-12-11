@@ -31,10 +31,25 @@ pub fn aarch64_darwin_register_call_keys() -> Vec<RegisterConstraintKey> {
         .collect()
 }
 
-pub fn aarch64_register_aggregate_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
+/// (constraint key, integer inputs, integer result fragments). Keep the ordinary
+/// one- and two-fragment families at their published keys. Private calls with
+/// more than eight integer inputs currently admit only a one-word result.
+pub(super) fn register_aggregate_call_shapes(
+    darwin: bool,
+) -> impl Iterator<Item = (RegisterConstraintKey, usize, usize)> {
     let first = if darwin { 1020 } else { 1000 };
+    let private = if darwin { 40021 } else { 40014 };
+    let ordinary_shapes = (1..=2).flat_map(|results| (0..=8).map(move |inputs| (inputs, results)));
+    let private_shapes = (9..=15).map(|inputs| (inputs, 1));
     (first..first + 18)
-        .map(RegisterConstraintKey::call)
+        .zip(ordinary_shapes)
+        .chain((private..private + 7).zip(private_shapes))
+        .map(|(key, (inputs, results))| (RegisterConstraintKey::call(key), inputs, results))
+}
+
+pub fn aarch64_register_aggregate_call_keys(darwin: bool) -> Vec<RegisterConstraintKey> {
+    register_aggregate_call_shapes(darwin)
+        .map(|(key, _, _)| key)
         .collect()
 }
 
