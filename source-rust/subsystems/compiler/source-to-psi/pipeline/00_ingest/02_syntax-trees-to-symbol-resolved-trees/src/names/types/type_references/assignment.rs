@@ -56,22 +56,24 @@ pub(in crate::names) fn assign_generic_application_origin_symbols(
     }
 }
 
-const SLOT_FLAG_IMPLEMENTATION: u8 = 1 << 0;
-const SLOT_FLAG_PROPOSITION: u8 = 1 << 1;
-const SLOT_FLAG_MACHINE_IDENTITY: u8 = 1 << 2;
+pub(in crate::names) const SLOT_FLAG_IMPLEMENTATION: u8 = 1 << 0;
+pub(in crate::names) const SLOT_FLAG_PROPOSITION: u8 = 1 << 1;
+pub(in crate::names) const SLOT_FLAG_MACHINE_IDENTITY: u8 = 1 << 2;
+pub(in crate::names) const SLOT_FLAG_ALL: u8 =
+    SLOT_FLAG_IMPLEMENTATION | SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY;
 
 /*
     Packed per-trait parameter slot bitmasks in one flat sorted table:
     eliminates three separate `Vec<(SymbolHandle, Vec<bool>)>` allocations and
     replaces O(T) linear scans with O(log T) binary search.
 */
-struct TraitParameterSlotTable {
+pub(in crate::names) struct TraitParameterSlotTable {
     traits: Vec<(SymbolHandle, u32, u32)>,
     flags: Vec<u8>,
 }
 
 impl TraitParameterSlotTable {
-    fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
+    pub(in crate::names) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
         let mut traits = Vec::with_capacity(program.roots.traits.len());
         let mut flags = Vec::new();
         for trait_definition in program.roots.traits.iter() {
@@ -124,7 +126,7 @@ impl TraitParameterSlotTable {
     }
 }
 
-fn assign_packed_trait_slot_arguments(
+pub(in crate::names) fn assign_packed_trait_slot_arguments(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
     local_type_parameters: &[TypeParameter],
@@ -740,204 +742,6 @@ pub(in crate::names) fn assign_type_reference_symbols(
             all_slots,
         );
     });
-}
-
-/*
-    Reclassify arguments in declaration-identity machine slots after the
-    selected trait has supplied their categories. Type-reference parsing keeps
-    `Trait::requirement` as one delimiter-safe named leaf; this pass binds that
-    leaf to the exact State symbol without pretending it is a runtime type.
-    Assign the implementation, proposition, and machine-identity slot symbols
-    of one conformance-bound argument list: look up the bound trait in the slot
-    tables, then delegate each kind to its argument walker.
-*/
-#[allow(clippy::too_many_arguments)]
-pub(in crate::names) fn assign_trait_bound_slot_argument_symbols(
-    symbols: &SymbolTable,
-    child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    local_type_parameters: &[TypeParameter],
-    bound_trait_symbol: SymbolHandle,
-    arguments: HandleSpan<TypeReference>,
-    trait_implementation_slots: &[(SymbolHandle, Vec<bool>)],
-    trait_proposition_slots: &[(SymbolHandle, Vec<bool>)],
-    trait_machine_identity_slots: &[(SymbolHandle, Vec<bool>)],
-) {
-    assign_trait_implementation_argument_symbols(
-        symbols,
-        child_type_references,
-        local_type_parameters,
-        bound_trait_symbol,
-        arguments,
-        trait_implementation_slots,
-    );
-    if let Some((_, proposition_slots)) = trait_proposition_slots
-        .iter()
-        .find(|(symbol, _)| *symbol == bound_trait_symbol)
-    {
-        assign_proposition_family_argument_symbols(
-            symbols,
-            child_type_references,
-            local_type_parameters,
-            arguments,
-            proposition_slots,
-        );
-    }
-    if let Some((_, machine_slots)) = trait_machine_identity_slots
-        .iter()
-        .find(|(symbol, _)| *symbol == bound_trait_symbol)
-    {
-        assign_machine_declaration_identity_argument_symbols(
-            symbols,
-            child_type_references,
-            local_type_parameters,
-            arguments,
-            machine_slots,
-        );
-    }
-}
-
-/*
-    A trait's ordered binder slots classify its written arguments. Ordinary
-    type lookup excludes code maps; only an implementation slot (either legacy
-    `Impl satisfies Trait` or `const Impl: Trait`) can select one. Lexical
-    binders shadow global declarations even when their kind is wrong, so
-    checking diagnoses the selected binder rather than admitting a fallback.
-*/
-pub(in crate::names) fn assign_trait_implementation_argument_symbols(
-    symbols: &SymbolTable,
-    child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    local_type_parameters: &[TypeParameter],
-    trait_symbol: SymbolHandle,
-    arguments: HandleSpan<TypeReference>,
-    trait_implementation_slots: &[(SymbolHandle, Vec<bool>)],
-) {
-    if !trait_symbol.is_valid() {
-        return;
-    }
-    let Some((_, implementation_slots)) = trait_implementation_slots
-        .iter()
-        .find(|(symbol, _)| *symbol == trait_symbol)
-    else {
-        return;
-    };
-    for (argument, &is_implementation) in child_type_references
-        .span_mut_or_empty(arguments)
-        .iter_mut()
-        .zip(implementation_slots)
-    {
-        if !is_implementation {
-            continue;
-        }
-        let (selected, name) = match argument {
-            TypeReference::Named { symbol, name, .. } => (symbol, &*name),
-            TypeReference::Generic(generic) => {
-                (&mut generic.storage.base_symbol, &generic.storage.base_name)
-            }
-            _ => continue,
-        };
-        *selected = local_type_parameters
-            .iter()
-            .find(|parameter| parameter.name.as_str() == name.as_str())
-            .map(|parameter| parameter.symbol)
-            .unwrap_or_else(|| top_level_symbol_for_source(symbols, SymbolKind::Conformance, name));
-    }
-}
-
-pub(in crate::names) fn assign_machine_declaration_identity_argument_symbols(
-    symbols: &SymbolTable,
-    child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    local_type_parameters: &[TypeParameter],
-    arguments: HandleSpan<TypeReference>,
-    machine_slots: &[bool],
-) {
-    for (argument, is_machine_identity) in child_type_references
-        .span_mut_or_empty(arguments)
-        .iter_mut()
-        .zip(machine_slots)
-    {
-        if !is_machine_identity {
-            continue;
-        }
-        let TypeReference::Named { symbol, name, .. } = argument else {
-            continue;
-        };
-        let local = local_type_parameters
-            .iter()
-            .find(|parameter| parameter.name.as_str() == name.as_str())
-            .map(|parameter| parameter.symbol)
-            .unwrap_or_else(SymbolHandle::invalid);
-        if local.is_valid() {
-            *symbol = local;
-            continue;
-        }
-
-        let rendered = name.as_str();
-        let exact_requirement = rendered
-            .rsplit_once("::")
-            .and_then(|(owner, requirement)| {
-                let owner = symbols.find_top_level_by_name_and_kinds_from_source(
-                    owner,
-                    &[SymbolKind::Trait],
-                    name.source_span(),
-                )?;
-                symbols.find_child_by_name_and_kind(owner, requirement, SymbolKind::State)
-            })
-            .unwrap_or_else(SymbolHandle::invalid);
-        *symbol = if exact_requirement.is_valid() {
-            exact_requirement
-        } else {
-            resolve_free_machine_entry_state_symbol(symbols, name)
-        };
-    }
-}
-
-pub(in crate::names) fn assign_proposition_family_argument_symbols(
-    symbols: &SymbolTable,
-    child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    local_type_parameters: &[TypeParameter],
-    arguments: HandleSpan<TypeReference>,
-    proposition_slots: &[bool],
-) {
-    for (argument, is_proposition) in child_type_references
-        .span_mut_or_empty(arguments)
-        .iter_mut()
-        .zip(proposition_slots)
-    {
-        if !is_proposition {
-            continue;
-        }
-        // A proposition generic over types names its declaration as the
-        // application's base (`same_count<T>`); its arguments are types,
-        // resolved with the others.
-        if let TypeReference::Generic(generic) = argument {
-            let storage = &mut generic.storage;
-            if !storage.base_symbol.is_valid() {
-                storage.base_symbol = crate::names::lookup::top_level_symbol_for_source(
-                    symbols,
-                    SymbolKind::MathematicalDefinition,
-                    &storage.base_name,
-                );
-            }
-            continue;
-        }
-        let TypeReference::Named { symbol, name, .. } = argument else {
-            continue;
-        };
-        let local = local_type_parameters
-            .iter()
-            .find(|parameter| parameter.name.as_str() == name.as_str())
-            .map(|parameter| parameter.symbol)
-            .unwrap_or_else(SymbolHandle::invalid);
-        *symbol = if local.is_valid() {
-            local
-        } else {
-            crate::names::lookup::top_level_symbol_for_source(
-                symbols,
-                SymbolKind::MathematicalDefinition,
-                name,
-            )
-        };
-    }
 }
 
 pub(in crate::names) fn assign_type_reference_symbol_with_locals_and_constraints(

@@ -6,11 +6,10 @@ use symbols::{SymbolHandle, SymbolKind};
 use crate::names::expressions::assign_expression_table_symbols;
 use crate::names::lookup::top_level_symbol_for_source;
 use crate::names::scopes::{LexicalRequirements, MachineScope};
-use crate::names::top_level::{SignatureSymbolTables, next_child_of_kind, trait_parameter_tables};
+use crate::names::top_level::{SignatureSymbolTables, TraitParameterSlots, next_child_of_kind};
 use crate::names::type_references::{
-    assign_machine_declaration_identity_argument_symbols,
-    assign_proposition_family_argument_symbols,
-    assign_type_reference_argument_symbols_with_constraints,
+    SLOT_FLAG_IMPLEMENTATION, SLOT_FLAG_MACHINE_IDENTITY, SLOT_FLAG_PROPOSITION,
+    assign_packed_trait_slot_arguments, assign_type_reference_argument_symbols_with_constraints,
     assign_type_reference_symbol_with_locals_and_constraints,
 };
 use crate::source_resolved::data::TypeParameterKind;
@@ -19,17 +18,17 @@ use source_declarations::MachineSupplyMode;
 pub(in crate::names) fn assign_machine_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    trait_slots: &TraitParameterSlots,
 ) -> Vec<Diagnostic> {
-    let top_level_requirement_symbols = program
+    let top_level_requirement_symbols: arena::HandleSet<symbols::Symbol> = program
         .machines
         .iter()
         .filter_map(|machine| {
             matches!(machine.supply_mode, MachineSupplyMode::TopLevelRequirement)
                 .then_some(machine.symbol)
         })
-        .collect::<Vec<_>>();
+        .collect();
     let mut diagnostics = Vec::new();
-    let trait_slots = trait_parameter_tables(program, symbols);
     program.machines.for_each_mut(|machine| {
         machine.attached_data_symbol = machine
             .attached_data
@@ -193,7 +192,7 @@ pub(in crate::names) fn assign_machine_symbols(
             state_parameters,
             child_type_references,
             type_constraints,
-            trait_slots: &trait_slots,
+            trait_slots,
         }
         .resolve_type_parameter_kind_symbols(
             machine.type_parameters,
@@ -209,7 +208,7 @@ pub(in crate::names) fn assign_machine_symbols(
             attached_data_symbol: machine.attached_data_symbol,
             owned_data: &[],
             prior_statements: &[],
-        contract_result_data: symbols::SymbolHandle::invalid(),
+            contract_result_data: symbols::SymbolHandle::invalid(),
             inherited_data_members: None,
             data_definitions,
             type_aliases,
@@ -222,11 +221,17 @@ pub(in crate::names) fn assign_machine_symbols(
             type_constraints,
         };
 
-        for equation in declarations.declared_type_equations.span_mut_or_empty(machine.declared_type_equations) {
+        for equation in declarations
+            .declared_type_equations
+            .span_mut_or_empty(machine.declared_type_equations)
+        {
             for reference in [&mut equation.parameter, &mut equation.definition] {
                 assign_type_reference_symbol_with_locals_and_constraints(
-                    symbols, child_type_references, type_constraints,
-                    &local_type_parameters, reference,
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    &local_type_parameters,
+                    reference,
                 );
             }
         }
@@ -240,11 +245,11 @@ pub(in crate::names) fn assign_machine_symbols(
                 type_constraints,
                 &local_type_parameters,
                 &mut owned_data.type_reference,
-);
+            );
             if owned_data.initial_value.is_valid() {
                 assign_expression_table_symbols(
                     symbols,
-&expression_scope,
+                    &expression_scope,
                     &[],
                     SymbolHandle::invalid(),
                     expression_table,
@@ -332,9 +337,13 @@ pub(in crate::names) fn assign_machine_symbols(
                         );
                         conformance.symbol = SymbolHandle::invalid();
                     } else if !names_operator
-                        && symbols.find_child_by_name_and_kind(
-                            conformance.symbol, requirement.as_str(), SymbolKind::State,
-                        ).is_none()
+                        && symbols
+                            .find_child_by_name_and_kind(
+                                conformance.symbol,
+                                requirement.as_str(),
+                                SymbolKind::State,
+                            )
+                            .is_none()
                     {
                         diagnostics.push(
                             Diagnostic::error(format!(
@@ -361,13 +370,14 @@ pub(in crate::names) fn assign_machine_symbols(
                 &local_type_parameters,
                 conformance.arguments,
             );
-            crate::names::type_references::assign_trait_implementation_argument_symbols(
+            assign_packed_trait_slot_arguments(
                 symbols,
                 child_type_references,
                 &local_type_parameters,
                 conformance.symbol,
                 conformance.arguments,
-                &trait_slots.implementation_slots,
+                &trait_slots.slots,
+                SLOT_FLAG_IMPLEMENTATION,
             );
             crate::names::type_references::assign_type_argument_value_expression_symbols(
                 symbols,
@@ -388,32 +398,15 @@ pub(in crate::names) fn assign_machine_symbols(
                     conformance.via_expression,
                 );
             }
-            if target_is_trait
-                && let Some((_, proposition_slots)) = trait_slots
-                    .proposition_slots
-                    .iter()
-                    .find(|(symbol, _)| *symbol == conformance.symbol)
-            {
-                assign_proposition_family_argument_symbols(
+            if target_is_trait {
+                assign_packed_trait_slot_arguments(
                     symbols,
                     child_type_references,
                     &local_type_parameters,
+                    conformance.symbol,
                     conformance.arguments,
-                    proposition_slots,
-                );
-            }
-            if target_is_trait
-                && let Some((_, machine_slots)) = trait_slots
-                    .machine_identity_slots
-                    .iter()
-                    .find(|(symbol, _)| *symbol == conformance.symbol)
-            {
-                assign_machine_declaration_identity_argument_symbols(
-                    symbols,
-                    child_type_references,
-                    &local_type_parameters,
-                    conformance.arguments,
-                    machine_slots,
+                    &trait_slots.slots,
+                    SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY,
                 );
             }
         }
@@ -424,7 +417,7 @@ pub(in crate::names) fn assign_machine_symbols(
             type_constraints,
             &local_type_parameters,
             &mut machine.conformance_bounds,
-            &trait_slots,
+            trait_slots,
         );
 
         for state in machine_state_handles
@@ -452,7 +445,7 @@ pub(in crate::names) fn assign_machine_symbols(
                     type_constraints,
                     &local_type_parameters,
                     &mut parameter.type_reference,
-);
+                );
             }
 
             if let Some(return_type) = &mut state.return_type {
@@ -462,49 +455,68 @@ pub(in crate::names) fn assign_machine_symbols(
                     type_constraints,
                     &local_type_parameters,
                     return_type,
-);
+                );
             }
         }
     });
 
-    let origins = machines
-        .iter()
-        .map(|machine| {
-            let origin = &machine.generic_data_origin;
-            if !origin.template_source.is_source_backed() {
-                return None;
-            }
-            let mut candidates = machines.iter().filter(|template| {
+    if machines.iter().any(|machine| {
+        machine
+            .generic_data_origin
+            .template_source
+            .is_source_backed()
+    }) {
+        let span_key =
+            |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
+        let mut templates = machines
+            .iter()
+            .filter(|template| {
                 !template
                     .generic_data_origin
                     .template_source
                     .is_source_backed()
-                    && template.name.source_span() == origin.template_source.source_span()
-            });
-            match (candidates.next(), candidates.next()) {
-                (Some(template), None) => Some((template.symbol, machine.attached_data_symbol)),
-                _ => {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            "internal compiler error: generic-data method does not map to a unique template declaration",
-                        )
-                        .with_source_span(origin.template_source.source_span())
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                        ),
-                    );
-                    None
+            })
+            .map(|template| (span_key(template.name.source_span()), template.symbol))
+            .collect::<Vec<_>>();
+        templates.sort_by_key(|(key, _)| *key);
+        let origins = machines
+            .iter()
+            .map(|machine| {
+                let origin = &machine.generic_data_origin;
+                if !origin.template_source.is_source_backed() {
+                    return None;
                 }
+                let key = span_key(origin.template_source.source_span());
+                let position = templates.partition_point(|(candidate, _)| *candidate < key);
+                let first = templates.get(position).filter(|(candidate, _)| *candidate == key);
+                let duplicate = templates
+                    .get(position + 1)
+                    .is_some_and(|(candidate, _)| *candidate == key);
+                match (first, duplicate) {
+                    (Some(&(_, template)), false) => Some((template, machine.attached_data_symbol)),
+                    _ => {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "internal compiler error: generic-data method does not map to a unique template declaration",
+                            )
+                            .with_source_span(origin.template_source.source_span())
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                            ),
+                        );
+                        None
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut origins = origins.into_iter();
+        machines.for_each_mut(|machine| {
+            if let Some((template, owner)) = origins.next().flatten() {
+                machine.generic_data_origin.template = template;
+                machine.generic_data_origin.closed_owner = owner;
             }
-        })
-        .collect::<Vec<_>>();
-    let mut origins = origins.into_iter();
-    machines.for_each_mut(|machine| {
-        if let Some((template, owner)) = origins.next().flatten() {
-            machine.generic_data_origin.template = template;
-            machine.generic_data_origin.closed_owner = owner;
-        }
-    });
+        });
+    }
     diagnostics
 }
 
@@ -534,9 +546,10 @@ mod tests {
 
     fn assign(program: &mut SymbolResolvedTrees) {
         let symbols = program.symbols.clone();
+        let trait_slots = crate::names::top_level::trait_parameter_tables(program, &symbols);
         // The fixture attaches a machine after parsing, so assignment can also
         // emit the ordinary data-owned machine refusal.
-        let _ = assign_machine_symbols(program, &symbols);
+        let _ = assign_machine_symbols(program, &symbols, &trait_slots);
     }
 
     fn assert_generic_application(

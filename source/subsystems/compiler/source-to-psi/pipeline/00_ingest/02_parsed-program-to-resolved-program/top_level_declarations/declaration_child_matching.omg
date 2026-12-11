@@ -1,0 +1,131 @@
+// Stage 02 top-level declaration child-cursor matching, type-parameter symbol kind
+// selection, and transparent trait refinement validation.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level/{top_level.rs,traits.rs}.
+
+public const DECLARATION_ABSENT: u32 = 4294967295u32;
+
+public const SYMBOL_KIND_TYPE_PARAMETER: u32 = 1u32;
+public const SYMBOL_KIND_CONFORMANCE_PARAMETER: u32 = 2u32;
+public const SYMBOL_KIND_PROPOSITION_PARAMETER: u32 = 3u32;
+public const SYMBOL_KIND_MACHINE_PARAMETER: u32 = 4u32;
+public const SYMBOL_KIND_STATE: u32 = 5u32;
+public const SYMBOL_KIND_FIELD: u32 = 6u32;
+public const SYMBOL_KIND_PARAMETER: u32 = 7u32;
+public const SYMBOL_KIND_MACHINE: u32 = 8u32;
+
+public const BINDER_KIND_TYPE: u32 = 0u32;
+public const BINDER_KIND_IMPLEMENTATION: u32 = 1u32;
+public const BINDER_KIND_PROPOSITION: u32 = 2u32;
+public const BINDER_KIND_MACHINE: u32 = 3u32;
+public const BINDER_KIND_OTHER: u32 = 4u32;
+
+public const REFINEMENT_CHECK_OK: u32 = 0u32;
+public const REFINEMENT_CHECK_REFINES_REFINEMENT: u32 = 1u32;
+public const REFINEMENT_CHECK_REQUIRES_REFINEMENT: u32 = 2u32;
+
+public data ChildSymbolRow [copy] {
+    symbol: u32;
+    symbol_kind: u32;
+}
+
+public data ChildCursorMatchResult [copy] {
+    matched_symbol: u32;
+    next_cursor: u64;
+}
+
+// Expected child symbol kind for a trait or callable-signature type parameter.
+public machine expected_trait_or_callable_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    match binder_kind {
+        1u32 -> SYMBOL_KIND_CONFORMANCE_PARAMETER,
+        2u32 -> SYMBOL_KIND_PROPOSITION_PARAMETER,
+        3u32 -> SYMBOL_KIND_MACHINE_PARAMETER,
+        _ -> SYMBOL_KIND_TYPE_PARAMETER
+    }
+}
+
+// Expected child symbol kind for a machine declaration's type parameter.
+public machine expected_machine_binder_kind(
+    binder_kind: u32
+) -> u32 {
+    match binder_kind {
+        3u32 -> SYMBOL_KIND_MACHINE_PARAMETER,
+        _ -> SYMBOL_KIND_TYPE_PARAMETER
+    }
+}
+
+// Advance a declaration's child cursor, optionally skipping nested machine symbols,
+// and return the next child only when its SymbolKind matches `expected_kind`.
+public machine match_next_child_of_kind(
+    children: @[ChildSymbolRow],
+    cursor: u64,
+    expected_kind: u32,
+    skip_nested_machines: bool
+) -> ChildCursorMatchResult
+    terminates?
+{
+    let aligned_cursor: u64 = advance_past_skipped(children, cursor, skip_nested_machines);
+    transition aligned_cursor >= children.length {
+        true -> ChildCursorMatchResult {
+                matched_symbol: DECLARATION_ABSENT,
+                next_cursor: aligned_cursor
+            },
+        false -> {
+            let row: ChildSymbolRow = children[aligned_cursor];
+            let next_cursor: u64 = aligned_cursor +% 1u64;
+            match row.symbol_kind == expected_kind {
+                true -> ChildCursorMatchResult { matched_symbol: row.symbol, next_cursor: next_cursor },
+                false -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: next_cursor }
+            }
+        }
+    }
+
+    machine advance_past_skipped(
+        children: @[ChildSymbolRow],
+        current_cursor: u64,
+        skip_nested_machines: bool
+    ) -> u64
+        terminates?
+    {
+        transition current_cursor >= children.length || skip_nested_machines == false {
+            true -> current_cursor,
+            false ->
+                match children[current_cursor].symbol_kind == SYMBOL_KIND_MACHINE {
+                    true -> advance_past_skipped(children, current_cursor +% 1u64, skip_nested_machines),
+                    false -> current_cursor
+                }
+        }
+    }
+}
+
+machine bitmap_contains_symbol(
+    bitmap: @[u64],
+    symbol: u32
+) -> bool {
+    let word_index: u64 = (symbol as u64) >> 6u64;
+    let bit_offset: u64 = (symbol as u64) & 63u64;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    match symbol != DECLARATION_ABSENT && word_index < bitmap.length {
+        true -> (bitmap[word_index] & bit_mask) != 0u64,
+        false -> false
+    }
+}
+
+// Validate a trait's `refines` target and `requires` target against the set of
+// transparent refinements: a refinement cannot refine another refinement, and a
+// trait cannot require a refinement as a conformance target.
+public machine validate_trait_refinement_edge(
+    refinement_bitmap: @[u64],
+    target_trait_symbol: u32,
+    is_refines_clause: bool
+) -> u32 {
+    match bitmap_contains_symbol(refinement_bitmap, target_trait_symbol) {
+        false -> REFINEMENT_CHECK_OK,
+        true ->
+            match is_refines_clause {
+                true -> REFINEMENT_CHECK_REFINES_REFINEMENT,
+                false -> REFINEMENT_CHECK_REQUIRES_REFINEMENT
+            }
+    }
+}

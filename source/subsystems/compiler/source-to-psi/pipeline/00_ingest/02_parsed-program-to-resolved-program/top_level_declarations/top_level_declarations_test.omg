@@ -1,0 +1,229 @@
+use declaration_child_matching.omg;
+use machine_satisfaction_and_origins.omg;
+
+public trait Stage02TopLevelDeclarationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Binder symbol-kind mapping and positional child cursor matching skip nested machines when requested.
+public machine test_type_parameter_symbol_kind_and_child_cursor_matching()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |declaration_child_matching|::expected_trait_or_callable_binder_kind(|declaration_child_matching|::BINDER_KIND_IMPLEMENTATION),
+        |declaration_child_matching|::SYMBOL_KIND_CONFORMANCE_PARAMETER
+    );
+    assert_equal_u32(
+        |declaration_child_matching|::expected_trait_or_callable_binder_kind(|declaration_child_matching|::BINDER_KIND_PROPOSITION),
+        |declaration_child_matching|::SYMBOL_KIND_PROPOSITION_PARAMETER
+    );
+    assert_equal_u32(
+        |declaration_child_matching|::expected_machine_binder_kind(|declaration_child_matching|::BINDER_KIND_MACHINE),
+        |declaration_child_matching|::SYMBOL_KIND_MACHINE_PARAMETER
+    );
+
+    mutable children: [|declaration_child_matching|::ChildSymbolRow; 3];
+    children[0u64] = |declaration_child_matching|::ChildSymbolRow {
+        symbol: 10u32,
+        symbol_kind: |declaration_child_matching|::SYMBOL_KIND_MACHINE
+    };
+    children[1u64] = |declaration_child_matching|::ChildSymbolRow {
+        symbol: 11u32,
+        symbol_kind: |declaration_child_matching|::SYMBOL_KIND_TYPE_PARAMETER
+    };
+    children[2u64] = |declaration_child_matching|::ChildSymbolRow {
+        symbol: 12u32,
+        symbol_kind: |declaration_child_matching|::SYMBOL_KIND_STATE
+    };
+
+    let first: |declaration_child_matching|::ChildCursorMatchResult = |declaration_child_matching|::match_next_child_of_kind(
+        @children[..],
+        0u64,
+        |declaration_child_matching|::SYMBOL_KIND_TYPE_PARAMETER,
+        true
+    );
+    assert_equal_u32(first.matched_symbol, 11u32);
+
+    let second: |declaration_child_matching|::ChildCursorMatchResult = |declaration_child_matching|::match_next_child_of_kind(
+        @children[..],
+        first.next_cursor,
+        |declaration_child_matching|::SYMBOL_KIND_STATE,
+        true
+    );
+    assert_equal_u32(second.matched_symbol, 12u32);
+}
+
+// 2. Transparent refinement validation rejects both refining and requiring another refinement.
+public machine test_trait_refinement_and_requirement_rejection_policy()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable refinement_bitmap: [u64; 1];
+    // Trait symbol 7 is a transparent refinement; trait symbol 8 is an ordinary trait.
+    refinement_bitmap[0u64] = 1u64 << 7u64;
+
+    assert_equal_u32(
+        |declaration_child_matching|::validate_trait_refinement_edge(@refinement_bitmap[..], 7u32, true),
+        |declaration_child_matching|::REFINEMENT_CHECK_REFINES_REFINEMENT
+    );
+    assert_equal_u32(
+        |declaration_child_matching|::validate_trait_refinement_edge(@refinement_bitmap[..], 7u32, false),
+        |declaration_child_matching|::REFINEMENT_CHECK_REQUIRES_REFINEMENT
+    );
+    assert_equal_u32(
+        |declaration_child_matching|::validate_trait_refinement_edge(@refinement_bitmap[..], 8u32, true),
+        |declaration_child_matching|::REFINEMENT_CHECK_OK
+    );
+}
+
+// 3. Machine attachment policy and satisfaction target classification cover every refusal and admission path.
+public machine test_machine_attachment_policy_and_satisfaction_classification()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Ordinary selected data-owned machine is refused; bodyless toolchain primitive and provider_defaults pass.
+    assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, true, false, false), true);
+    assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, false, true, false), false);
+    assert_equal_bool(|machine_satisfaction_and_origins|::is_data_owned_machine_refused(true, true, true, false, true), false);
+
+    // Ordinary machine target is refused; explicit top-level boundary requirement is admitted.
+    let ordinary_refusal: |machine_satisfaction_and_origins|::MachineSatisfactionClassification = |machine_satisfaction_and_origins|::classify_machine_satisfaction_target(
+        true,
+        false,
+        40u32,
+        false,
+        |machine_satisfaction_and_origins|::MACHINE_ABSENT,
+        false,
+        false,
+        false
+    );
+    assert_equal_u32(ordinary_refusal.outcome, |machine_satisfaction_and_origins|::SATISFACTION_OUTCOME_REFUSE_ORDINARY_MACHINE);
+
+    let requirement_ok: |machine_satisfaction_and_origins|::MachineSatisfactionClassification = |machine_satisfaction_and_origins|::classify_machine_satisfaction_target(
+        true,
+        false,
+        41u32,
+        true,
+        |machine_satisfaction_and_origins|::MACHINE_ABSENT,
+        false,
+        false,
+        false
+    );
+    assert_equal_u32(requirement_ok.outcome, |machine_satisfaction_and_origins|::SATISFACTION_OUTCOME_TOP_LEVEL_REQUIREMENT);
+    assert_equal_u32(requirement_ok.selected_symbol, 41u32);
+
+    // Transparent refinement target is refused; ordinary trait with matching state is admitted.
+    let refinement_refusal: |machine_satisfaction_and_origins|::MachineSatisfactionClassification = |machine_satisfaction_and_origins|::classify_machine_satisfaction_target(
+        true,
+        false,
+        |machine_satisfaction_and_origins|::MACHINE_ABSENT,
+        false,
+        50u32,
+        true,
+        false,
+        true
+    );
+    assert_equal_u32(refinement_refusal.outcome, |machine_satisfaction_and_origins|::SATISFACTION_OUTCOME_REFUSE_TRANSPARENT_REFINEMENT);
+
+    let trait_ok: |machine_satisfaction_and_origins|::MachineSatisfactionClassification = |machine_satisfaction_and_origins|::classify_machine_satisfaction_target(
+        true,
+        false,
+        |machine_satisfaction_and_origins|::MACHINE_ABSENT,
+        false,
+        51u32,
+        false,
+        false,
+        true
+    );
+    assert_equal_u32(trait_ok.outcome, |machine_satisfaction_and_origins|::SATISFACTION_OUTCOME_TRAIT_TARGET);
+    assert_equal_u32(trait_ok.selected_symbol, 51u32);
+    assert_equal_bool(trait_ok.target_is_trait, true);
+}
+
+// 4. Generic-data template binary search detects unique matches, missing spans, and duplicate spans.
+public machine test_generic_data_template_unique_binary_search()
+    satisfies Stage02TopLevelDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable templates: [|machine_satisfaction_and_origins|::MachineTemplateSpanRow; 3];
+    templates[0u64] = |machine_satisfaction_and_origins|::MachineTemplateSpanRow {
+        source_id: 1u32,
+        span_start: 10u32,
+        span_end: 20u32,
+        template_symbol: 100u32
+    };
+    templates[1u64] = |machine_satisfaction_and_origins|::MachineTemplateSpanRow {
+        source_id: 2u32,
+        span_start: 30u32,
+        span_end: 45u32,
+        template_symbol: 200u32
+    };
+    templates[2u64] = |machine_satisfaction_and_origins|::MachineTemplateSpanRow {
+        source_id: 2u32,
+        span_start: 30u32,
+        span_end: 45u32,
+        template_symbol: 201u32
+    };
+
+    let unique: |machine_satisfaction_and_origins|::TemplateOriginLookupResult = |machine_satisfaction_and_origins|::lookup_unique_generic_data_template(
+        @templates[..],
+        1u32,
+        10u32,
+        20u32
+    );
+    assert_equal_u32(unique.status, |machine_satisfaction_and_origins|::TEMPLATE_LOOKUP_UNIQUE);
+    assert_equal_u32(unique.template_symbol, 100u32);
+
+    let ambiguous: |machine_satisfaction_and_origins|::TemplateOriginLookupResult = |machine_satisfaction_and_origins|::lookup_unique_generic_data_template(
+        @templates[..],
+        2u32,
+        30u32,
+        45u32
+    );
+    assert_equal_u32(ambiguous.status, |machine_satisfaction_and_origins|::TEMPLATE_LOOKUP_AMBIGUOUS);
+
+    let missing: |machine_satisfaction_and_origins|::TemplateOriginLookupResult = |machine_satisfaction_and_origins|::lookup_unique_generic_data_template(
+        @templates[..],
+        3u32,
+        0u32,
+        5u32
+    );
+    assert_equal_u32(missing.status, |machine_satisfaction_and_origins|::TEMPLATE_LOOKUP_MISSING);
+}
