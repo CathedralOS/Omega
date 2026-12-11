@@ -1418,6 +1418,21 @@ public machine build_token_model(
             inline_start: st.pend_inl_start,
             trailing_idx: 0
         };
+        // Fused `|alias|::` module-alias tagging (mirrors Rust `stream.rs` 1:1).
+        match t_kind == FK_COLON2 && tok_cnt >= 3 {
+            true ->
+                match tokens[tok_cnt - 3].kind == FK_PIPE && tokens[tok_cnt - 2].kind == FK_IDENT && tokens[tok_cnt - 1].kind == FK_PIPE {
+                    true -> {
+                        mark_pipe_alias_part(tokens, tok_cnt - 3);
+                        mark_pipe_alias_part(tokens, tok_cnt - 2);
+                        mark_pipe_alias_part(tokens, tok_cnt - 1);
+                    },
+                    _ -> {
+                    }
+                },
+            _ -> {
+            }
+        };
         ModelState {
             pos: t_end,
             tok_cnt: tok_cnt + 1,
@@ -1433,5 +1448,25 @@ public machine build_token_model(
             err_code: STREAM_OK,
             ok: true
         }
+    }
+
+    machine mark_pipe_alias_part(
+        tokens: @mutable [CodeToken],
+        idx: u64
+    )
+        requires idx < tokens.length
+    {
+        let old: CodeToken = tokens[idx];
+        tokens[idx] = CodeToken {
+            kind: old.kind,
+            flags: old.flags | FLAG_PIPE_ALIAS,
+            leading_len: old.leading_len,
+            inline_len: old.inline_len,
+            start: old.start,
+            len: old.len,
+            leading_start: old.leading_start,
+            inline_start: old.inline_start,
+            trailing_idx: old.trailing_idx
+        };
     }
 }

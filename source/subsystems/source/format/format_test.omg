@@ -235,4 +235,10 @@ machine fmt_generics_lifetimes_and_no_punct_glue(
     let cmt_only: [u8; 16] = "// header only\n\n";
     let cmt_exp: [u8; 15] = "// header only\n";
     require_true(check_format_exact(bufs, @cmt_only[..], @cmt_exp[..]));
+
+    // Fused `FLAG_PIPE_ALIAS` tagging inside `build_token_model` marks `|`, `m`, `|` directly.
+    let alias_src: [u8; 8] = "|m|::v()";
+    let ameta: |st|::TokenModelMeta = |st|::build_token_model(@alias_src[..], @mutable bufs.ws.tokens[..], @mutable bufs.ws.comments[..]);
+    require_true(ameta.ok && ameta.token_count == 7 && (bufs.ws.tokens[0].flags & |st|::FLAG_PIPE_ALIAS) != 0 && (bufs.ws.tokens[1].flags & |st|::FLAG_PIPE_ALIAS) != 0
+        && (bufs.ws.tokens[2].flags & |st|::FLAG_PIPE_ALIAS) != 0 && (bufs.ws.tokens[3].flags & |st|::FLAG_PIPE_ALIAS) == 0);
 }
