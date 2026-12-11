@@ -1,0 +1,237 @@
+use access_views.omg as av;
+use publication.omg as pub;
+
+public data Trap {}
+
+public trait Stage05AccessViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_access_projection_and_array_matching()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    // Records:
+    // 0: AccessView carrier
+    // 1: Accessor leaf (wraps scalar tag 32)
+    // 2: [AccessorLeaf; 4]
+    // 3: PrimitiveScalar(32)
+    // 4: [PrimitiveScalar(32); 4]
+    // 5: [PrimitiveScalar(32); 8]
+    // 6: Reference -> 0 (AccessView)
+    let records: [|av|::RecordShapeRow; 7] = [
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_RECORD,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 0u64,
+            is_copy: false
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_RECORD,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 0u64,
+            is_copy: false
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 1u64,
+            array_len: 4u64,
+            scalar_tag: 0u64,
+            is_copy: false
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_PRIMITIVE_SCALAR,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 32u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 3u64,
+            array_len: 4u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 3u64,
+            array_len: 8u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_REFERENCE,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        }
+    ];
+    let views: [|av|::AccessViewRow; 1] = [|av|::AccessViewRow { carrier: 0u64, layout_record: 99u64, domain_id: 77u64 }];
+    let accessors: [|av|::AccessorLeafRow; 1] = [|av|::AccessorLeafRow { accessor_leaf: 1u64, view_index: 0u64, field_index: 0u64, value_kind: |av|::VALUE_SCALAR, value_id: 32u64 }];
+
+    // Empty fast paths return false immediately.
+    assert_true(!|av|::is_access_projection_record(@records[..], @views[0u64..0u64], @accessors[0u64..0u64], 0u64));
+    assert_true(!|av|::accessor_array_matches_declared(@records[..], @accessors[0u64..0u64], 2u64, true, 4u64));
+
+    // Populated views/accessors recognize carrier, leaf, and FixedArray wrapper.
+    assert_true(|av|::is_access_projection_record(@records[..], @views[..], @accessors[..], 0u64));
+    assert_true(|av|::is_access_projection_record(@records[..], @views[..], @accessors[..], 1u64));
+    assert_true(|av|::is_access_projection_record(@records[..], @views[..], @accessors[..], 2u64));
+    assert_true(!|av|::is_access_projection_record(@records[..], @views[..], @accessors[..], 4u64));
+
+    // Accessor array matches declared [u32; 4], rejects [u32; 8].
+    assert_true(|av|::accessor_array_matches_declared(@records[..], @accessors[..], 2u64, true, 4u64));
+    assert_true(!|av|::accessor_array_matches_declared(@records[..], @accessors[..], 2u64, true, 5u64));
+
+    // Effective qualification absorbs AccessView domain through a reference.
+    let init_doms: |av|::DomainSet4 = |av|::DomainSet4 { len: 1u64, d0: 10u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    let eff: |av|::DomainSet4 = |av|::effective_qualification_domains(@records[..], @views[..], true, 6u64, init_doms);
+    assert_true(eff.len == 2u64 && |av|::domain_set_contains(eff, 10u64) && |av|::domain_set_contains(eff, 77u64));
+}
+
+public machine test_policy_selection_shape_unwrap_and_caller_rules()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    let infos: [|av|::DomainInfoRow; 3] = [
+        |av|::DomainInfoRow { domain_id: 1u64, requires_observation: false },
+        |av|::DomainInfoRow { domain_id: 2u64, requires_observation: true },
+        |av|::DomainInfoRow { domain_id: 3u64, requires_observation: true }
+    ];
+    let one_obs: |av|::DomainSet4 = |av|::DomainSet4 { len: 2u64, d0: 1u64, d1: 2u64, d2: 0u64, d3: 0u64 };
+    let sel_ok: |av|::PolicySelectResult = |av|::select_observation_policy_domain(one_obs, @infos[..]);
+    assert_true(sel_ok.status == |av|::AV_OK && sel_ok.found && sel_ok.policy_domain == 2u64 && sel_ok.remaining.len == 1u64);
+
+    let two_obs: |av|::DomainSet4 = |av|::DomainSet4 { len: 2u64, d0: 2u64, d1: 3u64, d2: 0u64, d3: 0u64 };
+    let sel_dup: |av|::PolicySelectResult = |av|::select_observation_policy_domain(two_obs, @infos[..]);
+    assert_true(sel_dup.status == |av|::AV_UNSUPPORTED);
+
+    // Unwrap 2D FixedArray [[u32; 4]; 3] -> element_count = 12, dim_count = 2.
+    let records: [|av|::RecordShapeRow; 4] = [
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_PRIMITIVE_SCALAR,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 32u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 0u64,
+            array_len: 4u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 1u64,
+            array_len: 3u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        },
+        |av|::RecordShapeRow {
+            shape_kind: |av|::SHAPE_FIXED_ARRAY,
+            element_or_referent: 0u64,
+            array_len: 0u64,
+            scalar_tag: 0u64,
+            is_copy: true
+        }
+    ];
+    let unwrapped: |av|::UnwrapShapeResult = |av|::unwrap_access_field_shape_loop(@records[..], |av|::VALUE_RECORD, 2u64, 0u64, 1u64, 16u64);
+    assert_true(unwrapped.status == |av|::AV_OK && unwrapped.dim_count == 2u64 && unwrapped.element_count == 12u64 && unwrapped.leaf_id == 32u64);
+    let zero_arr: |av|::UnwrapShapeResult = |av|::unwrap_access_field_shape_loop(@records[..], |av|::VALUE_RECORD, 3u64, 0u64, 1u64, 16u64);
+    assert_true(zero_arr.status == |av|::AV_UNSUPPORTED);
+
+    // Caller rules: root rule permits template 50; field rule forbids empty list.
+    let allowed_pool: [u64; 2] = [50u64, 60u64];
+    let rules_ok: [|av|::CallerRuleRow; 1] = [|av|::CallerRuleRow { region_node: 1u64, allowed_start: 0u64, allowed_len: 2u64 }];
+    assert_true(|av|::check_caller_rules_loop(@rules_ok[..], @allowed_pool[..], 1u64, true, 2u64, 51u64, 50u64, 0u64) == |av|::AV_OK);
+    assert_true(|av|::check_caller_rules_loop(@rules_ok[..], @allowed_pool[..], 1u64, true, 2u64, 99u64, 99u64, 0u64) == |av|::AV_REJECTED);
+
+    let rules_forbid: [|av|::CallerRuleRow; 1] = [|av|::CallerRuleRow { region_node: 2u64, allowed_start: 0u64, allowed_len: 0u64 }];
+    assert_true(|av|::check_caller_rules_loop(@rules_forbid[..], @allowed_pool[..], 1u64, true, 2u64, 50u64, 50u64, 0u64) == |av|::AV_REJECTED);
+}
+
+public machine test_dense_probe_and_storage_publication()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    mutable decls: [|pub|::StructuralDeclRow; 3] = [
+        |pub|::StructuralDeclRow {
+            id: 1u64,
+            is_record: true,
+            storage_kind: |pub|::STORAGE_ORDINARY,
+            byte_size: 0u64,
+            byte_alignment: 0u64
+        },
+        |pub|::StructuralDeclRow {
+            id: 2u64,
+            is_record: true,
+            storage_kind: |pub|::STORAGE_ORDINARY,
+            byte_size: 0u64,
+            byte_alignment: 0u64
+        },
+        |pub|::StructuralDeclRow {
+            id: 9u64,
+            is_record: true,
+            storage_kind: |pub|::STORAGE_ORDINARY,
+            byte_size: 0u64,
+            byte_alignment: 0u64
+        }
+    ];
+    // Dense 1-based probe hit on id 2, fallback linear hit on id 9.
+    assert_true(|pub|::find_structural_type_index(@decls[..], 2u64) == 1u64);
+    assert_true(|pub|::find_structural_type_index(@decls[..], 9u64) == 2u64);
+
+    let views: [|pub|::ViewStorageSpec; 1] = [|pub|::ViewStorageSpec { carrier_id: 2u64, has_size: true, layout_size: 16u64, layout_align: 8u64, field_start: 0u64, field_len: 1u64 }];
+    let fields: [|pub|::ViewFieldSpec; 1] = [|pub|::ViewFieldSpec { view_field_id: 1u64, accessor_leaf_id: 9u64, byte_offset: 4u64, leaf_byte_size: 4u64 }];
+    assert_true(|pub|::publish_access_view_storage(@mutable decls[..], @views[..], @fields[..]) == |pub|::PUB_OK);
+    assert_true(decls[1u64].storage_kind == |pub|::STORAGE_ACCESS_VIEW && decls[1u64].byte_size == 16u64 && decls[1u64].byte_alignment == 8u64);
+    assert_true(decls[2u64].storage_kind == |pub|::STORAGE_ACCESSOR && decls[2u64].byte_size == 4u64 && decls[2u64].byte_alignment == 1u64);
+}
+
+public machine test_input_prefilter_and_lifecycle_validation()
+    satisfies Stage05AccessViewsTests::run
+    crashes? Trap
+{
+    let plan_carriers: [u64; 2] = [10u64, 20u64];
+    let owned_only: [|pub|::MachineStructParam; 2] = [
+        |pub|::MachineStructParam { access: |pub|::ACCESS_OWNED, structural_type: 10u64 },
+        |pub|::MachineStructParam { access: |pub|::ACCESS_SHARED, structural_type: 99u64 }
+    ];
+    let has_borrowed: [|pub|::MachineStructParam; 2] = [
+        |pub|::MachineStructParam { access: |pub|::ACCESS_OWNED, structural_type: 99u64 },
+        |pub|::MachineStructParam { access: |pub|::ACCESS_MUTABLE, structural_type: 20u64 }
+    ];
+    assert_true(!|pub|::machine_has_borrowed_access_view(@owned_only[..], @plan_carriers[..]));
+    assert_true(|pub|::machine_has_borrowed_access_view(@has_borrowed[..], @plan_carriers[..]));
+
+    let r_view: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, |pub|::OP_VIEW);
+    assert_true(r_view.status == |pub|::PUB_OK && r_view.profile_param_index == 1u64 && r_view.expected_type_params == 2u64);
+    let r_reloc: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, |pub|::OP_RELOCATE);
+    assert_true(r_reloc.status == |pub|::PUB_FOREIGN);
+    let run_reloc: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RUN, |pub|::OP_RELOCATE);
+    assert_true(run_reloc.status == |pub|::PUB_OK && run_reloc.profile_param_index == 2u64 && run_reloc.expected_type_params == 4u64);
+    let run_view: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RUN, |pub|::OP_VIEW);
+    assert_true(run_view.status == |pub|::PUB_FOREIGN);
+}

@@ -1,0 +1,303 @@
+// Stage 05 access view storage/input/lifecycle publication (`read/access_views/publication.rs`).
+
+public const PUB_OK: u64 = 0u64;
+public const PUB_FOREIGN: u64 = 1u64;
+
+public const STORAGE_ORDINARY: u64 = 0u64;
+public const STORAGE_ACCESS_VIEW: u64 = 1u64;
+public const STORAGE_ACCESSOR: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public const OP_VIEW: u64 = 0u64;
+public const OP_INITIALIZE: u64 = 1u64;
+public const OP_MOVE_OUT: u64 = 2u64;
+public const OP_RELOCATE: u64 = 3u64;
+
+public const CONTENT_RESIDENT: u64 = 0u64;
+public const CONTENT_RUN: u64 = 1u64;
+
+public data StructuralDeclRow [copy] {
+    id: u64;
+    is_record: bool;
+    storage_kind: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public data ViewFieldSpec [copy] {
+    view_field_id: u64;
+    accessor_leaf_id: u64;
+    byte_offset: u64;
+    leaf_byte_size: u64;
+}
+
+public data ViewStorageSpec [copy] {
+    carrier_id: u64;
+    has_size: bool;
+    layout_size: u64;
+    layout_align: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data MachineStructParam [copy] {
+    access: u64;
+    structural_type: u64;
+}
+
+public data LifecycleProfileResult [copy] {
+    status: u64;
+    profile_param_index: u64;
+    expected_type_params: u64;
+}
+
+public machine find_structural_linear_loop(
+    decls: @[StructuralDeclRow],
+    target_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= decls.length
+    terminates by decls.length - idx
+    ensures result <= decls.length
+{
+    match idx >= decls.length {
+        true -> decls.length,
+        false ->
+            match decls[idx].id == target_id {
+                true -> idx,
+                false -> find_structural_linear_loop(decls, target_id, idx + 1u64)
+            }
+    }
+}
+
+// O(1) dense 1-based probe with linear fallback into `structural_types`.
+public machine find_structural_type_index(
+    decls: @[StructuralDeclRow],
+    target_id: u64
+) -> u64
+    ensures result <= decls.length
+{
+    match target_id > 0u64 && target_id - 1u64 < decls.length {
+        true -> {
+            let probe: u64 = target_id - 1u64;
+            match decls[probe].id == target_id {
+                true -> probe,
+                false -> find_structural_linear_loop(decls, target_id, 0u64)
+            }
+        },
+        false -> find_structural_linear_loop(decls, target_id, 0u64)
+    }
+}
+
+public machine patch_accessor_leaves_loop(
+    decls: @mutable [StructuralDeclRow],
+    fields: @[ViewFieldSpec],
+    cur: u64,
+    end: u64
+) -> u64
+    requires cur <= end
+    requires end <= fields.length
+    terminates by end - cur
+{
+    match cur >= end {
+        true -> PUB_OK,
+        false -> {
+            let f: ViewFieldSpec = fields[cur];
+            let pos: u64 = find_structural_type_index(@decls[..], f.accessor_leaf_id);
+            match pos >= decls.length {
+                true -> PUB_FOREIGN,
+                false -> {
+                    let row: StructuralDeclRow = decls[pos];
+                    match !row.is_record {
+                        true -> PUB_FOREIGN,
+                        false -> {
+                            decls[pos] = StructuralDeclRow {
+                                id: row.id,
+                                is_record: true,
+                                storage_kind: STORAGE_ACCESSOR,
+                                byte_size: f.leaf_byte_size,
+                                byte_alignment: 1u64
+                            };
+                            patch_accessor_leaves_loop(decls, fields, cur + 1u64, end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_access_view_storage_loop(
+    decls: @mutable [StructuralDeclRow],
+    views: @[ViewStorageSpec],
+    fields: @[ViewFieldSpec],
+    idx: u64
+) -> u64
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    match idx >= views.length {
+        true -> PUB_OK,
+        false -> {
+            let v: ViewStorageSpec = views[idx];
+            match !v.has_size || v.field_start > fields.length || v.field_len > fields.length - v.field_start {
+                true -> PUB_FOREIGN,
+                false -> {
+                    let pos: u64 = find_structural_type_index(@decls[..], v.carrier_id);
+                    match pos >= decls.length {
+                        true -> PUB_FOREIGN,
+                        false -> {
+                            let row: StructuralDeclRow = decls[pos];
+                            match !row.is_record {
+                                true -> PUB_FOREIGN,
+                                false -> {
+                                    decls[pos] = StructuralDeclRow {
+                                        id: row.id,
+                                        is_record: true,
+                                        storage_kind: STORAGE_ACCESS_VIEW,
+                                        byte_size: v.layout_size,
+                                        byte_alignment: v.layout_align
+                                    };
+                                    let field_end: u64 = v.field_start + v.field_len;
+                                    match patch_accessor_leaves_loop(decls, fields, v.field_start, field_end) == PUB_OK {
+                                        true -> publish_access_view_storage_loop(decls, views, fields, idx + 1u64),
+                                        false -> PUB_FOREIGN
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_access_view_storage(
+    decls: @mutable [StructuralDeclRow],
+    views: @[ViewStorageSpec],
+    fields: @[ViewFieldSpec]
+) -> u64 {
+    match views.length == 0u64 {
+        true -> PUB_OK,
+        false -> publish_access_view_storage_loop(decls, views, fields, 0u64)
+    }
+}
+
+public machine plan_carriers_contains_loop(
+    plan_carriers: @[u64],
+    carrier: u64,
+    idx: u64
+) -> bool
+    requires idx <= plan_carriers.length
+    terminates by plan_carriers.length - idx
+{
+    match idx >= plan_carriers.length {
+        true -> false,
+        false ->
+            match plan_carriers[idx] == carrier {
+                true -> true,
+                false -> plan_carriers_contains_loop(plan_carriers, carrier, idx + 1u64)
+            }
+    }
+}
+
+// Pre-filter before allocating per-machine source_params / sig_borrowed vectors.
+public machine machine_has_borrowed_access_view_loop(
+    params: @[MachineStructParam],
+    plan_carriers: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true -> false,
+        false -> {
+            let p: MachineStructParam = params[idx];
+            match p.access != ACCESS_OWNED && plan_carriers_contains_loop(plan_carriers, p.structural_type, 0u64) {
+                true -> true,
+                false -> machine_has_borrowed_access_view_loop(params, plan_carriers, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine machine_has_borrowed_access_view(
+    params: @[MachineStructParam],
+    plan_carriers: @[u64]
+) -> bool {
+    match params.length == 0u64 || plan_carriers.length == 0u64 {
+        true -> false,
+        false -> machine_has_borrowed_access_view_loop(params, plan_carriers, 0u64)
+    }
+}
+
+public machine validate_lifecycle_operation(
+    content: u64,
+    operation: u64
+) -> LifecycleProfileResult {
+    match content == CONTENT_RESIDENT {
+        true ->
+            match operation == OP_VIEW {
+                true -> LifecycleProfileResult {
+                        status: PUB_OK,
+                        profile_param_index: 1u64,
+                        expected_type_params: 2u64
+                    },
+                false ->
+                    match operation == OP_INITIALIZE {
+                        true -> LifecycleProfileResult {
+                                status: PUB_OK,
+                                profile_param_index: 2u64,
+                                expected_type_params: 4u64
+                            },
+                        false ->
+                            match operation == OP_MOVE_OUT {
+                                true -> LifecycleProfileResult {
+                                        status: PUB_OK,
+                                        profile_param_index: 1u64,
+                                        expected_type_params: 4u64
+                                    },
+                                false -> LifecycleProfileResult {
+                                        status: PUB_FOREIGN,
+                                        profile_param_index: 0u64,
+                                        expected_type_params: 0u64
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match operation == OP_INITIALIZE {
+                true -> LifecycleProfileResult {
+                        status: PUB_OK,
+                        profile_param_index: 2u64,
+                        expected_type_params: 3u64
+                    },
+                false ->
+                    match operation == OP_MOVE_OUT {
+                        true -> LifecycleProfileResult {
+                                status: PUB_OK,
+                                profile_param_index: 1u64,
+                                expected_type_params: 3u64
+                            },
+                        false ->
+                            match operation == OP_RELOCATE {
+                                true -> LifecycleProfileResult {
+                                        status: PUB_OK,
+                                        profile_param_index: 2u64,
+                                        expected_type_params: 4u64
+                                    },
+                                false -> LifecycleProfileResult {
+                                        status: PUB_FOREIGN,
+                                        profile_param_index: 0u64,
+                                        expected_type_params: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}

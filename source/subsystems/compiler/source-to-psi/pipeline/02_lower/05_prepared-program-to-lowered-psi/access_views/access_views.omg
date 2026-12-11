@@ -1,0 +1,598 @@
+// Stage 05 placed access views: carrier/accessor queries, effective qualification,
+// observation policy selection, fixed-array shape unwrapping, and caller rules
+// (`read/access_views.rs`).
+
+public const AV_OK: u64 = 0u64;
+public const AV_FOREIGN: u64 = 1u64;
+public const AV_UNSUPPORTED: u64 = 2u64;
+public const AV_REJECTED: u64 = 3u64;
+
+public const SHAPE_RECORD: u64 = 0u64;
+public const SHAPE_SUM: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_PRIMITIVE_SCALAR: u64 = 3u64;
+public const SHAPE_REFERENCE: u64 = 4u64;
+public const SHAPE_OTHER: u64 = 5u64;
+
+public const VALUE_SCALAR: u64 = 0u64;
+public const VALUE_RECORD: u64 = 1u64;
+public const VALUE_RIGID: u64 = 2u64;
+
+public data RecordShapeRow [copy] {
+    shape_kind: u64;
+    element_or_referent: u64;
+    array_len: u64;
+    scalar_tag: u64;
+    is_copy: bool;
+}
+
+public data AccessViewRow [copy] {
+    carrier: u64;
+    layout_record: u64;
+    domain_id: u64;
+}
+
+public data AccessorLeafRow [copy] {
+    accessor_leaf: u64;
+    view_index: u64;
+    field_index: u64;
+    value_kind: u64;
+    value_id: u64;
+}
+
+public data DomainSet4 [copy] {
+    len: u64;
+    d0: u64;
+    d1: u64;
+    d2: u64;
+    d3: u64;
+}
+
+public data PolicySelectResult [copy] {
+    status: u64;
+    found: bool;
+    policy_domain: u64;
+    remaining: DomainSet4;
+}
+
+public data DomainInfoRow [copy] {
+    domain_id: u64;
+    requires_observation: bool;
+}
+
+public data UnwrapShapeResult [copy] {
+    status: u64;
+    leaf_kind: u64;
+    leaf_id: u64;
+    dim_count: u64;
+    element_count: u64;
+}
+
+public data CallerRuleRow [copy] {
+    region_node: u64;
+    allowed_start: u64;
+    allowed_len: u64;
+}
+
+public machine find_access_view_loop(
+    views: @[AccessViewRow],
+    record: u64,
+    idx: u64
+) -> u64
+    requires idx <= views.length
+    terminates by views.length - idx
+    ensures result <= views.length
+{
+    match idx >= views.length {
+        true -> views.length,
+        false ->
+            match views[idx].carrier == record {
+                true -> idx,
+                false -> find_access_view_loop(views, record, idx + 1u64)
+            }
+    }
+}
+
+public machine find_accessor_leaf_loop(
+    accessors: @[AccessorLeafRow],
+    record: u64,
+    idx: u64
+) -> u64
+    requires idx <= accessors.length
+    terminates by accessors.length - idx
+    ensures result <= accessors.length
+{
+    match idx >= accessors.length {
+        true -> accessors.length,
+        false ->
+            match accessors[idx].accessor_leaf == record {
+                true -> idx,
+                false -> find_accessor_leaf_loop(accessors, record, idx + 1u64)
+            }
+    }
+}
+
+public machine is_access_projection_loop(
+    records: @[RecordShapeRow],
+    accessors: @[AccessorLeafRow],
+    record: u64,
+    steps: u64
+) -> bool
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> false,
+        false ->
+            match find_accessor_leaf_loop(accessors, record, 0u64) < accessors.length {
+                true -> true,
+                false ->
+                    match record >= records.length {
+                        true -> false,
+                        false -> {
+                            let row: RecordShapeRow = records[record];
+                            match row.shape_kind == SHAPE_FIXED_ARRAY {
+                                true -> is_access_projection_loop(records, accessors, row.element_or_referent, steps - 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// O(1) empty fast path before unwrapping up to 16 FixedArray layers.
+public machine is_access_projection_record(
+    records: @[RecordShapeRow],
+    views: @[AccessViewRow],
+    accessors: @[AccessorLeafRow],
+    record: u64
+) -> bool {
+    match views.length == 0u64 && accessors.length == 0u64 {
+        true -> false,
+        false ->
+            match find_access_view_loop(views, record, 0u64) < views.length {
+                true -> true,
+                false ->
+                    match accessors.length == 0u64 {
+                        true -> false,
+                        false -> is_access_projection_loop(records, accessors, record, 16u64)
+                    }
+            }
+    }
+}
+
+public machine accessor_array_matches_loop(
+    records: @[RecordShapeRow],
+    accessors: @[AccessorLeafRow],
+    acc_rec: u64,
+    decl_rec: u64,
+    steps: u64
+) -> bool
+    terminates by steps
+{
+    match steps == 0u64 || acc_rec >= records.length || decl_rec >= records.length {
+        true -> false,
+        false -> {
+            let a_row: RecordShapeRow = records[acc_rec];
+            let d_row: RecordShapeRow = records[decl_rec];
+            match a_row.shape_kind != SHAPE_FIXED_ARRAY || d_row.shape_kind != SHAPE_FIXED_ARRAY || a_row.array_len != d_row.array_len {
+                true -> false,
+                false -> {
+                    let pos: u64 = find_accessor_leaf_loop(accessors, a_row.element_or_referent, 0u64);
+                    match pos < accessors.length {
+                        true -> {
+                            let acc: AccessorLeafRow = accessors[pos];
+                            match acc.value_kind == VALUE_SCALAR {
+                                true ->
+                                    match d_row.element_or_referent >= records.length {
+                                        true -> false,
+                                        false -> {
+                                            let leaf_row: RecordShapeRow = records[d_row.element_or_referent];
+                                            leaf_row.shape_kind == SHAPE_PRIMITIVE_SCALAR && leaf_row.scalar_tag == acc.value_id
+                                        }
+                                    },
+                                false ->
+                                    match acc.value_kind == VALUE_RECORD {
+                                        true -> acc.value_id == d_row.element_or_referent,
+                                        false -> false
+                                    }
+                            }
+                        },
+                        false -> accessor_array_matches_loop(records, accessors, a_row.element_or_referent, d_row.element_or_referent, steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) empty-accessors fast path before walking FixedArray dimensions.
+public machine accessor_array_matches_declared(
+    records: @[RecordShapeRow],
+    accessors: @[AccessorLeafRow],
+    accessor_record: u64,
+    declared_is_record: bool,
+    declared_record: u64
+) -> bool {
+    match !declared_is_record || accessors.length == 0u64 {
+        true -> false,
+        false -> accessor_array_matches_loop(records, accessors, accessor_record, declared_record, 16u64)
+    }
+}
+
+public machine domain_set_contains(
+    domains: DomainSet4,
+    domain_id: u64
+) -> bool {
+    let c0: bool = domains.len > 0u64 && domains.d0 == domain_id;
+    let c1: bool = domains.len > 1u64 && domains.d1 == domain_id;
+    let c2: bool = domains.len > 2u64 && domains.d2 == domain_id;
+    let c3: bool = domains.len > 3u64 && domains.d3 == domain_id;
+    c0 || c1 || c2 || c3
+}
+
+public machine domain_set_push(
+    domains: DomainSet4,
+    domain_id: u64
+) -> DomainSet4 {
+    match domains.len == 0u64 {
+        true -> DomainSet4 {
+                len: 1u64,
+                d0: domain_id,
+                d1: domains.d1,
+                d2: domains.d2,
+                d3: domains.d3
+            },
+        false ->
+            match domains.len == 1u64 {
+                true -> DomainSet4 {
+                        len: 2u64,
+                        d0: domains.d0,
+                        d1: domain_id,
+                        d2: domains.d2,
+                        d3: domains.d3
+                    },
+                false ->
+                    match domains.len == 2u64 {
+                        true -> DomainSet4 {
+                                len: 3u64,
+                                d0: domains.d0,
+                                d1: domains.d1,
+                                d2: domain_id,
+                                d3: domains.d3
+                            },
+                        false -> DomainSet4 {
+                                len: 4u64,
+                                d0: domains.d0,
+                                d1: domains.d1,
+                                d2: domains.d2,
+                                d3: domain_id
+                            }
+                    }
+            }
+    }
+}
+
+public machine domain_set_at(
+    domains: DomainSet4,
+    idx: u64
+) -> u64 {
+    match idx == 0u64 {
+        true -> domains.d0,
+        false ->
+            match idx == 1u64 {
+                true -> domains.d1,
+                false ->
+                    match idx == 2u64 {
+                        true -> domains.d2,
+                        false -> domains.d3
+                    }
+            }
+    }
+}
+
+// O(1) empty-views fast path for effective_qualification.
+public machine effective_qualification_domains(
+    records: @[RecordShapeRow],
+    views: @[AccessViewRow],
+    is_record: bool,
+    record: u64,
+    current: DomainSet4
+) -> DomainSet4 {
+    match !is_record || views.length == 0u64 {
+        true -> current,
+        false -> {
+            let carrier: u64 = match record < records.length {
+                true -> {
+                    let row: RecordShapeRow = records[record];
+                    match row.shape_kind == SHAPE_REFERENCE {
+                        true -> row.element_or_referent,
+                        false -> record
+                    }
+                },
+                false -> record
+            };
+            let pos: u64 = find_access_view_loop(views, carrier, 0u64);
+            match pos >= views.length {
+                true -> current,
+                false -> {
+                    let dom: u64 = views[pos].domain_id;
+                    match domain_set_contains(current, dom) || current.len >= 4u64 {
+                        true -> current,
+                        false -> domain_set_push(current, dom)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_observation_domain_loop(
+    infos: @[DomainInfoRow],
+    domain_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= infos.length
+    terminates by infos.length - idx
+{
+    match idx >= infos.length {
+        true -> false,
+        false ->
+            match infos[idx].domain_id == domain_id {
+                true -> infos[idx].requires_observation,
+                false -> is_observation_domain_loop(infos, domain_id, idx + 1u64)
+            }
+    }
+}
+
+public machine select_observation_policy_loop(
+    domains: DomainSet4,
+    infos: @[DomainInfoRow],
+    idx: u64,
+    found: bool,
+    selected: u64,
+    remaining: DomainSet4
+) -> PolicySelectResult
+    requires domains.len <= 4u64
+    requires idx <= domains.len
+    terminates by domains.len - idx
+{
+    match idx >= domains.len {
+        true -> PolicySelectResult {
+                status: AV_OK,
+                found: found,
+                policy_domain: selected,
+                remaining: remaining
+            },
+        false -> {
+            let dom: u64 = domain_set_at(domains, idx);
+            match is_observation_domain_loop(infos, dom, 0u64) {
+                true ->
+                    match found {
+                        true -> PolicySelectResult {
+                                status: AV_UNSUPPORTED,
+                                found: false,
+                                policy_domain: 0u64,
+                                remaining: remaining
+                            },
+                        false -> select_observation_policy_loop(domains, infos, idx + 1u64, true, dom, remaining)
+                    },
+                false ->
+                    match remaining.len >= 4u64 {
+                        true -> PolicySelectResult {
+                                status: AV_FOREIGN,
+                                found: false,
+                                policy_domain: 0u64,
+                                remaining: remaining
+                            },
+                        false -> select_observation_policy_loop(domains, infos, idx + 1u64, found, selected, domain_set_push(remaining, dom))
+                    }
+            }
+        }
+    }
+}
+
+// O(1) empty-domains fast path for try_placed_access_view.
+public machine select_observation_policy_domain(
+    domains: DomainSet4,
+    infos: @[DomainInfoRow]
+) -> PolicySelectResult {
+    let empty: DomainSet4 = DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    match domains.len == 0u64 {
+        true -> PolicySelectResult {
+                status: AV_OK,
+                found: false,
+                policy_domain: 0u64,
+                remaining: empty
+            },
+        false ->
+            match domains.len > 4u64 {
+                true -> PolicySelectResult {
+                        status: AV_FOREIGN,
+                        found: false,
+                        policy_domain: 0u64,
+                        remaining: empty
+                    },
+                false -> select_observation_policy_loop(domains, infos, 0u64, false, 0u64, empty)
+            }
+    }
+}
+
+public machine unwrap_access_field_shape_loop(
+    records: @[RecordShapeRow],
+    val_kind: u64,
+    val_id: u64,
+    dim_count: u64,
+    elem_count: u64,
+    steps: u64
+) -> UnwrapShapeResult
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> UnwrapShapeResult {
+                status: AV_UNSUPPORTED,
+                leaf_kind: 0u64,
+                leaf_id: 0u64,
+                dim_count: 0u64,
+                element_count: 0u64
+            },
+        false ->
+            match val_kind == VALUE_SCALAR {
+                true -> UnwrapShapeResult {
+                        status: AV_OK,
+                        leaf_kind: VALUE_SCALAR,
+                        leaf_id: val_id,
+                        dim_count: dim_count,
+                        element_count: elem_count
+                    },
+                false ->
+                    match val_kind == VALUE_RIGID {
+                        true -> UnwrapShapeResult {
+                                status: AV_UNSUPPORTED,
+                                leaf_kind: 0u64,
+                                leaf_id: 0u64,
+                                dim_count: 0u64,
+                                element_count: 0u64
+                            },
+                        false ->
+                            match val_id >= records.length {
+                                true -> UnwrapShapeResult {
+                                        status: AV_FOREIGN,
+                                        leaf_kind: 0u64,
+                                        leaf_id: 0u64,
+                                        dim_count: 0u64,
+                                        element_count: 0u64
+                                    },
+                                false -> {
+                                    let row: RecordShapeRow = records[val_id];
+                                    match row.shape_kind == SHAPE_PRIMITIVE_SCALAR {
+                                        true ->
+                                            UnwrapShapeResult {
+                                                status: AV_OK,
+                                                leaf_kind: VALUE_SCALAR,
+                                                leaf_id: row.scalar_tag,
+                                                dim_count: dim_count,
+                                                element_count: elem_count
+                                            },
+                                        false ->
+                                            match row.shape_kind == SHAPE_FIXED_ARRAY {
+                                                true ->
+                                                    match row.array_len == 0u64 || dim_count >= 16u64 || elem_count > 1000000000u64 || row.array_len > 1000000000u64 {
+                                                        true ->
+                                                            UnwrapShapeResult {
+                                                                status: AV_UNSUPPORTED,
+                                                                leaf_kind: 0u64,
+                                                                leaf_id: 0u64,
+                                                                dim_count: 0u64,
+                                                                element_count: 0u64
+                                                            },
+                                                        false ->
+                                                            unwrap_access_field_shape_loop(
+                                                                records,
+                                                                VALUE_RECORD,
+                                                                row.element_or_referent,
+                                                                dim_count + 1u64,
+                                                                elem_count * row.array_len,
+                                                                steps - 1u64
+                                                            )
+                                                    },
+                                                false ->
+                                                    match row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM {
+                                                        true ->
+                                                            UnwrapShapeResult {
+                                                                status: AV_OK,
+                                                                leaf_kind: VALUE_RECORD,
+                                                                leaf_id: val_id,
+                                                                dim_count: dim_count,
+                                                                element_count: elem_count
+                                                            },
+                                                        false ->
+                                                            UnwrapShapeResult {
+                                                                status: AV_UNSUPPORTED,
+                                                                leaf_kind: 0u64,
+                                                                leaf_id: 0u64,
+                                                                dim_count: 0u64,
+                                                                element_count: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine allowed_contains_caller_loop(
+    allowed_pool: @[u64],
+    cur: u64,
+    end: u64,
+    caller_sym: u64,
+    caller_template: u64
+) -> bool
+    requires cur <= end
+    requires end <= allowed_pool.length
+    terminates by end - cur
+{
+    match cur >= end {
+        true -> false,
+        false -> {
+            let sym: u64 = allowed_pool[cur];
+            match sym == caller_sym || sym == caller_template {
+                true -> true,
+                false -> allowed_contains_caller_loop(allowed_pool, cur + 1u64, end, caller_sym, caller_template)
+            }
+        }
+    }
+}
+
+// In-place scan over caller rules without allocating an intermediate `applicable` Vec.
+public machine check_caller_rules_loop(
+    rules: @[CallerRuleRow],
+    allowed_pool: @[u64],
+    root_node: u64,
+    has_field_node: bool,
+    field_node: u64,
+    caller_sym: u64,
+    caller_template: u64,
+    idx: u64
+) -> u64
+    requires idx <= rules.length
+    terminates by rules.length - idx
+{
+    match idx >= rules.length {
+        true -> AV_OK,
+        false -> {
+            let rule: CallerRuleRow = rules[idx];
+            match rule.region_node == root_node || (has_field_node && rule.region_node == field_node) {
+                false -> check_caller_rules_loop(rules, allowed_pool, root_node, has_field_node, field_node, caller_sym, caller_template, idx + 1u64),
+                true ->
+                    match rule.allowed_len == 0u64 {
+                        true -> AV_REJECTED,
+                        false ->
+                            match rule.allowed_start > allowed_pool.length || rule.allowed_len > allowed_pool.length - rule.allowed_start {
+                                true -> AV_FOREIGN,
+                                false -> {
+                                    let end: u64 = rule.allowed_start + rule.allowed_len;
+                                    match allowed_contains_caller_loop(allowed_pool, rule.allowed_start, end, caller_sym, caller_template) {
+                                        true ->
+                                            check_caller_rules_loop(
+                                                rules,
+                                                allowed_pool,
+                                                root_node,
+                                                has_field_node,
+                                                field_node,
+                                                caller_sym,
+                                                caller_template,
+                                                idx + 1u64
+                                            ),
+                                        false -> AV_REJECTED
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
