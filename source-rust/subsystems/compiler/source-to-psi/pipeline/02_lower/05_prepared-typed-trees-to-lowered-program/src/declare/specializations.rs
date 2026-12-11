@@ -49,6 +49,9 @@ pub(crate) fn close_specializations(
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
 ) -> terminal_check_tables::Checked<()> {
+    if applications.is_empty() {
+        return Ok(());
+    }
     let (polymorphic, direct): (Vec<_>, Vec<_>) =
         applications.into_iter().partition(|(_, application)| {
             application.telescope.iter().any(|parameter| {
@@ -152,13 +155,30 @@ fn close_specialization_wave(
         .collect::<Vec<_>>();
     schema_chosen.sort_unstable_by_key(|(selected, _)| *selected);
     schema_chosen.dedup_by_key(|(selected, _)| *selected);
+    let closed_reach_machines: Vec<_> = if !schema_chosen.is_empty() {
+        let mut entries: Vec<_> = closure
+            .module
+            .machines
+            .iter()
+            .enumerate()
+            .filter_map(|(machine_slot, machine)| {
+                machine
+                    .closed_reach_application
+                    .as_ref()
+                    .map(|app| (app.template_identity, machine_slot))
+            })
+            .collect();
+        entries.sort_unstable();
+        entries
+    } else {
+        Vec::new()
+    };
     for (selected, template) in schema_chosen {
-        let mut instances = closure.module.machines.iter().filter(|machine| {
-            machine
-                .closed_reach_application
-                .as_ref()
-                .is_some_and(|app| app.template_identity == selected)
-        });
+        let start = closed_reach_machines.partition_point(|&(identity, _)| identity < selected);
+        let mut instances = closed_reach_machines[start..]
+            .iter()
+            .take_while(|&&(identity, _)| identity == selected)
+            .map(|&(_, machine_slot)| &closure.module.machines[machine_slot]);
         let selection = if let Some(first) = instances.next() {
             let first_app = first
                 .closed_reach_application

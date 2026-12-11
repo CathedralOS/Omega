@@ -114,6 +114,9 @@ impl BoundaryNamespace {
         if !module.interfaces.boundary_machines.is_empty() {
             return Err(foreign("boundary declarations were already published"));
         }
+        if self.rows.is_empty() {
+            return Ok(());
+        }
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         for (id, source) in self.rows.iter() {
             let envelope = services.envelope(context, &source.envelope)?;

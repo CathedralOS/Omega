@@ -1,0 +1,217 @@
+use place_overlap.omg;
+use specialization_waves.omg;
+
+public trait Stage05PlaceOverlapAndWavesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Place overlap fast-rejects distinct roots and distinguishes sibling fields vs dynamic indices.
+public machine test_place_overlap_root_and_segments()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable places: [|place_overlap|::ExactPlaceNode; 5];
+    // 0: root 10
+    places[0u64] = |place_overlap|::ExactPlaceNode {
+        is_root: true,
+        root_identifier: 10u32,
+        parent_place: |place_overlap|::PLACE_ABSENT,
+        segment_kind: 0u32,
+        segment_value: 0u32
+    };
+    // 1: root 20
+    places[1u64] = |place_overlap|::ExactPlaceNode {
+        is_root: true,
+        root_identifier: 20u32,
+        parent_place: |place_overlap|::PLACE_ABSENT,
+        segment_kind: 0u32,
+        segment_value: 0u32
+    };
+    // 2: root10.field(1)
+    places[2u64] = |place_overlap|::ExactPlaceNode {
+        is_root: false,
+        root_identifier: 0u32,
+        parent_place: 0u32,
+        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
+        segment_value: 1u32
+    };
+    // 3: root10.field(2)
+    places[3u64] = |place_overlap|::ExactPlaceNode {
+        is_root: false,
+        root_identifier: 0u32,
+        parent_place: 0u32,
+        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
+        segment_value: 2u32
+    };
+    // 4: root10.field(1)[dynamic]
+    places[4u64] = |place_overlap|::ExactPlaceNode {
+        is_root: false,
+        root_identifier: 0u32,
+        parent_place: 2u32,
+        segment_kind: |place_overlap|::SEGMENT_KIND_DYNAMIC_INDEX,
+        segment_value: 0u32
+    };
+
+    // Distinct roots never touch.
+    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 1u32), false);
+    // Sibling fields under the same root never touch.
+    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 3u32), false);
+    // Ancestor/descendant under the same field touch.
+    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 2u32, 4u32), true);
+    // Root write touches all descendants.
+    assert_equal_bool(|place_overlap|::places_may_touch(@places[..], 4u32, 0u32), true);
+}
+
+// 2. Dispatch invalidation clears only overlapping active payload selections.
+public machine test_dispatch_payload_invalidation()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable places: [|place_overlap|::ExactPlaceNode; 3];
+    places[0u64] = |place_overlap|::ExactPlaceNode {
+        is_root: true,
+        root_identifier: 1u32,
+        parent_place: |place_overlap|::PLACE_ABSENT,
+        segment_kind: 0u32,
+        segment_value: 0u32
+    };
+    places[1u64] = |place_overlap|::ExactPlaceNode {
+        is_root: true,
+        root_identifier: 2u32,
+        parent_place: |place_overlap|::PLACE_ABSENT,
+        segment_kind: 0u32,
+        segment_value: 0u32
+    };
+    places[2u64] = |place_overlap|::ExactPlaceNode {
+        is_root: false,
+        root_identifier: 0u32,
+        parent_place: 0u32,
+        segment_kind: |place_overlap|::SEGMENT_KIND_FIELD,
+        segment_value: 7u32
+    };
+    mutable selections: [|place_overlap|::ActiveDispatchSelection; 2];
+    selections[0u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 0u32, payload_parameter_count: 2u32 };
+    selections[1u64] = |place_overlap|::ActiveDispatchSelection { subject_place: 1u32, payload_parameter_count: 3u32 };
+
+    let cleared: u32 = |place_overlap|::invalidate_touched_dispatches(@places[..], @mutable selections[..], 2u32);
+    assert_equal_u32(cleared, 1u32);
+    assert_equal_u32(selections[0u64].payload_parameter_count, 0u32);
+    assert_equal_u32(selections[1u64].payload_parameter_count, 3u32);
+}
+
+// 3. Specialization wave partitioning separates direct and polymorphic applications in order.
+public machine test_specialization_wave_partition_and_boundary_gate()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 0u32), |specialization_waves|::BOUNDARY_GATE_SKIP_EMPTY);
+    assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(1u32, 0u32), |specialization_waves|::BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED);
+    assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 2u32), |specialization_waves|::BOUNDARY_GATE_PUBLISH);
+
+    mutable entries: [|specialization_waves|::SpecializationWaveEntry; 3];
+    entries[0u64] = |specialization_waves|::SpecializationWaveEntry {
+        owner_machine: 10u32,
+        has_polymorphic_template_parameter: false
+    };
+    entries[1u64] = |specialization_waves|::SpecializationWaveEntry {
+        owner_machine: 20u32,
+        has_polymorphic_template_parameter: true
+    };
+    entries[2u64] = |specialization_waves|::SpecializationWaveEntry {
+        owner_machine: 30u32,
+        has_polymorphic_template_parameter: false
+    };
+    mutable direct_owners: [u32; 3];
+    mutable polymorphic_owners: [u32; 3];
+    let counts: |specialization_waves|::WavePartitionCounts = |specialization_waves|::partition_specialization_waves(
+        @entries[..],
+        @mutable direct_owners[..],
+        @mutable polymorphic_owners[..]
+    );
+    assert_equal_u32(counts.direct_count, 2u32);
+    assert_equal_u32(counts.polymorphic_count, 1u32);
+    assert_equal_u32(direct_owners[0u64], 10u32);
+    assert_equal_u32(direct_owners[1u64], 30u32);
+    assert_equal_u32(polymorphic_owners[0u64], 20u32);
+}
+
+// 4. Polymorphic instance merging joins effects and rejects template commitment mismatches.
+public machine test_polymorphic_effect_merging()
+    satisfies Stage05PlaceOverlapAndWavesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable instances: [|specialization_waves|::PolymorphicInstanceEffects; 2];
+    instances[0u64] = |specialization_waves|::PolymorphicInstanceEffects {
+        template_commitment_hash: 999u64,
+        may_suspend: false,
+        may_block: true,
+        may_crash_trap: false,
+        may_crash_typed: false,
+        terminates: true,
+        writes_are_empty: true
+    };
+    instances[1u64] = |specialization_waves|::PolymorphicInstanceEffects {
+        template_commitment_hash: 999u64,
+        may_suspend: true,
+        may_block: false,
+        may_crash_trap: true,
+        may_crash_typed: false,
+        terminates: false,
+        writes_are_empty: true
+    };
+    let merged: |specialization_waves|::MergedPolymorphicEffects = |specialization_waves|::merge_polymorphic_instance_effects(@instances[..]);
+    assert_equal_u32(merged.status, |specialization_waves|::MERGE_STATUS_OK);
+    assert_equal_bool(merged.may_suspend, true);
+    assert_equal_bool(merged.may_block, true);
+    assert_equal_bool(merged.may_crash_trap, true);
+    assert_equal_bool(merged.terminates, false);
+    assert_equal_bool(merged.all_writes_empty, true);
+
+    instances[1u64] = |specialization_waves|::PolymorphicInstanceEffects {
+        template_commitment_hash: 1000u64,
+        may_suspend: false,
+        may_block: false,
+        may_crash_trap: false,
+        may_crash_typed: false,
+        terminates: true,
+        writes_are_empty: true
+    };
+    let mismatch: |specialization_waves|::MergedPolymorphicEffects = |specialization_waves|::merge_polymorphic_instance_effects(@instances[..]);
+    assert_equal_u32(mismatch.status, |specialization_waves|::MERGE_STATUS_COMMITMENT_MISMATCH);
+}

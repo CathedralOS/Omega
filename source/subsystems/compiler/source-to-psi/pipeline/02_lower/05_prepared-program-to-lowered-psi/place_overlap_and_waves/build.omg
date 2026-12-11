@@ -1,0 +1,8 @@
+use place_overlap_and_waves_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_place_overlap_and_waves" };
+    _ = builder.tests.group::<|place_overlap_and_waves_test|::Stage05PlaceOverlapAndWavesTests::run>();
+}
