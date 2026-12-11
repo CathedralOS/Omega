@@ -11,13 +11,15 @@ use std::io::Write;
 
 use std::path::PathBuf;
 
-pub(crate) fn run(arguments: RunArguments, output: DiagnosticOutput) -> ! {
+pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
     // Pin runtime `--run-program` executables before any Build or guest starts
     // so replacing a file on disk cannot alter an already granted binary.
-    let program_launch = arguments.run_programs.clone().pin().unwrap_or_else(|why| {
-        eprintln!("runtime ProgramLaunch grant failed: {why}");
-        std::process::exit(200);
-    });
+    let program_launch = std::mem::take(&mut arguments.run_programs)
+        .pin()
+        .unwrap_or_else(|why| {
+            eprintln!("runtime ProgramLaunch grant failed: {why}");
+            std::process::exit(200);
+        });
     let artifact = if arguments
         .main_path
         .extension()
@@ -141,9 +143,18 @@ fn run_cases(
     let cases = match &arguments.inputs {
         Some(inputs) => {
             let entries = std::fs::read_dir(inputs).and_then(|entries| {
-                entries
-                    .map(|entry| entry.map(|entry| entry.path()))
-                    .collect::<std::io::Result<Vec<_>>>()
+                let mut paths = Vec::new();
+                for entry in entries {
+                    let entry = entry?;
+                    let file_name = entry.file_name();
+                    if std::path::Path::new(&file_name)
+                        .extension()
+                        .is_some_and(|extension| extension == "stdin")
+                    {
+                        paths.push(entry.path());
+                    }
+                }
+                Ok(paths)
             });
             let mut cases = match entries {
                 Ok(paths) => paths,
@@ -152,10 +163,6 @@ fn run_cases(
                     std::process::exit(200);
                 }
             };
-            cases.retain(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "stdin")
-            });
             cases.sort();
             if cases.is_empty() {
                 eprintln!("--inputs {} holds no *.stdin files", inputs.display());
@@ -163,7 +170,7 @@ fn run_cases(
             }
             cases
         }
-        None => arguments.input_files.clone(),
+        None => arguments.input_files,
     };
     let outcome = match run_project_cases(
         artifact,
@@ -225,12 +232,18 @@ fn forward_output_or_exit(stdout: &[u8], stderr: &[u8]) {
 }
 
 fn print_private_entry_ram(private_entry_ram: &[(u32, Vec<u8>)]) {
+    if private_entry_ram.is_empty() {
+        return;
+    }
+    let mut stderr = std::io::stderr().lock();
     for (position, contents) in private_entry_ram {
-        eprint!("entry RAM {position}: ");
-        for byte in contents {
-            eprint!("{byte:02x}");
-        }
-        eprintln!();
+        let hex = std::fmt::from_fn(|formatter| {
+            for byte in contents {
+                write!(formatter, "{byte:02x}")?;
+            }
+            Ok(())
+        });
+        let _ = writeln!(stderr, "entry RAM {position}: {hex}");
     }
 }
 

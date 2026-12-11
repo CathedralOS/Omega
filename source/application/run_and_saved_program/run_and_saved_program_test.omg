@@ -1,0 +1,159 @@
+use run_and_saved_program.omg as rsp;
+
+public trait RunAndSavedProgramTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_run_presentation_and_case_policies()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 0i32);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::ExternalCompletion, 42i32) == 42i32);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::Crashed, 0i32) == 203i32);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::SponsorExhausted, 0i32) == 200i32);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Unavailable, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 200i32);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Failed, |rsp|::RunStatusKind::CompleteUnit, 0i32) == 200i32);
+
+    assert_true(|rsp|::compile_failure_exit_status(true, true) == 202i32);
+    assert_true(|rsp|::compile_failure_exit_status(true, false) == 200i32);
+    assert_true(|rsp|::compile_failure_exit_status(false, true) == 200i32);
+
+    assert_true(|rsp|::observation_write_exit_status(true, true) == 0i32);
+    assert_true(|rsp|::observation_write_exit_status(true, false) == 200i32);
+    assert_true(|rsp|::observation_write_exit_status(false, true) == 200i32);
+
+    assert_true(|rsp|::cases_batch_exit_status(true) == 0i32);
+    assert_true(|rsp|::cases_batch_exit_status(false) == 200i32);
+
+    // "a.stdin" matches; "/.stdin" and "a.STDIN" do not.
+    let valid_stdin: [u8; 7] = [97u8, 46u8, 115u8, 116u8, 100u8, 105u8, 110u8];
+    let hidden_stdin: [u8; 7] = [47u8, 46u8, 115u8, 116u8, 100u8, 105u8, 110u8];
+    let upper_stdin: [u8; 7] = [97u8, 46u8, 83u8, 84u8, 68u8, 73u8, 78u8];
+    assert_true(|rsp|::has_stdin_extension(@valid_stdin[..]));
+    assert_true(!|rsp|::has_stdin_extension(@hidden_stdin[..]));
+    assert_true(!|rsp|::has_stdin_extension(@upper_stdin[..]));
+}
+
+public machine test_saved_program_and_compilation_policies()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    match |rsp|::classify_host_package_env(false, false) {
+        |rsp|::HostPackageEnvState::Unconfigured -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::classify_host_package_env(true, true) {
+        |rsp|::HostPackageEnvState::Configured -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::classify_host_package_env(true, false) {
+        |rsp|::HostPackageEnvState::IncompletePair -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::classify_host_package_env(false, true) {
+        |rsp|::HostPackageEnvState::IncompletePair -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(!|rsp|::use_per_target_subdirectory(0u64));
+    assert_true(!|rsp|::use_per_target_subdirectory(1u64));
+    assert_true(|rsp|::use_per_target_subdirectory(2u64));
+
+    assert_true(|rsp|::compiled_product_matches_request(|rsp|::ExecutionProductKind::Native, |rsp|::ExecutionProductKind::Native));
+    assert_true(!|rsp|::compiled_product_matches_request(|rsp|::ExecutionProductKind::Native, |rsp|::ExecutionProductKind::Runtime));
+    assert_true(|rsp|::compiled_product_matches_request(|rsp|::ExecutionProductKind::Runtime, |rsp|::ExecutionProductKind::Runtime));
+
+    match |rsp|::select_saved_program_route(true) {
+        |rsp|::SavedProgramRoute::Trusted -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::select_saved_program_route(false) {
+        |rsp|::SavedProgramRoute::Contained -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |rsp|::check_artifact_read_size(true, 1024u64, 1024u64) {
+        |rsp|::ArtifactReadStatus::WithinLimit -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::check_artifact_read_size(true, 1024u64, 1025u64) {
+        |rsp|::ArtifactReadStatus::ExceedsLimit -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::check_artifact_read_size(false, 0u64, 999999u64) {
+        |rsp|::ArtifactReadStatus::WithinLimit -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    match |rsp|::validate_compilation_mode_inputs(true, true, true) {
+        |rsp|::CompilationInputStatus::SavedProgramRejectsBuildInputs -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::validate_compilation_mode_inputs(false, false, true) {
+        |rsp|::CompilationInputStatus::SavedProgramRequiresTrust -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::validate_compilation_mode_inputs(true, false, true) {
+        |rsp|::CompilationInputStatus::Valid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::validate_compilation_mode_inputs(false, true, false) {
+        |rsp|::CompilationInputStatus::Valid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

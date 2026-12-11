@@ -1,0 +1,203 @@
+// Port of `source-rust/application/src/commands/run/run.rs`,
+// `saved_program/{saved_program.rs, input.rs}`, and `execution/compilation.rs`
+// exit presentation, host-package env pairing, artifact admission/read limits,
+// and compilation-mode validation policies.
+
+public const RUN_OK_EXIT: i32 = 0i32;
+public const RUN_FAILURE_EXIT: i32 = 200i32;
+public const RUN_INCOMPLETE_EXIT: i32 = 202i32;
+public const RUN_CRASH_EXIT: i32 = 203i32;
+
+public data RunOutcomeKind [copy] {
+    case Completed;
+    case Unavailable;
+    case Failed;
+}
+
+public data RunStatusKind [copy] {
+    case CompleteUnit;
+    case CompleteNonUnit;
+    case ExternalCompletion;
+    case Crashed;
+    case SponsorExhausted;
+    case AwaitingEffect;
+    case HostComputationPending;
+}
+
+public data HostPackageEnvState [copy] {
+    case Unconfigured;
+    case Configured;
+    case IncompletePair;
+}
+
+public data ExecutionProductKind [copy] {
+    case Native;
+    case Runtime;
+}
+
+public data SavedProgramRoute [copy] {
+    case Contained;
+    case Trusted;
+}
+
+public data ArtifactReadStatus [copy] {
+    case WithinLimit;
+    case ExceedsLimit;
+}
+
+public data CompilationInputStatus [copy] {
+    case Valid;
+    case SavedProgramRejectsBuildInputs;
+    case SavedProgramRequiresTrust;
+}
+
+public machine present_terminal_exit_status(
+    outcome: RunOutcomeKind,
+    status: RunStatusKind,
+    external_return_code: i32
+) -> i32 {
+    match outcome {
+        RunOutcomeKind::Unavailable -> RUN_FAILURE_EXIT,
+        RunOutcomeKind::Failed -> RUN_FAILURE_EXIT,
+        RunOutcomeKind::Completed ->
+            match status {
+                RunStatusKind::CompleteUnit -> RUN_OK_EXIT,
+                RunStatusKind::ExternalCompletion -> external_return_code,
+                RunStatusKind::Crashed -> RUN_CRASH_EXIT,
+                RunStatusKind::CompleteNonUnit -> RUN_FAILURE_EXIT,
+                RunStatusKind::SponsorExhausted -> RUN_FAILURE_EXIT,
+                RunStatusKind::AwaitingEffect -> RUN_FAILURE_EXIT,
+                RunStatusKind::HostComputationPending -> RUN_FAILURE_EXIT
+            }
+    }
+}
+
+public machine compile_failure_exit_status(
+    is_compilation_error: bool,
+    is_incomplete_refusal: bool
+) -> i32 {
+    match is_compilation_error && is_incomplete_refusal {
+        true -> RUN_INCOMPLETE_EXIT,
+        false -> RUN_FAILURE_EXIT
+    }
+}
+
+public machine observation_write_exit_status(
+    write_succeeded: bool,
+    completed_execution: bool
+) -> i32 {
+    match write_succeeded && completed_execution {
+        true -> RUN_OK_EXIT,
+        false -> RUN_FAILURE_EXIT
+    }
+}
+
+public machine cases_batch_exit_status(
+    all_cases_complete: bool
+) -> i32 {
+    match all_cases_complete {
+        true -> RUN_OK_EXIT,
+        false -> RUN_FAILURE_EXIT
+    }
+}
+
+public machine has_stdin_extension(
+    bytes: @[u8]
+) -> bool {
+    // Matches `Path::extension().is_some_and(|ext| ext == "stdin")`:
+    // exact lowercase `.stdin` with a non-empty, non-separator filename stem before `.`.
+    match bytes.length < 7u64 {
+        true -> false,
+        false -> {
+            let dot_index: u64 = bytes.length - 6u64;
+            let prev: u8 = bytes[dot_index - 1u64];
+            match prev == 47u8 || prev == 92u8 {
+                true -> false,
+                false ->
+                    bytes[dot_index] == 46u8 && bytes[dot_index + 1u64] == 115u8 && bytes[dot_index + 2u64] == 116u8 && bytes[dot_index + 3u64] == 100u8
+                        && bytes[dot_index + 4u64] == 105u8 && bytes[dot_index + 5u64] == 110u8
+            }
+        }
+    }
+}
+
+public machine classify_host_package_env(
+    has_lock_path: bool,
+    has_lock_blake3: bool
+) -> HostPackageEnvState {
+    match has_lock_path {
+        false ->
+            match has_lock_blake3 {
+                false -> HostPackageEnvState::Unconfigured,
+                true -> HostPackageEnvState::IncompletePair
+            },
+        true ->
+            match has_lock_blake3 {
+                true -> HostPackageEnvState::Configured,
+                false -> HostPackageEnvState::IncompletePair
+            }
+    }
+}
+
+public machine use_per_target_subdirectory(
+    profile_count: u64
+) -> bool {
+    profile_count > 1u64
+}
+
+public machine compiled_product_matches_request(
+    requested: ExecutionProductKind,
+    produced: ExecutionProductKind
+) -> bool {
+    match requested {
+        ExecutionProductKind::Native ->
+            match produced {
+                ExecutionProductKind::Native -> true,
+                ExecutionProductKind::Runtime -> false
+            },
+        ExecutionProductKind::Runtime ->
+            match produced {
+                ExecutionProductKind::Runtime -> true,
+                ExecutionProductKind::Native -> false
+            }
+    }
+}
+
+public machine select_saved_program_route(
+    has_trusted_artifact: bool
+) -> SavedProgramRoute {
+    match has_trusted_artifact {
+        true -> SavedProgramRoute::Trusted,
+        false -> SavedProgramRoute::Contained
+    }
+}
+
+public machine check_artifact_read_size(
+    has_limit: bool,
+    limit_bytes: u64,
+    observed_bytes: u64
+) -> ArtifactReadStatus {
+    match has_limit && observed_bytes > limit_bytes {
+        true -> ArtifactReadStatus::ExceedsLimit,
+        false -> ArtifactReadStatus::WithinLimit
+    }
+}
+
+public machine validate_compilation_mode_inputs(
+    has_saved_artifact: bool,
+    has_build_snapshot: bool,
+    root_is_psi: bool
+) -> CompilationInputStatus {
+    match has_saved_artifact {
+        true ->
+            match has_build_snapshot {
+                true -> CompilationInputStatus::SavedProgramRejectsBuildInputs,
+                false -> CompilationInputStatus::Valid
+            },
+        false ->
+            match root_is_psi {
+                true -> CompilationInputStatus::SavedProgramRequiresTrust,
+                false -> CompilationInputStatus::Valid
+            }
+    }
+}

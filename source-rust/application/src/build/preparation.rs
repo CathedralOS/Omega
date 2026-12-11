@@ -106,10 +106,10 @@ impl<'a> SharedNativePublication<'a> {
                     planned.attribute_diagnostics(&mut advisories);
                     observer.on_target_advisories(&advisories);
                     let deployments = observer.record_timeline("prepare_native_program", || {
-                        let profiles = deployments.clone();
-                        profiles
+                        let built = publication.into_deployments(deployments);
+                        std::mem::take(deployments)
                             .into_iter()
-                            .zip(publication.into_deployments(deployments))
+                            .zip(built)
                             .collect::<Vec<_>>()
                     });
                     *state = NativePublicationState::Published(deployments);
@@ -268,13 +268,17 @@ pub(super) fn prepare_targets<'a>(
         mut outputs,
     } in products
     {
-        let deployments: Vec<_> = outputs.iter().map(|&(_, profile, _)| profile).collect();
+        let owned_deployments;
         let deployments = if matches!(request.mode, ProjectBuildMode::EmitPsi { .. }) {
             // Each independently opened plan must agree on the complete portable artifact.
             outputs.truncate(1);
             targets.profiles
         } else {
-            &deployments
+            owned_deployments = outputs
+                .iter()
+                .map(|&(_, profile, _)| profile)
+                .collect::<Vec<_>>();
+            &owned_deployments
         };
         let (products, rollback) = match PreparedProduct::new(request, planned, deployments) {
             Ok(prepared) => prepared,
