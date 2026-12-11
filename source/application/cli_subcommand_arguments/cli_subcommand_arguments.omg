@@ -1,0 +1,663 @@
+// Port of `source-rust/application/src/arguments/{packages, source, audit, inspect, run, build_grants}.rs`
+// subcommand dispatch, option-kind compatibility, and token-level grant/flag parsers.
+
+public data PackageCommandKind [copy] {
+    case Install;
+    case Update;
+}
+
+public data PackageGuideTopic [copy] {
+    case Overview;
+    case Add;
+    case Update;
+    case Invalid;
+}
+
+public data PackageOptionKind [copy] {
+    case Rev;
+    case To;
+    case Package;
+    case As;
+}
+
+public data PackageArgumentStatus [copy] {
+    case Valid;
+    case OptionNotValidForKind;
+    case PackageOnlyInstall;
+    case AsOnlyInstall;
+    case EmptyPositional;
+    case InstallMultipleSources;
+    case DuplicatePositional;
+    case DiscardReviewWithGrants;
+    case ResumeAndDiscardReview;
+    case DiscardReviewAndAcceptAll;
+    case ResumeOrDiscardWithSelection;
+    case InstallMissingSource;
+}
+
+public data AuditSourceKind [copy] {
+    case Local;
+    case Git;
+    case Invalid;
+}
+
+public data SourceSubcommand [copy] {
+    case Parse;
+    case Format;
+    case Rewrite;
+    case Help;
+    case Missing;
+    case Unknown;
+}
+
+public data RewriteRuleName [copy] {
+    case RedundantCallMarkers;
+    case RedundantTerminates;
+    case RedundantEffectClauses;
+    case RedundantInvokes;
+    case Unknown;
+}
+
+public data SourceRewriteStatus [copy] {
+    case Valid;
+    case Usage;
+    case UnknownRule;
+    case DuplicateRule;
+}
+
+public data RunTargetStatus [copy] {
+    case Valid;
+    case OfflineUnsupported;
+    case EmptyOrFlag;
+}
+
+public data GrantScope [copy] {
+    case RootBuild;
+    case RuntimeProduct;
+}
+
+public data GrantService [copy] {
+    case ProgramLaunch;
+    case Network;
+    case Unsupported;
+}
+
+public data ProgramModifierStatus [copy] {
+    case Valid;
+    case MissingPrecedingBinding;
+    case DuplicateArtifactStore;
+    case InvalidTimeoutMs;
+    case DuplicateTimeout;
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length
+    requires index <= left.length
+    terminates by left.length - index
+{
+    match index < left.length {
+        false -> true,
+        true ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> bytes_equal_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> bytes_equal_loop(left, right, 0u64)
+    }
+}
+
+machine ascii_lower(
+    byte: u8
+) -> u8 {
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
+    }
+}
+
+machine is_ascii_whitespace(
+    byte: u8
+) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 11u8 || byte == 12u8
+}
+
+machine is_trimmed_non_empty_loop(
+    bytes: @[u8],
+    index: u64
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    match index < bytes.length {
+        false -> false,
+        true ->
+            match is_ascii_whitespace(bytes[index]) {
+                false -> true,
+                true -> is_trimmed_non_empty_loop(bytes, index + 1u64)
+            }
+    }
+}
+
+public machine is_trimmed_non_empty(
+    bytes: @[u8]
+) -> bool {
+    is_trimmed_non_empty_loop(bytes, 0u64)
+}
+
+machine parse_positive_u64_loop(
+    bytes: @[u8],
+    index: u64,
+    value: u64
+) -> bool
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    match index < bytes.length {
+        false -> value > 0u64,
+        true -> {
+            let byte: u8 = bytes[index];
+            match byte >= 48u8 && byte <= 57u8 {
+                false -> false,
+                true -> {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    let max_div: u64 = 1844674407370955161u64;
+                    let max_rem: u64 = 5u64;
+                    match value > max_div {
+                        true -> false,
+                        false ->
+                            match value == max_div && digit > max_rem {
+                                true -> false,
+                                false -> parse_positive_u64_loop(bytes, index + 1u64, value * 10u64 + digit)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_positive_u64_decimal(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> false,
+        false -> parse_positive_u64_loop(bytes, 0u64, 0u64)
+    }
+}
+
+public machine classify_package_guide_topic(
+    has_topic: bool,
+    has_extra: bool,
+    topic: @[u8]
+) -> PackageGuideTopic {
+    match has_topic {
+        false -> PackageGuideTopic::Overview,
+        true ->
+            match has_extra {
+                true -> PackageGuideTopic::Invalid,
+                false -> {
+                    let add_bytes: [u8; 3] = [97u8, 100u8, 100u8];
+                    match bytes_equal(topic, @add_bytes[..]) {
+                        true -> PackageGuideTopic::Add,
+                        false -> {
+                            let update_bytes: [u8; 6] = [117u8, 112u8, 100u8, 97u8, 116u8, 101u8];
+                            match bytes_equal(topic, @update_bytes[..]) {
+                                true -> PackageGuideTopic::Update,
+                                false -> PackageGuideTopic::Invalid
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_package_option_for_kind(
+    kind: PackageCommandKind,
+    option: PackageOptionKind
+) -> PackageArgumentStatus {
+    match option {
+        PackageOptionKind::Rev ->
+            match kind {
+                PackageCommandKind::Install -> PackageArgumentStatus::Valid,
+                PackageCommandKind::Update -> PackageArgumentStatus::OptionNotValidForKind
+            },
+        PackageOptionKind::To ->
+            match kind {
+                PackageCommandKind::Update -> PackageArgumentStatus::Valid,
+                PackageCommandKind::Install -> PackageArgumentStatus::OptionNotValidForKind
+            },
+        PackageOptionKind::Package ->
+            match kind {
+                PackageCommandKind::Install -> PackageArgumentStatus::Valid,
+                PackageCommandKind::Update -> PackageArgumentStatus::PackageOnlyInstall
+            },
+        PackageOptionKind::As ->
+            match kind {
+                PackageCommandKind::Install -> PackageArgumentStatus::Valid,
+                PackageCommandKind::Update -> PackageArgumentStatus::AsOnlyInstall
+            }
+    }
+}
+
+public machine validate_package_positional(
+    kind: PackageCommandKind,
+    existing_count: u64,
+    is_empty: bool,
+    is_duplicate: bool
+) -> PackageArgumentStatus {
+    match is_empty {
+        true -> PackageArgumentStatus::EmptyPositional,
+        false ->
+            match kind {
+                PackageCommandKind::Install ->
+                    match existing_count > 0u64 {
+                        true -> PackageArgumentStatus::InstallMultipleSources,
+                        false -> PackageArgumentStatus::Valid
+                    },
+                PackageCommandKind::Update ->
+                    match is_duplicate {
+                        true -> PackageArgumentStatus::DuplicatePositional,
+                        false -> PackageArgumentStatus::Valid
+                    }
+            }
+    }
+}
+
+public machine validate_package_command_combination(
+    kind: PackageCommandKind,
+    resume: bool,
+    discard_review: bool,
+    accept_all: bool,
+    has_grants: bool,
+    positional_count: u64,
+    has_revision: bool,
+    has_alias: bool,
+    has_package: bool,
+    has_build_inputs: bool,
+    has_targets: bool
+) -> PackageArgumentStatus {
+    let has_selection: bool = positional_count > 0u64 || has_revision || has_alias || has_package || has_build_inputs || has_targets;
+    match discard_review && has_grants {
+        true -> PackageArgumentStatus::DiscardReviewWithGrants,
+        false ->
+            match resume && discard_review {
+                true -> PackageArgumentStatus::ResumeAndDiscardReview,
+                false ->
+                    match discard_review && accept_all {
+                        true -> PackageArgumentStatus::DiscardReviewAndAcceptAll,
+                        false ->
+                            match (resume || discard_review) && has_selection {
+                                true -> PackageArgumentStatus::ResumeOrDiscardWithSelection,
+                                false ->
+                                    match resume || discard_review {
+                                        true -> PackageArgumentStatus::Valid,
+                                        false ->
+                                            match kind {
+                                                PackageCommandKind::Install ->
+                                                    match positional_count == 0u64 {
+                                                        true -> PackageArgumentStatus::InstallMissingSource,
+                                                        false -> PackageArgumentStatus::Valid
+                                                    },
+                                                PackageCommandKind::Update -> PackageArgumentStatus::Valid
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_audit_source_kind(
+    bytes: @[u8]
+) -> AuditSourceKind {
+    let local_bytes: [u8; 5] = [108u8, 111u8, 99u8, 97u8, 108u8];
+    match bytes_equal(bytes, @local_bytes[..]) {
+        true -> AuditSourceKind::Local,
+        false -> {
+            let git_bytes: [u8; 3] = [103u8, 105u8, 116u8];
+            match bytes_equal(bytes, @git_bytes[..]) {
+                true -> AuditSourceKind::Git,
+                false -> AuditSourceKind::Invalid
+            }
+        }
+    }
+}
+
+public machine has_psi_extension(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length < 5u64 {
+        true -> false,
+        false -> {
+            let dot_index: u64 = bytes.length - 4u64;
+            let prev: u8 = bytes[dot_index - 1u64];
+            match prev == 47u8 || prev == 92u8 {
+                true -> false,
+                false -> {
+                    let is_dot: bool = bytes[dot_index] == 46u8;
+                    let is_p: bool = ascii_lower(bytes[dot_index + 1u64]) == 112u8;
+                    let is_s: bool = ascii_lower(bytes[dot_index + 2u64]) == 115u8;
+                    let is_i: bool = ascii_lower(bytes[dot_index + 3u64]) == 105u8;
+                    is_dot && is_p && is_s && is_i
+                }
+            }
+        }
+    }
+}
+
+public machine classify_source_subcommand(
+    present: bool,
+    token: @[u8]
+) -> SourceSubcommand {
+    match present {
+        false -> SourceSubcommand::Missing,
+        true -> {
+            let parse_bytes: [u8; 5] = [112u8, 97u8, 114u8, 115u8, 101u8];
+            match bytes_equal(token, @parse_bytes[..]) {
+                true -> SourceSubcommand::Parse,
+                false -> {
+                    let format_bytes: [u8; 6] = [102u8, 111u8, 114u8, 109u8, 97u8, 116u8];
+                    match bytes_equal(token, @format_bytes[..]) {
+                        true -> SourceSubcommand::Format,
+                        false -> {
+                            let rewrite_bytes: [u8; 7] = [114u8, 101u8, 119u8, 114u8, 105u8, 116u8, 101u8];
+                            match bytes_equal(token, @rewrite_bytes[..]) {
+                                true -> SourceSubcommand::Rewrite,
+                                false -> {
+                                    let short_help: [u8; 2] = [45u8, 104u8];
+                                    let long_help: [u8; 6] = [45u8, 45u8, 104u8, 101u8, 108u8, 112u8];
+                                    match bytes_equal(token, @short_help[..]) || bytes_equal(token, @long_help[..]) {
+                                        true -> SourceSubcommand::Help,
+                                        false -> SourceSubcommand::Unknown
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_rewrite_rule_name(
+    token: @[u8]
+) -> RewriteRuleName {
+    let call_markers: [u8; 22] = [
+        114u8,
+        101u8,
+        100u8,
+        117u8,
+        110u8,
+        100u8,
+        97u8,
+        110u8,
+        116u8,
+        45u8,
+        99u8,
+        97u8,
+        108u8,
+        108u8,
+        45u8,
+        109u8,
+        97u8,
+        114u8,
+        107u8,
+        101u8,
+        114u8,
+        115u8
+    ];
+    match bytes_equal(token, @call_markers[..]) {
+        true -> RewriteRuleName::RedundantCallMarkers,
+        false -> {
+            let terminates_rule: [u8; 20] = [
+                114u8,
+                101u8,
+                100u8,
+                117u8,
+                110u8,
+                100u8,
+                97u8,
+                110u8,
+                116u8,
+                45u8,
+                116u8,
+                101u8,
+                114u8,
+                109u8,
+                105u8,
+                110u8,
+                97u8,
+                116u8,
+                101u8,
+                115u8
+            ];
+            match bytes_equal(token, @terminates_rule[..]) {
+                true -> RewriteRuleName::RedundantTerminates,
+                false -> {
+                    let effect_clauses: [u8; 24] = [
+                        114u8,
+                        101u8,
+                        100u8,
+                        117u8,
+                        110u8,
+                        100u8,
+                        97u8,
+                        110u8,
+                        116u8,
+                        45u8,
+                        101u8,
+                        102u8,
+                        102u8,
+                        101u8,
+                        99u8,
+                        116u8,
+                        45u8,
+                        99u8,
+                        108u8,
+                        97u8,
+                        117u8,
+                        115u8,
+                        101u8,
+                        115u8
+                    ];
+                    match bytes_equal(token, @effect_clauses[..]) {
+                        true -> RewriteRuleName::RedundantEffectClauses,
+                        false -> {
+                            let invokes_rule: [u8; 17] = [
+                                114u8,
+                                101u8,
+                                100u8,
+                                117u8,
+                                110u8,
+                                100u8,
+                                97u8,
+                                110u8,
+                                116u8,
+                                45u8,
+                                105u8,
+                                110u8,
+                                118u8,
+                                111u8,
+                                107u8,
+                                101u8,
+                                115u8
+                            ];
+                            match bytes_equal(token, @invokes_rule[..]) {
+                                true -> RewriteRuleName::RedundantInvokes,
+                                false -> RewriteRuleName::Unknown
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_rewrite_target_name(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> false,
+        false -> bytes[0u64] != 45u8
+    }
+}
+
+machine validate_rewrite_rule_list_loop(
+    rules: @[RewriteRuleName],
+    index: u64,
+    seen_call_markers: bool,
+    seen_terminates: bool,
+    seen_effect_clauses: bool,
+    seen_invokes: bool
+) -> SourceRewriteStatus
+    requires index <= rules.length
+    terminates by rules.length - index
+{
+    match index < rules.length {
+        false -> SourceRewriteStatus::Valid,
+        true -> {
+            let rule: RewriteRuleName = rules[index];
+            match rule {
+                RewriteRuleName::Unknown -> SourceRewriteStatus::UnknownRule,
+                RewriteRuleName::RedundantCallMarkers ->
+                    match seen_call_markers {
+                        true -> SourceRewriteStatus::DuplicateRule,
+                        false -> validate_rewrite_rule_list_loop(rules, index + 1u64, true, seen_terminates, seen_effect_clauses, seen_invokes)
+                    },
+                RewriteRuleName::RedundantTerminates ->
+                    match seen_terminates {
+                        true -> SourceRewriteStatus::DuplicateRule,
+                        false -> validate_rewrite_rule_list_loop(rules, index + 1u64, seen_call_markers, true, seen_effect_clauses, seen_invokes)
+                    },
+                RewriteRuleName::RedundantEffectClauses ->
+                    match seen_effect_clauses {
+                        true -> SourceRewriteStatus::DuplicateRule,
+                        false -> validate_rewrite_rule_list_loop(rules, index + 1u64, seen_call_markers, seen_terminates, true, seen_invokes)
+                    },
+                RewriteRuleName::RedundantInvokes ->
+                    match seen_invokes {
+                        true -> SourceRewriteStatus::DuplicateRule,
+                        false -> validate_rewrite_rule_list_loop(rules, index + 1u64, seen_call_markers, seen_terminates, seen_effect_clauses, true)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_rewrite_rule_list(
+    rules: @[RewriteRuleName]
+) -> SourceRewriteStatus {
+    validate_rewrite_rule_list_loop(rules, 0u64, false, false, false, false)
+}
+
+public machine validate_rewrite_positionals(
+    positional_count: u64
+) -> SourceRewriteStatus {
+    match positional_count < 2u64 {
+        true -> SourceRewriteStatus::Usage,
+        false -> SourceRewriteStatus::Valid
+    }
+}
+
+public machine validate_run_target_name(
+    bytes: @[u8]
+) -> RunTargetStatus {
+    let offline_flag: [u8; 9] = [45u8, 45u8, 111u8, 102u8, 102u8, 108u8, 105u8, 110u8, 101u8];
+    match bytes_equal(bytes, @offline_flag[..]) {
+        true -> RunTargetStatus::OfflineUnsupported,
+        false ->
+            match bytes.length == 0u64 {
+                true -> RunTargetStatus::EmptyOrFlag,
+                false ->
+                    match bytes[0u64] == 45u8 {
+                        true -> RunTargetStatus::EmptyOrFlag,
+                        false -> RunTargetStatus::Valid
+                    }
+            }
+    }
+}
+
+public machine classify_grant_service(
+    scope: GrantScope,
+    name: @[u8]
+) -> GrantService {
+    let program_launch: [u8; 13] = [
+        80u8,
+        114u8,
+        111u8,
+        103u8,
+        114u8,
+        97u8,
+        109u8,
+        76u8,
+        97u8,
+        117u8,
+        110u8,
+        99u8,
+        104u8
+    ];
+    match bytes_equal(name, @program_launch[..]) {
+        true -> GrantService::ProgramLaunch,
+        false ->
+            match scope {
+                GrantScope::RuntimeProduct -> GrantService::Unsupported,
+                GrantScope::RootBuild -> {
+                    let network: [u8; 7] = [78u8, 101u8, 116u8, 119u8, 111u8, 114u8, 107u8];
+                    match bytes_equal(name, @network[..]) {
+                        true -> GrantService::Network,
+                        false -> GrantService::Unsupported
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_program_modifier(
+    has_binding: bool,
+    is_artifact_store: bool,
+    already_has_artifact_store: bool,
+    is_timeout: bool,
+    already_has_timeout: bool,
+    timeout_valid: bool
+) -> ProgramModifierStatus {
+    match has_binding {
+        false -> ProgramModifierStatus::MissingPrecedingBinding,
+        true ->
+            match is_artifact_store {
+                true ->
+                    match already_has_artifact_store {
+                        true -> ProgramModifierStatus::DuplicateArtifactStore,
+                        false -> ProgramModifierStatus::Valid
+                    },
+                false ->
+                    match is_timeout {
+                        false -> ProgramModifierStatus::Valid,
+                        true ->
+                            match timeout_valid {
+                                false -> ProgramModifierStatus::InvalidTimeoutMs,
+                                true ->
+                                    match already_has_timeout {
+                                        true -> ProgramModifierStatus::DuplicateTimeout,
+                                        false -> ProgramModifierStatus::Valid
+                                    }
+                            }
+                    }
+            }
+    }
+}

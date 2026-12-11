@@ -89,7 +89,7 @@ pub(super) fn parse_arguments(
             Some(flag @ ("--build-input" | "--optional-build-input")) => {
                 build_inputs.push(super::parse_build_input(arguments, flag)?);
             }
-            Some("--help" | "-h") => super::set_flag(&mut help, &argument.to_string_lossy())?,
+            Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
             Some("--offline") => return Err("omega run does not support --offline".into()),
             Some("--keep") => super::set_flag(&mut keep, "--keep")?,
             Some("--tests") => super::set_flag(&mut run_tests, "--tests")?,

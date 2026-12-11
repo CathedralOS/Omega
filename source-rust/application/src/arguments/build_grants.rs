@@ -9,6 +9,7 @@ use std::time::Duration;
 #[derive(Clone, Copy)]
 struct ProgramFlagSpelling {
     allow_flag: &'static str,
+    allow_program_launch_label: &'static str,
     program_flag: &'static str,
     read_flag: &'static str,
     write_flag: &'static str,
@@ -19,6 +20,7 @@ struct ProgramFlagSpelling {
 
 const BUILD_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
     allow_flag: "--allow",
+    allow_program_launch_label: "--allow ProgramLaunch",
     program_flag: "--program",
     read_flag: "--program-read",
     write_flag: "--program-write",
@@ -29,6 +31,7 @@ const BUILD_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
 
 const RUN_PROGRAM_FLAGS: ProgramFlagSpelling = ProgramFlagSpelling {
     allow_flag: "--run-allow",
+    allow_program_launch_label: "--run-allow ProgramLaunch",
     program_flag: "--run-program",
     read_flag: "--run-program-read",
     write_flag: "--run-program-write",
@@ -57,8 +60,7 @@ impl ProgramGrantArguments {
         if token == flags.allow_flag {
             let name = super::take_text(arguments, flags.allow_flag)?;
             if name == "ProgramLaunch" {
-                let label = format!("{} ProgramLaunch", flags.allow_flag);
-                super::set_flag(&mut self.allow, &label)?;
+                super::set_flag(&mut self.allow, flags.allow_program_launch_label)?;
                 return Ok(true);
             }
             return Err(format!("unsupported {} service `{name}`", flags.scope));

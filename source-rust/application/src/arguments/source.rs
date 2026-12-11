@@ -36,38 +36,38 @@ fn rewrite_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         arguments.next_argument()
     } {
         if !saw_double_dash {
-            if arg == "--" {
-                saw_double_dash = true;
-                continue;
-            }
-            if arg == "--help" || arg == "-h" {
-                return Ok(Invocation::Help(REWRITE));
-            }
-            if arg == "--check" {
-                if check {
-                    return Err(usage());
+            match arg.to_str() {
+                Some("--") => {
+                    saw_double_dash = true;
+                    continue;
                 }
-                check = true;
-                continue;
-            }
-            if arg == "--target" {
-                if target_name.is_some() {
-                    return Err(usage());
+                Some("--help" | "-h") => return Ok(Invocation::Help(REWRITE)),
+                Some("--check") => {
+                    if check {
+                        return Err(usage());
+                    }
+                    check = true;
+                    continue;
                 }
-                let Some(value) = arguments.next_value() else {
-                    return Err(usage());
-                };
-                let Some(text) = value.to_str() else {
-                    return Err(usage());
-                };
-                if text.is_empty() || text.starts_with('-') {
-                    return Err(usage());
+                Some("--target") => {
+                    if target_name.is_some() {
+                        return Err(usage());
+                    }
+                    let Some(value) = arguments.next_value() else {
+                        return Err(usage());
+                    };
+                    let Some(text) = value.to_str() else {
+                        return Err(usage());
+                    };
+                    if text.is_empty() || text.starts_with('-') {
+                        return Err(usage());
+                    }
+                    target_name = Some(text.to_owned());
+                    continue;
                 }
-                target_name = Some(text.to_owned());
-                continue;
-            }
-            if arg.as_encoded_bytes().starts_with(b"-") {
-                return Err(usage());
+                Some(text) if text.starts_with('-') => return Err(usage()),
+                None if arg.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+                _ => {}
             }
         }
         positionals.push(arg);
@@ -118,20 +118,25 @@ fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         exit: 2,
     };
     let first = arguments.next_argument().ok_or_else(usage)?;
-    if first == "--" {
-        let path = arguments.next_value().ok_or_else(usage)?;
-        if arguments.next_value().is_some() {
-            return Err(usage());
+    match first.to_str() {
+        Some("--") => {
+            let path = arguments.next_value().ok_or_else(usage)?;
+            if arguments.next_value().is_some() {
+                return Err(usage());
+            }
+            return Ok(Invocation::ParseSource(path.into()));
         }
-        return Ok(Invocation::ParseSource(path.into()));
-    }
-    if first == "--help" || first == "-h" {
-        if arguments.next_argument().is_some() {
-            return Err(usage());
+        Some("--help" | "-h") => {
+            if arguments.next_argument().is_some() {
+                return Err(usage());
+            }
+            return Ok(Invocation::Help(PARSE));
         }
-        return Ok(Invocation::Help(PARSE));
+        Some(text) if text.starts_with('-') => return Err(usage()),
+        None if first.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+        _ => {}
     }
-    if first.as_encoded_bytes().starts_with(b"-") || arguments.next_argument().is_some() {
+    if arguments.next_argument().is_some() {
         return Err(usage());
     }
     Ok(Invocation::ParseSource(first.into()))
@@ -152,25 +157,27 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         arguments.next_argument()
     } {
         if !saw_double_dash {
-            if arg == "--" {
-                saw_double_dash = true;
-                continue;
-            }
-            if arg == "--help" || arg == "-h" {
-                if check || !paths.is_empty() || arguments.next_argument().is_some() {
-                    return Err(usage());
+            match arg.to_str() {
+                Some("--") => {
+                    saw_double_dash = true;
+                    continue;
                 }
-                return Ok(Invocation::Help(FORMAT));
-            }
-            if arg == "--check" {
-                if check {
-                    return Err(usage());
+                Some("--help" | "-h") => {
+                    if check || !paths.is_empty() || arguments.next_argument().is_some() {
+                        return Err(usage());
+                    }
+                    return Ok(Invocation::Help(FORMAT));
                 }
-                check = true;
-                continue;
-            }
-            if arg.as_encoded_bytes().starts_with(b"-") {
-                return Err(usage());
+                Some("--check") => {
+                    if check {
+                        return Err(usage());
+                    }
+                    check = true;
+                    continue;
+                }
+                Some(text) if text.starts_with('-') => return Err(usage()),
+                None if arg.as_encoded_bytes().starts_with(b"-") => return Err(usage()),
+                _ => {}
             }
         }
         paths.push(arg.into());

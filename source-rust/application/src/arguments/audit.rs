@@ -38,7 +38,7 @@ pub(super) fn parse(arguments: &mut super::Arguments) -> Result<Option<ParsedAud
             continue;
         }
         match argument.to_str() {
-            Some("--help" | "-h") => set_flag(&mut help, &argument.to_string_lossy())?,
+            Some(flag @ ("--help" | "-h")) => set_flag(&mut help, flag)?,
             Some("--details") => set_flag(&mut details, "--details")?,
             Some("--offline") => set_flag(&mut offline, "--offline")?,
             Some(flag @ ("--build-input" | "--optional-build-input")) => {
