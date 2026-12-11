@@ -1,0 +1,181 @@
+// Request-local package compilation scope (`dependencies/compiler_input.rs`),
+// staged build.omg replacement (`dependencies/stage_build_edit.rs`), and
+// executed build-source closure resolution (`dependencies/source/build_resolution.rs`),
+// ported 1:1 from source-rust/subsystems/package-manager/dependencies/.
+
+public const ROLE_PACKAGE: u64 = 0u64;
+public const ROLE_PRODUCT: u64 = 1u64;
+
+public const BIND_REUSE_CACHED_ROOT: u64 = 0u64;
+public const BIND_CAPTURE_ROOT_WITH_TREE: u64 = 1u64;
+public const BIND_CAPTURE_ROOT_CANONICAL: u64 = 2u64;
+public const BIND_DEP_WITH_TREE: u64 = 3u64;
+public const BIND_DEP_PLAIN: u64 = 4u64;
+
+public const SELECT_EXECUTE_NEW: u64 = 0u64;
+public const SELECT_REUSE_EXISTING: u64 = 1u64;
+public const SELECT_ERR_CONFLICT: u64 = 2u64;
+
+public data ScopeEdge [copy] {
+    requester: u64;
+    target: u64;
+    is_product: bool;
+}
+
+public data SelectOutcome [copy] {
+    status: u64;
+    cloned_custody: bool;
+}
+
+public data StageEditPlan [copy] {
+    use_dot_fallback: bool;
+    built_entire_tree_request: bool;
+}
+
+public machine edge_visible_in_scope(
+    is_product: bool,
+    requester_id: u64,
+    scope_root_id: u64
+) -> bool {
+    is_product || requester_id == scope_root_id
+}
+
+public machine resolve_scope_root_role(
+    scope_root_id: u64,
+    graph_root_id: u64,
+    graph_root_role: u64
+) -> u64 {
+    transition (scope_root_id == graph_root_id) {
+        true -> graph_root_role,
+        false -> ROLE_PACKAGE
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine relax_edges_loop(
+    edges: @[ScopeEdge; 8],
+    count: u64,
+    idx: u64,
+    scope_root_id: u64,
+    visited_mask: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> visited_mask,
+        false -> {
+            let e: ScopeEdge = edges[idx];
+            let req_bit: u64 = 1u64 << (e.requester & 7u64);
+            let tgt_bit: u64 = 1u64 << (e.target & 7u64);
+            let req_visited: bool = (visited_mask & req_bit) != 0u64;
+            let visible: bool = edge_visible_in_scope(e.is_product, e.requester, scope_root_id);
+            transition (req_visited && visible) {
+                true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit, rem - 1u64),
+                false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine reachability_fixpoint_loop(
+    edges: @[ScopeEdge; 8],
+    count: u64,
+    scope_root_id: u64,
+    visited_mask: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> visited_mask,
+        false -> {
+            let next_mask: u64 = relax_edges_loop(edges, count, 0u64, scope_root_id, visited_mask, 8u64);
+            transition (next_mask == visited_mask) {
+                true -> visited_mask,
+                false -> reachability_fixpoint_loop(edges, count, scope_root_id, next_mask, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine compute_reachable_scope(
+    edges: @[ScopeEdge; 8],
+    raw_count: u64,
+    scope_root_id: u64
+) -> u64 {
+    let count: u64 = cap_u64(raw_count, 8u64);
+    let init_mask: u64 = 1u64 << (scope_root_id & 7u64);
+    reachability_fixpoint_loop(edges, count, scope_root_id, init_mask, 8u64)
+}
+
+public machine plan_root_binding_reuse(
+    is_root: bool,
+    has_cached_root: bool,
+    cached_can_reuse: bool,
+    has_captured_source: bool
+) -> u64 {
+    transition (is_root) {
+        true -> {
+            transition (has_cached_root && cached_can_reuse) {
+                true -> BIND_REUSE_CACHED_ROOT,
+                false -> {
+                    transition (has_captured_source) {
+                        true -> BIND_CAPTURE_ROOT_WITH_TREE,
+                        false -> BIND_CAPTURE_ROOT_CANONICAL
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (has_captured_source) {
+                true -> BIND_DEP_WITH_TREE,
+                false -> BIND_DEP_PLAIN
+            }
+        }
+    }
+}
+
+public machine plan_pending_source_select(
+    already_acquired: bool,
+    resolution_matches: bool,
+    content_matches: bool
+) -> SelectOutcome {
+    transition (already_acquired) {
+        false -> SelectOutcome { status: SELECT_EXECUTE_NEW, cloned_custody: false },
+        true -> {
+            transition (resolution_matches && content_matches) {
+                false -> SelectOutcome { status: SELECT_ERR_CONFLICT, cloned_custody: false },
+                true -> SelectOutcome { status: SELECT_REUSE_EXISTING, cloned_custody: true }
+            }
+        }
+    }
+}
+
+public machine plan_rooted_at_fast_path(
+    same_root_key: bool,
+    same_root_request: bool,
+    same_selection_evidence: bool
+) -> bool {
+    same_root_key && same_root_request && same_selection_evidence
+}
+
+public machine validate_stage_build_edit_root(
+    has_parent: bool,
+    parent_empty: bool,
+    has_explicit_selection: bool
+) -> StageEditPlan {
+    StageEditPlan {
+        use_dot_fallback: !has_parent || parent_empty,
+        built_entire_tree_request: !has_explicit_selection
+    }
+}

@@ -1,0 +1,118 @@
+use compiler_input_and_build_resolution.omg as cibr;
+
+public trait CompilerInputAndBuildResolutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_compilation_scope_reachability_and_roles()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
+    // Graph:
+    //   0 --(Build)--> 1
+    //   0 --(Product)--> 2
+    //   1 --(Build)--> 3   (invisible when 0 is root!)
+    //   1 --(Product)--> 4 (visible when 0 is root!)
+    //   2 --(Product)--> 5
+    let edges: [|cibr|::ScopeEdge; 8] = [
+        |cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: false },
+        |cibr|::ScopeEdge { requester: 0u64, target: 2u64, is_product: true },
+        |cibr|::ScopeEdge { requester: 1u64, target: 3u64, is_product: false },
+        |cibr|::ScopeEdge { requester: 1u64, target: 4u64, is_product: true },
+        |cibr|::ScopeEdge { requester: 2u64, target: 5u64, is_product: true },
+        blank,
+        blank,
+        blank
+    ];
+
+    // Rooted at 0: reaches {0, 1, 2, 4, 5}, excludes 3 (1's build dep) -> bitmask 1+2+4+16+32 = 55
+    assert_eq_u64(|cibr|::compute_reachable_scope(@edges, 5u64, 0u64), 55u64);
+    // Re-rooted at 1: reaches {1, 3, 4} (now 1's build dep 3 IS visible!) -> bitmask 2+8+16 = 26
+    assert_eq_u64(|cibr|::compute_reachable_scope(@edges, 5u64, 1u64), 26u64);
+
+    // Root role: graph root keeps ROLE_PRODUCT, re-rooted dep becomes ROLE_PACKAGE
+    assert_eq_u64(|cibr|::resolve_scope_root_role(0u64, 0u64, |cibr|::ROLE_PRODUCT), |cibr|::ROLE_PRODUCT);
+    assert_eq_u64(|cibr|::resolve_scope_root_role(1u64, 0u64, |cibr|::ROLE_PRODUCT), |cibr|::ROLE_PACKAGE);
+}
+
+public machine test_root_binding_reuse_and_select_conflict_order()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, true, true), |cibr|::BIND_REUSE_CACHED_ROOT);
+    assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, false, true), |cibr|::BIND_CAPTURE_ROOT_WITH_TREE);
+    assert_eq_u64(|cibr|::plan_root_binding_reuse(true, false, false, false), |cibr|::BIND_CAPTURE_ROOT_CANONICAL);
+    assert_eq_u64(|cibr|::plan_root_binding_reuse(false, true, true, true), |cibr|::BIND_DEP_WITH_TREE);
+    assert_eq_u64(|cibr|::plan_root_binding_reuse(false, true, true, false), |cibr|::BIND_DEP_PLAIN);
+
+    // Unseen source executes without cloning
+    let fresh: |cibr|::SelectOutcome = |cibr|::plan_pending_source_select(false, false, false);
+    assert_eq_u64(fresh.status, |cibr|::SELECT_EXECUTE_NEW);
+    assert_true(!fresh.cloned_custody);
+
+    // Conflicting acquired source fails BEFORE cloning custody
+    let conflict: |cibr|::SelectOutcome = |cibr|::plan_pending_source_select(true, true, false);
+    assert_eq_u64(conflict.status, |cibr|::SELECT_ERR_CONFLICT);
+    assert_true(!conflict.cloned_custody);
+
+    // Matching acquired source reuses and clones once
+    let reused: |cibr|::SelectOutcome = |cibr|::plan_pending_source_select(true, true, true);
+    assert_eq_u64(reused.status, |cibr|::SELECT_REUSE_EXISTING);
+    assert_true(reused.cloned_custody);
+}
+
+public machine test_rooted_at_fast_path_and_stage_build_edit_plan()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cibr|::plan_rooted_at_fast_path(true, true, true));
+    assert_true(!|cibr|::plan_rooted_at_fast_path(true, false, true));
+    assert_true(!|cibr|::plan_rooted_at_fast_path(true, true, false));
+
+    // Bare "build.omg" (empty parent) falls back to "."; explicit selection skips entire_tree()
+    let bare_selected: |cibr|::StageEditPlan = |cibr|::validate_stage_build_edit_root(true, true, true);
+    assert_true(bare_selected.use_dot_fallback);
+    assert_true(!bare_selected.built_entire_tree_request);
+
+    // Nested "pkg/build.omg" without explicit selection uses parent and builds entire_tree()
+    let nested_default: |cibr|::StageEditPlan = |cibr|::validate_stage_build_edit_root(true, false, false);
+    assert_true(!nested_default.use_dot_fallback);
+    assert_true(nested_default.built_entire_tree_request);
+}
