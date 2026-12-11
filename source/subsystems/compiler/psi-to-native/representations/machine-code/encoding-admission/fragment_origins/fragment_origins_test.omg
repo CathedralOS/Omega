@@ -1,0 +1,197 @@
+use fragment_origins.omg as fo;
+
+public trait FragmentOriginsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_succ(
+) -> |fo|::SuccessorInfo {
+    |fo|::SuccessorInfo {
+        role: |fo|::ROLE_SEMANTIC,
+        psi_edge: 0u64,
+        block: 0u64,
+        source_target: 0u64,
+        bindings_hash: 0u64,
+        work_len: 0u64,
+        work_hash: 0u64
+    }
+}
+
+public machine test_sorted_call_lookup_and_duplicate_rejection()
+    satisfies FragmentOriginsTests::run
+    crashes? Trap
+{
+    let calls: [|fo|::CallSiteRow; 4] = [
+        |fo|::CallSiteRow {
+            instruction: 10u64,
+            target: 100u64,
+            owner_kind: |fo|::OWNER_OPERATION,
+            owner_id: 1u64
+        },
+        |fo|::CallSiteRow {
+            instruction: 20u64,
+            target: 200u64,
+            owner_kind: |fo|::OWNER_INVOKE_NO_NORMAL,
+            owner_id: 55u64
+        },
+        |fo|::CallSiteRow {
+            instruction: 30u64,
+            target: 300u64,
+            owner_kind: |fo|::OWNER_OPERATION,
+            owner_id: 2u64
+        },
+        |fo|::CallSiteRow {
+            instruction: 30u64,
+            target: 300u64,
+            owner_kind: |fo|::OWNER_OPERATION,
+            owner_id: 3u64
+        }
+    ];
+    let fcalls: [|fo|::ForeignCallRow; 1] = [|fo|::ForeignCallRow { instruction: 40u64, boundary: 9u64, invocation_site: 77u64, has_import_locator: false, has_fixed_activation: false }];
+    assert_true(|fo|::calls_are_sorted(@calls[..]));
+
+    let tail_term: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_TAIL_CALL,
+        instruction: 10u64,
+        psi_edge_or_op: 88u64,
+        taken: empty_succ(),
+        fallthrough: empty_succ()
+    };
+    let tail_ok: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        tail_term,
+        10u64,
+        |fo|::INST_TAIL_CALL,
+        100u64,
+        0u64,
+        0u64
+    );
+    assert_true(tail_ok.status == |fo|::STATUS_OK && tail_ok.provenance_kind == |fo|::PROV_TAIL_CALL && tail_ok.target_or_edge == 88u64);
+
+    // Non-call instruction matching TailCall terminator must fail closed
+    let bad_tail: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        tail_term,
+        10u64,
+        |fo|::INST_ORDINARY,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(bad_tail.status == |fo|::ERR_ARTIFACT_MISMATCH);
+
+    // Duplicate call instruction id (30) must fail closed in sorted binary search
+    let dup_call: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        tail_term,
+        30u64,
+        |fo|::INST_INTERNAL_CALL,
+        300u64,
+        0u64,
+        0u64
+    );
+    assert_true(dup_call.status == |fo|::ERR_ARTIFACT_MISMATCH);
+
+    // Foreign call import-free check
+    let imp: |fo|::ImportFreeResult = |fo|::check_import_free(40u64, |fo|::INST_NORMALIZED_FOREIGN_CALL, 9u64, 0u64, @fcalls[..]);
+    assert_true(imp.status == |fo|::STATUS_OK && imp.import_free);
+}
+
+public machine test_conditional_predicates_and_successor_work_invariant()
+    satisfies FragmentOriginsTests::run
+    crashes? Trap
+{
+    let calls: [|fo|::CallSiteRow; 1] = [|fo|::CallSiteRow { instruction: 99u64, target: 1u64, owner_kind: |fo|::OWNER_OPERATION, owner_id: 1u64 }];
+    let fcalls: [|fo|::ForeignCallRow; 1] = [|fo|::ForeignCallRow { instruction: 98u64, boundary: 1u64, invocation_site: 1u64, has_import_locator: true, has_fixed_activation: false }];
+    let sem_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {
+        role: |fo|::ROLE_SEMANTIC,
+        psi_edge: 12u64,
+        block: 2u64,
+        source_target: 3u64,
+        bindings_hash: 4u64,
+        work_len: 2u64,
+        work_hash: 5u64
+    };
+    let bad_internal_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {
+        role: |fo|::ROLE_INTERNAL,
+        psi_edge: 13u64,
+        block: 3u64,
+        source_target: 4u64,
+        bindings_hash: 5u64,
+        work_len: 1u64,
+        work_hash: 6u64
+    };
+    let ok_internal_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {
+        role: |fo|::ROLE_INTERNAL,
+        psi_edge: 13u64,
+        block: 3u64,
+        source_target: 4u64,
+        bindings_hash: 5u64,
+        work_len: 0u64,
+        work_hash: 0u64
+    };
+
+    let good_branch: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_COND_NONZERO,
+        instruction: 5u64,
+        psi_edge_or_op: 0u64,
+        taken: sem_succ,
+        fallthrough: ok_internal_succ
+    };
+    let res_ok: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        good_branch,
+        5u64,
+        |fo|::INST_BRANCH_IF_NONZERO_I64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(res_ok.status == |fo|::STATUS_OK && res_ok.provenance_kind == |fo|::PROV_CONDITIONAL_BRANCH && res_ok.predicate == |fo|::PRED_BRANCH_IF_NONZERO_I64_V1);
+
+    // Non-semantic successor with non-empty work must be rejected
+    let bad_branch: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_COND_NONZERO,
+        instruction: 5u64,
+        psi_edge_or_op: 0u64,
+        taken: sem_succ,
+        fallthrough: bad_internal_succ
+    };
+    let res_bad: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        bad_branch,
+        5u64,
+        |fo|::INST_BRANCH_IF_NONZERO_I64,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(res_bad.status == |fo|::ERR_ARTIFACT_MISMATCH);
+    assert_true(|fo|::validate_successor_provenance(sem_succ, sem_succ) == |fo|::STATUS_OK);
+    assert_true(|fo|::validate_successor_provenance(bad_internal_succ, bad_internal_succ) == |fo|::ERR_ARTIFACT_MISMATCH);
+}

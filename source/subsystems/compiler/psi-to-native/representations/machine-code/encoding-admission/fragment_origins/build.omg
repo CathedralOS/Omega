@@ -1,0 +1,8 @@
+use fragment_origins_test.omg as fotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_fragment_origins" };
+    _ = builder.tests.group::<|fotest|::FragmentOriginsTests::run>();
+}
