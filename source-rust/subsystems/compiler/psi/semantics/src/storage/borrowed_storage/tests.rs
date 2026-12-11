@@ -834,7 +834,8 @@ fn captured_window_element_bound_path_bounds_indexed_element_prefix_before_trail
     );
 
     // Negative: field projection after a window is refused.
-    let field_after_window = runtime_then_erased_window.then(&Projection::new(&[field_a.clone()]));
+    let field_after_window =
+        runtime_then_erased_window.then(&Projection::new(std::slice::from_ref(&field_a)));
     assert_eq!(
         field_after_window.captured_window_element_bound_path(|p| p == at),
         None
