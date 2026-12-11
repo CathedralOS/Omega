@@ -6,6 +6,20 @@ use super::{
 };
 use register_model::RegisterUnitId;
 
+fn resolve_zmm(
+    physical: &ValidatedPhysicalRegisterModel,
+    register: RegisterViewId,
+) -> Result<u8, Error> {
+    physical
+        .model()
+        .view(register)
+        .filter(|view| view.bits == 512 && view.allocatable)
+        .and_then(|view| view.name.strip_prefix("zmm"))
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|&index| index < 32)
+        .ok_or(Error::EncodedFormMismatch)
+}
+
 fn resolve_ymm(
     physical: &ValidatedPhysicalRegisterModel,
     view_id: RegisterViewId,
@@ -67,6 +81,13 @@ pub(super) fn handles(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::VZeroUpper
+            | Kind::PackedLoad512 { .. }
+            | Kind::PackedStore512 { .. }
+            | Kind::PackedCopy512Reg
+            | Kind::PackedAddF32x16
+            | Kind::PackedMulF32x16
+            | Kind::PackedFmaF32x16
+            | Kind::PackedUsdotAddU8I8x64ToI32x16
             | Kind::PackedLoad256 { .. }
             | Kind::PackedStore256 { .. }
             | Kind::PackedMaterializeZero256
@@ -198,6 +219,146 @@ fn spec(
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
+        }
+        Kind::PackedLoad512 { byte_offset } => {
+            check_alt(physical, alternative, Family::PackedLoad512)?;
+            let &[pointer, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let displacement =
+                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let base = resolve_gpr(physical, pointer)?;
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            Ok(Vector256Spec {
+                instructions: vec![Insn::VmovupsLoadZmm {
+                    destination_zmm,
+                    base,
+                    displacement,
+                }],
+                reads: vec![pointer],
+                writes: vec![destination],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: Vec::new(),
+                memory: MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 64,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedStore512 { byte_offset } => {
+            check_alt(physical, alternative, Family::PackedStore512)?;
+            let &[pointer, source] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let displacement =
+                i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let base = resolve_gpr(physical, pointer)?;
+            let source_zmm = resolve_zmm(physical, source)?;
+            Ok(Vector256Spec {
+                instructions: vec![Insn::VmovupsStoreZmm {
+                    base,
+                    displacement,
+                    source_zmm,
+                }],
+                reads: vec![pointer, source],
+                writes: Vec::new(),
+                ext_reads: vec![0, 1],
+                ext_writes: Vec::new(),
+                clobbers: Vec::new(),
+                memory: MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 64,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedCopy512Reg => {
+            check_alt(physical, alternative, Family::PackedCopy512Reg)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_zmm = resolve_zmm(physical, source)?;
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            let instructions = if source == destination {
+                Vec::new()
+            } else {
+                vec![Insn::VmovupsZmm {
+                    source_zmm,
+                    destination_zmm,
+                }]
+            };
+            Ok(pure(
+                instructions,
+                vec![source],
+                vec![destination],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedAddF32x16 | Kind::PackedMulF32x16 => {
+            let &[left, right, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_zmm = resolve_zmm(physical, left)?;
+            let right_zmm = resolve_zmm(physical, right)?;
+            let destination_zmm = resolve_zmm(physical, destination)?;
+            let instruction = if kind == Kind::PackedAddF32x16 {
+                check_alt(physical, alternative, Family::PackedAddF32x16)?;
+                Insn::VaddpsZmm {
+                    destination_zmm,
+                    left_zmm,
+                    right_zmm,
+                }
+            } else {
+                check_alt(physical, alternative, Family::PackedMulF32x16)?;
+                Insn::VmulpsZmm {
+                    destination_zmm,
+                    left_zmm,
+                    right_zmm,
+                }
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![left, right],
+                vec![destination],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedFmaF32x16 | Kind::PackedUsdotAddU8I8x64ToI32x16 => {
+            let &[left, right, accumulator, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if accumulator != destination {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let left_zmm = resolve_zmm(physical, left)?;
+            let right_zmm = resolve_zmm(physical, right)?;
+            let accumulator_zmm = resolve_zmm(physical, accumulator)?;
+            let instruction = if kind == Kind::PackedFmaF32x16 {
+                check_alt(physical, alternative, Family::PackedFmaF32x16)?;
+                Insn::Vfmadd231psZmm {
+                    accumulator_zmm,
+                    left_zmm,
+                    right_zmm,
+                }
+            } else {
+                check_alt(physical, alternative, Family::PackedUsdotAddU8I8x64ToI32x16)?;
+                Insn::VpdpbusdZmm {
+                    accumulator_zmm,
+                    unsigned_bytes_zmm: left_zmm,
+                    signed_bytes_zmm: right_zmm,
+                }
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![left, right, accumulator],
+                vec![destination],
+                vec![0, 1, 2],
+                vec![3],
+            ))
         }
         Kind::PackedLoad256 { byte_offset } => {
             check_alt(physical, alternative, Family::PackedLoad256)?;

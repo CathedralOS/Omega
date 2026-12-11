@@ -904,6 +904,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedCopy128Reg => return self.rows.packed_copy_128_reg,
             MachineSemanticKind::VZeroUpper => return self.rows.vzeroupper,
+            MachineSemanticKind::PackedLoad512 => return self.rows.packed_load_512,
+            MachineSemanticKind::PackedStore512 => return self.rows.packed_store_512,
+            MachineSemanticKind::PackedCopy512Reg => return self.rows.packed_copy_512_reg,
             MachineSemanticKind::PackedLoad256
             | MachineSemanticKind::PackedBroadcastLoad64To256
             | MachineSemanticKind::PackedBroadcastLoad128To256

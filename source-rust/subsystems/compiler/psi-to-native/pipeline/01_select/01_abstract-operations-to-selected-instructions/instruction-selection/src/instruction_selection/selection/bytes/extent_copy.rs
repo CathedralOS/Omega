@@ -16,7 +16,7 @@ pub(crate) const VECTOR128_MIN_BYTES: u32 = 32;
 pub(crate) fn chunks_with_max(byte_size: u32, max_width: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {
-        let width = [32u32, 16, 8, 4, 2, 1]
+        let width = [64u32, 32, 16, 8, 4, 2, 1]
             .into_iter()
             .find(|width| *width <= max_width && *width <= byte_size - offset)?;
         let chunk = (offset, width as u8);

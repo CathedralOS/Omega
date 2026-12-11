@@ -234,6 +234,7 @@ pub(super) fn collect_victim_uses<'source>(
             Some(1..=64) => Some(SpillWidth::Word),
             Some(128) => Some(SpillWidth::Packed128),
             Some(256) => Some(SpillWidth::Packed256),
+            Some(512) => Some(SpillWidth::Packed512),
             _ => None,
         },
     };
@@ -651,6 +652,7 @@ pub(super) fn collect_victim_uses<'source>(
                                         SelectedInstructionKind::Store { .. }
                                         | SelectedInstructionKind::ZeroBytes
                                         | SelectedInstructionKind::PackedStore256 { .. }
+                                        | SelectedInstructionKind::PackedStore512 { .. }
                                         | SelectedInstructionKind::PackedStore128 { .. }
                                         | SelectedInstructionKind::PackedStore128Pair { .. }
                                         | SelectedInstructionKind::PackedStore64 { .. }
@@ -1178,6 +1180,7 @@ fn pure_self_copy_chain(
                 | SelectedInstructionKind::CopyFloat64
                 | SelectedInstructionKind::PackedCopy128Reg
                 | SelectedInstructionKind::PackedCopy256Reg
+                | SelectedInstructionKind::PackedCopy512Reg
         ) || !def_inst.implicit_uses.is_empty()
             || !def_inst.implicit_defs.is_empty()
             || !def_inst.clobbers.is_empty()
@@ -1530,6 +1533,7 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::CopyFloat64
                     | SelectedInstructionKind::PackedCopy128Reg
                     | SelectedInstructionKind::PackedCopy256Reg
+                    | SelectedInstructionKind::PackedCopy512Reg
                     | SelectedInstructionKind::SignExtendI8
                     | SelectedInstructionKind::SignExtendI16
                     | SelectedInstructionKind::SignExtendI32

@@ -21,6 +21,7 @@ pub(crate) struct Emission<'state> {
     pub(crate) constraints: &'state SelectedSelectionConstraints,
     pub(crate) catalog: &'state PreparedRegisterConstraintCatalog,
     pub(crate) allow_vector128_copy: bool,
+    pub(crate) allow_vector512_copy: bool,
 }
 
 impl Emission<'_> {

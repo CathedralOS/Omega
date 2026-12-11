@@ -291,7 +291,7 @@ fn memory_pointer(
     byte_size: u32,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
     let function = emission.function;
-    let admits = if matches!(byte_size, 16 | 32) {
+    let admits = if matches!(byte_size, 16 | 32 | 64) {
         emission
             .environment
             .admits_packed_vector_displacement(byte_offset, byte_size)
@@ -324,14 +324,18 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     if extent.byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk_copy(emission, extent);
     }
-    let vector256_keys = (emission.allow_vector128_copy
+    let use_zmm = extent.byte_size == 64 && emission.allow_vector512_copy;
+    let vector_bytes = if use_zmm { 64 } else { 32 };
+    let vector_keys = (emission.allow_vector128_copy
         && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && emission.environment.target().architecture == target::Architecture::X86_64)
         .then(|| {
-            Some((
-                emission.constraints.keys.packed_load_256?,
-                emission.constraints.keys.packed_store_256?,
-            ))
+            let keys = &emission.constraints.keys;
+            if use_zmm {
+                Some((keys.packed_load_512?, keys.packed_store_512?))
+            } else {
+                Some((keys.packed_load_256?, keys.packed_store_256?))
+            }
         })
         .flatten();
     let vector128_keys = (emission.allow_vector128_copy
@@ -347,8 +351,8 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
         ))
     })
     .flatten();
-    let max_width = if vector256_keys.is_some() {
-        32
+    let max_width = if vector_keys.is_some() {
+        vector_bytes
     } else if vector128_keys.is_some() {
         16
     } else {
@@ -370,21 +374,27 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             .lineage_offset
             .checked_add(cursor)
             .ok_or_else(|| invalid(function))?;
-        let value = if width == 32
-            && let Some((load256_key, _)) = vector256_keys
+        let value = if u32::from(width) == vector_bytes
+            && let Some((load_key, _)) = vector_keys
         {
             let scalar_type = semantic_vocabulary::ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(
                     semantic_vocabulary::IntegerSign::Unsigned,
-                    256,
+                    u16::from(width) * 8,
                 )
                 .map_err(|_| invalid(function))?,
             );
             emission.emit_typed(
-                SelectedInstructionKind::PackedLoad256 {
-                    byte_offset: displacement,
+                if use_zmm {
+                    SelectedInstructionKind::PackedLoad512 {
+                        byte_offset: displacement,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedLoad256 {
+                        byte_offset: displacement,
+                    }
                 },
-                load256_key,
+                load_key,
                 &[source],
                 extent.lineage_place,
                 lineage_offset,
@@ -452,14 +462,20 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             u32::from(width),
         )?;
         let store = emission.instruction_id()?;
-        let (store_kind, store_key) = if width == 32
-            && let Some((_, store256_key)) = vector256_keys
+        let (store_kind, store_key) = if u32::from(width) == vector_bytes
+            && let Some((_, store_key)) = vector_keys
         {
             (
-                SelectedInstructionKind::PackedStore256 {
-                    byte_offset: displacement,
+                if use_zmm {
+                    SelectedInstructionKind::PackedStore512 {
+                        byte_offset: displacement,
+                    }
+                } else {
+                    SelectedInstructionKind::PackedStore256 {
+                        byte_offset: displacement,
+                    }
                 },
-                store256_key,
+                store_key,
             )
         } else if width == 16
             && let Some((_, store128_key)) = vector128_keys

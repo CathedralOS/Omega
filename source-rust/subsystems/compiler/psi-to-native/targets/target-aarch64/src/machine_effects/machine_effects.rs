@@ -2009,7 +2009,9 @@ fn encoded_effects(
         | S::SegmentSelectorRead
         | S::PortWrite
         | S::VZeroUpper
+        | S::PackedLoad512
         | S::PackedLoad256
+        | S::PackedStore512
         | S::PackedStore256
         | S::PackedBroadcastLoad64To256
         | S::PackedBroadcastLoad128To256
@@ -2019,6 +2021,7 @@ fn encoded_effects(
         | S::PackedInsertHigh128Of256Reg
         | S::PackedWidenLowInLanesU8x32Reg
         | S::PackedWidenHighInLanesU8x32Reg
+        | S::PackedCopy512Reg
         | S::PackedCopy256Reg
         | S::PackedMaterializeZero256
         | S::PackedBroadcastGpr256

@@ -279,9 +279,12 @@ fn keys() -> SelectedConstraintKeys {
             scalar_float_unary_reg: Some(instruction(1043)),
             scalar_float_compare_reg: Some(instruction(1044)),
             vzeroupper: Some(instruction(1045)),
+            packed_load_512: Some(instruction(2604)),
             packed_load_256: Some(instruction(1046)),
+            packed_store_512: Some(instruction(2605)),
             packed_store_256: Some(instruction(1047)),
             packed_materialize_zero_256: Some(instruction(1916)),
+            packed_copy_512_reg: Some(instruction(2606)),
             packed_copy_256_reg: Some(instruction(1048)),
             packed_splat_f32x8_reg: Some(instruction(1049)),
             packed_add_f32x8_reg: Some(instruction(1050)),
@@ -1130,7 +1133,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 627] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 630] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1453,8 +1456,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 627] = [
     (MachineAlternativeFamily::ScalarFloatUnaryReg, 404),
     (MachineAlternativeFamily::ScalarFloatCompareReg, 405),
     (MachineAlternativeFamily::VZeroUpper, 406),
+    (MachineAlternativeFamily::PackedLoad512, 1945),
     (MachineAlternativeFamily::PackedLoad256, 407),
+    (MachineAlternativeFamily::PackedStore512, 1946),
     (MachineAlternativeFamily::PackedStore256, 408),
+    (MachineAlternativeFamily::PackedCopy512Reg, 1947),
     (MachineAlternativeFamily::PackedCopy256Reg, 409),
     (MachineAlternativeFamily::PackedMaterializeZero256, 1938),
     (MachineAlternativeFamily::PackedBroadcastGpr256, 1939),

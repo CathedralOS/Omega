@@ -18,7 +18,11 @@ public machine main() satisfies SimdChecks::compare crashes? Trap {
     let fused: |simd|::Lanes<f32, 16> = |f32x16|::fma(@left, @right, @negative_one);
     let product: |simd|::Lanes<f32, 16> = |f32x16|::mul(@left, @right);
     let sum: |simd|::Lanes<f32, 16> = |f32x16|::add(@product, @negative_one);
-    let correct: bool = dot.values[0] == -2147354109i32
+    let two: |simd|::Lanes<f32, 16> = |f32x16|::splat(2.0f32);
+    let three: |simd|::Lanes<f32, 16> = |f32x16|::splat(3.0f32);
+    let float_correct: bool = accumulate_float(5u64, @two, @three, negative_one, product, two, three);
+    let dot_correct: bool = accumulate_bytes(3u64, @unsigned_bytes, @signed_bytes, accumulator, dot);
+    let correct: bool = float_correct && dot_correct && dot.values[0] == -2147354109i32
         && dot.values[1] == 2147353088i32
         && dot.values[2] == -7248i32
         && dot.values[3] == 1569i32
@@ -46,5 +50,47 @@ public machine main() satisfies SimdChecks::compare crashes? Trap {
     }
     machine wrong() crashes Trap {
         crash Trap;
+    }
+}
+
+machine accumulate_float(
+    remaining: u64,
+    left: @|simd|::Lanes<f32, 16>,
+    right: @|simd|::Lanes<f32, 16>,
+    first: |simd|::Lanes<f32, 16>,
+    second: |simd|::Lanes<f32, 16>,
+    third: |simd|::Lanes<f32, 16>,
+    fourth: |simd|::Lanes<f32, 16>
+) -> bool terminates by remaining {
+    transition remaining > 0u64 {
+        true -> {
+            let next_first: |simd|::Lanes<f32, 16> = |f32x16|::fma(left, right, @first);
+            let next_second: |simd|::Lanes<f32, 16> = |f32x16|::fma(left, left, @second);
+            let next_third: |simd|::Lanes<f32, 16> = |f32x16|::fma(right, right, @third);
+            let next_fourth: |simd|::Lanes<f32, 16> = |f32x16|::fma(right, left, @fourth);
+            accumulate_float(remaining - 1u64, left, right, next_first, next_second, next_third, next_fourth)
+        },
+        false -> |float|::to_bits(first.values[0]) == |float|::to_bits(29.0f32)
+            && |float|::to_bits(second.values[7]) == |float|::to_bits(21.0f32)
+            && |float|::to_bits(third.values[8]) == |float|::to_bits(47.0f32)
+            && |float|::to_bits(fourth.values[15]) == |float|::to_bits(33.0f32)
+    }
+}
+
+machine accumulate_bytes(
+    remaining: u64,
+    unsigned_bytes: @[u8; 64],
+    signed_bytes: @[i8; 64],
+    first: |simd|::Lanes<i32, 16>,
+    second: |simd|::Lanes<i32, 16>
+) -> bool terminates by remaining {
+    transition remaining > 0u64 {
+        true -> {
+            let next_first: |simd|::Lanes<i32, 16> = |i32x16|::dot_add_u8_i8_x64(@first, unsigned_bytes, signed_bytes);
+            let next_second: |simd|::Lanes<i32, 16> = |i32x16|::dot_add_u8_i8_x64(@second, unsigned_bytes, signed_bytes);
+            accumulate_bytes(remaining - 1u64, unsigned_bytes, signed_bytes, next_first, next_second)
+        },
+        false -> first.values[2] == -21748i32 && first.values[15] == 30249i32
+            && second.values[2] == -28998i32 && second.values[15] == 40327i32
     }
 }

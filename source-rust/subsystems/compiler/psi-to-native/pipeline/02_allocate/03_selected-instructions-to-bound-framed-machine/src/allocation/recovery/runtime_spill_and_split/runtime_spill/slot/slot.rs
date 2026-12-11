@@ -1486,6 +1486,7 @@ fn is_pure_copy_instruction(
             | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedCopy512Reg
     ) || !inst.implicit_uses.is_empty()
         || !inst.implicit_defs.is_empty()
         || !inst.clobbers.is_empty()

@@ -653,7 +653,7 @@ pub(crate) fn displaced_memory_pointer(
     byte_size: u32,
     provenance: SelectedInstructionProvenance,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
-    let admits = if matches!(byte_size, 16 | 32) {
+    let admits = if matches!(byte_size, 16 | 32 | 64) {
         builder
             .environment
             .admits_packed_vector_displacement(byte_offset, byte_size)

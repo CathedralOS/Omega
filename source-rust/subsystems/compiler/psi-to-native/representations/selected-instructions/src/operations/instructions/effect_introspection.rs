@@ -175,13 +175,9 @@ impl SelectedInstructionKind {
             | Self::PackedSha256Message1
             | Self::PackedSha256Message2
             | Self::PackedAddF32x4
-            | Self::PackedAddF32x16
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
-            | Self::PackedMulF32x16
             | Self::PackedFmaF32x4
-            | Self::PackedUsdotAddU8I8x64ToI32x16
-            | Self::PackedFmaF32x16
             | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16
@@ -293,6 +289,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore32Indexed
             | Self::PackedStore128Indexed { .. }
             | Self::PackedStore128Pair { .. }
+            | Self::PackedStore512 { .. }
             | Self::PackedStore256 { .. }
             | Self::PackedInterleave3U8x16RegsToMem
             | Self::PackedInterleave4U8x16RegsToMem
@@ -467,6 +464,11 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCopy128Reg
+            | Self::PackedAddF32x16
+            | Self::PackedMulF32x16
+            | Self::PackedFmaF32x16
+            | Self::PackedUsdotAddU8I8x64ToI32x16
+            | Self::PackedCopy512Reg
             | Self::PackedCopy256Reg
             | Self::PackedSplatF32x8Reg
             | Self::PackedAddF32x8Reg
@@ -609,6 +611,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedLoad128Pair { .. }
+            | Self::PackedLoad512 { .. }
             | Self::PackedLoad256 { .. }
             | Self::PackedBroadcastLoad64To256 { .. }
             | Self::PackedBroadcastLoad128To256 { .. }
@@ -1136,6 +1139,7 @@ impl SelectedInstructionKind {
             Self::Load32 { byte_offset } => Some((false, byte_offset, 4)),
             Self::Load64 { byte_offset } => Some((false, byte_offset, 8)),
             Self::Load64Pair { byte_offset } => Some((false, byte_offset, 16)),
+            Self::PackedLoad512 { byte_offset } => Some((false, byte_offset, 64)),
             Self::PackedLoad256 { byte_offset } => Some((false, byte_offset, 32)),
             Self::PackedBroadcastLoad64To256 { byte_offset } => Some((false, byte_offset, 8)),
             Self::PackedBroadcastLoad128To256 { byte_offset } => Some((false, byte_offset, 16)),
@@ -1148,6 +1152,7 @@ impl SelectedInstructionKind {
                 byte_size,
             } => Some((true, byte_offset, byte_size as usize)),
             Self::Store64Pair { byte_offset } => Some((true, byte_offset, 16)),
+            Self::PackedStore512 { byte_offset } => Some((true, byte_offset, 64)),
             Self::PackedStore256 { byte_offset } => Some((true, byte_offset, 32)),
             Self::PackedStore128Pair { byte_offset } => Some((true, byte_offset, 32)),
             Self::PackedStore128 { byte_offset } => Some((true, byte_offset, 16)),
@@ -1201,13 +1206,9 @@ impl SelectedInstructionKind {
             | Self::PackedSha256Message1
             | Self::PackedSha256Message2
             | Self::PackedAddF32x4
-            | Self::PackedAddF32x16
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
-            | Self::PackedMulF32x16
             | Self::PackedFmaF32x4
-            | Self::PackedUsdotAddU8I8x64ToI32x16
-            | Self::PackedFmaF32x16
             | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16
@@ -1459,6 +1460,11 @@ impl SelectedInstructionKind {
             | Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCopy128Reg
             | Self::VZeroUpper
+            | Self::PackedAddF32x16
+            | Self::PackedMulF32x16
+            | Self::PackedFmaF32x16
+            | Self::PackedUsdotAddU8I8x64ToI32x16
+            | Self::PackedCopy512Reg
             | Self::PackedCopy256Reg
             | Self::PackedSplatF32x8Reg
             | Self::PackedAddF32x8Reg

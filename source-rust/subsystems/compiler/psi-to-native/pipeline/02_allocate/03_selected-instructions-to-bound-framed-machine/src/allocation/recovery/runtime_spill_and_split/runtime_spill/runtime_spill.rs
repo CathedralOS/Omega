@@ -141,12 +141,16 @@ pub(crate) enum SpillWidth {
     /// A 32-byte `PackedStore256`/`PackedLoad256` pair through a `FrameAddress`
     /// pointer, for a 256-bit value that fills its vector register.
     Packed256,
+    Packed512,
 }
 
 impl SpillWidth {
     /// Whether this spill moves a packed vector through a `FrameAddress` pointer.
     pub(crate) fn is_packed(self) -> bool {
-        matches!(self, SpillWidth::Packed128 | SpillWidth::Packed256)
+        matches!(
+            self,
+            SpillWidth::Packed128 | SpillWidth::Packed256 | SpillWidth::Packed512
+        )
     }
 
     /// The private slot's size and alignment: one naturally aligned word,
@@ -156,6 +160,7 @@ impl SpillWidth {
             SpillWidth::Word => (8, 8),
             SpillWidth::Packed128 => (16, 16),
             SpillWidth::Packed256 => (32, 32),
+            SpillWidth::Packed512 => (64, 64),
         }
     }
 }

@@ -25,6 +25,16 @@ pub(crate) fn prepare(
     mut edge_work: Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
 ) -> Result<(), SelectedInstructionError> {
+    // Preserve full-width loop arguments when selection admitted ZMM operations.
+    let allow_vector512_copy = allow_vector128_copy
+        && function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedLoad512 { .. }
+                )
+            })
+        });
     let source_count = function.blocks.len();
     let mut next_instruction = instruction_count(function)
         + edge_work
@@ -288,6 +298,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    allow_vector512_copy,
                 };
                 if !direct_descriptors {
                     descriptors = super::descriptors::snapshot(
@@ -315,6 +326,7 @@ pub(crate) fn prepare(
                     constraints,
                     catalog,
                     allow_vector128_copy,
+                    allow_vector512_copy,
                 };
                 if direct_descriptors {
                     super::descriptors::store_direct(

@@ -115,8 +115,6 @@ macro_rules! declared_semantics {
             | Semantic::PackedCmpGtI64x2
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
-            | Semantic::PackedAddF32x16 | Semantic::PackedMulF32x16
-            | Semantic::PackedFmaF32x16 | Semantic::PackedUsdotAddU8I8x64ToI32x16
             | Semantic::PackedFmaF32x4
             | Semantic::PackedFmaF64x2
             | Semantic::PackedBitSelectF32x4
@@ -157,7 +155,9 @@ macro_rules! declared_semantics {
             | Semantic::PackedWidenHighI16x8ToI32x4
             | Semantic::PackedLoad128
             | Semantic::PackedStore128
+            | Semantic::PackedLoad512
             | Semantic::PackedLoad256
+            | Semantic::PackedStore512
             | Semantic::PackedStore256
             | Semantic::PackedBroadcastLoad64To256
             | Semantic::PackedBroadcastLoad128To256
@@ -229,31 +229,6 @@ pub(super) fn declaration(
         .expect("canonical memory instruction constraint");
     let stack_pointer = super::cached_units().rsp_view;
     let (memory, trap, reads, writes, encoded_memory, size) = match semantic {
-        Semantic::PackedAddF32x16 | Semantic::PackedMulF32x16 => (
-            MachineMemoryEffect::PackedBinary64BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2],
-            vec![],
-            MachineEncodedMemoryEffect::PackedBinary64BytesV1 {
-                left_pointer_operand: 0,
-                right_pointer_operand: 1,
-                destination_pointer_operand: 2,
-            },
-            crate::encoder_resolved(24, Some(27)),
-        ),
-        Semantic::PackedFmaF32x16 | Semantic::PackedUsdotAddU8I8x64ToI32x16 => (
-            MachineMemoryEffect::PackedTernary64BytesV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1, 2, 3],
-            vec![],
-            MachineEncodedMemoryEffect::PackedTernary64BytesV1 {
-                a_pointer_operand: 0,
-                b_pointer_operand: 1,
-                c_pointer_operand: 2,
-                destination_pointer_operand: 3,
-            },
-            crate::encoder_resolved(30, Some(34)),
-        ),
         Semantic::AccessorScalarAccess(form) => (
             if form.write {
                 MachineMemoryEffect::WritePointerV1
@@ -673,6 +648,17 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(4, Some(10)),
         ),
+        Semantic::PackedLoad512 => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(6, Some(11)),
+        ),
         Semantic::PackedLoad256 => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -683,6 +669,17 @@ pub(super) fn declaration(
                 byte_count: 32,
             },
             crate::encoder_resolved(4, Some(10)),
+        ),
+        Semantic::PackedStore512 => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(6, Some(11)),
         ),
         Semantic::PackedStore256 => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,

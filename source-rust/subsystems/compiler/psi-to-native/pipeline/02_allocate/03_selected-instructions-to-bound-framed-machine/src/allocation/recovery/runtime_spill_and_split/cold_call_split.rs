@@ -253,6 +253,7 @@ fn spill_width_for_register(vreg: &VirtualRegister) -> Option<SpillWidth> {
             Some(8 | 16 | 32 | 64) => Some(SpillWidth::Word),
             Some(128) => Some(SpillWidth::Packed128),
             Some(256) => Some(SpillWidth::Packed256),
+            Some(512) => Some(SpillWidth::Packed512),
             _ => None,
         },
         ScalarType::IeeeFloat(_) | ScalarType::Boolean => Some(SpillWidth::Word),
@@ -369,7 +370,9 @@ fn emit_cold_store(
                 &vregs,
             ));
         }
-        SpillTransferKind::Packed128Indirect | SpillTransferKind::Packed256Indirect => {
+        SpillTransferKind::Packed128Indirect
+        | SpillTransferKind::Packed256Indirect
+        | SpillTransferKind::Packed512Indirect => {
             let addr_inst_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let store_id = SelectedInstructionId(*next_inst);
@@ -402,6 +405,9 @@ fn emit_cold_store(
                 }
                 SpillTransferKind::Packed256Indirect => {
                     SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+                }
+                SpillTransferKind::Packed512Indirect => {
+                    SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
                 }
                 _ => unreachable!(),
             };
@@ -527,7 +533,9 @@ fn emit_cold_reload(
                 &vregs,
             ));
         }
-        SpillTransferKind::Packed128Indirect | SpillTransferKind::Packed256Indirect => {
+        SpillTransferKind::Packed128Indirect
+        | SpillTransferKind::Packed256Indirect
+        | SpillTransferKind::Packed512Indirect => {
             let addr_inst_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let load_id = SelectedInstructionId(*next_inst);
@@ -560,6 +568,9 @@ fn emit_cold_reload(
                 }
                 SpillTransferKind::Packed256Indirect => {
                     SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
+                }
+                SpillTransferKind::Packed512Indirect => {
+                    SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
                 }
                 _ => unreachable!(),
             };

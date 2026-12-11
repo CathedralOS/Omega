@@ -64,6 +64,7 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
             float64: None,
             packed128: None,
             packed256: None,
+            packed512: None,
         };
         materialize(
             instruction,
@@ -205,6 +206,9 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
             packed256: keys
                 .packed_copy_256_reg
                 .and_then(|k| environment.constraint(k)),
+            packed512: keys
+                .packed_copy_512_reg
+                .and_then(|key| environment.constraint(key)),
         };
         let p128_class = copy_rows.packed128.unwrap().operands[0].class;
         let f64_class = copy_rows.float64.unwrap().operands[0].class;
@@ -444,6 +448,9 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
         packed256: keys
             .packed_copy_256_reg
             .and_then(|k| environment.constraint(k)),
+        packed512: keys
+            .packed_copy_512_reg
+            .and_then(|key| environment.constraint(key)),
     };
     let gpr_class = copy_rows.i64_row.operands[0].class;
     let view = |name: &str| environment.physical().model().view_named(name).unwrap().id;

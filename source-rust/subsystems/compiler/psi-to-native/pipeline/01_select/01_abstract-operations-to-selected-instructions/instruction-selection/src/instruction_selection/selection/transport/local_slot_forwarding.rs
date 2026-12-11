@@ -671,6 +671,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                     | SelectedInstructionKind::PackedStore64 { .. }
                     | SelectedInstructionKind::PackedStore128 { .. }
                     | SelectedInstructionKind::PackedStore256 { .. }
+                    | SelectedInstructionKind::PackedStore512 { .. }
             ) && inst.clobbers.is_empty()
                 && inst.implicit_defs.is_empty()
                 && let Some(ptr_op) = inst.operands.first()
@@ -876,6 +877,7 @@ fn pointer_load_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(u
         | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((8, byte_offset)),
         SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((16, byte_offset)),
         SelectedInstructionKind::PackedLoad256 { byte_offset } => Some((32, byte_offset)),
+        SelectedInstructionKind::PackedLoad512 { byte_offset } => Some((64, byte_offset)),
         _ => None,
     }
 }
@@ -890,6 +892,7 @@ fn pointer_store_byte_size_and_offset(kind: SelectedInstructionKind) -> Option<(
         SelectedInstructionKind::PackedStore64 { byte_offset } => Some((8, byte_offset)),
         SelectedInstructionKind::PackedStore128 { byte_offset } => Some((16, byte_offset)),
         SelectedInstructionKind::PackedStore256 { byte_offset } => Some((32, byte_offset)),
+        SelectedInstructionKind::PackedStore512 { byte_offset } => Some((64, byte_offset)),
         _ => None,
     }
 }

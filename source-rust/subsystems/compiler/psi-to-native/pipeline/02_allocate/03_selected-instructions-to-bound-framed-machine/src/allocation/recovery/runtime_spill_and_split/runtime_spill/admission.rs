@@ -188,8 +188,8 @@ pub(crate) fn reload(
                 },
                 operand_pair(loaded, address_scratch.as_ref().map(|register| register.id)),
             ),
-            SpillWidth::Packed256 => {
-                unreachable!("Packed256 does not use direct_frame_load")
+            SpillWidth::Packed256 | SpillWidth::Packed512 => {
+                unreachable!("wide vectors require indirect loads")
             }
         }
     } else {
@@ -199,6 +199,7 @@ pub(crate) fn reload(
                 SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
                 SpillWidth::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 SpillWidth::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                SpillWidth::Packed512 => SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
             },
             ([addr_reg, loaded], 2),
         )
@@ -380,6 +381,9 @@ pub(crate) fn store(
                 match admitted.transfer_kind {
                     SpillTransferKind::Packed256Indirect => {
                         SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+                    }
+                    SpillTransferKind::Packed512Indirect => {
+                        SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
                     }
                     SpillTransferKind::Packed128Indirect
                     | SpillTransferKind::Packed128DirectFrame => {

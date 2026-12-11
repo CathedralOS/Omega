@@ -1235,6 +1235,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         } => MachineSemanticKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
         SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
+        SelectedInstructionKind::PackedLoad512 { .. } => MachineSemanticKind::PackedLoad512,
         SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,
         SelectedInstructionKind::PackedBroadcastLoad64To256 { .. } => {
             MachineSemanticKind::PackedBroadcastLoad64To256
@@ -1248,7 +1249,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedExtractHigh128Of256Reg => {
             MachineSemanticKind::PackedExtractHigh128Of256Reg
         }
+        SelectedInstructionKind::PackedStore512 { .. } => MachineSemanticKind::PackedStore512,
         SelectedInstructionKind::PackedStore256 { .. } => MachineSemanticKind::PackedStore256,
+        SelectedInstructionKind::PackedCopy512Reg => MachineSemanticKind::PackedCopy512Reg,
         SelectedInstructionKind::PackedCopy256Reg => MachineSemanticKind::PackedCopy256Reg,
         SelectedInstructionKind::PackedMaterializeZero256 => {
             MachineSemanticKind::PackedMaterializeZero256

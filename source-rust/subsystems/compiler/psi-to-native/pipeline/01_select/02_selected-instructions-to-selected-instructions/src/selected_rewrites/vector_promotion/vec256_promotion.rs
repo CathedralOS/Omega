@@ -93,66 +93,73 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct Vec256Keys<'a> {
-    load_256_key: RegisterConstraintKey,
-    load_256_row: &'a RegisterInstructionConstraint,
-    store_256_key: RegisterConstraintKey,
-    store_256_row: &'a RegisterInstructionConstraint,
-    copy_256_key: RegisterConstraintKey,
-    copy_256_row: &'a RegisterInstructionConstraint,
+struct WideVectorKeys<'a> {
+    load_key: RegisterConstraintKey,
+    load_row: &'a RegisterInstructionConstraint,
+    store_key: RegisterConstraintKey,
+    store_row: &'a RegisterInstructionConstraint,
+    copy_key: RegisterConstraintKey,
+    copy_row: &'a RegisterInstructionConstraint,
     materialize_zero_256_key: Option<RegisterConstraintKey>,
     materialize_zero_256_row: Option<&'a RegisterInstructionConstraint>,
     frame_address_key: RegisterConstraintKey,
     frame_address_row: &'a RegisterInstructionConstraint,
-    vec256_class: RegisterClassId,
+    vector_class: RegisterClassId,
     gpr64_class: RegisterClassId,
 }
 
-impl<'a> Vec256Keys<'a> {
+impl<'a> WideVectorKeys<'a> {
     fn resolve(
         environment: &'a ValidatedTargetRegisterEnvironment,
         keys: &SelectedConstraintKeys,
+        wide: bool,
     ) -> Option<Self> {
-        let load_256_key = keys.packed_load_256?;
-        let store_256_key = keys.packed_store_256?;
-        let copy_256_key = keys.packed_copy_256_reg?;
-        let _ = keys.packed_splat_f32x8_reg?;
-        let _ = keys.packed_add_f32x8_reg?;
-        let _ = keys.packed_sub_f32x8_reg?;
-        let _ = keys.packed_mul_f32x8_reg?;
-        let _ = keys.packed_fma_f32x8_reg?;
-        let _ = keys.packed_hsum_f32x8_to_f32_reg?;
+        let (load_key, store_key, copy_key) = if wide {
+            (
+                keys.packed_load_512?,
+                keys.packed_store_512?,
+                keys.packed_copy_512_reg?,
+            )
+        } else {
+            (
+                keys.packed_load_256?,
+                keys.packed_store_256?,
+                keys.packed_copy_256_reg?,
+            )
+        };
         let frame_address_key = keys.frame_address?;
 
-        let load_256_row = environment.constraint(load_256_key)?;
-        let store_256_row = environment.constraint(store_256_key)?;
-        let copy_256_row = environment.constraint(copy_256_key)?;
+        let load_row = environment.constraint(load_key)?;
+        let store_row = environment.constraint(store_key)?;
+        let copy_row = environment.constraint(copy_key)?;
         let frame_address_row = environment.constraint(frame_address_key)?;
         let materialize_zero_256_key = keys.packed_materialize_zero_256;
         let materialize_zero_256_row =
             materialize_zero_256_key.and_then(|k| environment.constraint(k));
-        environment.constraint(keys.packed_splat_f32x8_reg?)?;
-        environment.constraint(keys.packed_add_f32x8_reg?)?;
-        environment.constraint(keys.packed_sub_f32x8_reg?)?;
-        environment.constraint(keys.packed_mul_f32x8_reg?)?;
-        environment.constraint(keys.packed_fma_f32x8_reg?)?;
-        environment.constraint(keys.packed_hsum_f32x8_to_f32_reg?)?;
+        if !wide {
+            environment.constraint(keys.packed_splat_f32x8_reg?)?;
+            environment.constraint(keys.packed_add_f32x8_reg?)?;
+            environment.constraint(keys.packed_sub_f32x8_reg?)?;
+            environment.constraint(keys.packed_mul_f32x8_reg?)?;
+            environment.constraint(keys.packed_fma_f32x8_reg?)?;
+            environment.constraint(keys.packed_hsum_f32x8_to_f32_reg?)?;
+        }
 
-        let vec256_class = load_256_row.operands.get(1)?.class;
+        let vector_class = load_row.operands.get(1)?.class;
         let gpr64_class = frame_address_row.operands.first()?.class;
 
         Some(Self {
-            load_256_key,
-            load_256_row,
-            store_256_key,
-            store_256_row,
-            copy_256_key,
-            copy_256_row,
+            load_key,
+            load_row,
+            store_key,
+            store_row,
+            copy_key,
+            copy_row,
             materialize_zero_256_key,
             materialize_zero_256_row,
             frame_address_key,
             frame_address_row,
-            vec256_class,
+            vector_class,
             gpr64_class,
         })
     }
@@ -516,24 +523,19 @@ fn analyze_vec256_slots(
 }
 
 #[inline]
-fn overlap_mask_32(c_off: u32, off: u32, len: u32) -> u32 {
-    let c_end = c_off.saturating_add(32);
-    let end = off.saturating_add(len);
-    let lo = c_off.max(off);
-    let hi = c_end.min(end);
-    if lo >= hi {
+fn overlap_mask(chunk_offset: u32, offset: u32, length: u32, vector_bytes: u32) -> u64 {
+    let start = chunk_offset.max(offset);
+    let end = chunk_offset
+        .saturating_add(vector_bytes)
+        .min(offset.saturating_add(length));
+    if start >= end {
         return 0;
     }
-    let width = hi - lo;
-    let bits = if width >= 32 {
-        u32::MAX
-    } else {
-        (1u32 << width) - 1
-    };
-    bits << (lo - c_off)
+    (u64::MAX >> (64 - (end - start))) << (start - chunk_offset)
 }
 
-fn compute_vec256_chunk_liveness(
+fn compute_wide_chunk_liveness(
+    vector_bytes: u32,
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
     analysis: &Vec256SlotAnalysis,
@@ -543,10 +545,20 @@ fn compute_vec256_chunk_liveness(
     for block in &function.blocks {
         for inst in &block.instructions {
             #[allow(clippy::wildcard_enum_match_arm)]
-            // Targeted 256-bit load/store collector; other ops do not seed 256-bit chunks.
+            // Only seed chunks for the width being promoted.
             let byte_offset = match inst.kind {
                 SelectedInstructionKind::PackedLoad256 { byte_offset }
-                | SelectedInstructionKind::PackedStore256 { byte_offset } => byte_offset,
+                | SelectedInstructionKind::PackedStore256 { byte_offset }
+                    if vector_bytes == 32 =>
+                {
+                    byte_offset
+                }
+                SelectedInstructionKind::PackedLoad512 { byte_offset }
+                | SelectedInstructionKind::PackedStore512 { byte_offset }
+                    if vector_bytes == 64 =>
+                {
+                    byte_offset
+                }
                 _ => continue,
             };
             let Some(op0) = inst.operands.first() else {
@@ -560,7 +572,7 @@ fn compute_vec256_chunk_liveness(
                 continue;
             };
             let size = slot_sizes.get(&slot).copied().unwrap_or(0);
-            if (total_off as usize) + 32 <= size {
+            if (total_off as usize) + vector_bytes as usize <= size {
                 chunks.push((slot, total_off));
             }
         }
@@ -592,7 +604,8 @@ fn compute_vec256_chunk_liveness(
 
     let mut chunk_use = vec![false; n * m];
     let mut chunk_kill = vec![false; n * m];
-    let mut written_mask = vec![0u32; m];
+    let full_mask = u64::MAX >> (64 - vector_bytes);
+    let mut written_mask = vec![0u64; m];
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         written_mask.fill(0);
@@ -603,11 +616,12 @@ fn compute_vec256_chunk_liveness(
             {
                 if let Some(range) = chunk_range_for(s) {
                     for ci in range {
-                        let mask = overlap_mask_32(chunks[ci].1, byte_offset, width as u32);
+                        let mask =
+                            overlap_mask(chunks[ci].1, byte_offset, width as u32, vector_bytes);
                         if mask != 0 {
                             if writes {
                                 written_mask[ci] |= mask;
-                                if written_mask[ci] == u32::MAX {
+                                if written_mask[ci] == full_mask {
                                     chunk_kill[row_base + ci] = true;
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
@@ -626,11 +640,12 @@ fn compute_vec256_chunk_liveness(
                 {
                     let total_off = off.saturating_add(byte_offset);
                     for ci in range {
-                        let mask = overlap_mask_32(chunks[ci].1, total_off, width as u32);
+                        let mask =
+                            overlap_mask(chunks[ci].1, total_off, width as u32, vector_bytes);
                         if mask != 0 {
                             if writes {
                                 written_mask[ci] |= mask;
-                                if written_mask[ci] == u32::MAX {
+                                if written_mask[ci] == full_mask {
                                     chunk_kill[row_base + ci] = true;
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
@@ -654,7 +669,7 @@ fn compute_vec256_chunk_liveness(
                         && let Some(range) = chunk_range_for(s)
                     {
                         for ci in range {
-                            if written_mask[ci] != u32::MAX {
+                            if written_mask[ci] != full_mask {
                                 chunk_use[row_base + ci] = true;
                             }
                         }
@@ -742,9 +757,12 @@ fn splat_full_mask(lane_bytes: u8) -> u32 {
 }
 
 #[derive(Clone)]
-struct SavedVec256State {
+struct SavedVectorState<const WORDS: usize> {
     slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
-    slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+    slot_qwords: Vec<(
+        (LocalStorageSlotId, u32),
+        [Option<VirtualRegisterId>; WORDS],
+    )>,
     slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
     gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))>,
     pending_flush: Vec<(LocalStorageSlotId, u32)>,
@@ -813,7 +831,7 @@ fn build_inst(
 /// `StructuralBlockParameter` and `EdgeSnapshot` slots) so the subsequent
 /// `dce_and_copy_prop` pass can eliminate dead local stores into them.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn promote_vec256(
+pub(super) fn promote_wide_vectors<const WORDS: usize>(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -824,15 +842,36 @@ pub(super) fn promote_vec256(
     next_value_id: &mut u64,
     mem_delete: &mut InstSet,
 ) -> Result<(Vec<LocalStorageSlotId>, Vec<Vec<LocalStorageSlotId>>), StructuralRewriteError> {
-    let Some(vk) = Vec256Keys::resolve(environment, keys) else {
+    let wide = WORDS == 8;
+    let vector_bytes = (WORDS * 8) as u32;
+    let vector_type = if wide {
+        ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 512).expect("u512 integer type"),
+        )
+    } else {
+        packed_vec256_scalar_type()
+    };
+    let copy_kind = if wide {
+        SelectedInstructionKind::PackedCopy512Reg
+    } else {
+        SelectedInstructionKind::PackedCopy256Reg
+    };
+    let Some(vector_keys) = WideVectorKeys::resolve(environment, keys, wide) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let has_vec256 = function.blocks.iter().any(|b| {
-        b.instructions
-            .iter()
-            .any(|i| is_vec256_instruction(&i.kind))
-    });
-    if !has_vec256 || function.blocks.is_empty() {
+    if !function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            if wide {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::PackedLoad512 { .. }
+                        | SelectedInstructionKind::PackedStore512 { .. }
+                )
+            } else {
+                is_vec256_instruction(&instruction.kind)
+            }
+        })
+    }) {
         return Ok((Vec::new(), Vec::new()));
     }
 
@@ -874,7 +913,7 @@ pub(super) fn promote_vec256(
     }
 
     let (chunks, chunk_live_in) =
-        compute_vec256_chunk_liveness(function, slot_sizes, &analysis, &cfg);
+        compute_wide_chunk_liveness(vector_bytes, function, slot_sizes, &analysis, &cfg);
     let m = chunks.len();
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
@@ -962,8 +1001,8 @@ pub(super) fn promote_vec256(
                     u32::try_from(param_idx).map_err(|_| StructuralRewriteError::custody())?;
                 added_vregs.push(VirtualRegister {
                     id: param_vreg,
-                    scalar_type: packed_vec256_scalar_type(),
-                    class: vk.vec256_class,
+                    scalar_type: vector_type,
+                    class: vector_keys.vector_class,
                     origin: VirtualRegisterOrigin::BlockParameter {
                         source_value: param_source_value,
                         block: function.blocks[b].id,
@@ -1013,14 +1052,16 @@ pub(super) fn promote_vec256(
         }
     }
 
-    let mut forwarded_state: Vec<Option<SavedVec256State>> = vec![None; n];
+    let mut forwarded_state: Vec<Option<SavedVectorState<WORDS>>> = vec![None; n];
     let mut def_info: StampMap<(usize, bool)> = StampMap::new();
     let mut last_use: StampMap<usize> = StampMap::new();
 
     for &block_idx in &cfg.rpo {
         let mut slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
-        let mut slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])> =
-            Vec::new();
+        let mut slot_qwords: Vec<(
+            (LocalStorageSlotId, u32),
+            [Option<VirtualRegisterId>; WORDS],
+        )> = Vec::new();
         let mut slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)> = Vec::new();
         let mut gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
         let mut pending_flush: Vec<(LocalStorageSlotId, u32)> = Vec::new();
@@ -1069,7 +1110,7 @@ pub(super) fn promote_vec256(
                     next_vreg_id,
                     added_vregs,
                     gpr_u64_scalar_type(),
-                    vk.gpr64_class,
+                    vector_keys.gpr64_class,
                     id,
                     0,
                 );
@@ -1079,8 +1120,8 @@ pub(super) fn promote_vec256(
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset: offset,
                     },
-                    vk.frame_address_key,
-                    vk.frame_address_row,
+                    vector_keys.frame_address_key,
+                    vector_keys.frame_address_row,
                     &[vreg],
                     SelectedInstructionProvenance::default(),
                 ));
@@ -1116,9 +1157,13 @@ pub(super) fn promote_vec256(
             *next_inst_id = next_inst_id.saturating_add(1);
             out.push(build_inst(
                 store_id,
-                SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                vk.store_256_key,
-                vk.store_256_row,
+                if wide {
+                    SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
+                } else {
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
+                },
+                vector_keys.store_key,
+                vector_keys.store_row,
                 &[addr, ymm],
                 SelectedInstructionProvenance::default(),
             ));
@@ -1143,7 +1188,8 @@ pub(super) fn promote_vec256(
                 let to_flush: Vec<u32> = pending_flush
                     .iter()
                     .filter_map(|&(s, off)| {
-                        (s == slot && off < end && start < off.saturating_add(32)).then_some(off)
+                        (s == slot && off < end && start < off.saturating_add(vector_bytes))
+                            .then_some(off)
                     })
                     .collect();
                 for off in to_flush {
@@ -1166,21 +1212,24 @@ pub(super) fn promote_vec256(
              start: u32,
              len: u32,
              slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
-             slot_qwords: &mut Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+             slot_qwords: &mut Vec<(
+                (LocalStorageSlotId, u32),
+                [Option<VirtualRegisterId>; WORDS],
+            )>,
              slot_splats: &mut Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>| {
                 let end = start.saturating_add(len);
                 slot_vec256.retain(|&((s, off), _)| {
-                    !(s == slot && off < end && start < off.saturating_add(32))
+                    !(s == slot && off < end && start < off.saturating_add(vector_bytes))
                 });
                 slot_qwords.retain(|&((s, off), _)| {
-                    !(s == slot && off < end && start < off.saturating_add(32))
+                    !(s == slot && off < end && start < off.saturating_add(vector_bytes))
                 });
                 slot_splats.retain(|&((s, off), _)| {
-                    !(s == slot && off < end && start < off.saturating_add(32))
+                    !(s == slot && off < end && start < off.saturating_add(vector_bytes))
                 });
                 pending_flush.retain(|&(s, off)| {
-                    !(s == slot && off < end && start < off.saturating_add(32))
+                    !(s == slot && off < end && start < off.saturating_add(vector_bytes))
                 });
             };
 
@@ -1191,12 +1240,28 @@ pub(super) fn promote_vec256(
              val: VirtualRegisterId,
              out: &mut Vec<SelectedInstruction>,
              slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
-             slot_qwords: &mut Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+             slot_qwords: &mut Vec<(
+                (LocalStorageSlotId, u32),
+                [Option<VirtualRegisterId>; WORDS],
+            )>,
              slot_splats: &mut Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
              next_inst_id: &mut u32,
              next_vreg_id: &mut u32,
              added_vregs: &mut Vec<VirtualRegister>| {
+                // Only the 256-bit forms have scalar broadcast constraints.
+                if wide {
+                    invalidate_overlapping(
+                        slot,
+                        total_off,
+                        u32::from(lane_bytes),
+                        slot_vec256,
+                        slot_qwords,
+                        slot_splats,
+                        pending_flush,
+                    );
+                    return;
+                }
                 let const_lane = const_gprs
                     .get(val.0)
                     .copied()
@@ -1224,7 +1289,7 @@ pub(super) fn promote_vec256(
                         invalidate_overlapping(
                             slot,
                             base_off,
-                            32,
+                            vector_bytes,
                             slot_vec256,
                             slot_qwords,
                             slot_splats,
@@ -1233,14 +1298,15 @@ pub(super) fn promote_vec256(
                         let synth_id = SelectedInstructionId(*next_inst_id);
                         *next_inst_id = next_inst_id.saturating_add(1);
                         let ymm = if is_zero
-                            && let (Some(z_key), Some(z_row)) =
-                                (vk.materialize_zero_256_key, vk.materialize_zero_256_row)
-                        {
+                            && let (Some(z_key), Some(z_row)) = (
+                                vector_keys.materialize_zero_256_key,
+                                vector_keys.materialize_zero_256_row,
+                            ) {
                             let vreg = alloc_scratch_vreg(
                                 next_vreg_id,
                                 added_vregs,
-                                packed_vec256_scalar_type(),
-                                vk.vec256_class,
+                                vector_type,
+                                vector_keys.vector_class,
                                 synth_id,
                                 0,
                             );
@@ -1257,16 +1323,16 @@ pub(super) fn promote_vec256(
                             let vreg = alloc_scratch_vreg(
                                 next_vreg_id,
                                 added_vregs,
-                                packed_vec256_scalar_type(),
-                                vk.vec256_class,
+                                vector_type,
+                                vector_keys.vector_class,
                                 synth_id,
                                 1,
                             );
                             out.push(build_inst(
                                 synth_id,
                                 SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes },
-                                vk.load_256_key,
-                                vk.load_256_row,
+                                vector_keys.load_key,
+                                vector_keys.load_row,
                                 &[val, vreg],
                                 SelectedInstructionProvenance::default(),
                             ));
@@ -1284,7 +1350,8 @@ pub(super) fn promote_vec256(
                         slot_splats,
                         pending_flush,
                     );
-                    if (total_off as usize) + 32 <= slot_sizes.get(&slot).copied().unwrap_or(0)
+                    if (total_off as usize) + vector_bytes as usize
+                        <= slot_sizes.get(&slot).copied().unwrap_or(0)
                         && (is_zero || !multi_def_vregs.contains(&val))
                     {
                         sorted_map_insert(
@@ -1352,7 +1419,8 @@ pub(super) fn promote_vec256(
                         continue;
                     }
                     SelectedInstructionKind::PackedLoad256 { byte_offset }
-                        if inst.operands.len() == 2 =>
+                    | SelectedInstructionKind::PackedLoad512 { byte_offset }
+                        if inst.operands.len() == 2 && inst.constraint == vector_keys.load_key =>
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -1360,12 +1428,12 @@ pub(super) fn promote_vec256(
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                         {
                             if let Some(&cached) = sorted_map_get(&slot_vec256, (slot, total_off)) {
-                                inst.kind = SelectedInstructionKind::PackedCopy256Reg;
-                                inst.constraint = vk.copy_256_key;
-                                inst.operands = make_operands(vk.copy_256_row, &[cached, dst]);
-                                inst.implicit_uses = vk.copy_256_row.implicit_uses.clone();
-                                inst.implicit_defs = vk.copy_256_row.implicit_defs.clone();
-                                inst.clobbers = vk.copy_256_row.clobbers.clone();
+                                inst.kind = copy_kind;
+                                inst.constraint = vector_keys.copy_key;
+                                inst.operands = make_operands(vector_keys.copy_row, &[cached, dst]);
+                                inst.implicit_uses = vector_keys.copy_row.implicit_uses.clone();
+                                inst.implicit_defs = vector_keys.copy_row.implicit_defs.clone();
+                                inst.clobbers = vector_keys.copy_row.clobbers.clone();
                                 mem_delete.insert(inst.id);
                                 out.push(inst);
                                 continue;
@@ -1373,7 +1441,7 @@ pub(super) fn promote_vec256(
                             flush_overlapping(
                                 slot,
                                 total_off,
-                                32,
+                                vector_bytes,
                                 &mut out,
                                 &slot_vec256,
                                 &mut pending_flush,
@@ -1390,12 +1458,12 @@ pub(super) fn promote_vec256(
                         }
                         if !multi_def_vregs.contains(&ptr) {
                             if let Some(&cached) = sorted_map_get(&ext_vec256, (ptr, byte_offset)) {
-                                inst.kind = SelectedInstructionKind::PackedCopy256Reg;
-                                inst.constraint = vk.copy_256_key;
-                                inst.operands = make_operands(vk.copy_256_row, &[cached, dst]);
-                                inst.implicit_uses = vk.copy_256_row.implicit_uses.clone();
-                                inst.implicit_defs = vk.copy_256_row.implicit_defs.clone();
-                                inst.clobbers = vk.copy_256_row.clobbers.clone();
+                                inst.kind = copy_kind;
+                                inst.constraint = vector_keys.copy_key;
+                                inst.operands = make_operands(vector_keys.copy_row, &[cached, dst]);
+                                inst.implicit_uses = vector_keys.copy_row.implicit_uses.clone();
+                                inst.implicit_defs = vector_keys.copy_row.implicit_defs.clone();
+                                inst.clobbers = vector_keys.copy_row.clobbers.clone();
                                 mem_delete.insert(inst.id);
                                 out.push(inst);
                                 continue;
@@ -1408,7 +1476,8 @@ pub(super) fn promote_vec256(
                         continue;
                     }
                     SelectedInstructionKind::PackedStore256 { byte_offset }
-                        if inst.operands.len() == 2 =>
+                    | SelectedInstructionKind::PackedStore512 { byte_offset }
+                        if inst.operands.len() == 2 && inst.constraint == vector_keys.store_key =>
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
@@ -1417,14 +1486,14 @@ pub(super) fn promote_vec256(
                         {
                             // Flush any partially overlapping pending chunks (not exact match).
                             if !pending_flush.is_empty() {
-                                let end = total_off.saturating_add(32);
+                                let end = total_off.saturating_add(vector_bytes);
                                 let partial: Vec<u32> = pending_flush
                                     .iter()
                                     .filter_map(|&(s, off)| {
                                         (s == slot
                                             && off != total_off
                                             && off < end
-                                            && total_off < off.saturating_add(32))
+                                            && total_off < off.saturating_add(vector_bytes))
                                         .then_some(off)
                                     })
                                     .collect();
@@ -1445,7 +1514,7 @@ pub(super) fn promote_vec256(
                             invalidate_overlapping(
                                 slot,
                                 total_off,
-                                32,
+                                vector_bytes,
                                 &mut slot_vec256,
                                 &mut slot_qwords,
                                 &mut slot_splats,
@@ -1471,7 +1540,7 @@ pub(super) fn promote_vec256(
                                 let matched = slot_vec256.iter().find_map(|&((s, c_off), ymm)| {
                                     if s == slot
                                         && total_off >= c_off
-                                        && total_off < c_off.saturating_add(32)
+                                        && total_off < c_off.saturating_add(vector_bytes)
                                         && (total_off - c_off).is_multiple_of(8)
                                     {
                                         Some((ymm, ((total_off - c_off) / 8) as u8))
@@ -1524,29 +1593,33 @@ pub(super) fn promote_vec256(
                             if byte_size == 8
                                 && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
-                                && (chunk_off as usize) + 32
+                                && (chunk_off as usize) + vector_bytes as usize
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = total_off.saturating_add(8);
                                 slot_vec256.retain(|&((s, off), _)| {
-                                    !(s == slot && off < end && total_off < off.saturating_add(32))
+                                    !(s == slot
+                                        && off < end
+                                        && total_off < off.saturating_add(vector_bytes))
                                 });
                                 slot_splats.retain(|&((s, off), _)| {
-                                    !(s == slot && off < end && total_off < off.saturating_add(32))
+                                    !(s == slot
+                                        && off < end
+                                        && total_off < off.saturating_add(vector_bytes))
                                 });
                                 slot_qwords.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off != chunk_off
                                         && off < end
-                                        && total_off < off.saturating_add(32))
+                                        && total_off < off.saturating_add(vector_bytes))
                                 });
                                 let entry = sorted_map_get_or_insert(
                                     &mut slot_qwords,
                                     (slot, chunk_off),
-                                    [None; 4],
+                                    [None; WORDS],
                                 );
                                 entry[q as usize] = Some(ymm);
-                                if *entry == [Some(ymm); 4] {
+                                if *entry == [Some(ymm); WORDS] {
                                     sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
@@ -1611,33 +1684,33 @@ pub(super) fn promote_vec256(
                             if byte_size == 8
                                 && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = byte_offset.checked_sub(u32::from(q) * 8)
-                                && (chunk_off as usize) + 32
+                                && (chunk_off as usize) + vector_bytes as usize
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = byte_offset.saturating_add(8);
                                 slot_vec256.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
-                                        && byte_offset < off.saturating_add(32))
+                                        && byte_offset < off.saturating_add(vector_bytes))
                                 });
                                 slot_splats.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
-                                        && byte_offset < off.saturating_add(32))
+                                        && byte_offset < off.saturating_add(vector_bytes))
                                 });
                                 slot_qwords.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off != chunk_off
                                         && off < end
-                                        && byte_offset < off.saturating_add(32))
+                                        && byte_offset < off.saturating_add(vector_bytes))
                                 });
                                 let entry = sorted_map_get_or_insert(
                                     &mut slot_qwords,
                                     (slot, chunk_off),
-                                    [None; 4],
+                                    [None; WORDS],
                                 );
                                 entry[q as usize] = Some(ymm);
-                                if *entry == [Some(ymm); 4] {
+                                if *entry == [Some(ymm); WORDS] {
                                     sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
@@ -1812,7 +1885,7 @@ pub(super) fn promote_vec256(
             && inheriting_succs.len() == cfg.succs[block_idx].len();
 
         if all_succs_inherit {
-            let saved = SavedVec256State {
+            let saved = SavedVectorState {
                 slot_vec256,
                 slot_qwords,
                 slot_splats,
@@ -1855,16 +1928,20 @@ pub(super) fn promote_vec256(
                             let vreg = alloc_scratch_vreg(
                                 next_vreg_id,
                                 &mut added_vregs,
-                                packed_vec256_scalar_type(),
-                                vk.vec256_class,
+                                vector_type,
+                                vector_keys.vector_class,
                                 load_id,
                                 1,
                             );
                             out.push(build_inst(
                                 load_id,
-                                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                                vk.load_256_key,
-                                vk.load_256_row,
+                                if wide {
+                                    SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
+                                } else {
+                                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
+                                },
+                                vector_keys.load_key,
+                                vector_keys.load_row,
                                 &[addr, vreg],
                                 SelectedInstructionProvenance::default(),
                             ));
@@ -1982,7 +2059,7 @@ pub(super) fn promote_vec256(
                                 .chain(function.virtual_registers.iter())
                                 .find(|r| r.id == raw_arg_vreg)
                                 .is_some_and(|r| {
-                                    r.scalar_type != packed_vec256_scalar_type()
+                                    r.scalar_type != vector_type
                                         || !matches!(
                                             r.origin,
                                             VirtualRegisterOrigin::EntryParameter { .. }
@@ -2001,16 +2078,16 @@ pub(super) fn promote_vec256(
                                 let copied = alloc_scratch_vreg(
                                     next_vreg_id,
                                     &mut added_vregs,
-                                    packed_vec256_scalar_type(),
-                                    vk.vec256_class,
+                                    vector_type,
+                                    vector_keys.vector_class,
                                     copy_id,
                                     1,
                                 );
                                 out.push(build_inst(
                                     copy_id,
-                                    SelectedInstructionKind::PackedCopy256Reg,
-                                    vk.copy_256_key,
-                                    vk.copy_256_row,
+                                    copy_kind,
+                                    vector_keys.copy_key,
+                                    vector_keys.copy_row,
                                     &[raw_arg_vreg, copied],
                                     SelectedInstructionProvenance::default(),
                                 ));
@@ -2044,7 +2121,7 @@ pub(super) fn promote_vec256(
                             semantic: ValueBinding {
                                 argument: arg_sv,
                                 parameter: vp.param_source_value,
-                                scalar_type: packed_vec256_scalar_type(),
+                                scalar_type: vector_type,
                             },
                             transport: SelectedValueTransport::Registers {
                                 argument: arg_vreg,
@@ -2056,7 +2133,7 @@ pub(super) fn promote_vec256(
             }
 
             if !inheriting_succs.is_empty() {
-                let saved = SavedVec256State {
+                let saved = SavedVectorState {
                     slot_vec256,
                     slot_qwords,
                     slot_splats,

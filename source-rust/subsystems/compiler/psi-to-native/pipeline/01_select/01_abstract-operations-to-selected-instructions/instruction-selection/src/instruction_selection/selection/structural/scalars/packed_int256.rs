@@ -339,7 +339,7 @@ pub(super) fn emit_int256(
             .x86_deployment_features
             .contains(target::X86TargetFeature::Avx512Vnni)
     {
-        return super::packed_f32x8::emit_zmm_memory_operation(
+        return super::packed_f32x8::emit_zmm_operation(
             builder,
             row,
             &input_ptrs[..input_count],
