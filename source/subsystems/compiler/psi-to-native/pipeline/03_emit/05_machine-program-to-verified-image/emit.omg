@@ -4033,6 +4033,11 @@ public machine emit_x64_with_ready_plan(
             _ -> out.dirty_decl_max
         };
         let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
+        match ok && abi == |obuf|::ABI_SYSV64 && prog.access_policies.dirty != 0 {
+            true -> record_issued_results(prog, ir, out, 1),
+            _ -> {
+            }
+        };
         match ok && track && start_fix <= |obuf|::OUT_MAX_FIXUPS && out.fixup_count <= |obuf|::OUT_MAX_FIXUPS {
             true -> {
                 out.decl_fixup_first[did] = start_fix as u16;
@@ -4045,6 +4050,60 @@ public machine emit_x64_with_ready_plan(
             }
         };
         ok
+    }
+
+    machine record_issued_results(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        out: @mutable |obuf|::OutputBuffer,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+            true -> {
+                let inst: |fir|::Inst = ir.insts[i];
+                let target: u64 = inst.arg0;
+                match inst.op == |fir|::OP_CALL && target > 0 && target < |arena|::MAX_DECLS && (ir.inst_flags[i] & |fir|::INST_ERASED) == 0 && issued_result(
+                        prog,
+                        |fir|::type_domain_mask(prog, inst.type_id),
+                        4
+                    ) {
+                    true -> {
+                        out.decl_needs_result_issuer[target] = true;
+                        match target > out.dirty_decl_max {
+                            true -> {
+                                out.dirty_decl_max = target;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                record_issued_results(prog, ir, out, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine issued_result(
+        prog: @|pops|::ProgramArena,
+        domains: u64,
+        bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition bit < 64 && bit <= prog.domain_count {
+            true ->
+                match ((domains >> bit) & 1) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY {
+                    true -> true,
+                    _ -> issued_result(prog, domains, bit + 1)
+                },
+            _ -> false
+        }
     }
 
     machine trackable_edges(

@@ -267,11 +267,14 @@ machine versioned_elf_tail_call(
     let bound: bool = |elf64|::bind_versioned_import(@mutable imports, 2, "libc.so.6", "strlen", "GLIBC_2.2.5");
     let wrong_version: bool = |elf64|::bind_versioned_import(@mutable imports, 3, "libc.so.6", "write", "GLIBC_2.17");
     let wrote_branch: bool = |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, 1, 2);
+    out.decl_needs_result_issuer[2] = true;
+    let refused: bool = !|elf64|::collect_elf_import_patches(out, @mutable imports, 0) && imports.spec.call_patch_count == 0;
+    out.decl_needs_result_issuer[2] = false;
     let collected: bool = wrote_branch && |elf64|::collect_elf_import_patches(out, @mutable imports, 0) && |xops|::patch_call_fixups(out);
     mutable bytes: [u8; 16384];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
     let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@imports.spec, @out.bytes[..], out.len, 0, @mutable view, @mutable bytes[..]);
-    require_true(bound && !wrong_version && collected && !|elf64|::static_code_has_no_external_relocs(out) && layout.ok && layout.user_code_off < 16384
+    require_true(bound && !wrong_version && refused && collected && !|elf64|::static_code_has_no_external_relocs(out) && layout.ok && layout.user_code_off < 16384
         && bytes[layout.user_code_off] == 233);
 }
 

@@ -209,6 +209,7 @@ public data PsiModule {
     call_arg_offs: [u16; 2048]; // Parallel field byte offsets for MakeCase / MakeRecord
     has_decl_sizes: bool;
     decl_byte_sizes: [u32; 4096]; // Layout byte sizes for TY_DATA_BASE + decl_id (1..4095)
+    decl_is_boundary_stub: [bool; 4096]; // Nominal boundary data with no fields.
     big_place_count: u64; // <= 1024 per-place exact byte sizes (aggregates & >64B)
     big_place_mslot: [u16; 1024];
     big_place_pid: [u16; 1024];
@@ -305,6 +306,7 @@ public machine reset_psi_module(
         transition i < |arena|::MAX_DECLS {
             true -> {
                 m.decl_byte_sizes[i] = 0;
+                m.decl_is_boundary_stub[i] = false;
                 zero_dsizes(m, i + 1)
             },
             _ -> {
@@ -1484,6 +1486,16 @@ public machine measure_frame(
             _ -> b
         }
     }
+}
+
+public machine is_boundary_stub_m(
+    m: @PsiModule,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let did: u64 = |fir|::data_decl_id(ty);
+    did > 0 && did < |arena|::MAX_DECLS && m.decl_is_boundary_stub[did]
 }
 
 public machine type_byte_size_m(

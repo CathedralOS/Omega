@@ -1683,7 +1683,8 @@ machine dispatch_host_svc_call(
         let address: u64 = bswap32(ho);
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
-            |fir|::is_data_type(m.op_res_ty[oidx]) -> write_address_record(m, st, f, oidx, address, out_rval),
+            |fir|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
+                write_address_record(m, st, f, oidx, address, out_rval),
             _ -> {
                 $out_rval = address;
                 CHK_HOST_OK
@@ -2261,7 +2262,8 @@ public machine psi_run_module_with_host(
                         |psi|::psi_host_write_ret(m, st, f, oidx, rval);
                         let size: u64 = match {
                             cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |fir|::is_data_type(m.op_res_ty[oidx]) -> 4,
+                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |fir|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
+                                4,
                             _ -> 0
                         };
                         match size > 0 {

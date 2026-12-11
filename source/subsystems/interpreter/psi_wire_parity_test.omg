@@ -703,7 +703,18 @@ machine g6_foreign_address_record(
         address
     ) == 4;
     let widths_ok: bool = |pw_cod|::value_width(st, 0, address) == 0 && |pw_cod|::value_width(st, 0, result) == 4;
-    m.decl_byte_sizes[1] = 8;
+    m.decl_byte_sizes[1] = 16;
+    m.has_decl_sizes = true;
     let wrong_size: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
-    require_true(appended && record_ok && widths_ok && wrong_size.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && wrong_size.host_err == |phost|::CHK_HOST_DENIED);
+    let invalid_shape_rejected: bool = wrong_size.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && wrong_size.host_err == |phost|::CHK_HOST_DENIED;
+    prog.decls[1].flags = |arena|::FLAG_BOUNDARY_OP;
+    prog.ok = true;
+    prog.decls[1].byte_size = 16;
+    mutable bytes: |pw_cod|::PsiBuffer;
+    let encoded: bool = |psi|::encode_psi_module(prog, m, @mutable bytes);
+    let decoded: bool = encoded && |psi|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, m);
+    let opaque: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+    let opaque_ok: bool = decoded && |pw_cod|::is_boundary_stub_m(m, record) && opaque.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && opaque.exit_code == 66051
+        && opaque.host_calls == 2 && |pw_cod|::get_val_agg_size(st, 0, address) == 0;
+    require_true(appended && record_ok && widths_ok && invalid_shape_rejected && opaque_ok);
 }

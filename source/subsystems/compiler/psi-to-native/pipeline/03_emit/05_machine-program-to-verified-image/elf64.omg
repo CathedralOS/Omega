@@ -1191,6 +1191,8 @@ public machine collect_elf_import_patches(
         };
         transition {
             slot == 255 || is_emitted(out, fix.target_id as u64) -> collect_elf_import_patches(out, bindings, i + 1),
+            // A raw ELF locator carries no issuer evidence for a qualified result.
+            fix.target_id < |arena|::MAX_DECLS && out.decl_needs_result_issuer[fix.target_id] -> false,
             offset > 0 && offset <= 65532 && offset + 4 <= out.len && (out.bytes[offset - 1] == 232 || out.bytes[offset - 1] == 233) && elf_link_add_call_patch(@mutable bindings.spec, (offset - 1) as u32, slot) -> {
                 out.fixups[i].kind = |obuf|::FIXUP_ELF_IMPORT;
                 collect_elf_import_patches(out, bindings, i + 1)
