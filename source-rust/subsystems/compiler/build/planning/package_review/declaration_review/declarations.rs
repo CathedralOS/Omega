@@ -201,7 +201,11 @@ impl<'a> PolicySource<'a> {
                 && !declaration_visibility(source, symbol)
                     .is_some_and(|declaration| declaration.is_public())
             {
-                return Err(unavailable("a non-public declaration in a public type"));
+                return Err(unavailable(format!(
+                    "non-public declaration `{}` in the public type of `{}`",
+                    symbols.display_path(symbol, "::"),
+                    symbols.display_path(owner, "::"),
+                )));
             }
             let dependency = self.nominal(symbol)?;
             if dependency_owner.is_some_and(|owner| owner != package) {
