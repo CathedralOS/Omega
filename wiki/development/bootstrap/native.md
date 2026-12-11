@@ -292,6 +292,78 @@ That page records exact hashes, reused-binary details, allocation samples, and
 timing limits; it is evaluator test coverage, not compiled-Epsilon or Omega
 self-rebuild proof.
 
+## Linux constructor for the full hosted CLI source inventory
+
+The Linux seed toolchain published a 201,102,717-byte x86-64 constructor
+for the ordinary CLI's complete pre-Build inventory. The capture at
+`f1d28572a87dd935ff4bec9f2a8cb816bea8d5de` contains 643 candidate Product
+units and 13 Build units for 12 packages. Its 20,566,032-byte deployment has
+SHA-256 `a2c4cab491b30110e4c269a93b82f49b976d940e0cd9d9ebd774f1277a906c7c`.
+The ordered package roots hash to
+`c94d09fb52789dde8bdfeb76e3c874660c6bf11cf54437edfa3de120d81b9151`.
+
+The constructor and its compiler library come from merged revision
+`64f2adf2a19bf46602cd5cd2db906bf129451fa9`. The 2,666,470-byte Epsilon
+library hashes to `16bfd51f0fd40580e6d3e4e970e98ea6eeaf21e138380647ac980ef7c246e736`.
+Embedding the approved packet and roots produces 24,829,806 bytes of
+Epsilon source, SHA-256 `82a22384afc51a982ffc28588b294560cf332fced7150b22f0a06586816b4b9c`.
+The stock 8 MiB source adapter returned 253 on these bytes. The 64 MiB
+deployment adapter compiled them.
+
+| Publication stage | Input bytes | Output bytes | Output SHA-256 | CPU seconds | Wall seconds | Peak RSS, bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Epsilon source → Delta module | 24,829,806 | 62,220,477 | `6dd07f1fdbaca61c50af388d3fab879d774a44e627f5d7902710fa6c753938b1` | 289.40 | 572.36 | 17,586,995,200 |
+| Framed Delta → Gamma | 62,336,143 | 129,548,518 | `2831e4ad4711dc15ec27f1b14cd6a5a112b93d5eaddd86d9bd5f711b94f143dd` | 278.69 | 849.77 | 8,808,693,760 |
+| Deployment Gamma → Linux ELF | 129,548,519 | 201,102,717 | `403f5c099513d26fd953d1a30ef8cb856558f3f0c457afe690d903ec0b5d8abf` | 505.87 | 841.05 | 15,414,140,928 |
+
+All three compilers exited zero. Timings cover each publication subprocess
+on a shared Linux host. Linking the module produced 62,331,626 bytes of
+Delta (`cd6caaf060450e01fd67a886502774265881a350cd6d0e316fea6e42b32b6f78`).
+Framing it with profile 2 and the word decoder gave SHA-256
+`f2e464eedbc58e786301da82088afa8e93dddc3f1d5aba06aa3062f23edb3d49`.
+Selecting the 64 MiB guest-input allowance added one byte to the emitted
+Gamma, producing SHA-256 `e771201e29b988f20e67912d07ed441f83577ee61c4b8f087d338e3405fdec65`.
+
+### Replay the 643-unit publication
+
+Run from the repository root at `64f2adf2a19b`, with both Git revisions
+available locally. Set `work` to an absolute writable directory with fresh
+output paths. The offline live-pair route supplies the source-built Linux
+Gamma and Delta compilers. [Linux seed construction](../../../tests/bootstrap/linux_x86_64/README.md#pair-storage)
+
+```sh
+tools=tests/bootstrap/independent
+tests/bootstrap/linux_x86_64/bootstrap --live-pairs --delta . "$work/compiled"
+python3 "$tools/whole_request.py" "$work/raw" --product-cli \
+  --deployment-revision f1d28572a87dd935ff4bec9f2a8cb816bea8d5de
+python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/epsilon" \
+  --source "$work/raw/whole.epsilon"
+python3 "$tools/whole_request.py" "$work/raw" --frame-result "$work/epsilon/module.out"
+python3 "$tools/delta_literal_compiler.py" "$work/compiled" "$work/packed" \
+  --request "$work/raw/omega.dcreq"
+python3 "$tools/linux_image_compiler.py" "$work/compiled" "$work/image"
+ln -s gamma-image-compiler "$work/image/gamma-compiler"
+python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/native" \
+  --application "$work/packed/product.gamma"
+```
+
+The measured live-pair Gamma hashes to
+`4791e75194d39340b85bb235e97ac2db4e5864241a2522f9ca2df017ebe9a08b`
+and its stock Delta to `7a4e92d53f1c3bbfa61bf4089d7bf480dd16a8dbd291c9564aeb30ec1b3aab24`.
+The three publisher executables, in table order, have SHA-256
+`7f5ac833a08ba62349ae3c6f884746faeaed12efdb428845734c4582b0068f28`,
+`acb2169df3bc6cd54f5f282157b759a01950d9bd15c31e6d759695b0f741ee0e`
+and `c0d6a6b0ba7bc64a126c4306e1b031777a3741debbf4ef336f6d2baa9f7ae1e9`.
+
+The resulting `native/deployed` is the Epsilon constructor. Running
+`"$work/native/deployed" < "$work/raw/product.bin" > "$work/constructed.out"`
+supplies the actual guest request and begins its independent Build and
+Product checks. A first Omega compiler generation requires a successful
+guest observation containing an executable Alpha tape. The 425-file
+planner-selected comparison, the 357-unit construction fixed point and the
+ordinary hosted CLI's optimized self-build have their own inputs and checks.
+[Construction generations and hosted replay](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
+
 ## Checked Epsilon compilation
 
 `successor_test.py --compile-epsilon --literals --omega` builds a Delta-written
