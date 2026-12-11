@@ -5,7 +5,7 @@
 use levels.omg as lvl;
 use term.omg as tm;
 use subst.omg as sub;
-use whnf.omg as whnf;
+use whnf.omg;
 use typing.omg as typ;
 use inductive.omg as ind;
 
@@ -25,9 +25,9 @@ public machine check_signature(
     inf: @mutable |typ|::InferredTypes,
     decls: @[|tm|::Declaration],
     budget: @mutable |lvl|::Budget
-) -> SigCheckRes terminates? {
+) -> SigCheckRes {
     |tm|::sig_arena_reset(sa);
-    check_from(la, ta, sa, rs, ws, ts, inf, decls, 0, budget)
+    check_from(la, ta, sa, rs, ws, ts, inf, decls, 0, 64, budget)
 }
 
 // Prefix-check `added` after an already-checked `sa` without re-checking `sa`'s prefix.
@@ -41,53 +41,109 @@ public machine extend_signature(
     inf: @mutable |typ|::InferredTypes,
     added: @[|tm|::Declaration],
     budget: @mutable |lvl|::Budget
-) -> SigCheckRes terminates? {
+) -> SigCheckRes {
     let start: u32 = sa.count;
     let alen: u64 = added.length;
     transition start <= 64 && alen <= 64 {
         true -> check_sum(la, ta, sa, rs, ws, ts, inf, added, start, alen as u32, budget),
         _ -> SigCheckRes { failed_decl: start, err: |lvl|::ERR_ARENA_OVERFLOW }
     }
-    machine check_sum(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, added: @[|tm|::Declaration], start: u32, alen: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires start <= 64, alen <= 64 terminates? {
+    machine check_sum(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        added: @[|tm|::Declaration],
+        start: u32,
+        alen: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> SigCheckRes
+        requires start <= 64, alen <= 64
+    {
         let tot: u32 = start + alen;
         transition tot <= 64 {
             true -> build_combined(la, ta, sa, rs, ws, ts, inf, added, start, alen, tot, budget),
             _ -> SigCheckRes { failed_decl: start, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
     }
-    machine build_combined(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, added: @[|tm|::Declaration], start: u32, alen: u32, tot: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires start <= 64, alen <= 64, tot <= 64 terminates? {
+    machine build_combined(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        added: @[|tm|::Declaration],
+        start: u32,
+        alen: u32,
+        tot: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> SigCheckRes
+        requires start <= 64, alen <= 64, tot <= 64
+    {
         mutable all: [|tm|::Declaration; 64];
         cp_existing(sa, @mutable all, 0, start);
         cp_added(added, @mutable all, start, 0, alen);
-        check_from(la, ta, sa, rs, ws, ts, inf, @all[0..(tot as u64)], start, budget)
+        check_from(la, ta, sa, rs, ws, ts, inf, @all[0..(tot as u64)], start, 64 - start, budget)
     }
-    machine cp_existing(sa: @|tm|::SignatureArena, dst: @mutable [|tm|::Declaration; 64], i: u32, n: u32)
-    requires n <= 64 terminates? {
+    machine cp_existing(
+        sa: @|tm|::SignatureArena,
+        dst: @mutable [|tm|::Declaration; 64],
+        i: u32,
+        n: u32
+    )
+        requires n <= 64, i <= n
+        terminates by n - i
+    {
         transition i < n {
             true -> do_ce(sa, dst, i, n),
             _ -> done()
         }
-        machine do_ce(sa: @|tm|::SignatureArena, dst: @mutable [|tm|::Declaration; 64], i: u32, n: u32)
-        requires n <= 64, i < n terminates? {
+        machine do_ce(
+            sa: @|tm|::SignatureArena,
+            dst: @mutable [|tm|::Declaration; 64],
+            i: u32,
+            n: u32
+        )
+            requires n <= 64, i < n
+        {
             dst[i] = |tm|::sig_get_decl(sa, i);
             cp_existing(sa, dst, i + 1, n)
         }
     }
-    machine cp_added(added: @[|tm|::Declaration], dst: @mutable [|tm|::Declaration; 64], start: u32, i: u32, n: u32)
-    requires start <= 64, n <= 64 terminates? {
+    machine cp_added(
+        added: @[|tm|::Declaration],
+        dst: @mutable [|tm|::Declaration; 64],
+        start: u32,
+        i: u32,
+        n: u32
+    )
+        requires start <= 64, n <= 64, i <= n
+        terminates by n - i
+    {
         transition i < n && (i as u64) < added.length && start + i < 64 {
             true -> do_ca(added, dst, start, i, n),
             _ -> done()
         }
-        machine do_ca(added: @[|tm|::Declaration], dst: @mutable [|tm|::Declaration; 64], start: u32, i: u32, n: u32)
-        requires start <= 64, n <= 64, i < n, (i as u64) < added.length, start + i < 64 terminates? {
+        machine do_ca(
+            added: @[|tm|::Declaration],
+            dst: @mutable [|tm|::Declaration; 64],
+            start: u32,
+            i: u32,
+            n: u32
+        )
+            requires start <= 64, n <= 64, i < n, (i as u64) < added.length, start + i < 64
+        {
             dst[start + i] = added[i as u64];
             cp_added(added, dst, start, i + 1, n)
         }
     }
-    machine done() terminates? {}
+    machine done() {
+    }
 }
 
 machine check_from(
@@ -100,22 +156,65 @@ machine check_from(
     inf: @mutable |typ|::InferredTypes,
     decls: @[|tm|::Declaration],
     pos: u32,
+    rem: u32,
     budget: @mutable |lvl|::Budget
-) -> SigCheckRes terminates? {
-    transition (pos as u64) < decls.length && pos < 64 {
-        true -> step_decl(la, ta, sa, rs, ws, ts, inf, decls, pos, budget),
+) -> SigCheckRes
+    requires pos <= 64
+    terminates by rem
+{
+    transition (pos as u64) < decls.length && pos < 64 && rem > 0 {
+        true -> {
+            let sr: |ind|::IndCheckRes = step_decl(la, ta, sa, rs, ws, ts, inf, decls, pos, budget);
+            let sre: u8 = sr.err;
+            let src: u32 = sr.consumed;
+            transition sre == |lvl|::ERR_OK && src > 0 && src <= 64 && pos + src <= 64 {
+                true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + src, rem - 1, budget),
+                _ ->
+                    SigCheckRes {
+                        failed_decl: sr.failed_decl,
+                        err: match sr.err == |lvl|::ERR_OK {
+                            true -> |lvl|::ERR_ARENA_OVERFLOW,
+                            _ -> sr.err
+                        }
+                    }
+            }
+        },
         _ -> SigCheckRes { failed_decl: 0, err: |lvl|::ERR_OK }
     }
-    machine step_decl(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires (pos as u64) < decls.length, pos < 64 terminates? {
+    machine step_decl(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        decls: @[|tm|::Declaration],
+        pos: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> |ind|::IndCheckRes
+        requires (pos as u64) < decls.length, pos < 64
+    {
         let d: |tm|::Declaration = decls[pos as u64];
         transition d.kind == |tm|::DECL_ORDINARY {
-            true -> chk_ordinary(la, ta, sa, rs, ws, ts, inf, decls, pos, d, budget),
+            true -> chk_ordinary(la, ta, sa, rs, ws, ts, inf, pos, d, budget),
             _ -> chk_ind_or_err(la, ta, sa, rs, ws, ts, inf, decls, pos, d, budget)
         }
     }
-    machine chk_ordinary(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
+    machine chk_ordinary(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        pos: u32,
+        d: |tm|::Declaration,
+        budget: @mutable |lvl|::Budget
+    ) -> |ind|::IndCheckRes
+        requires pos < 64
+    {
         let saved_tc: u32 = ta.count;
         let saved_cl: u32 = ta.const_levels_len;
         |typ|::ctx_reset(ts, d.level_arity as u32);
@@ -123,198 +222,431 @@ machine check_from(
         ta.count = saved_tc;
         ta.const_levels_len = saved_cl;
         transition sr.err == |lvl|::ERR_OK {
-            true -> chk_ord_body(la, ta, sa, rs, ws, ts, inf, decls, pos, d, saved_tc, saved_cl, budget),
-            _ -> SigCheckRes { failed_decl: pos, err: sr.err }
+            true -> chk_ord_body(la, ta, sa, rs, ws, ts, inf, pos, d, saved_tc, saved_cl, budget),
+            _ -> |ind|::IndCheckRes { consumed: 0, failed_decl: pos, err: sr.err }
         }
     }
-    machine chk_ord_body(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, saved_tc: u32, saved_cl: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
+    machine chk_ord_body(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        pos: u32,
+        d: |tm|::Declaration,
+        saved_tc: u32,
+        saved_cl: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> |ind|::IndCheckRes
+        requires pos < 64
+    {
         transition d.body != 0 {
-            true -> do_body(la, ta, sa, rs, ws, ts, inf, decls, pos, d, saved_tc, saved_cl, budget),
-            _ -> push_and_next(la, ta, sa, rs, ws, ts, inf, decls, pos, d, budget)
+            true -> do_body(la, ta, sa, rs, ws, ts, inf, pos, d, saved_tc, saved_cl, budget),
+            _ -> push_and_next(sa, pos, d)
         }
     }
-    machine do_body(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, saved_tc: u32, saved_cl: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
+    machine do_body(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        pos: u32,
+        d: |tm|::Declaration,
+        saved_tc: u32,
+        saved_cl: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> |ind|::IndCheckRes
+        requires pos < 64
+    {
         |typ|::ctx_reset(ts, d.level_arity as u32);
         let ce: u8 = |typ|::check_type(la, ta, sa, rs, ws, ts, inf, d.body, d.ty, budget);
         transition ce == |lvl|::ERR_OK {
-            true -> restore_and_push(la, ta, sa, rs, ws, ts, inf, decls, pos, d, saved_tc, saved_cl, budget),
-            _ -> SigCheckRes { failed_decl: pos, err: ce }
+            true -> restore_and_push(ta, sa, pos, d, saved_tc, saved_cl),
+            _ -> |ind|::IndCheckRes { consumed: 0, failed_decl: pos, err: ce }
         }
-        machine restore_and_push(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, saved_tc: u32, saved_cl: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
-        requires pos < 64 terminates? {
+        machine restore_and_push(
+            ta: @mutable |tm|::TermArena,
+            sa: @mutable |tm|::SignatureArena,
+            pos: u32,
+            d: |tm|::Declaration,
+            saved_tc: u32,
+            saved_cl: u32
+        ) -> |ind|::IndCheckRes
+            requires pos < 64
+        {
             ta.count = saved_tc;
             ta.const_levels_len = saved_cl;
-            push_and_next(la, ta, sa, rs, ws, ts, inf, decls, pos, d, budget)
+            push_and_next(sa, pos, d)
         }
     }
-    machine push_and_next(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
+    machine push_and_next(
+        sa: @mutable |tm|::SignatureArena,
+        pos: u32,
+        d: |tm|::Declaration
+    ) -> |ind|::IndCheckRes
+        requires pos < 64
+    {
         let pe: u8 = |tm|::sig_push_decl(sa, d);
         transition pe == |lvl|::ERR_OK {
-            true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + 1, budget),
-            _ -> SigCheckRes { failed_decl: pos, err: pe }
+            true -> |ind|::IndCheckRes { consumed: 1, failed_decl: 0, err: |lvl|::ERR_OK },
+            _ -> |ind|::IndCheckRes { consumed: 0, failed_decl: pos, err: pe }
         }
     }
-    machine chk_ind_or_err(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
+    machine chk_ind_or_err(
+        la: @mutable |lvl|::LevelArena,
+        ta: @mutable |tm|::TermArena,
+        sa: @mutable |tm|::SignatureArena,
+        rs: @mutable |sub|::RemapScratch,
+        ws: @mutable |whnf|::WhnfScratch,
+        ts: @mutable |typ|::TypingScratch,
+        inf: @mutable |typ|::InferredTypes,
+        decls: @[|tm|::Declaration],
+        pos: u32,
+        d: |tm|::Declaration,
+        budget: @mutable |lvl|::Budget
+    ) -> |ind|::IndCheckRes
+        requires pos < 64
+    {
         let dk: u8 = d.kind;
         let dka: u16 = d.k_a;
         let dkb: u16 = d.k_b;
         transition dk == |tm|::DECL_INDUCTIVE && dka > 0 && dkb == 0 {
-            true -> do_ind(la, ta, sa, rs, ws, ts, inf, decls, pos, d, budget),
-            _ -> SigCheckRes { failed_decl: pos, err: |lvl|::ERR_INVALID_INDUCTIVE }
-        }
-    }
-    machine do_ind(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, d: |tm|::Declaration, budget: @mutable |lvl|::Budget) -> SigCheckRes
-    requires pos < 64 terminates? {
-        let ir: |ind|::IndCheckRes = |ind|::check_inductive_block(la, ta, sa, rs, ws, ts, inf, decls, pos, d.k_a as u32, d.k_c as u32, d.k_d as u32, budget);
-        let ire: u8 = ir.err;
-        let irc: u32 = ir.consumed;
-        transition ire == |lvl|::ERR_OK && irc <= 64 {
-            true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + irc, budget),
-            _ -> SigCheckRes { failed_decl: ir.failed_decl, err: match ir.err == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> ir.err } }
+            true -> |ind|::check_inductive_block(la, ta, sa, rs, ws, ts, inf, decls, pos, d.k_a as u32, d.k_c as u32, d.k_d as u32, budget),
+            _ -> |ind|::IndCheckRes {
+                    consumed: 0,
+                    failed_decl: pos,
+                    err: |lvl|::ERR_INVALID_INDUCTIVE
+                }
         }
     }
 }
 
 // Collect all declaration indices referenced by `term` into a 64-bit bitmask.
-public machine collect_term_decl_refs(ta: @|tm|::TermArena, root: u32) -> u64 terminates? {
+public machine collect_term_decl_refs(
+    ta: @|tm|::TermArena,
+    root: u32
+) -> u64 {
     mutable st: [u32; 256];
     mutable seen: [u8; 256]; // bitset for 16384 terms (256 * 8 = 16384)
     st[0] = root;
-    walk(ta, @mutable st, @mutable seen, 1, 0)
+    walk(ta, @mutable st, @mutable seen, 1, 0, 1048576)
 
-    machine walk(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], sp: u32, mask: u64) -> u64 terminates? {
-        transition sp > 0 && sp <= 256 {
-            true -> pop(ta, st, seen, sp - 1, mask),
+    machine walk(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        sp: u32,
+        mask: u64,
+        fuel: u32
+    ) -> u64
+        terminates by fuel
+    {
+        transition fuel > 0 && sp > 0 && sp <= 256 {
+            true -> pop(ta, st, seen, sp - 1, mask, fuel - 1),
             _ -> mask
         }
     }
-    machine pop(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64) -> u64
-    requires nsp < 256 terminates? {
+    machine pop(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        nsp: u32,
+        mask: u64,
+        fuel: u32
+    ) -> u64
+        requires nsp < 256
+    {
         let h: u32 = st[nsp];
         transition h > 0 && h < |tm|::MAX_TERMS {
-            true -> chk_seen(ta, st, seen, nsp, mask, h),
-            _ -> walk(ta, st, seen, nsp, mask)
+            true -> chk_seen(ta, st, seen, nsp, mask, h, fuel),
+            _ -> walk(ta, st, seen, nsp, mask, fuel)
         }
     }
-    machine chk_seen(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64, h: u32) -> u64
-    requires nsp < 256, h < 16384 terminates? {
+    machine chk_seen(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        nsp: u32,
+        mask: u64,
+        h: u32,
+        fuel: u32
+    ) -> u64
+        requires nsp < 256, h < 16384
+    {
         let byte_i: u32 = h >> 3;
         let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
         transition byte_i < 256 {
-            true -> test_b(ta, st, seen, nsp, mask, h, byte_i, bit_m),
-            _ -> walk(ta, st, seen, nsp, mask)
+            true -> test_b(ta, st, seen, nsp, mask, h, byte_i, bit_m, fuel),
+            _ -> walk(ta, st, seen, nsp, mask, fuel)
         }
     }
-    machine test_b(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64, h: u32, byte_i: u32, bit_m: u8) -> u64
-    requires nsp < 256, h < 16384, byte_i < 256 terminates? {
+    machine test_b(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        nsp: u32,
+        mask: u64,
+        h: u32,
+        byte_i: u32,
+        bit_m: u8,
+        fuel: u32
+    ) -> u64
+        requires nsp < 256, h < 16384, byte_i < 256
+    {
         transition (seen[byte_i] & bit_m) != 0 {
-            true -> walk(ta, st, seen, nsp, mask),
-            _ -> mark_and_visit(ta, st, seen, nsp, mask, h, byte_i, bit_m)
+            true -> walk(ta, st, seen, nsp, mask, fuel),
+            _ -> mark_and_visit(ta, st, seen, nsp, mask, h, byte_i, bit_m, fuel)
         }
     }
-    machine mark_and_visit(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64, h: u32, byte_i: u32, bit_m: u8) -> u64
-    requires nsp < 256, h < 16384, byte_i < 256 terminates? {
+    machine mark_and_visit(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        nsp: u32,
+        mask: u64,
+        h: u32,
+        byte_i: u32,
+        bit_m: u8,
+        fuel: u32
+    ) -> u64
+        requires nsp < 256, h < 16384, byte_i < 256
+    {
         seen[byte_i] = seen[byte_i] | bit_m;
         let t: u8 = ta.tag[h];
         transition t == |tm|::T_CONST {
-            true -> add_decl(ta, st, seen, nsp, mask, ta.c0[h]),
-            _ -> push_ch(ta, st, seen, nsp, mask, h, 0, |tm|::term_subterm_count(t))
+            true -> add_decl(ta, st, seen, nsp, mask, ta.c0[h], fuel),
+            _ -> {
+                let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
+                walk(ta, st, seen, nsp2, mask, fuel)
+            }
         }
     }
-    machine add_decl(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64, d: u32) -> u64 terminates? {
+    machine add_decl(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        seen: @mutable [u8; 256],
+        nsp: u32,
+        mask: u64,
+        d: u32,
+        fuel: u32
+    ) -> u64 {
         transition d < 64 {
-            true -> set_bit(ta, st, seen, nsp, mask, d),
-            _ -> walk(ta, st, seen, nsp, mask)
+            true -> set_bit(ta, st, seen, nsp, mask, d, fuel),
+            _ -> walk(ta, st, seen, nsp, mask, fuel)
         }
-        machine set_bit(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], nsp: u32, mask: u64, d: u32) -> u64
-        requires d < 64 terminates? {
+        machine set_bit(
+            ta: @|tm|::TermArena,
+            st: @mutable [u32; 256],
+            seen: @mutable [u8; 256],
+            nsp: u32,
+            mask: u64,
+            d: u32,
+            fuel: u32
+        ) -> u64
+            requires d < 64
+        {
             let bit: u64 = (1 as u64) << (d as u64);
-            walk(ta, st, seen, nsp, mask | bit)
+            walk(ta, st, seen, nsp, mask | bit, fuel)
         }
     }
-    machine push_ch(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], sp: u32, mask: u64, h: u32, i: u32, n: u32) -> u64 terminates? {
+    machine push_ch(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        sp: u32,
+        h: u32,
+        i: u32,
+        n: u32
+    ) -> u32
+        requires i <= 4
+        terminates by 4 - i
+    {
         transition i < n && i < 4 && sp < 256 {
-            true -> p_one(ta, st, seen, sp, mask, h, i, n),
-            _ -> walk(ta, st, seen, sp, mask)
+            true -> p_one(ta, st, sp, h, i, n),
+            _ -> sp
         }
     }
-    machine p_one(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u8; 256], sp: u32, mask: u64, h: u32, i: u32, n: u32) -> u64
-    requires sp < 256, i < 4 terminates? {
+    machine p_one(
+        ta: @|tm|::TermArena,
+        st: @mutable [u32; 256],
+        sp: u32,
+        h: u32,
+        i: u32,
+        n: u32
+    ) -> u32
+        requires sp < 256, i < 4
+    {
         st[sp] = |tm|::term_get_child(ta, h, i);
-        push_ch(ta, st, seen, sp + 1, mask, h, i + 1, n)
+        push_ch(ta, st, sp + 1, h, i + 1, n)
     }
 }
 
 // Compute exact transitive assumption closure (64-bit bitmask of assumption declaration indices)
 // starting from a seed mask of declaration indices.
-public machine closure_over_mask(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, seeds: u64) -> u64 terminates? {
-    walk(ta, sa, seeds, 0, 0)
+public machine closure_over_mask(
+    ta: @|tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    seeds: u64
+) -> u64 {
+    walk(ta, sa, seeds, 0, 0, 64)
 
-    machine walk(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, pending: u64, visited: u64, assumptions: u64) -> u64 terminates? {
+    machine walk(
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        pending: u64,
+        visited: u64,
+        assumptions: u64,
+        rem: u32
+    ) -> u64
+        terminates by rem
+    {
         let todo: u64 = pending & (~visited);
-        transition todo != 0 {
-            true -> find_next(ta, sa, todo, visited, assumptions, 0),
+        transition todo != 0 && rem > 0 {
+            true -> {
+                let idx: u32 = find_next(todo, 0);
+                transition idx < 64 {
+                    true -> pick_bit(ta, sa, todo, visited, assumptions, idx, rem - 1),
+                    _ -> assumptions
+                }
+            },
             _ -> assumptions
         }
     }
-    machine find_next(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, todo: u64, visited: u64, assumptions: u64, i: u32) -> u64 terminates? {
+    machine find_next(
+        todo: u64,
+        i: u32
+    ) -> u32
+        requires i <= 64
+        terminates by 64 - i
+    {
         transition i < 64 {
-            true -> chk_bit(ta, sa, todo, visited, assumptions, i),
-            _ -> assumptions
+            true -> chk_bit(todo, i),
+            _ -> 64
         }
     }
-    machine chk_bit(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, todo: u64, visited: u64, assumptions: u64, i: u32) -> u64
-    requires i < 64 terminates? {
+    machine chk_bit(
+        todo: u64,
+        i: u32
+    ) -> u32
+        requires i < 64
+    {
         let bit: u64 = (1 as u64) << (i as u64);
         transition (todo & bit) != 0 {
-            true -> expand_decl(ta, sa, todo & (~bit), visited | bit, assumptions, i, bit),
-            _ -> find_next(ta, sa, todo, visited, assumptions, i + 1)
+            true -> i,
+            _ -> find_next(todo, i + 1)
         }
     }
-    machine expand_decl(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, rem_todo: u64, nvis: u64, assumptions: u64, i: u32, bit: u64) -> u64
-    requires i < 64 terminates? {
+    machine pick_bit(
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        todo: u64,
+        visited: u64,
+        assumptions: u64,
+        i: u32,
+        rem: u32
+    ) -> u64
+        requires i < 64
+    {
+        let bit: u64 = (1 as u64) << (i as u64);
+        expand_decl(ta, sa, todo & (~bit), visited | bit, assumptions, i, bit, rem)
+    }
+    machine expand_decl(
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rem_todo: u64,
+        nvis: u64,
+        assumptions: u64,
+        i: u32,
+        bit: u64,
+        rem: u32
+    ) -> u64
+        requires i < 64
+    {
         transition i < sa.count {
-            true -> do_exp(ta, sa, rem_todo, nvis, assumptions, i, bit),
-            _ -> walk(ta, sa, rem_todo, nvis, assumptions)
+            true -> do_exp(ta, sa, rem_todo, nvis, assumptions, i, bit, rem),
+            _ -> walk(ta, sa, rem_todo, nvis, assumptions, rem)
         }
     }
-    machine do_exp(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, rem_todo: u64, nvis: u64, assumptions: u64, i: u32, bit: u64) -> u64
-    requires i < 64 terminates? {
+    machine do_exp(
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        rem_todo: u64,
+        nvis: u64,
+        assumptions: u64,
+        i: u32,
+        bit: u64,
+        rem: u32
+    ) -> u64
+        requires i < 64
+    {
         let is_assump: bool = sa.body[i] == 0 && sa.kind[i] == |tm|::DECL_ORDINARY;
-        let nassump: u64 = match is_assump { true -> assumptions | bit, _ -> assumptions };
+        let nassump: u64 = match is_assump {
+            true -> assumptions | bit,
+            _ -> assumptions
+        };
         let m_ty: u64 = collect_term_decl_refs(ta, sa.ty[i]);
-        let m_body: u64 = match sa.body[i] != 0 { true -> collect_term_decl_refs(ta, sa.body[i]), _ -> 0 };
-        walk(ta, sa, rem_todo | m_ty | m_body, nvis, nassump)
+        let m_body: u64 = match sa.body[i] != 0 {
+            true -> collect_term_decl_refs(ta, sa.body[i]),
+            _ -> 0
+        };
+        walk(ta, sa, rem_todo | m_ty | m_body, nvis, nassump, rem)
     }
 }
 
-public machine declaration_assumption_closure(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, decl: u32) -> u64 terminates? {
+public machine declaration_assumption_closure(
+    ta: @|tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    decl: u32
+) -> u64 {
     transition decl < 64 {
         true -> run(ta, sa, decl),
         _ -> 0
     }
-    machine run(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, decl: u32) -> u64
-    requires decl < 64 terminates? {
+    machine run(
+        ta: @|tm|::TermArena,
+        sa: @|tm|::SignatureArena,
+        decl: u32
+    ) -> u64
+        requires decl < 64
+    {
         let seed: u64 = (1 as u64) << (decl as u64);
         closure_over_mask(ta, sa, seed)
     }
 }
 
-public machine judgment_assumption_closure(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, roots: @[u32]) -> u64 terminates? {
+public machine judgment_assumption_closure(
+    ta: @|tm|::TermArena,
+    sa: @|tm|::SignatureArena,
+    roots: @[u32]
+) -> u64 {
     let seeds: u64 = collect_all(ta, roots, 0, 0);
     closure_over_mask(ta, sa, seeds)
-    machine collect_all(ta: @|tm|::TermArena, roots: @[u32], i: u64, acc: u64) -> u64 terminates? {
+    machine collect_all(
+        ta: @|tm|::TermArena,
+        roots: @[u32],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i <= roots.length
+        terminates by roots.length - i
+    {
         transition i < roots.length {
             true -> step(ta, roots, i, acc),
             _ -> acc
         }
     }
-    machine step(ta: @|tm|::TermArena, roots: @[u32], i: u64, acc: u64) -> u64
-    requires i < roots.length terminates? {
+    machine step(
+        ta: @|tm|::TermArena,
+        roots: @[u32],
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires i < roots.length
+    {
         let m: u64 = collect_term_decl_refs(ta, roots[i]);
         collect_all(ta, roots, i + 1, acc | m)
     }
