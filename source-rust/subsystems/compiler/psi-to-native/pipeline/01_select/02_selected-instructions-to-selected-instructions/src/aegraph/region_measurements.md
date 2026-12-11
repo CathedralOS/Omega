@@ -1,12 +1,12 @@
 # What instruction selection misses at region boundaries
 
-Prism often computes a sum once and uses it across a boundary. Moving the boundary in a controlled example left the instruction count unchanged. Separating a shift or copy cost an extra instruction. The [opt-in lookback](#implemented-lookback-on-2026-12-11) now recovers those instructions without moving loads. The [runtime comparison](#windows-x64-runtime) found no clear speedup. This gives little reason to widen the [dynamic programming search](dag_instruction_selection.md) further.
+Prism often computes a sum once and uses it across a boundary. Moving the boundary in a controlled example left the instruction count unchanged. Separating a shift or copy cost an extra instruction. The [opt-in lookback](#implemented-lookback-on-2026-12-11) now recovers those instructions without moving loads. The [runtime comparison](#windows-x64-runtime) found no clear speedup. This gives little reason to widen the [dynamic programming search](README.md) further.
 
 The original trace inputs were the Squalr scanner harness (`7bca9ab7b97`), Prism codec harness (`bb030746276`) and the Omega compiler CLI at `bd4ae415fd15b`, built with the instrumented Rust driver on Windows on 2026-12-11. These measure selection while compiling the harnesses and the whole self-hosting application. They do not measure application runtime or the compiler compiling itself a second time. Arm is a macOS cross-build. The traces precede the final rebase.
 
 ## How often can the selector choose a better plan inside a region?
 
-The [bounded exhaustive check](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dag_oracle.rs) minimizes the sum of reachable instruction latencies, charging a shared instruction once. It considers at most 32 classes and 4,096 combinations. A miss means the selected graph costs more than that minimum. This check says nothing about schedule order, copies, pressure, throughput or regions outside those bounds.
+The [bounded exhaustive check](dag_oracle.rs) minimizes the sum of reachable instruction latencies, charging a shared instruction once. It considers at most 32 classes and 4,096 combinations. A miss means the selected graph costs more than that minimum. This check says nothing about schedule order, copies, pressure, throughput or regions outside those bounds.
 
 | Input | Graphs solved | One instruction | With alternatives | Beyond bounds | Misses among checked |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -61,7 +61,7 @@ Across the six runs, the joined graphs saved 25,980 latency units but required 1
 
 The table below records the original local-only selector. Run the same commands on the new selector to compare with the [fold results](#implemented-lookback-on-2026-12-11).
 
-The [paired benchmark](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/region_benchmarks.rs) runs the real function optimizer on selected instructions. Move the independent separator before the producer so it can be optimized with its eligible consumers. Both variants use the separator's result and compute the same value.
+The [paired benchmark](region_benchmarks.rs) runs the real function optimizer on selected instructions. Move the independent separator before the producer so it can be optimized with its eligible consumers. Both variants use the separator's result and compute the same value.
 
 ```text
 sum  = left + right
@@ -99,14 +99,14 @@ Repeat the first test command with `--features dag-profile -- --nocapture` to se
 
 ## Reproduce the application traces
 
-Build the Rust driver with the opt-in [region trace](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/dag_profile.rs). Run one native build per manifest and target with a fresh output directory. Redirect stderr to a separate file per build. The default build compiles out the profiler, including the oracle and the replay.
+Build the Rust driver with the opt-in [region trace](dag_profile.rs). Run one native build per manifest and target with a fresh output directory. Redirect stderr to a separate file per build. The default build compiles out the profiler, including the oracle and the replay.
 
 ```text
 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-profile
 target/release/omega build --target <target> --build-dir <fresh-directory> <manifest> 2> <trace>
 ```
 
-Use `windows_x86_64` and `macos_arm64`, and set `OMEGA_LIBRARY_ROOT` to the checkout's absolute `source/library` path. For the compiler use `source/application/build.omg` directly. For each [pinned app](../../../tools/bench/apps.json) copy `main.omg` and `build.omg.tmpl` from `tools/bench/pillars/{squalr,prism}/omega` to a scratch directory. Save the template as `build.omg` after replacing `@@HARNESS_DIR@@` with the absolute path to `tools/bench/runtime/harness` and `@@SQUALR_OMEGA_DIR@@` or `@@PRISM_DIR@@` with the matching checkout root. Use forward slashes.
+Use `windows_x86_64` and `macos_arm64`, and set `OMEGA_LIBRARY_ROOT` to the checkout's absolute `source/library` path. For the compiler use `source/application/build.omg` directly. For each [pinned app](../../../../../../../../../tools/bench/apps.json) copy `main.omg` and `build.omg.tmpl` from `tools/bench/pillars/{squalr,prism}/omega` to a scratch directory. Save the template as `build.omg` after replacing `@@HARNESS_DIR@@` with the absolute path to `tools/bench/runtime/harness` and `@@SQUALR_OMEGA_DIR@@` or `@@PRISM_DIR@@` with the matching checkout root. Use forward slashes.
 
 Group rows beginning with `DAG ` by their second field. Every row counts a compiler visit, including repeated code and libraries. Rows may interleave across workers.
 
@@ -115,6 +115,7 @@ Group rows beginning with `DAG ` by their second field. Every row counts a compi
 | `block` | Body instructions, eligible instructions, regions, regions rewritten. Excludes empty blocks, terminators and settlement blocks. |
 | `settlement` | Body length of a block skipped for boundary settlements. |
 | `graph` | Region length, classes, outputs, classes with alternatives, shared internal results, peak live, longest chain, selected work, minimum work or −1 when outside the oracle bounds. Regions with no live output skip extraction. |
+| `choice` | A different reachable node was chosen by the second pass. Pairs of tree and chosen values for summed work, scheduled internal nodes and estimated peak live registers. Excludes output copies and runs before the legality and emission checks. |
 | `edge` | Category (0 within a region, 1 across regions, 2 to an excluded instruction), producer, consumer, first separator or `-`. Count each producer once per consuming instruction in the same block. |
 | `fanout` | Producer kind and distinct consumer counts in categories 0, 1 and 2, for producers used by at least two instructions. |
 | `excluded` | First matching diagnostic category and instruction kind. The categories summarize properties of excluded instructions. |
@@ -123,7 +124,7 @@ Group rows beginning with `DAG ` by their second field. Every row counts a compi
 
 ## Implemented lookback on 2026-12-11
 
-An independent load prevented the selector from folding a shift computed just before it into an add just after it. The optional `region-lookback` feature is disabled by default. The [visibility check](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/visibility.rs) now lets the consumer compare an extra plan. It includes the last instruction in the preceding pure region and keeps all intervening instructions out of the graph.
+An independent load prevented the selector from folding a shift computed just before it into an add just after it. The optional `region-lookback` feature is disabled by default. The [visibility check](visibility.rs) now lets the consumer compare an extra plan. It includes the last instruction in the preceding pure region and keeps all intervening instructions out of the graph.
 
 ```text
 offset = index << 2
@@ -131,7 +132,7 @@ word   = load64(pointer)
 return word + offset
 ```
 
-The load keeps its ID, operands and position relative to other memory operations. Arm can emit a load followed by a shifted add. If the load uses `offset` as its address, the shift must stay. The [tests](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/region_benchmarks.rs) also keep a shared definition live when a later region needs it.
+The load keeps its ID, operands and position relative to other memory operations. Arm can emit a load followed by a shifted add. If the load uses `offset` as its address, the shift must stay. The [tests](region_benchmarks.rs) also keep a shared definition live when a later region needs it.
 
 The producer must be an unchanged, eligible scalar copy, constant, shift, mask, zero extension or wrapping arithmetic instruction. All uses must be in the consumer region. Inputs must have one definition and cannot be edge arguments. Only specific scalar loads, address operations and immediate bitwise operations may intervene. The check excludes calls, stores, flag dependencies, constrained operands and edge transfers. Existing emission checks still protect live implicit registers. The winner must emit fewer instructions than the two local plans combined, with no increase in modeled latency or new scratch registers. A failed trial discards its tentative IDs and registers. No work moves across blocks.
 
@@ -187,6 +188,27 @@ Squalr ran all six defaults. Prism used the `prism_v1` 1080p image and ten-secon
 
 For the compiler, sort the `build.omg` paths under `samples/programs/{algorithms,arithmetic,basics}`, excluding paths containing `invalid` or `negative`. Both compilers produced identical diagnostics on the 46 projects, accepting 28 and rejecting 18. Repeat the 28 accepted paths ten times per `batch-check` invocation. After one warmup per binary, alternate the order for 12 measurements per binary. These are process wall times including launch and the timeout wrapper. All 280 checks passed each time. This measures the generated compiler running checks. It excludes Rust compilation and a full compiler rebuild.
 
+### Which changes reached the measured code?
+
+The [lookback experiment](https://github.com/CathedralOS/Omega/pull/13298) counted the producer brought into view. For example, a `WrappingMultiplyI64` row can mean that the multiplication remains and its output copy disappears.
+
+```text
+local                  with lookback
+temp = a * b           word = load(p)
+word = load(p)         result = a * b
+result = temp
+```
+
+I repeated the two Windows Prism traces with `RAYON_NUM_THREADS=1` so that the rows from different blocks could not interleave. Both builds reproduced their respective SHA-256 hashes from the timing study. All 21 blocks with a multiply fold had a multiply feeding a copy across a load. Seven other folds named a copy and two involved a constant feeding a copy. On Arm, comparing the final Prism disassemblies found 21 places where a multiply and its neighboring load swapped order. All 21 multiplies remained. Eighteen pairs retained identical operands and three changed registers. The [following rewrites](../selected_rewrites/vector_promotion/vector_promotion.rs) also simplify multiplies, propagate copies and eliminate dead values before allocation. Assigning every lost saving to register allocation would require separate observations at those boundaries.
+
+For the x64 programs I compared the `llvm-objdump -d --no-show-raw-insn` instruction streams. I used CDB breakpoints on changed instructions in the saved before and after executables, with a control breakpoint at program entry. Debugger runs measure visits only. They contributed no timings.
+
+- Squalr's identical executables gave different times in every round. The size of that variation is specific to this run.
+- In Prism, removing padding left four sites with a change in instruction count. PNG encode and decode, WebP decode and FLAC encode reached none. JPEG decode reached the site saving one move and the site adding one move 11 times each, including setup. Both versions produced matching output hashes on all five inputs.
+- In the compiler, the mnemonic diff excluding padding marked 125 old and 129 new instructions. The 280 checks reached 24 old and 23 new sites. Counting hits on those instructions for one pass over the 28 accepted projects gave 4,966 and 4,893. The difference of 73 visits is a count for those sites only. Matching mnemonics can still use different operands, and a load, a move and a multiply have different costs.
+
+The static evidence and coverage give little reason to expect a measurable speedup on these inputs. The timings alone cannot resolve a sub-percent difference on this host.
+
 ### Repeat the comparison
 
 Keep a separate copy of each driver and use fresh output directories with the same manifests as in the [trace instructions](#reproduce-the-application-traces). For fold counts add `selected-instructions-to-selected-instructions/dag-profile` to the enabled features. Leave tracing off for timings.
@@ -200,6 +222,6 @@ mbx test --release -p selected-instructions-to-selected-instructions --lib --fea
 
 The measurements used the Rust compiler at `2033e8dcc054c` and the same revision with the lookback enabled, before the final rebase and feature gate.
 
-The pinned app harnesses need explicit CPU guarantees after the CPU policy change in [#13017](https://github.com/CathedralOS/Omega/pull/13017). For both Windows builds add `use {omega}/language/core/hardware/x86_64.omg as x86;` and set slots 0 through 5 of `builder.cpu_features.windows_x86_64` to individual `Guaranteed` entries for `Avx2`, `Fma`, `Sse4_2`, `Pclmulqdq`, `Ssse3` and `Sse4_1` on a host providing them. The [policy fixture](../../../source-rust/application/tests/fixtures/cpu_features/positive/mixed_policies/build.omg) shows the syntax. Only the scratch manifests changed.
+The pinned app harnesses need explicit CPU guarantees after the CPU policy change in [#13017](https://github.com/CathedralOS/Omega/pull/13017). For both Windows builds add `use {omega}/language/core/hardware/x86_64.omg as x86;` and set slots 0 through 5 of `builder.cpu_features.windows_x86_64` to individual `Guaranteed` entries for `Avx2`, `Fma`, `Sse4_2`, `Pclmulqdq`, `Ssse3` and `Sse4_1` on a host providing them. The [policy fixture](../../../../../../../../../source-rust/application/tests/fixtures/cpu_features/positive/mixed_policies/build.omg) shows the syntax. Only the scratch manifests changed.
 
 The x86-specific calls in both pinned harnesses fail source checking on current Arm targets. The Arm app comparison therefore uses the original `bd4ae415fd15b` study inputs and driver with and without the selector change. It measures cross-compiled output only. Both compiler targets used `2033e8dcc054c` as their baseline.

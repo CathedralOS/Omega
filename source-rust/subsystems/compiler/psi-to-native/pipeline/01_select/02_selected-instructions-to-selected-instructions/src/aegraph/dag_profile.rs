@@ -34,6 +34,7 @@ impl Block {
         schedule: &[EClassId],
     ) -> bool {
         let mut work = 0u64;
+        let mut chosen_count = 0usize;
         let mut latency = 0u64;
         let mut depths = vec![0u64; graph.class_count()];
         let mut materialized = vec![false; graph.class_count()];
@@ -59,6 +60,7 @@ impl Block {
             depths[index] = depth + own;
             latency = latency.max(depths[index]);
             materialized[index] = !matches!(node, ENode::External(_) | ENode::ExternalVec(_));
+            chosen_count += usize::from(materialized[index]);
         }
         let reused = uses
             .iter()
@@ -88,6 +90,30 @@ impl Block {
             .count();
         let optimum = dag_oracle::optimum(graph, model, roots).map_or(-1, i64::from);
         let peak = schedule_peak_live_regs(graph, plan, schedule, roots);
+        // Compare against the tree winner on the same saturated graph. A
+        // shared value in the schedule does not itself mean the second pass
+        // changed anything. Ignore alternatives outside the reachable plan.
+        if alternatives != 0 {
+            let tree = DpExtraction::solve(graph, model);
+            if schedule.iter().any(|&class| {
+                tree.class_cost(graph, class).map(|cost| cost.best_node)
+                    != plan.class_cost(graph, class).map(|cost| cost.best_node)
+            }) {
+                let tree_schedule = tree.schedule_roots(graph, roots);
+                let mut tree_work = 0u64;
+                let mut tree_count = 0usize;
+                for &class in &tree_schedule {
+                    let node = graph.node(tree.class_cost(graph, class).unwrap().best_node);
+                    tree_work += u64::from(model.node_latency(node));
+                    tree_count +=
+                        usize::from(!matches!(node, ENode::External(_) | ENode::ExternalVec(_)));
+                }
+                let tree_peak = schedule_peak_live_regs(graph, &tree, &tree_schedule, roots);
+                eprintln!(
+                    "DAG choice {tree_work} {work} {tree_count} {chosen_count} {tree_peak} {peak}"
+                );
+            }
+        }
         eprintln!(
             "DAG graph {} {} {} {alternatives} {reused} {peak} {latency} {work} {optimum}",
             self.regions.last().unwrap().len(),
