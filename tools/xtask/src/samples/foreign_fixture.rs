@@ -12,23 +12,27 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub(super) enum HostFixture {
     ArrayDivision,
+    DarwinStat,
     NestedDivision,
     LinuxAlsaPlayback,
     NestedRecordBacking,
     Memset,
     RetainedMutableBorrow,
     RetainedSharedBorrow,
+    ZeroLeafArrayStorage,
 }
 
 impl HostFixture {
     fn family(self) -> Option<&'static str> {
         Some(match self {
-            Self::ArrayDivision => "foreign_scalar_record_result/arrays",
-            Self::NestedDivision => "foreign_scalar_record_result/nested",
-            Self::LinuxAlsaPlayback => "linux_alsa_playback",
-            Self::NestedRecordBacking => "foreign_nested_record_backing",
-            Self::RetainedMutableBorrow => "foreign_retained_mutable_borrow",
-            Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
+            Self::ArrayDivision => "build/foreign_scalar_record_result/arrays",
+            Self::NestedDivision => "build/foreign_scalar_record_result/nested",
+            Self::LinuxAlsaPlayback => "build/linux_alsa_playback",
+            Self::NestedRecordBacking => "build/foreign_nested_record_backing",
+            Self::RetainedMutableBorrow => "build/foreign_retained_mutable_borrow",
+            Self::RetainedSharedBorrow => "build/foreign_retained_shared_borrow",
+            Self::DarwinStat => "layouts/darwin_stat_abi",
+            Self::ZeroLeafArrayStorage => "resources/nested_zero_leaf_array_storage",
             Self::Memset => return None,
         })
     }
@@ -92,9 +96,13 @@ pub(super) fn prepare(
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     let output = directory.join(family);
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+                    let fixture = root.join("samples/spec").join(family).join("fixture");
                     entry.insert(match kind {
                         HostFixture::LinuxAlsaPlayback => Library::locate_linux_alsa(&output)?,
-                        _ => Library::build(root, family, &output)?,
+                        HostFixture::ZeroLeafArrayStorage => {
+                            Library::compile_c(&fixture, &output, "omega_zeroleaf_fixture")?
+                        }
+                        _ => Library::prepare(&fixture, &output)?,
                     })
                 }
             };
@@ -144,14 +152,57 @@ impl Library {
         Ok(Self { path, digest })
     }
 
-    fn build(root: &Path, family: &str, directory: &Path) -> Result<Self, String> {
+    fn compile_c(fixture: &Path, directory: &Path, stem: &str) -> Result<Self, String> {
+        let compiler = std::env::var_os("CC")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| if cfg!(windows) { "clang" } else { "cc" }.into());
+        let mut command = Command::new(compiler);
+        command.args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]);
+        let name = if cfg!(target_os = "macos") {
+            let name = format!("lib{stem}.dylib");
+            command.args(["-dynamiclib", "-install_name", &name]);
+            name
+        } else if cfg!(windows) {
+            command.arg("-shared");
+            format!("{stem}.dll")
+        } else {
+            command
+                .args([
+                    "-shared",
+                    "-fPIC",
+                    "-Xlinker",
+                    "--version-script",
+                    "-Xlinker",
+                ])
+                .arg(fixture.join("provider.map"));
+            format!("lib{stem}.so")
+        };
+        let path = directory.join(name);
+        let output = execution::output(
+            command
+                .arg(fixture.join("provider.c"))
+                .arg("-o")
+                .arg(&path)
+                .current_dir(directory)
+                .stdin(Stdio::null()),
+            directory,
+            "compile-library",
+        )?;
+        if !output.status.success() {
+            return Err(format!(
+                "compile C fixture {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        let digest = execution::digest(&path)?;
+        Ok(Self { path, digest })
+    }
+
+    fn prepare(fixture: &Path, directory: &Path) -> Result<Self, String> {
         let output = execution::output(
             Command::new(if cfg!(windows) { "python" } else { "python3" })
-                .arg(
-                    root.join("samples/spec/build")
-                        .join(family)
-                        .join("fixture/prepare.py"),
-                )
+                .arg(fixture.join("prepare.py"))
                 .arg("--output")
                 .arg(directory)
                 .current_dir(directory)

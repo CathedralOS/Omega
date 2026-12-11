@@ -36,10 +36,9 @@ const REJECTION_FILES: &[&str] = &[
 /// Each non-empty line is a fragment the native build's output must contain.
 const NATIVE_REJECTION_FILE: &str = "expected_native_error.txt";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum PackageWorkflow {
-    #[default]
     Locked,
     Staged,
 }
@@ -280,7 +279,12 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         .map(|value| serde_json::from_value(value.clone()))
         .transpose()
         .map_err(|e| format!("{}: package_workflow: {e}", meta_path.display()))?
-        .unwrap_or_default();
+        // Package review starts at build.omg. A descriptor-only sample can run directly.
+        .unwrap_or(if build_raw.is_some() {
+            PackageWorkflow::Locked
+        } else {
+            PackageWorkflow::Staged
+        });
     let psi_work_budget = meta
         .get("psi_work_budget")
         .map(|value| serde_json::from_value(value.clone()))
@@ -2316,6 +2320,11 @@ mod tests {
         let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
         let metadata = directory.join("sample.json");
         let project = || project_at(&directory, &directory);
+        assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Staged);
+        fs::write(&metadata, r#"{"package_workflow":"locked"}"#).unwrap();
+        assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Locked);
+        fs::write(&metadata, "{}").unwrap();
+        fs::write(directory.join("build.omg"), "machine build() {}").unwrap();
         assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Locked);
         fs::write(&metadata, r#"{"package_workflow":"staged"}"#).unwrap();
         assert_eq!(project().unwrap().package_workflow, PackageWorkflow::Staged);
@@ -2792,8 +2801,17 @@ if [ "$main" != yes ] || { [ -f "${0%/*}/build.omg" ] && [ "$build" != yes ]; };
   echo 'caller inventory was lost' >&2
   exit 91
 fi
+case "$1:$3" in
+  --target:--build-dir) shift 2;;
+  run:*)
+    [ "$2" = --target ] || exit 94
+    shift 3
+    set -- run "$@"
+    ;;
+esac
 case "$1" in
   packages)
+    [ -f "${0%/*}/build.omg" ] || exit 96
     case "$2" in
       update) exit 0;;
       *) exit 92;;
@@ -3558,6 +3576,14 @@ esac
             format!(
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
+case "$1:$3" in
+  --target:--build-dir) shift 2;;
+  run:*)
+    [ "$2" = --target ] || exit 94
+    shift 3
+    set -- run "$@"
+    ;;
+esac
 case "$1" in
   packages)
     case "$*" in
@@ -3629,6 +3655,7 @@ esac
         let locked_check = directory.join("locked_check");
         fs::create_dir(&locked_check).unwrap();
         fs::write(locked_check.join("main.omg"), "machine main() {}\n").unwrap();
+        fs::write(locked_check.join("build.omg"), "machine build() {}\n").unwrap();
         fs::write(
             locked_check.join("sample.json"),
             r#"{"role":"check-only","cli_args":["--allow","ProgramLaunch","--floor-only","--timings"]}"#,
@@ -3719,7 +3746,9 @@ esac
 
         let recorded = fs::read_to_string(&log).unwrap();
         assert!(
-            recorded.contains("--check") && recorded.contains("--floor-only"),
+            recorded.contains("packages update --project")
+                && recorded.contains("--check")
+                && recorded.contains("--floor-only"),
             "{recorded}"
         );
         fs::remove_dir_all(directory).unwrap();
