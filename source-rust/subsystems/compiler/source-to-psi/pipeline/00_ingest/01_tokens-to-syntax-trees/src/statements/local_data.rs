@@ -13,18 +13,19 @@ pub(crate) fn parse_discard_statement_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, StatementHandle> {
-    let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
-    let (expression, rest) = parse_expression_handle(syntax_trees, input)?;
-    let rest = rest.take_punctuation(PunctuationKind::Semicolon, ";")?;
+    let expression_start = input.take_punctuation(PunctuationKind::Equal, "=")?;
+    let (expression, after_expression) = parse_expression_handle(syntax_trees, expression_start)?;
+    let after_statement = after_expression.take_punctuation(PunctuationKind::Semicolon, ";")?;
 
     let Some(mut call) = expression_handle_to_statement_call(syntax_trees, expression) else {
-        return Err(input.error_here("`_ =` discards a call result; only a call can follow `_ =`"));
+        return Err(expression_start
+            .error_here("`_ =` discards a call result; only a call can follow `_ =`"));
     };
     call.discards_result = true;
 
     Ok((
         syntax_trees.statements.insert(StatementNode::Call(call)),
-        rest,
+        after_statement,
     ))
 }
 
