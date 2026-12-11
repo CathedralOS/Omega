@@ -1,0 +1,160 @@
+use git_objects_projection_and_rows.omg as gopr;
+
+public trait GitObjectsProjectionAndRowsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_row_validation_and_catalog_filtering()
+    satisfies GitObjectsProjectionAndRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|gopr|::carries_blob(|gopr|::KIND_FILE));
+    assert_true(|gopr|::carries_blob(|gopr|::KIND_SYMLINK));
+    assert_true(!|gopr|::carries_blob(|gopr|::KIND_TREE));
+    assert_true(!|gopr|::carries_blob(|gopr|::KIND_GITLINK));
+
+    // Short path (<11 bytes) cannot be .gitmodules
+    assert_eq_u64(|gopr|::validate_source_entry_policy(|gopr|::KIND_FILE, 9u64, true), |gopr|::ENTRY_OK);
+    // >=11 bytes with .gitmodules rejected
+    assert_eq_u64(|gopr|::validate_source_entry_policy(|gopr|::KIND_FILE, 11u64, true), |gopr|::ENTRY_ERR_GITMODULES);
+    // Gitlink always rejected in source projection
+    assert_eq_u64(|gopr|::validate_source_entry_policy(|gopr|::KIND_GITLINK, 4u64, false), |gopr|::ENTRY_ERR_GITLINK);
+
+    // Catalog inventory filters out inert foreign Gitlinks
+    let kinds: [u64; 8] = [
+        |gopr|::KIND_TREE,
+        |gopr|::KIND_FILE,
+        |gopr|::KIND_GITLINK,
+        |gopr|::KIND_SYMLINK,
+        |gopr|::KIND_GITLINK,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|gopr|::filter_catalog_inventory(@kinds, 5u64), 3u64);
+}
+
+public machine test_member_subtree_projection_and_ceilings()
+    satisfies GitObjectsProjectionAndRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    let blank: |gopr|::GraphRow = |gopr|::GraphRow {
+        prefix_id: 0u64,
+        kind: 0u64,
+        path_len: 0u64,
+        has_gitmodules: false,
+        projected_depth: 0u64
+    };
+    let rows: [|gopr|::GraphRow; 8] = [
+        |gopr|::GraphRow {
+            prefix_id: 1u64,
+            kind: |gopr|::KIND_FILE,
+            path_len: 9u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: |gopr|::KIND_TREE,
+            path_len: 3u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: |gopr|::KIND_FILE,
+            path_len: 12u64,
+            has_gitmodules: false,
+            projected_depth: 1u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: |gopr|::KIND_SYMLINK,
+            path_len: 8u64,
+            has_gitmodules: false,
+            projected_depth: 1u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 3u64,
+            kind: |gopr|::KIND_GITLINK,
+            path_len: 6u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        blank,
+        blank,
+        blank
+    ];
+
+    // Member 2 projects 3 entries (1 tree + 2 blobs) and ignores Gitlink in member 3
+    let ok: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 4u64, 10u64);
+    assert_eq_u64(ok.status, |gopr|::PROJ_OK);
+    assert_eq_u64(ok.projected_entries, 3u64);
+    assert_eq_u64(ok.projected_blobs, 2u64);
+
+    // Member 3 has Gitlink -> rejected
+    let sub: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection(@rows, 5u64, 3u64, true, true, 4u64, 10u64);
+    assert_eq_u64(sub.status, |gopr|::PROJ_ERR_SUBMODULE);
+
+    // Missing or non-tree member root rejected
+    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, false, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_ABSENT);
+    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, false, 4u64, 10u64).status, |gopr|::PROJ_ERR_ROOT_NOT_TREE);
+
+    // Depth and entry caps enforced
+    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 0u64, 10u64).status, |gopr|::PROJ_ERR_TOO_DEEP);
+    assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 4u64, 2u64).status, |gopr|::PROJ_ERR_TOO_MANY_FILES);
+}
+
+public machine test_payload_union_dedup_and_entry_cap()
+    satisfies GitObjectsProjectionAndRowsTests::run
+    crashes? Trap
+    terminates?
+{
+    let decls: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let blobs: [u64; 8] = [3u64, 5u64, 7u64, 9u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Union {1,3,5} U {3,5,7,9} = {1,3,5,7,9} -> 5 unique paths
+    let ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 5u64);
+    assert_eq_u64(ok.status, |gopr|::SELECT_OK);
+    assert_eq_u64(ok.unique_count, 5u64);
+
+    // Cap of 4 rejects 5 unique paths
+    let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 4u64);
+    assert_eq_u64(over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
+    assert_eq_u64(over.unique_count, 5u64);
+}
