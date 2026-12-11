@@ -1039,7 +1039,9 @@ fn check_inline_eligibility(
         }
         if callee.blocks[b_idx].id == callee.entry_block
             || pred_counts[b_idx] == 0
-            || block_in_cycle[b_idx]
+            || (block_in_cycle[b_idx]
+                && (callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
+                    || callee.blocks.len() > SMALL_LEAF_CALLEE_BLOCKS))
         {
             return None;
         }
@@ -1151,6 +1153,10 @@ fn check_inline_eligibility(
                 edge.is_multi_pred_target = false;
             }
             continue;
+        }
+        if block_in_cycle[b_idx] {
+            // Never spill a loop-header BlockParameter to a frame slot.
+            return None;
         }
         env.frame_address_row?;
         env.load64_row?;
