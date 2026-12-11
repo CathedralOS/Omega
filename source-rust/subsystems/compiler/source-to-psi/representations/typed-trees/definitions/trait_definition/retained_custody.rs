@@ -57,16 +57,27 @@ impl TypedTrees {
         declaration: &TraitDefinition,
         signature: &StateSignature,
     ) -> Result<(), String> {
-        let inputs = self
+        let parameters = self
             .tables
             .state_parameters
-            .span_or_empty(signature.parameters)
-            .iter()
-            .map(|parameter| self.custody_input(parameter.name.as_str(), parameter.type_reference))
-            .collect::<Vec<_>>();
-        let Some(source) = inputs
-            .iter()
-            .find(|input| input.borrowed && !input.domains.is_empty())
+            .span_or_empty(signature.parameters);
+        if parameters.is_empty() {
+            return Ok(());
+        }
+        let mut source_found = None;
+        for (index, parameter) in parameters.iter().enumerate() {
+            let (borrowed, lifetimes) = self.input_borrow_info(parameter.type_reference);
+            if !borrowed {
+                continue;
+            }
+            let mut domains = Vec::new();
+            self.content_domains(parameter.type_reference, 0, &mut domains);
+            if !domains.is_empty() {
+                source_found = Some((index, parameter.name.as_str(), lifetimes, domains));
+                break;
+            }
+        }
+        let Some((source_index, source_name, source_lifetimes, source_domains)) = source_found
         else {
             return Ok(());
         };
@@ -97,6 +108,24 @@ impl TypedTrees {
                 }
             }
         }
+        if outputs.is_empty() {
+            return Ok(());
+        }
+        let mut source_domains = Some(source_domains);
+        let mut inputs = Vec::with_capacity(parameters.len());
+        for (index, parameter) in parameters.iter().enumerate() {
+            if index == source_index {
+                inputs.push(Input {
+                    name: source_name,
+                    borrowed: true,
+                    lifetimes: source_lifetimes,
+                    domains: source_domains.take().unwrap_or_default(),
+                });
+            } else {
+                inputs.push(self.custody_input(parameter.name.as_str(), parameter.type_reference));
+            }
+        }
+        let source = &inputs[source_index];
         for output in outputs {
             if inputs
                 .iter()
@@ -138,10 +167,8 @@ impl TypedTrees {
         Ok(())
     }
 
-    fn custody_input<'a>(&'a self, name: &'a str, reference: TypeReferenceHandle) -> Input<'a> {
-        let mut domains = Vec::new();
-        self.content_domains(reference, 0, &mut domains);
-        let (borrowed, lifetimes) = match self.unconstrained(reference) {
+    fn input_borrow_info(&self, reference: TypeReferenceHandle) -> (bool, &[Identifier]) {
+        match self.unconstrained(reference) {
             Some(TypeReferenceNode::Reference { lifetime, .. }) => (
                 true,
                 lifetime.as_ref().map_or(&[][..], std::slice::from_ref),
@@ -150,7 +177,13 @@ impl TypedTrees {
                 let lifetimes = self.type_lifetimes(reference);
                 (!lifetimes.is_empty(), lifetimes)
             }
-        };
+        }
+    }
+
+    fn custody_input<'a>(&'a self, name: &'a str, reference: TypeReferenceHandle) -> Input<'a> {
+        let mut domains = Vec::new();
+        self.content_domains(reference, 0, &mut domains);
+        let (borrowed, lifetimes) = self.input_borrow_info(reference);
         Input {
             name,
             borrowed,

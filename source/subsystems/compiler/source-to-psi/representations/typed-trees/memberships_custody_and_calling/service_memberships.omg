@@ -1,0 +1,269 @@
+/*
+    Service membership subject projection climbing, formal-index mapping,
+    and contract-kind routing (`service_declarations/memberships.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const EXPR_OTHER: u8 = 0u8;
+public const EXPR_NAME_RESULT: u8 = 1u8;
+public const EXPR_NAME_LOCAL: u8 = 2u8;
+public const EXPR_MEMBER: u8 = 3u8;
+public const EXPR_INDEXED: u8 = 4u8;
+
+public const PROJ_FIELD: u8 = 1u8;
+public const PROJ_CASE: u8 = 2u8;
+public const PROJ_FIXED_INDEX: u8 = 3u8;
+
+public const CONTRACT_REQUIRES: u8 = 1u8;
+public const CONTRACT_ENSURES: u8 = 2u8;
+
+public const SUBJ_INVALID: u8 = 0u8;
+public const SUBJ_INPUT: u8 = 1u8;
+public const SUBJ_NORMAL_RESULT: u8 = 2u8;
+public const SUBJ_NORMAL_INPUT: u8 = 3u8;
+
+public data MembershipExprNode [copy] {
+    tag: u8;
+    symbol: u32;
+    receiver_or_collection: u32;
+    field_identity: u32;
+    has_variant_case: bool;
+    case_identity: u32;
+    has_closed_index: bool;
+    closed_index: u64;
+    has_static_app: bool;
+}
+
+public data FormalRow [copy] {
+    symbol: u32;
+    is_erased: bool;
+}
+
+public data ProjectionStep [copy] {
+    kind: u8;
+    id_or_index: u64;
+}
+
+public data SubjectPathResult [copy] {
+    ok: bool;
+    subject_kind: u8;
+    input_position: u32;
+    path_len: u64;
+}
+
+machine find_live_formal_position_loop(
+    formals: @[FormalRow],
+    target_symbol: u32,
+    idx: u64,
+    live_pos: u32
+) -> u32
+    requires idx <= formals.length
+    terminates by formals.length - idx
+{
+    match idx == formals.length {
+        true -> INVALID_ID,
+        false -> {
+            let row: FormalRow = formals[idx];
+            match row.is_erased {
+                true -> find_live_formal_position_loop(formals, target_symbol, idx + 1u64, live_pos),
+                false ->
+                    match row.symbol == target_symbol {
+                        true -> live_pos,
+                        false ->
+                            match live_pos < 4294967294u32 {
+                                true -> find_live_formal_position_loop(formals, target_symbol, idx + 1u64, live_pos + 1u32),
+                                false -> INVALID_ID
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine reverse_projections_loop(
+    path: @mutable [ProjectionStep],
+    left: u64,
+    right: u64
+)
+    requires right < path.length
+    terminates by right
+{
+    match left < right {
+        false -> {
+        },
+        true -> {
+            let tmp: ProjectionStep = path[left];
+            path[left] = path[right];
+            path[right] = tmp;
+            reverse_projections_loop(path, left + 1u64, right - 1u64)
+        }
+    }
+}
+
+machine reverse_projections(
+    path: @mutable [ProjectionStep],
+    len: u64
+)
+    requires len <= path.length
+{
+    match len > 1u64 {
+        true -> reverse_projections_loop(path, 0u64, len - 1u64),
+        false -> {
+        }
+    }
+}
+
+machine climb_subject_path_loop(
+    exprs: @[MembershipExprNode],
+    owner_symbol: u32,
+    formals: @[FormalRow],
+    current: u32,
+    out_path: @mutable [ProjectionStep],
+    written: u64,
+    budget: u64
+) -> SubjectPathResult
+    requires written <= out_path.length
+    ensures result.path_len <= out_path.length
+    terminates by budget
+{
+    let failed: SubjectPathResult = SubjectPathResult {
+        ok: false,
+        subject_kind: SUBJ_INVALID,
+        input_position: INVALID_ID,
+        path_len: 0u64
+    };
+    let idx: u64 = current as u64;
+    match budget == 0u64 || current == INVALID_ID || idx >= exprs.length {
+        true -> failed,
+        false -> {
+            let node: MembershipExprNode = exprs[idx];
+            match node.tag == EXPR_NAME_RESULT {
+                true ->
+                    match node.symbol == owner_symbol {
+                        false -> failed,
+                        true -> {
+                            reverse_projections(out_path, written);
+                            SubjectPathResult {
+                                ok: true,
+                                subject_kind: SUBJ_NORMAL_RESULT,
+                                input_position: 0u32,
+                                path_len: written
+                            }
+                        }
+                    },
+                false ->
+                    match node.tag == EXPR_NAME_LOCAL {
+                        true ->
+                            match node.has_static_app {
+                                true -> failed,
+                                false -> {
+                                    let pos: u32 = find_live_formal_position_loop(formals, node.symbol, 0u64, 0u32);
+                                    match pos == INVALID_ID {
+                                        true -> failed,
+                                        false -> {
+                                            reverse_projections(out_path, written);
+                                            SubjectPathResult {
+                                                ok: true,
+                                                subject_kind: SUBJ_INPUT,
+                                                input_position: pos,
+                                                path_len: written
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match node.tag == EXPR_MEMBER {
+                                true ->
+                                    match node.field_identity == INVALID_ID || written == out_path.length {
+                                        true -> failed,
+                                        false -> {
+                                            out_path[written] = ProjectionStep { kind: PROJ_FIELD, id_or_index: node.field_identity as u64 };
+                                            let w1: u64 = written + 1u64;
+                                            match node.has_variant_case {
+                                                false ->
+                                                    climb_subject_path_loop(
+                                                        exprs,
+                                                        owner_symbol,
+                                                        formals,
+                                                        node.receiver_or_collection,
+                                                        out_path,
+                                                        w1,
+                                                        budget - 1u64
+                                                    ),
+                                                true ->
+                                                    match node.case_identity == INVALID_ID || w1 == out_path.length {
+                                                        true -> failed,
+                                                        false -> {
+                                                            out_path[w1] = ProjectionStep { kind: PROJ_CASE, id_or_index: node.case_identity as u64 };
+                                                            climb_subject_path_loop(
+                                                                exprs,
+                                                                owner_symbol,
+                                                                formals,
+                                                                node.receiver_or_collection,
+                                                                out_path,
+                                                                w1 + 1u64,
+                                                                budget - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match node.tag == EXPR_INDEXED {
+                                        true ->
+                                            match !node.has_closed_index || written == out_path.length {
+                                                true -> failed,
+                                                false -> {
+                                                    out_path[written] = ProjectionStep { kind: PROJ_FIXED_INDEX, id_or_index: node.closed_index };
+                                                    climb_subject_path_loop(
+                                                        exprs,
+                                                        owner_symbol,
+                                                        formals,
+                                                        node.receiver_or_collection,
+                                                        out_path,
+                                                        written + 1u64,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            },
+                                        false -> failed
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_membership_subject_path(
+    exprs: @[MembershipExprNode],
+    owner_symbol: u32,
+    formals: @[FormalRow],
+    expr_handle: u32,
+    out_path: @mutable [ProjectionStep]
+) -> SubjectPathResult
+    ensures result.path_len <= out_path.length
+{
+    climb_subject_path_loop(exprs, owner_symbol, formals, expr_handle, out_path, 0u64, 32u64)
+}
+
+public machine route_membership_subject(
+    contract_kind: u8,
+    raw_subject_kind: u8
+) -> u8 {
+    match contract_kind == CONTRACT_REQUIRES && raw_subject_kind == SUBJ_INPUT {
+        true -> SUBJ_INPUT,
+        false ->
+            match contract_kind == CONTRACT_ENSURES && raw_subject_kind == SUBJ_NORMAL_RESULT {
+                true -> SUBJ_NORMAL_RESULT,
+                false ->
+                    match contract_kind == CONTRACT_ENSURES && raw_subject_kind == SUBJ_INPUT {
+                        true -> SUBJ_NORMAL_INPUT,
+                        false -> SUBJ_INVALID
+                    }
+            }
+    }
+}

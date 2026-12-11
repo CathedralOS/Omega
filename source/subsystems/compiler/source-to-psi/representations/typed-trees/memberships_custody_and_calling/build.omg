@@ -1,0 +1,8 @@
+use memberships_custody_and_calling_test.omg as mcct;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_memberships_custody_and_calling" };
+    _ = builder.tests.group::<|mcct|::MembershipsCustodyAndCallingTests::run>();
+}
