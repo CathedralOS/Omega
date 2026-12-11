@@ -8149,7 +8149,10 @@ machine read_counted_field(
             path.ok = true;
             let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
             let observed: |lcor|::ExprResult = lower_contract_plain_leaf(src, program, @path, 1, 0, |psi|::TY_NONE, owner, arguments, result, @empty, ir);
-            let embedded: u64 = match observed.val_id > 0 && observed.next_tok == path.count + 1 && |psi|::strip_domains(program, observed.type_id) == |psi|::TY_U64 {
+            let embedded: u64 = match observed.val_id > 0 && path.count <= 5 && observed.next_tok == path.count + 1 && |psi|::strip_domains(
+                    program,
+                    observed.type_id
+                ) == |psi|::TY_U64 {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, observed.val_id, 0, 0, position, ir),
                 _ -> 0
             };

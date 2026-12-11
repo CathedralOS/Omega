@@ -5469,7 +5469,8 @@ public machine lower_applied_call(
                     destination < count && destination < 32 && start >= cursor && start < source.length && length > 0 && length <= source.length - start -> {
                         let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, substitution.template_decl, slot);
                         mutable tokens: |lex|::SmallTokenStream;
-                        let parsed: bool = |lex|::lex_slice_small(@source[start..start + length], @mutable tokens);
+                        let stop: u64 = start + length;
+                        let parsed: bool = parse_index(source, start, stop, @mutable tokens);
                         let actual: |lcor|::ExprResult = match parsed && tokens.count > 0 && tokens.count < 127 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_IDENT
                                 && |lcor|::lookup_place(source, body, start, |lcor|::ctok_len(@tokens, 1)) > 0 {
                             true -> |lidx|::lower_contract_leaf(source, program, @tokens, 1, start, formal.const_ty_id, 0, 0, 0, body),
@@ -5477,13 +5478,27 @@ public machine lower_applied_call(
                         };
                         values[destination] = actual.val_id;
                         transition actual.val_id > 0 && actual.type_id == formal.const_ty_id && tokens.count < 127 && actual.next_tok == tokens.count + 1 {
-                            true -> capture_arguments(source, program, substitution, start + length, slot + 1, destination + 1, count, values, body),
+                            true -> capture_arguments(source, program, substitution, stop, slot + 1, destination + 1, count, values, body),
                             _ -> false
                         }
                     },
                     _ -> false
                 }
             },
+            _ -> false
+        }
+    }
+
+    machine parse_index(
+        source: @[u8],
+        start: u64,
+        stop: u64,
+        tokens: @mutable |lex|::SmallTokenStream
+    ) -> bool
+        terminates?
+    {
+        transition start < stop && stop <= source.length {
+            true -> |lex|::lex_slice_small(@source[start..stop], tokens),
             _ -> false
         }
     }
