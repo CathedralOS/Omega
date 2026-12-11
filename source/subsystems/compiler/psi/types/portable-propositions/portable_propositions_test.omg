@@ -4,8 +4,7 @@ use queries.omg as q;
 
 public trait PsiTypesPortablePropositionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine portable_proposition_digest_ignores_local_ids_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
-    terminates?
 {
     // Identities: 0=absent, 1="pkg::Pair", 2="first", 3="second", 4="pkg::Choice", 5="Left", 6="Right"
     let ids: [|pp|::IdentityText; 7] = [
@@ -339,7 +337,6 @@ machine portable_proposition_digest_ignores_local_ids_test()
 machine quotients_catalog_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
-    terminates?
 {
     let reps: [|qt|::TerminalQuotientRepresentation; 2] = [
         |qt|::TerminalQuotientRepresentation {
@@ -401,7 +398,6 @@ machine quotients_catalog_test()
 machine type_queries_and_find_by_identity_test()
     satisfies PsiTypesPortablePropositionsTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted table uses partition_point fast path
     let sorted: [|q|::IdRow; 3] = [

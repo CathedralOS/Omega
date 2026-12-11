@@ -64,24 +64,24 @@ public machine is_pure_predicate(
 
 machine authorizes_boundary_step(
     routes: @[StructuralEstablishmentRoute],
-    idx: u64,
+    route_index: u64,
     end: u64,
     requirement: u32,
     has_decl: bool,
     decl_owner: u32,
     decl_item: u32
 ) -> bool
-    requires idx <= end
+    requires route_index <= end
     requires end <= routes.length
-    terminates?
+    terminates by end - route_index
 {
-    transition idx == end {
+    transition route_index == end {
         true -> false,
         false -> {
-            let r: StructuralEstablishmentRoute = routes[idx];
-            transition route_matches_boundary(r, requirement, has_decl, decl_owner, decl_item) {
+            let route: StructuralEstablishmentRoute = routes[route_index];
+            transition route_matches_boundary(route, requirement, has_decl, decl_owner, decl_item) {
                 true -> true,
-                false -> authorizes_boundary_step(routes, idx + 1u64, end, requirement, has_decl, decl_owner, decl_item)
+                false -> authorizes_boundary_step(routes, route_index + 1u64, end, requirement, has_decl, decl_owner, decl_item)
             }
         }
     }
@@ -94,9 +94,7 @@ public machine authorizes_boundary_requirement(
     has_decl: bool,
     decl_owner: u32,
     decl_item: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !decl.has_establishment_routes {
         true -> false,
         false -> {
@@ -173,26 +171,26 @@ public machine is_element_membership(
 
 machine selected_suffix_step(
     segments: @[PathSegment],
-    d_start: u64,
-    s_start: u64,
-    offset: u64,
-    s_len: u64
+    declared_start: u64,
+    selected_start: u64,
+    segment_offset: u64,
+    selected_length: u64
 ) -> bool
-    requires offset <= s_len
-    requires d_start <= segments.length
-    requires s_len <= segments.length - d_start
-    requires s_start <= segments.length
-    requires s_len <= segments.length - s_start
-    terminates?
+    requires segment_offset <= selected_length
+    requires declared_start <= segments.length
+    requires selected_length <= segments.length - declared_start
+    requires selected_start <= segments.length
+    requires selected_length <= segments.length - selected_start
+    terminates by selected_length - segment_offset
 {
-    transition offset == s_len {
+    transition segment_offset == selected_length {
         true -> true,
         false -> {
-            let d_seg: PathSegment = segments[d_start + offset];
-            let s_seg: PathSegment = segments[s_start + offset];
-            transition seg_matches_selection(d_seg, s_seg) {
+            let declared_segment: PathSegment = segments[declared_start + segment_offset];
+            let selected_segment: PathSegment = segments[selected_start + segment_offset];
+            transition seg_matches_selection(declared_segment, selected_segment) {
                 false -> false,
-                true -> selected_suffix_step(segments, d_start, s_start, offset + 1u64, s_len)
+                true -> selected_suffix_step(segments, declared_start, selected_start, segment_offset + 1u64, selected_length)
             }
         }
     }
@@ -201,28 +199,26 @@ machine selected_suffix_step(
 // Returns whether `declared` starts with `selected` (matching `AllElements` against concrete/runtime indices).
 public machine selected_suffix_matches(
     segments: @[PathSegment],
-    d_start: u64,
-    d_len: u64,
-    s_start: u64,
-    s_len: u64
-) -> bool
-    terminates?
-{
-    transition d_len < s_len {
+    declared_start: u64,
+    declared_length: u64,
+    selected_start: u64,
+    selected_length: u64
+) -> bool {
+    transition declared_length < selected_length {
         true -> false,
         false -> {
-            transition d_start <= segments.length {
+            transition declared_start <= segments.length {
                 false -> false,
                 true -> {
-                    transition s_len <= segments.length - d_start {
+                    transition selected_length <= segments.length - declared_start {
                         false -> false,
                         true -> {
-                            transition s_start <= segments.length {
+                            transition selected_start <= segments.length {
                                 false -> false,
                                 true -> {
-                                    transition s_len <= segments.length - s_start {
+                                    transition selected_length <= segments.length - selected_start {
                                         false -> false,
-                                        true -> selected_suffix_step(segments, d_start, s_start, 0u64, s_len)
+                                        true -> selected_suffix_step(segments, declared_start, selected_start, 0u64, selected_length)
                                     }
                                 }
                             }
@@ -236,26 +232,26 @@ public machine selected_suffix_matches(
 
 machine has_blocking_ancestor_step(
     projected: @[PathQualification],
-    idx: u64,
-    len: u64,
+    projected_index: u64,
+    projected_count: u64,
     segments: @[PathSegment],
-    p_start: u64,
-    p_len: u64
+    path_start: u64,
+    path_length: u64
 ) -> bool
-    requires idx <= len
-    requires len <= projected.length
-    terminates?
+    requires projected_index <= projected_count
+    requires projected_count <= projected.length
+    terminates by projected_count - projected_index
 {
-    transition idx == len {
+    transition projected_index == projected_count {
         true -> false,
         false -> {
-            let row: PathQualification = projected[idx];
-            transition row.path_len < p_len {
-                false -> has_blocking_ancestor_step(projected, idx + 1u64, len, segments, p_start, p_len),
+            let row: PathQualification = projected[projected_index];
+            transition row.path_len < path_length {
+                false -> has_blocking_ancestor_step(projected, projected_index + 1u64, projected_count, segments, path_start, path_length),
                 true -> {
-                    transition selected_suffix_matches(segments, row.path_start, row.path_len, p_start, row.path_len) {
+                    transition selected_suffix_matches(segments, row.path_start, row.path_len, path_start, row.path_len) {
                         true -> true,
-                        false -> has_blocking_ancestor_step(projected, idx + 1u64, len, segments, p_start, p_len)
+                        false -> has_blocking_ancestor_step(projected, projected_index + 1u64, projected_count, segments, path_start, path_length)
                     }
                 }
             }
@@ -270,14 +266,13 @@ public machine is_selection_restorable(
     projected: @[PathQualification],
     projected_len: u64,
     segments: @[PathSegment],
-    p_start: u64,
-    p_len: u64
+    path_start: u64,
+    path_length: u64
 ) -> bool
     requires projected_len <= projected.length
-    terminates?
 {
-    transition p_len != 0u64 && whole_len != 0u64 {
+    transition path_length != 0u64 && whole_len != 0u64 {
         true -> false,
-        false -> !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, p_start, p_len)
+        false -> !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, path_start, path_length)
     }
 }

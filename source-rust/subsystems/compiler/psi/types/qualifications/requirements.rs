@@ -136,7 +136,9 @@ fn requirements_satisfy<Node: RequirementNode>(
         .enumerate()
         .map(|(position, row)| ((row.carrier(), row.semantic_domain()), position))
         .collect();
-    index.sort_unstable_by_key(|row| row.0);
+    if !index.is_sorted_by_key(|row| row.0) {
+        index.sort_unstable_by_key(|row| row.0);
+    }
     let mut answers: Vec<_> = rows.iter().map(&local).collect();
     let mut remaining = vec![0usize; rows.len()];
     let mut dependents = vec![Vec::new(); rows.len()];
@@ -203,7 +205,7 @@ impl StructuralDomainDeclaration {
         if domains.is_empty() {
             return Vec::new();
         }
-        if domains.len() > 1 {
+        if domains.len() > 1 && !domains.windows(2).all(|pair| pair[0].id < pair[1].id) {
             let mut identities: Vec<_> = domains.iter().map(|row| row.id).collect();
             identities.sort_unstable();
             if identities.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -226,7 +228,9 @@ impl StructuralDomainDeclaration {
             .zip(answers)
             .filter_map(|(row, holds)| holds.then_some(row.id))
             .collect();
-        held.sort_unstable();
+        if !held.is_sorted() {
+            held.sort_unstable();
+        }
         held
     }
 }
