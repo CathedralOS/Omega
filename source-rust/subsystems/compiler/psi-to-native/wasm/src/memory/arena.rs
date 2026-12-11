@@ -27,7 +27,9 @@ pub struct MemoryArena {
     pub is_shared: bool,
     pub max_pages: Option<u64>,
     static_bytes: Vec<u8>,
-    interned_blobs: Vec<(Vec<u8>, u64)>,
+    /// Sorted by `(byte_len, static_bytes[offset..offset + byte_len])` so interning
+    /// deduplicates zero-copy against `static_bytes` with no secondary `Vec<u8>` copies.
+    interned_blobs: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,16 +67,19 @@ impl MemoryArena {
     /// Allocates or deduplicates immutable static bytes starting at `0x0400`.
     pub fn intern_static(&mut self, bytes: &[u8], align: u64) -> u64 {
         let align = align.max(1);
+        let static_bytes = &self.static_bytes;
         let lookup = if align <= 16 {
-            Some(
-                self.interned_blobs
-                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(bytes)),
-            )
+            Some(self.interned_blobs.binary_search_by(|&(offset, byte_len)| {
+                let start = offset as usize;
+                let len = byte_len as usize;
+                len.cmp(&bytes.len())
+                    .then_with(|| static_bytes[start..start + len].cmp(bytes))
+            }))
         } else {
             None
         };
-        if let Some(Ok(idx)) = lookup {
-            let addr = self.interned_blobs[idx].1;
+        if let Some(Ok(blob_index)) = lookup {
+            let addr = NULL_GUARD_END + u64::from(self.interned_blobs[blob_index].0);
             if addr.is_multiple_of(align) {
                 return addr;
             }
@@ -85,10 +90,13 @@ impl MemoryArena {
         if pad > 0 {
             self.static_bytes.resize(self.static_bytes.len() + pad, 0);
         }
+        let blob_offset = self.static_bytes.len();
         self.static_bytes.extend_from_slice(bytes);
-        if let Some(Err(insert_at)) = lookup {
-            self.interned_blobs
-                .insert(insert_at, (bytes.to_vec(), aligned));
+        if let Some(Err(insert_at)) = lookup
+            && let (Ok(offset_u32), Ok(len_u32)) =
+                (u32::try_from(blob_offset), u32::try_from(bytes.len()))
+        {
+            self.interned_blobs.insert(insert_at, (offset_u32, len_u32));
         }
         aligned
     }
@@ -222,5 +230,33 @@ pub const fn align_up(value: u64, align: u64) -> u64 {
         value
     } else {
         value + (align - rem)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intern_static_deduplicates_zero_copy_and_respects_alignment() {
+        let mut arena = MemoryArena::new(false, false, None);
+        let addr_alpha = arena.intern_static(b"hello", 1);
+        assert_eq!(addr_alpha, NULL_GUARD_END);
+        assert_eq!(arena.static_data_len(), 5);
+
+        // Identical slice with compatible alignment reuses existing address without growing static_bytes.
+        let addr_alpha_dup = arena.intern_static(b"hello", 4);
+        assert_eq!(addr_alpha_dup, addr_alpha);
+        assert_eq!(arena.static_data_len(), 5);
+
+        // Distinct 1-byte slice at unaligned offset 1029.
+        let addr_odd = arena.intern_static(b"x", 1);
+        assert_eq!(addr_odd, NULL_GUARD_END + 5);
+        assert_eq!(arena.static_data_len(), 6);
+
+        // Same bytes requiring stricter alignment (8) cannot reuse offset 1029; allocates at 1032.
+        let addr_odd_aligned = arena.intern_static(b"x", 8);
+        assert_eq!(addr_odd_aligned, NULL_GUARD_END + 8);
+        assert_eq!(arena.static_data_len(), 9);
     }
 }
