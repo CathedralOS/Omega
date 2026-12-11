@@ -1,6 +1,50 @@
-//! Compile a retained Terminal program to a native image, or return the
-//! provisions needed to run it in Psi. Both routes start with the completed
-//! scalar applications and admitted providers.
+//! Compile a retained Terminal Psi program to a native image, a test cohort, or
+//! Psi interpreter runtime provisions.
+
+/*
+Mechanism (Notes Last Updated: 2026-12-11)
+
+All three entry points (`compile`, `compile_cohort`, `admit_runtime`) feed a
+retained `RetainedTerminalArtifact` + `NativeCompileRequest` into the same
+linear front stages inside `produce_inner`:
+  1. `inputs::prepare` (Native 01): validate entry settlement, private entry RAM,
+     and completed scalar applications against the bound program.
+  2. `image::components::{bind, emit}`: bind and compile independent component
+     suppliers (refused if the artifact is admitted only for contained execution).
+  3. `provider_realization::abstract_lowering::lower` + `admit_realization`
+     (Native 02): lower bound Psi to abstract operations and run provider/authority
+     admission for the selected `ExecutionEngine` (`Psi` or `Native`).
+
+From there the two engines diverge:
+  - `admit_runtime` (`ExecutionEngine::Psi`): stops immediately after admission,
+    compiles foreign adapters (or refuses them when contained), and returns
+    `AdmittedRuntimeProgram` without invoking native codegen.
+  - `compile` / `compile_cohort` (`ExecutionEngine::Native`): verifies host
+    producer authorization, then either dispatches to `produce_wasm` (Wasm
+    targets bypass x86-64/ARM64 machine planning) or runs `image::prepare_*` +
+    `image.emit()` (Native 03–15: ABI/frame planning, instruction selection,
+    register allocation, encoding, and ELF/Mach-O/PE image emission).
+*/
+
+/*
+Scope Boundary
+
+This driver owns target-side realization from an already-published Psi artifact
+to executable images or runtime provisions. It never parses source text or
+re-checks source proof obligations — every obligation in the artifact was
+discharged by `source-to-psi` stage 06 before publication.
+*/
+
+/*
+Why producer authorization is checked after `ExecutionEngine::Psi` returns:
+
+Contained artifacts may execute on the reference Psi interpreter (without
+components or native foreign adapters) using only structural validation. Past
+runtime admission, every native stage trusts the artifact's carried proof
+judgments to omit runtime checks and emit machine code, so `produce_inner`
+requires `retained.authorization().authorized()` before entering Wasm or native
+emission.
+*/
 
 pub(crate) mod compile_body;
 #[path = "image/image.rs"]
