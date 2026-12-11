@@ -26,15 +26,13 @@ public trait BuildModelTests {
     machine run(
         bufs: @mutable BuildModelTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BuildModelTestFn = machine(bufs: @mutable BuildModelTestBufs) crashes? Trap terminates?;
+public data BuildModelTestFn = machine(bufs: @mutable BuildModelTestBufs) crashes? Trap;
 
 public machine with_build_model_bufs<const Test: BuildModelTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BuildModelTestBufs;
     Test(@mutable bufs);
@@ -62,9 +60,7 @@ machine require_true(
 
 machine make_fill32(
     b: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable out: [u8; 32];
     fill(@mutable out[..], b, 0u64);
     out
@@ -72,15 +68,15 @@ machine make_fill32(
     machine fill(
         out: @mutable [u8],
         b: u8,
-        i: u64
+        byte_index: u64
     )
-        requires out.length == 32u64 && i <= 32u64
-        terminates?
+        requires out.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        match i < 32u64 {
+        match byte_index < 32u64 {
             true -> {
-                out[i] = b;
-                fill(out, b, i + 1u64)
+                out[byte_index] = b;
+                fill(out, b, byte_index + 1u64)
             },
             _ -> {
             }
@@ -124,7 +120,6 @@ public machine test_non_current_measurement_and_atomic_combined_site(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
     let other_sched: |c|::EvaluationMeasurementIdentity = |c|::EvaluationMeasurementIdentity { work_schedule: 1u32, storage_schedule: 2u32 };
@@ -154,7 +149,6 @@ public machine test_lease_grow_shrink_absorb_truncate_and_sibling_mismatch(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(10u64, 8u64, 4u64, 8u64, 4u64, 8u64);
     require_true(|acc|::sponsor_new(1u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);
@@ -196,7 +190,6 @@ public machine test_cached_pure_usage_replay_peaks_refusal_and_overflow(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     require_true(|c|::usage_validate(@usage) == |c|::USAGE_OK);
@@ -236,7 +229,6 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
     bufs.eval_a.vocabulary_marker = 1u32;
@@ -283,7 +275,6 @@ public machine test_build_time_value_retained_cells_and_payload_bytes(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     // Exact mirror of `values.rs::structured_values_keep_their_cells_and_payload_bytes_through_storage`:
     // Case("Settings", [Array([Text([0, 0xff]), UndeterminedNaN, LayoutTarget("example")])])
@@ -357,7 +348,6 @@ public machine test_admitted_invocation_receipt_and_pending_conditions(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let receipt: |adm|::AdmittedEvaluationReceipt = |adm|::AdmittedEvaluationReceipt {
         artifact_id: 100u64,
@@ -388,7 +378,6 @@ public machine test_declaration_selection_custody_and_supplier_mediation(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     // Package 1 (decl 1) calls Package 3 (decl 2) via supplier Package 2:
     // Allowed authority edges: (1 -> 2) and (2 -> 3), NOT direct (1 -> 3).
@@ -460,7 +449,6 @@ public machine test_behavior_exclusions_author_to_published_conversion(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let span_a: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 10u32, end_byte: 42u32 };
     let span_b: |be|::SourceSpanRecord = |be|::SourceSpanRecord { file_id: 1u32, start_byte: 50u32, end_byte: 88u32 };
@@ -526,7 +514,6 @@ public machine test_sponsored_and_unsponsored_work_meters(
 )
     satisfies BuildModelTests::run
     crashes? Trap
-    terminates?
 {
     let lim: |c|::BuildEvaluationSponsorLimits = make_limits(20u64, 64u64, 64u64, 64u64, 64u64, 64u64);
     require_true(|acc|::sponsor_new(10u64, lim, |c|::measurement_current(), @mutable bufs.sponsor_a) == |c|::ACC_OK);

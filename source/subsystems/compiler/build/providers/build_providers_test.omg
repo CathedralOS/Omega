@@ -34,15 +34,13 @@ public trait BuildProvidersTests {
     machine run(
         bufs: @mutable BuildProvidersTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BuildProvidersTestFn = machine(bufs: @mutable BuildProvidersTestBufs) crashes? Trap terminates?;
+public data BuildProvidersTestFn = machine(bufs: @mutable BuildProvidersTestBufs) crashes? Trap;
 
 public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BuildProvidersTestBufs;
     Test(@mutable bufs);
@@ -70,9 +68,7 @@ machine require_true(
 
 machine fill32(
     b: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable out: [u8; 32];
     loop_f(@mutable out[..], b, 0u64);
     out
@@ -80,15 +76,15 @@ machine fill32(
     machine loop_f(
         out: @mutable [u8],
         b: u8,
-        i: u64
+        byte_index: u64
     )
-        requires out.length == 32u64 && i <= 32u64
-        terminates?
+        requires out.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        match i < 32u64 {
+        match byte_index < 32u64 {
             true -> {
-                out[i] = b;
-                loop_f(out, b, i + 1u64)
+                out[byte_index] = b;
+                loop_f(out, b, byte_index + 1u64)
             },
             _ -> {
             }
@@ -101,7 +97,6 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     sweep(0u64)
 
@@ -110,7 +105,7 @@ public machine test_reviewed_binding_roles_keep_persisted_tags(
     )
         requires tag <= 256u64
         crashes? Trap
-        terminates?
+        terminates by 256u64 - tag
     {
         match tag < 256u64 {
             true -> {
@@ -142,7 +137,6 @@ public machine test_console_io_permission_cannot_grant_process_exit_and_dedups(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let pkg: [u8; 32] = fill32(7u8);
     let schema: [u8; 32] = fill32(3u8);
@@ -201,7 +195,6 @@ public machine test_evaluated_binding_receipt_identity_and_build_origin(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     bufs.identities.byte_len = 0u64;
     bufs.identities.count = 0u64;
@@ -286,7 +279,6 @@ public machine test_service_schema_calling_applications_and_binding_digests(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     // Empty schemas agree immediately via empty fast-path.
     bufs.schema_a.method_count = 1u64;
@@ -356,7 +348,6 @@ public machine test_provider_plan_schema_and_selection_validation(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     // Valid plan: 2 concrete methods + 1 template method, 2 covering rows (Import + CheckedAdapter).
     let methods: [|sel|::SchemaMethodSummary; 3] = [
@@ -472,7 +463,6 @@ public machine test_installation_reach_and_requirement_resolution(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let plans: [|sel|::SelectedPlanSummary; 2] = [
         |sel|::SelectedPlanSummary {
@@ -557,7 +547,6 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let name_posix: [u8; 8] = "posix.fs";
     let name_beta: [u8; 4] = "beta";
@@ -673,7 +662,6 @@ public machine test_provider_review_indexed_lookups(
 )
     satisfies BuildProvidersTests::run
     crashes? Trap
-    terminates?
 {
     // Touch bufs to keep test fixture signature uniform.
     bufs.plan_a.row_count = 0u64;

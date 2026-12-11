@@ -20,15 +20,13 @@ public trait BuildSettingsTests {
     machine run(
         bufs: @mutable BuildSettingsBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data BuildSettingsTestFn = machine(bufs: @mutable BuildSettingsBufs) crashes? Trap terminates?;
+public data BuildSettingsTestFn = machine(bufs: @mutable BuildSettingsBufs) crashes? Trap;
 
 public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BuildSettingsBufs;
     Test(@mutable bufs);
@@ -88,7 +86,6 @@ machine test_normalized_settings_and_x86_claim(
 )
     satisfies BuildSettingsTests::run
     crashes? Trap
-    terminates?
 {
     // Default EvaluatedBuildSettings contract.
     let defaults: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
@@ -169,7 +166,6 @@ machine test_optimization_rollback_and_display(
 )
     satisfies BuildSettingsTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `exact_names_reject_aliases_and_duplicates`.
     let alias_pool: @[u8] = "control_flow_cleanup";
@@ -245,7 +241,6 @@ machine test_settings_extract_rules(
 )
     satisfies BuildSettingsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|se|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
     assert_true(|se|::classify_plain_setting_field("identifier") == |se|::SETTING_FIELD_IDENTIFIER);

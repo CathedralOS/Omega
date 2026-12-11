@@ -10,8 +10,7 @@ use scopes.omg as scp;
 
 public trait BuildTimeEvaluationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -35,7 +34,6 @@ machine require_true(
 public machine test_demand_execution_order_and_cycles()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
-    terminates?
 {
     mutable state: [u8; 8];
     mutable stack_pos: [u64; 8];
@@ -136,7 +134,6 @@ public machine test_demand_execution_order_and_cycles()
 public machine test_receipts_and_invocations()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
-    terminates?
 {
     let attrs: [u64; 3] = [100, 250, 50];
     require_true(|rc|::validate_scalar_charge(true, 400, @attrs[..], true) == |rc|::CHARGE_OK);
@@ -184,7 +181,6 @@ public machine test_receipts_and_invocations()
 public machine test_projection_widths_finite_family_and_opaque_bindings()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `projection.rs::projected_integer_inputs_respect_the_published_width`.
     require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, -128i64) == |prj|::PROJ_OK);
@@ -314,7 +310,6 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
 public machine test_scalar_scope_preconditions_scheduling_and_budgets()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Address model & import-realization deployment checks.
     let no_addr: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
@@ -427,7 +422,6 @@ public machine test_scalar_scope_preconditions_scheduling_and_budgets()
 public machine test_multi_scope_retention_and_extension_routing()
     satisfies BuildTimeEvaluationTests::run
     crashes? Trap
-    terminates?
 {
     let k_none: |scp|::ScopeTargetKey = |scp|::unscoped_key();
     let k_x64: |scp|::ScopeTargetKey = |scp|::target_scope_key(1001u64);

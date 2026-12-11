@@ -5,8 +5,7 @@ use publication.omg as pub_mod;
 
 public trait PublicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -30,7 +29,6 @@ machine require_true(
 public machine test_wit_naming_owner_records_and_companions()
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u8; 256];
 
@@ -149,7 +147,6 @@ public machine test_wit_naming_owner_records_and_companions()
 public machine test_completed_product_lifecycle_and_package_consistency()
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let app: |out_mod|::NativeApplicationMeta = |out_mod|::NativeApplicationMeta {
         intent: |out_mod|::INTENT_GUI,
@@ -273,7 +270,6 @@ public machine test_completed_product_lifecycle_and_package_consistency()
 public machine test_shared_psi_admission_and_spilled_reload_identity()
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     // Unchecked Psi cannot construct PublishedPsi.
     let unchecked: |out_mod|::ProductTransitionResult = |out_mod|::completed_from_published_psi(false, 11u64, 22u64, 512u64);

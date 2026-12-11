@@ -66,9 +66,7 @@ public machine rollback_is_empty(
 
 public machine rollback_from_tags(
     tags: @[u8]
-) -> OptimizationRollbackBuildResult
-    terminates?
-{
+) -> OptimizationRollbackBuildResult {
     let selection_result: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(tags);
     match selection_result.status {
         0u8 ->
@@ -101,9 +99,7 @@ public machine rollback_from_exact_names(
     name_pool: @[u8],
     starts: @[u64],
     ends: @[u64]
-) -> OptimizationRollbackBuildResult
-    terminates?
-{
+) -> OptimizationRollbackBuildResult {
     transition starts.length != ends.length {
         true -> OptimizationRollbackBuildResult {
                 status: ROLLBACK_ERR_UNKNOWN_NAME,
@@ -123,7 +119,7 @@ public machine rollback_from_exact_names(
         duplicate_mask: u64
     ) -> OptimizationRollbackBuildResult
         requires name_index <= starts.length && starts.length == ends.length
-        terminates?
+        terminates by starts.length - name_index
     {
         transition name_index < starts.length {
             true -> {
@@ -249,9 +245,7 @@ public machine rollback_settle(
 public machine rollback_receipt_format_display(
     receipt: OptimizationRollbackReceipt,
     output: @mutable [u8]
-) -> DisplayFormatResult
-    terminates?
-{
+) -> DisplayFormatResult {
     let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
     let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
     let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
@@ -324,9 +318,7 @@ public machine rollback_receipt_format_display(
         output: @mutable [u8],
         current: DisplayFormatResult,
         selections: |osel|::OptimizationSelections
-    ) -> DisplayFormatResult
-        terminates?
-    {
+    ) -> DisplayFormatResult {
         transition !current.ok {
             true -> current,
             _ -> walk_tags(output, current, selections.mask, 1u8, false)
@@ -341,7 +333,7 @@ public machine rollback_receipt_format_display(
         emitted: bool
     ) -> DisplayFormatResult
         requires tag >= 1u8 && tag <= 61u8
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 && current.ok {
             true -> {
@@ -367,7 +359,6 @@ public machine rollback_receipt_format_display(
         tag: u8
     ) -> DisplayFormatResult
         requires tag >= 1u8 && tag <= 60u8
-        terminates?
     {
         let write_offset: u64 = current.len;
         let name_length: u64 = |cat|::opt_name_len(tag);
@@ -384,7 +375,6 @@ public machine rollback_receipt_format_display(
         tag: u8
     ) -> DisplayFormatResult
         requires tag >= 1u8 && tag <= 60u8 && write_offset <= 1000000000u64 && name_length <= 1024u64
-        terminates?
     {
         transition write_offset + name_length <= output.length {
             true -> {
