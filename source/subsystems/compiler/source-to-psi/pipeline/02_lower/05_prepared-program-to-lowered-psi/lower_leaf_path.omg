@@ -1397,9 +1397,13 @@ public machine lower_scoped_index_leaf(
             true -> origin,
             _ -> owner
         };
-        let slot: u64 = match template > 0 && template < |arena|::MAX_DECLS {
+        let const_slot: u64 = match template > 0 && template < |arena|::MAX_DECLS {
             true -> |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_CONST, pos, len),
             _ -> 0
+        };
+        let slot: u64 = match const_slot == 0 && template > 0 && template < |arena|::MAX_DECLS {
+            true -> |mcor|::find_non_lt_gparam(src, prog, template, |arena|::GPARAM_RUNTIME_VAL, pos, len),
+            _ -> const_slot
         };
         let seeded: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
             true -> |arena|::lookup_decl_scoped(src, prog, owner, 0, |arena|::DECL_CONST, false, pos, len),

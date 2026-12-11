@@ -2839,23 +2839,10 @@ machine lower_contract_plain_leaf(
         requires token_index < |lex|::TOK_LAST, template < |arena|::MAX_DECLS
         terminates?
     {
-        let layout_row: u64 = |mcor|::indexed_data_layout(prog, declaration);
-        transition layout_row > 0 && layout_row < |arena|::MAX_TYPES && prog.applied_data_layouts[layout_row].template == template && parameter_slot > 0
-                && parameter_slot <= 16 {
-            true -> {
-                let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[layout_row];
-                let substitution: |mcor|::TypeSubst = |mcor|::TypeSubst {
-                    template_decl: template,
-                    arg_count: layout.argument_count,
-                    arg_kinds: layout.argument_kinds,
-                    arg_types: layout.argument_types,
-                    arg_consts: layout.argument_values
-                };
-                match substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST {
-                    true -> try_rval_gparam(src, prog, token_index, position, parameter_slot, expected_type, @substitution, ir),
-                    _ -> |lcor|::err_expr_d(ir, 112, position)
-                }
-            },
+        let substitution: |mcor|::TypeSubst = |mcor|::retained_data_substitution(prog, declaration, template);
+        transition substitution.template_decl == template && parameter_slot > 0 && parameter_slot <= 16 && parameter_slot <= (substitution.arg_count as u64)
+                && substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST {
+            true -> try_rval_gparam(src, prog, token_index, position, parameter_slot, expected_type, @substitution, ir),
             _ -> |lcor|::err_expr_d(ir, 112, position)
         }
     }

@@ -2499,3 +2499,32 @@ machine lower_scalar_identity_carrier(
     let invalid_declaration: u64 = find_last_machine_did(program);
     require_true(!lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body));
 }
+
+machine lower_specialized_call_const_contract(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    machine_ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 178] = "machine limit<const Limit: u64>(value: u64) -> u64 requires value == Limit ensures result == Limit { value } machine probe() -> u64 ensures result == 7u64 { limit::<7u64>(7u64) }";
+    let invalid: [u8; 178] = "machine limit<const Limit: u64>(value: u64) -> u64 requires value == Limit ensures result == Limit { value } machine probe() -> u64 ensures result == 7u64 { limit::<7u64>(8u64) }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, specializations, valid_declaration, tokens, machine_ir) && machine_ir.ok && |chk|::check_machine(
+        program,
+        machine_ir,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, machine_ir) && machine_ir.ok && !|chk|::check_machine(
+        program,
+        machine_ir,
+        @mutable check_state
+    ));
+}

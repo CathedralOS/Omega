@@ -2758,32 +2758,33 @@ public machine concrete_data_subst(
                 decl.mono_origin_decl == 0 -> empty_subst(),
                 mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS && mono.concrete_decl[mid] == declaration && mono.template_decl[mid] == decl.mono_origin_decl ->
                     load_subst(mono, mid),
-                _ -> read_indexed(prog, declaration, decl.mono_origin_decl)
+                _ -> retained_data_substitution(prog, declaration, decl.mono_origin_decl)
             }
         },
         _ -> empty_subst()
     }
-    machine read_indexed(
-        prog: @|pops|::ProgramArena,
-        declaration: u64,
-        template: u64
-    ) -> TypeSubst
-        terminates?
-    {
-        let row: u64 = indexed_data_layout(prog, declaration);
-        transition row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
-            true -> {
-                let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[row];
-                TypeSubst {
-                    template_decl: template,
-                    arg_count: layout.argument_count,
-                    arg_kinds: layout.argument_kinds,
-                    arg_types: layout.argument_types,
-                    arg_consts: layout.argument_values
-                }
-            },
-            _ -> empty_subst()
-        }
+}
+
+public machine retained_data_substitution(
+    prog: @|pops|::ProgramArena,
+    declaration: u64,
+    template: u64
+) -> TypeSubst
+    terminates?
+{
+    let row: u64 = indexed_data_layout(prog, declaration);
+    transition row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
+        true -> {
+            let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[row];
+            TypeSubst {
+                template_decl: template,
+                arg_count: layout.argument_count,
+                arg_kinds: layout.argument_kinds,
+                arg_types: layout.argument_types,
+                arg_consts: layout.argument_values
+            }
+        },
+        _ -> empty_subst()
     }
 }
 
