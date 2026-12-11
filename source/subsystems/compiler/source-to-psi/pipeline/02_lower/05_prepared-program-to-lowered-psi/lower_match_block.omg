@@ -191,6 +191,31 @@ machine lower_pratt_or_ack(
     }
 }
 
+// A nested arm block can suspend at a transition and resume once its value
+// joins. Keep the pending arm and its jumps together at each nesting level.
+data NestedMatchResume [copy] {
+    kind: u8;
+    branch: u64;
+    subject: u64;
+    subject_type: u16;
+    result_place: u64;
+    result_type: u16;
+    jump_count: u64;
+    close_depth: u64;
+    position: u64;
+    saved_places: u64;
+}
+
+data NestedMatchFrame {
+    jumps: [u64; 64];
+    pending: NestedMatchResume;
+}
+
+const NESTED_ARM_GUARD: u8 = 1;
+const NESTED_ARM_INT: u8 = 2;
+const NESTED_ARM_BOOL: u8 = 3;
+const NESTED_ARM_FINAL: u8 = 4;
+
 public machine lower_nested_match(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -205,8 +230,8 @@ public machine lower_nested_match(
     requires i < 4088
     terminates?
 {
-    mutable arm_jmps: [u64; 64];
-    step_chain(src, prog, mono, prov, ts, i, 0, expected_ty, @mutable arm_jmps, 0, 0, base, ir)
+    mutable frames: [NestedMatchFrame; 16];
+    step_chain(src, prog, mono, prov, ts, i, 0, expected_ty, @mutable frames, 0, 0, 0, base, ir)
 
     machine step_chain(
         src: @[u8],
@@ -217,12 +242,14 @@ public machine lower_nested_match(
         cur: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
+        requires level < 16
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
@@ -236,9 +263,10 @@ public machine lower_nested_match(
         ) > 0;
         transition {
             is_guard_hdr && arm_cnt < 63 && depth < 14 ->
-                step_guard_arm(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
-            is_sum_place && arm_cnt < 63 && depth < 14 -> do_sum_tag_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
-            arm_cnt < 63 && depth < 14 -> step_scalar_chain(src, prog, mono, prov, ts, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+                step_guard_arm(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
+            is_sum_place && arm_cnt < 63 && depth < 14 ->
+                do_sum_tag_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
+            arm_cnt < 63 && depth < 14 -> step_scalar_chain(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
         machine do_sum_tag_arm(
@@ -250,14 +278,15 @@ public machine lower_nested_match(
             cur: u64,
             res_p: u64,
             res_ty: u16,
-            arm_jmps: @mutable [u64; 64],
+            frames: @mutable [NestedMatchFrame; 16],
+            level: u64,
             arm_cnt: u64,
             depth: u64,
             pos: u64,
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
-            requires arm_cnt < 63, depth < 14
+            requires level < 16, arm_cnt < 63, depth < 14
             terminates?
         {
             let pid: u64 = match cur < 4088 {
@@ -328,7 +357,7 @@ public machine lower_nested_match(
                 _ -> 0
             };
             transition eq_v > 0 {
-                true -> enter_bool_arm(src, prog, mono, prov, ts, eq_v, arr_i + 1, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+                true -> enter_bool_arm(src, prog, mono, prov, ts, eq_v, arr_i + 1, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 176, pos)
             }
         }
@@ -341,14 +370,15 @@ public machine lower_nested_match(
             cur: u64,
             res_p: u64,
             res_ty: u16,
-            arm_jmps: @mutable [u64; 64],
+            frames: @mutable [NestedMatchFrame; 16],
+            level: u64,
             arm_cnt: u64,
             depth: u64,
             pos: u64,
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
-            requires arm_cnt < 63, depth < 14
+            requires level < 16, arm_cnt < 63, depth < 14
             terminates?
         {
             let cond: |lcor|::ExprResult = match cur < 4088 && (|lcor|::tok_kind(ts, cur) == |lex|::TOK_MATCH || |lcor|::tok_kind(ts, cur) == |lex|::TOK_TRANSITION) {
@@ -368,7 +398,7 @@ public machine lower_nested_match(
                 && |lcor|::tok_kind(ts, cond.next_tok) == |lex|::TOK_LBRACE && |cpat|::is_int_or_const_pat_head(src, prog, ts, cond.next_tok + 1, base);
             transition {
                 is_bool_hdr && cond.next_tok < 4090 && arm_cnt < 63 && depth < 14 ->
-                    enter_bool_arm(src, prog, mono, prov, ts, br_cond, cond.next_tok + 3, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+                    enter_bool_arm(src, prog, mono, prov, ts, br_cond, cond.next_tok + 3, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
                 is_int_hdr && cond.next_tok < 4090 && arm_cnt < 63 && depth < 14 ->
                     step_int_arm(
                         src,
@@ -381,7 +411,8 @@ public machine lower_nested_match(
                         cond.next_tok + 1,
                         res_p,
                         res_ty,
-                        arm_jmps,
+                        frames,
+                        level,
                         arm_cnt,
                         depth,
                         pos,
@@ -403,14 +434,15 @@ public machine lower_nested_match(
         arm1_i: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 63, depth < 14
+        requires level < 16, arm_cnt < 63, depth < 14
         terminates?
     {
         let br_id: u64 = |psi|::push_inst(
@@ -433,7 +465,7 @@ public machine lower_nested_match(
         };
         let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
         transition p1 {
-            true -> do_true_arm(src, prog, mono, prov, ts, br_id, arm1_i, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+            true -> do_true_arm(src, prog, mono, prov, ts, br_id, arm1_i, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -447,20 +479,21 @@ public machine lower_nested_match(
         cur: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 64, depth < 14
+        requires level < 16, arm_cnt < 64, depth < 14
         terminates?
     {
         let is_wild: bool = cur < 4092 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
         transition {
-            is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, arm_jmps, arm_cnt, depth + 1, pos, base, ir),
-            cur < 4092 && arm_cnt < 63 -> do_guard_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+            is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, frames, level, arm_cnt, depth + 1, pos, base, ir),
+            cur < 4092 && arm_cnt < 63 -> do_guard_arm(src, prog, mono, prov, ts, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -474,14 +507,15 @@ public machine lower_nested_match(
         cur: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires cur < 4092, arm_cnt < 63, depth < 14
+        requires level < 16, cur < 4092, arm_cnt < 63, depth < 14
         terminates?
     {
         let g: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_BOOL, ir);
@@ -501,6 +535,7 @@ public machine lower_nested_match(
             true -> g.next_tok + 1,
             _ -> 0
         };
+        let saved_places: u64 = ir.place_count;
         let e1: |lcor|::ExprResult = match p1 && body_i > 0 && body_i < 4094 {
             true ->
                 match |lcor|::tok_kind(ts, body_i) == |lex|::TOK_LBRACE {
@@ -509,6 +544,43 @@ public machine lower_nested_match(
                 },
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         };
+        let pending: NestedMatchResume = NestedMatchResume {
+            kind: NESTED_ARM_GUARD,
+            branch: br_id,
+            subject: 0,
+            subject_type: |psi|::TY_NONE,
+            result_place: res_p,
+            result_type: res_ty,
+            jump_count: arm_cnt,
+            close_depth: depth,
+            position: pos,
+            saved_places: saved_places
+        };
+        lower_arm_result(src, prog, mono, prov, ts, e1, pending, frames, level, base, ir)
+    }
+
+    machine resume_guard_arm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        e1: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16, pending.jump_count < 63, pending.close_depth < 14
+        terminates?
+    {
+        let res_p: u64 = pending.result_place;
+        let res_ty: u16 = pending.result_type;
+        let arm_cnt: u64 = pending.jump_count;
+        let depth: u64 = pending.close_depth;
+        let pos: u64 = pending.position;
+        let br_id: u64 = pending.branch;
         let eff_ty: u16 = match e1.val_id > 0 {
             true ->
                 match res_ty == |psi|::TY_NONE {
@@ -573,9 +645,9 @@ public machine lower_nested_match(
             _ -> 0
         };
         let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
-        arm_jmps[arm_cnt] = j1;
+        frames[level].jumps[arm_cnt] = j1;
         transition p2 && e1.next_tok < 4094 {
-            true -> step_guard_arm(src, prog, mono, prov, ts, e1.next_tok + 1, rp, eff_ty, arm_jmps, arm_cnt + 1, depth, pos, base, ir),
+            true -> step_guard_arm(src, prog, mono, prov, ts, e1.next_tok + 1, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -591,21 +663,23 @@ public machine lower_nested_match(
         cur: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 64, depth < 14
+        requires level < 16, arm_cnt < 64, depth < 14
         terminates?
     {
         let is_wild: bool = cur < 4092 && |llfp|::is_wildcard_tok(src, ts, cur, base) && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_ARROW;
         let is_lit: bool = cur < 4092 && !is_wild && |cpat|::is_int_or_const_pat_head(src, prog, ts, cur, base);
         transition {
-            is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, arm_jmps, arm_cnt, depth + 1, pos, base, ir),
-            is_lit && arm_cnt < 63 -> do_int_lit_arm(src, prog, mono, prov, ts, subj_v, subj_ty, cur, res_p, res_ty, arm_jmps, arm_cnt, depth, pos, base, ir),
+            is_wild -> finish_leaf(src, prog, mono, prov, ts, cur + 2, res_p, res_ty, frames, level, arm_cnt, depth + 1, pos, base, ir),
+            is_lit && arm_cnt < 63 ->
+                do_int_lit_arm(src, prog, mono, prov, ts, subj_v, subj_ty, cur, res_p, res_ty, frames, level, arm_cnt, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -621,14 +695,15 @@ public machine lower_nested_match(
         cur: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires cur < 4092, arm_cnt < 63, depth < 14
+        requires level < 16, cur < 4092, arm_cnt < 63, depth < 14
         terminates?
     {
         let pat: |lcor|::ExprResult = |lcor|::lower_pat_int(src, prog, ts, cur, subj_ty, base, ir);
@@ -651,6 +726,7 @@ public machine lower_nested_match(
             _ -> 0
         };
         let p1: bool = b1 > 0 && |psi|::patch_branch_true(ir, br_id, b1);
+        let saved_places: u64 = ir.place_count;
         let e1: |lcor|::ExprResult = match p1 && body_i > 0 && body_i < 4094 {
             true ->
                 match |lcor|::tok_kind(ts, body_i) == |lex|::TOK_LBRACE {
@@ -659,6 +735,45 @@ public machine lower_nested_match(
                 },
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         };
+        let pending: NestedMatchResume = NestedMatchResume {
+            kind: NESTED_ARM_INT,
+            branch: br_id,
+            subject: subj_v,
+            subject_type: subj_ty,
+            result_place: res_p,
+            result_type: res_ty,
+            jump_count: arm_cnt,
+            close_depth: depth,
+            position: pos,
+            saved_places: saved_places
+        };
+        lower_arm_result(src, prog, mono, prov, ts, e1, pending, frames, level, base, ir)
+    }
+
+    machine resume_int_arm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        e1: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16, pending.jump_count < 63, pending.close_depth < 14
+        terminates?
+    {
+        let res_p: u64 = pending.result_place;
+        let res_ty: u16 = pending.result_type;
+        let arm_cnt: u64 = pending.jump_count;
+        let depth: u64 = pending.close_depth;
+        let pos: u64 = pending.position;
+        let br_id: u64 = pending.branch;
+        let subj_v: u64 = pending.subject;
+        let subj_ty: u16 = pending.subject_type;
         let eff_ty: u16 = match e1.val_id > 0 {
             true ->
                 match res_ty == |psi|::TY_NONE {
@@ -723,9 +838,9 @@ public machine lower_nested_match(
             _ -> 0
         };
         let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
-        arm_jmps[arm_cnt] = j1;
+        frames[level].jumps[arm_cnt] = j1;
         transition p2 && e1.next_tok < 4094 {
-            true -> step_int_arm(src, prog, mono, prov, ts, subj_v, subj_ty, e1.next_tok + 1, rp, eff_ty, arm_jmps, arm_cnt + 1, depth, pos, base, ir),
+            true -> step_int_arm(src, prog, mono, prov, ts, subj_v, subj_ty, e1.next_tok + 1, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -747,8 +862,16 @@ public machine lower_nested_match(
     {
         let saved_pc: u64 = ir.place_count;
         let res: |lcor|::ExprResult = walk_nb(src, prog, mono, prov, ts, lb_i + 1, base, res_ty, pos, ir);
+        // A zero value with a token to resume at defers the block tail and its cleanup.
+        let pending: bool = res.val_id == 0 && res.next_tok > 0;
         let cleanup_ok: bool = res.val_id == 0 || res.type_id == |psi|::TY_NEVER || |lcst|::retire_expression_locals(src, prog, saved_pc, pos, ir);
-        |lcor|::hide_scoped_places(saved_pc, ir);
+        match pending {
+            true -> {
+            },
+            _ -> {
+                |lcor|::hide_scoped_places(saved_pc, ir);
+            }
+        };
         match cleanup_ok {
             true -> res,
             _ -> |lcor|::err_expr_d(ir, 177, pos)
@@ -1783,8 +1906,27 @@ public machine lower_nested_match(
         ) -> |lcor|::ExprResult
             terminates?
         {
+            transition c < 4088 && |lcor|::tok_kind(ts, c) == |lex|::TOK_TRANSITION {
+                true -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: c },
+                _ -> lower_plain_block_tail(src, prog, mono, prov, ts, c, base, res_ty, pos, ir)
+            }
+        }
+
+        machine lower_plain_block_tail(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            c: u64,
+            base: u64,
+            res_ty: u16,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
             let e: |lcor|::ExprResult = match {
-                c < 4088 && |lcor|::tok_kind(ts, c) == |lex|::TOK_TRANSITION -> lower_nested_match(src, prog, mono, prov, ts, c, base, res_ty, ir),
                 c < 4090 && |lcor|::tok_kind(ts, c) == |lex|::TOK_MATCH -> |lcal|::lower_rec_field_match(src, prog, mono, ts, c, base, res_ty, ir),
                 _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, c, base, res_ty, ir)
             };
@@ -1809,16 +1951,18 @@ public machine lower_nested_match(
         arm1_i: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 63, depth < 14
+        requires level < 16, arm_cnt < 63, depth < 14
         terminates?
     {
+        let saved_places: u64 = ir.place_count;
         let e1: |lcor|::ExprResult = match arm1_i < 4090 && |lcor|::tok_kind(ts, arm1_i) == |lex|::TOK_MATCH {
             true -> |lcal|::lower_rec_field_match(src, prog, mono, ts, arm1_i, base, res_ty, ir),
             _ ->
@@ -1827,6 +1971,43 @@ public machine lower_nested_match(
                     _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, arm1_i, base, res_ty, ir)
                 }
         };
+        let pending: NestedMatchResume = NestedMatchResume {
+            kind: NESTED_ARM_BOOL,
+            branch: br_id,
+            subject: 0,
+            subject_type: |psi|::TY_NONE,
+            result_place: res_p,
+            result_type: res_ty,
+            jump_count: arm_cnt,
+            close_depth: depth,
+            position: pos,
+            saved_places: saved_places
+        };
+        lower_arm_result(src, prog, mono, prov, ts, e1, pending, frames, level, base, ir)
+    }
+
+    machine resume_bool_arm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        e1: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16, pending.jump_count < 63, pending.close_depth < 14
+        terminates?
+    {
+        let res_p: u64 = pending.result_place;
+        let res_ty: u16 = pending.result_type;
+        let arm_cnt: u64 = pending.jump_count;
+        let depth: u64 = pending.close_depth;
+        let pos: u64 = pending.position;
+        let br_id: u64 = pending.branch;
         let eff_ty: u16 = match e1.val_id > 0 {
             true ->
                 match res_ty == |psi|::TY_NONE {
@@ -1896,9 +2077,9 @@ public machine lower_nested_match(
             _ -> 0
         };
         let p2: bool = b2 > 0 && |psi|::patch_branch_false(ir, br_id, b2);
-        arm_jmps[arm_cnt] = j1;
+        frames[level].jumps[arm_cnt] = j1;
         transition p2 && e1.next_tok < 4091 {
-            true -> do_false_arm(src, prog, mono, prov, ts, e1.next_tok + 3, rp, eff_ty, arm_jmps, arm_cnt + 1, depth, pos, base, ir),
+            true -> do_false_arm(src, prog, mono, prov, ts, e1.next_tok + 3, rp, eff_ty, frames, level, arm_cnt + 1, depth, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 176, pos)
         }
     }
@@ -1912,19 +2093,20 @@ public machine lower_nested_match(
         arm2_i: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         depth: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 64, depth < 14
+        requires level < 16, arm_cnt < 64, depth < 14
         terminates?
     {
         transition |cpat|::is_match_or_transition_tok(ts, arm2_i) {
-            true -> step_chain(src, prog, mono, prov, ts, arm2_i, res_p, res_ty, arm_jmps, arm_cnt, depth + 1, base, ir),
-            _ -> finish_leaf(src, prog, mono, prov, ts, arm2_i, res_p, res_ty, arm_jmps, arm_cnt, depth + 1, pos, base, ir)
+            true -> step_chain(src, prog, mono, prov, ts, arm2_i, res_p, res_ty, frames, level, arm_cnt, depth + 1, base, ir),
+            _ -> finish_leaf(src, prog, mono, prov, ts, arm2_i, res_p, res_ty, frames, level, arm_cnt, depth + 1, pos, base, ir)
         }
     }
 
@@ -1937,20 +2119,58 @@ public machine lower_nested_match(
         arm2_i: u64,
         res_p: u64,
         res_ty: u16,
-        arm_jmps: @mutable [u64; 64],
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
         arm_cnt: u64,
         close_n: u64,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
-        requires arm_cnt < 64
+        requires level < 16, arm_cnt < 64
         terminates?
     {
+        let saved_places: u64 = ir.place_count;
         let e2: |lcor|::ExprResult = match arm2_i < 4094 && |lcor|::tok_kind(ts, arm2_i) == |lex|::TOK_LBRACE {
             true -> lower_nested_blk_arm(src, prog, mono, prov, ts, arm2_i, base, res_ty, pos, ir),
             _ -> lower_pratt_or_ack(src, prog, mono, prov, ts, arm2_i, base, res_ty, ir)
         };
+        let pending: NestedMatchResume = NestedMatchResume {
+            kind: NESTED_ARM_FINAL,
+            branch: 0,
+            subject: 0,
+            subject_type: |psi|::TY_NONE,
+            result_place: res_p,
+            result_type: res_ty,
+            jump_count: arm_cnt,
+            close_depth: close_n,
+            position: pos,
+            saved_places: saved_places
+        };
+        lower_arm_result(src, prog, mono, prov, ts, e2, pending, frames, level, base, ir)
+    }
+
+    machine resume_final_arm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        e2: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16, pending.jump_count < 64
+        terminates?
+    {
+        let res_p: u64 = pending.result_place;
+        let res_ty: u16 = pending.result_type;
+        let arm_cnt: u64 = pending.jump_count;
+        let close_n: u64 = pending.close_depth;
+        let pos: u64 = pending.position;
         let is_unit: bool = res_ty == |psi|::TY_UNIT;
         let arm_ok: bool = e2.val_id > 0 && (is_unit || res_p == 0 || arm_element_matches(prog, ir, res_p, res_ty, e2.val_id));
         match e2.val_id > 0 && !is_unit && res_p != 0 && !arm_ok {
@@ -1986,8 +2206,8 @@ public machine lower_nested_match(
             true -> |psi|::open_block(ir, pos),
             _ -> 0
         };
-        arm_jmps[arm_cnt] = j2;
-        let patched: bool = jb > 0 && patch_nested_jmps(arm_jmps, arm_cnt + 1, jb, 0, ir);
+        frames[level].jumps[arm_cnt] = j2;
+        let patched: bool = jb > 0 && patch_nested_jmps(@frames[level].jumps, arm_cnt + 1, jb, 0, ir);
         let out_v: u64 = match patched {
             true ->
                 match is_unit {
@@ -1997,8 +2217,119 @@ public machine lower_nested_match(
             _ -> 0
         };
         transition out_v > 0 {
-            true -> consume_rbraces(ts, e2.next_tok, close_n, out_v, res_ty, pos, ir),
+            true -> {
+                let result: |lcor|::ExprResult = consume_rbraces(ts, e2.next_tok, close_n, out_v, res_ty, pos, ir);
+                complete_chain(src, prog, mono, prov, ts, result, frames, level, base, ir)
+            },
             _ -> |lcor|::err_expr_d(ir, 176, pos)
+        }
+    }
+
+    machine lower_arm_result(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        result: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16
+        terminates?
+    {
+        transition {
+            result.val_id > 0 -> resume_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            result.next_tok > 0 && result.next_tok < 4088 && level < 15 -> {
+                frames[level].pending = pending;
+                step_chain(src, prog, mono, prov, ts, result.next_tok, 0, pending.result_type, frames, level + 1, 0, 0, base, ir)
+            },
+            _ -> |lcor|::err_expr_d(ir, 176, pending.position)
+        }
+    }
+
+    machine resume_arm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        result: |lcor|::ExprResult,
+        pending: NestedMatchResume,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16
+        terminates?
+    {
+        transition {
+            pending.kind == NESTED_ARM_GUARD && pending.jump_count < 63 && pending.close_depth < 14 ->
+                resume_guard_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            pending.kind == NESTED_ARM_INT && pending.jump_count < 63 && pending.close_depth < 14 ->
+                resume_int_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            pending.kind == NESTED_ARM_BOOL && pending.jump_count < 63 && pending.close_depth < 14 ->
+                resume_bool_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            pending.kind == NESTED_ARM_FINAL && pending.jump_count < 64 -> resume_final_arm(src, prog, mono, prov, ts, result, pending, frames, level, base, ir),
+            _ -> |lcor|::err_expr_d(ir, 176, pending.position)
+        }
+    }
+
+    machine complete_chain(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        result: |lcor|::ExprResult,
+        frames: @mutable [NestedMatchFrame; 16],
+        level: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires level < 16
+        terminates?
+    {
+        transition {
+            level == 0 || result.val_id == 0 -> result,
+            result.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, result.next_tok) == |lex|::TOK_RBRACE && level > 0 -> {
+                let parent: u64 = level - 1;
+                let pending: NestedMatchResume = frames[parent].pending;
+                let cleanup_ok: bool = result.type_id == |psi|::TY_NEVER || |lcst|::retire_expression_locals(
+                    src,
+                    prog,
+                    pending.saved_places,
+                    pending.position,
+                    ir
+                );
+                |lcor|::hide_scoped_places(pending.saved_places, ir);
+                transition cleanup_ok {
+                    true ->
+                        resume_arm(
+                            src,
+                            prog,
+                            mono,
+                            prov,
+                            ts,
+                            |lcor|::ExprResult {
+                                val_id: result.val_id,
+                                type_id: result.type_id,
+                                next_tok: result.next_tok + 1
+                            },
+                            pending,
+                            frames,
+                            parent,
+                            base,
+                            ir
+                        ),
+                    _ -> |lcor|::err_expr_d(ir, 177, pending.position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 176, |lcor|::tok_abs_start(ts, result.next_tok, base))
         }
     }
 
