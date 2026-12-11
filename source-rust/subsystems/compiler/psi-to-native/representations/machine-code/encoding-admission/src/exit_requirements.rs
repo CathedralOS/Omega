@@ -85,18 +85,27 @@ pub fn prepare_exit_requirements(
                     if row.instruction != instruction.id || machine.instruction != instruction.id {
                         return Err(Error::InstructionRosterMismatch(instruction.id));
                     }
-                    let returned = integer
-                        .ok_or(Error::InvalidConvention)
-                        .and_then(|integer| {
-                            scalar_return_view(
-                                physical,
-                                program.target,
-                                &function.virtual_registers,
-                                instruction,
-                                integer.id,
-                            )
-                        })
-                        .and_then(|view| prepare_return_value(instruction, machine, Some(view)));
+                    let returned = if matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::ReturnAggregate { .. }
+                            | SelectedInstructionKind::ReturnScalar
+                            | SelectedInstructionKind::ReturnUnit
+                    ) {
+                        integer
+                            .ok_or(Error::InvalidConvention)
+                            .and_then(|integer| {
+                                scalar_return_view(
+                                    physical,
+                                    program.target,
+                                    &function.virtual_registers,
+                                    instruction,
+                                    integer.id,
+                                )
+                            })
+                            .and_then(|view| prepare_return_value(instruction, machine, Some(view)))
+                    } else {
+                        Err(Error::NonReturnControlEffect(instruction.id))
+                    };
                     let process_exit = match &block.terminator {
                         SelectedTerminator::HostedExitProcess {
                             instruction: terminal,
@@ -310,7 +319,7 @@ pub fn prepare_return_value(
             {
                 return Err(ReturnOperandMismatch(selected.id));
             }
-            let mut fragments = Vec::new();
+            let mut fragments = Vec::with_capacity(usize::from(fragment_count));
             for (ordinal, (selected_operand, operand)) in
                 selected.operands.iter().zip(&machine.operands).enumerate()
             {
@@ -373,6 +382,12 @@ pub fn prepare_trap(
     machine: &PostAllocationMachineInstruction,
 ) -> Result<TrapRequirements, WholeFunctionExitContractError> {
     use WholeFunctionExitContractError as Error;
+    if !matches!(
+        instruction.kind,
+        SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
+    ) {
+        return Err(Error::NonReturnControlEffect(instruction.id));
+    }
     let counter_name = match physical.model().architecture {
         Architecture::X86_64 => "rip",
         Architecture::Aarch64 => "pc",
@@ -405,10 +420,7 @@ pub fn prepare_trap(
         }
         _ => return Err(Error::NonReturnControlEffect(instruction.id)),
     };
-    if !matches!(
-        instruction.kind,
-        SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
-    ) || !instruction.operands.is_empty()
+    if !instruction.operands.is_empty()
         || instruction.implicit_uses != counter.units
         || instruction.implicit_defs != counter.units
         || instruction.clobbers != clobbers
@@ -497,24 +509,31 @@ fn prepare_process_exit(
     }
     Ok(ProcessExitRequirements::Hosted)
 }
+fn x86_stack_pointer_view() -> RegisterViewId {
+    static X86_STACK_POINTER_VIEW: std::sync::OnceLock<RegisterViewId> = std::sync::OnceLock::new();
+    *X86_STACK_POINTER_VIEW.get_or_init(|| {
+        isa_x86_64::validated_x86_64_physical_register_model()
+            .model()
+            .view_named("rsp")
+            .expect("canonical x86 stack pointer")
+            .id
+    })
+}
+
 fn balanced_temporary_stack(
     architecture: Architecture,
     kind: SelectedInstructionKind,
     effects: &MachineEncodedEffects,
 ) -> bool {
+    if architecture != Architecture::X86_64 {
+        return false;
+    }
     if matches!(
         kind,
         SelectedInstructionKind::InstalledInterruptCpuCheck { .. }
             | SelectedInstructionKind::InstalledInterruptTaskCommit { .. }
     ) {
-        if architecture != Architecture::X86_64 {
-            return false;
-        }
-        let stack_pointer = isa_x86_64::validated_x86_64_physical_register_model()
-            .model()
-            .view_named("rsp")
-            .expect("canonical stack pointer")
-            .id;
+        let stack_pointer = x86_stack_pointer_view();
         let check = matches!(
             kind,
             SelectedInstructionKind::InstalledInterruptCpuCheck { .. }
@@ -545,18 +564,11 @@ fn balanced_temporary_stack(
                 == if check { &[3][..] } else { &[][..] }
             && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
     }
-    if architecture != Architecture::X86_64 {
-        return false;
-    }
     if let SelectedInstructionKind::RegisterAccess {
         operation: selected_instructions::RegisterOperation::SegmentReload(reload),
     } = kind
     {
-        let stack_pointer = isa_x86_64::validated_x86_64_physical_register_model()
-            .model()
-            .view_named("rsp")
-            .expect("canonical x86 stack pointer")
-            .id;
+        let stack_pointer = x86_stack_pointer_view();
         return effects.memory
             == MachineEncodedMemoryEffect::SegmentDescriptorReloadV1 {
                 table_pointer_operand: 0,
@@ -583,11 +595,7 @@ fn balanced_temporary_stack(
             operation: selected_instructions::RegisterOperation::TaskRegisterActivate
         }
     ) {
-        let stack_pointer = isa_x86_64::validated_x86_64_physical_register_model()
-            .model()
-            .view_named("rsp")
-            .expect("canonical x86 stack pointer")
-            .id;
+        let stack_pointer = x86_stack_pointer_view();
         return effects.memory
             == MachineEncodedMemoryEffect::TaskRegisterActivationV1 {
                 table_pointer_operand: 0,
@@ -632,11 +640,7 @@ fn balanced_temporary_stack(
         ),
         _ => return false,
     };
-    let stack_pointer = isa_x86_64::validated_x86_64_physical_register_model()
-        .model()
-        .view_named("rsp")
-        .expect("canonical x86 stack pointer")
-        .id;
+    let stack_pointer = x86_stack_pointer_view();
     operands_match
         && effects.memory
             == MachineEncodedMemoryEffect::TemporaryStackStorageV1 {

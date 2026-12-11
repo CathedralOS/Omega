@@ -1,0 +1,8 @@
+use exit_requirements_test.omg as ertest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_exit_requirements" };
+    _ = builder.tests.group::<|ertest|::ExitRequirementsTests::run>();
+}
