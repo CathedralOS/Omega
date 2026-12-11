@@ -156,6 +156,8 @@ machine checked_build_request_dispatch(
     m.entry_machine_id = 1;
     let ordinary_run: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 30, st);
     |parity|::require_true(ordinary_run.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && ordinary_run.steps_used == 0);
+    st.mem[0] = 27;
+    |parity|::require_true(!|psi_wire|::psi_exec_init_host(m, 30, true, 1, 0, 42, st) && st.frame_depth == 0 && st.mem[0] == 27);
     |parity|::require_true(|psi_wire|::psi_exec_init_host(m, 30, false, 0, 0, 0, st));
     let ordinary: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
     |parity|::require_true(ordinary.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0);

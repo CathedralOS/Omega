@@ -3540,7 +3540,8 @@ public machine psi_exec_init_host(
     |pw_cod|::reset_act_pool(@mutable st.act_pool);
     st.work_budget = budget;
     st.steps = 0;
-    transition m.ok && m.entry_machine_id > 0 {
+    // Entry RAM cannot supply the checked structural receiver of a Build.
+    transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) {
         true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st),
         _ -> false
     }
