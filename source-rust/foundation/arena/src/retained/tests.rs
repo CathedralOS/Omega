@@ -459,3 +459,46 @@ fn eq_shared_agrees_with_partial_eq_across_shared_pages_and_splits() {
 fn unresolved_mutation_never_changes_the_default_row() {
     RetainedArena::<u32>::new().get_mut(Handle::invalid());
 }
+
+#[test]
+fn dense_generation_fast_path_direct_iter_from_and_split_roundtrip() {
+    let mut rows = RetainedArena::<u32>::new();
+    let h1 = rows.append(10);
+    rows.append(20);
+    rows.finish_append_page();
+    rows.append(30);
+    rows.finish_append_page();
+    rows.append(40);
+    assert!(rows.has_dense_generation());
+
+    // Direct O(1) first_page_index agrees at every slot boundary.
+    for slot in 0..=5 {
+        let vals: Vec<u32> = rows.iter_from(slot).map(|(_, &v)| v).collect();
+        assert_eq!(vals, &[10, 20, 30, 40][slot.min(4)..]);
+    }
+
+    // Split header + range round-trip matches full arena via single-pass reconstruction.
+    let limits = record_storage::RecordLimits::default();
+    let mut header_writer = record_storage::RecordWriter::new(limits);
+    rows.write_split_header(&mut header_writer).unwrap();
+    let header_bytes = header_writer.finish();
+    let mut reader = record_storage::RecordReader::<()>::new(&header_bytes, limits).unwrap();
+    let header = RetainedArena::<u32>::read_split_header(&mut reader).unwrap();
+    let mut range_writer = record_storage::RecordWriter::new(limits);
+    rows.write_split_range(1..4, &mut range_writer).unwrap();
+    let range_bytes = range_writer.finish();
+    let mut range_reader = record_storage::RecordReader::<()>::new(&range_bytes, limits).unwrap();
+    let range_items: Vec<u32> = record_storage::Record::read(&mut range_reader).unwrap();
+    assert_eq!(range_items, vec![20, 30, 40]);
+
+    let rebuilt = RetainedArena::from_split_parts(header, vec![10, 20, 30, 40]).unwrap();
+    assert!(rows.eq_shared(&rebuilt));
+    assert_eq!(rows, rebuilt);
+
+    // Retiring a slot breaks dense generation and trips O(1) retired-count eq reject.
+    let mut retired = rows.clone();
+    assert!(retired.free(h1));
+    assert!(!retired.has_dense_generation());
+    assert!(!rows.eq_shared(&retired));
+    assert_ne!(rows, retired);
+}
