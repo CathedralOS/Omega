@@ -34,15 +34,13 @@ public trait IsaAarch64Tests {
     machine run(
         bufs: @mutable IsaAarch64Bufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IsaAarch64TestFn = machine(bufs: @mutable IsaAarch64Bufs) crashes? Trap terminates?;
+public data IsaAarch64TestFn = machine(bufs: @mutable IsaAarch64Bufs) crashes? Trap;
 
 public machine with_isa_aarch64_bufs<const Test: IsaAarch64TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IsaAarch64Bufs;
     Test(@mutable bufs);
@@ -79,7 +77,6 @@ machine check_address_round_trip(
 )
     requires dst < 32u8 && base < 32u8
     crashes? Trap
-    terminates?
 {
     let r: |io|::AppendBytesResult = |io|::append_address_bytes(buf, 0u64, dst, base, offset);
     assert_true(r.ok && r.next_len == |io|::address_word_count(offset) * 4u64 && r.next_len <= (|io|::MAX_ADDRESS_BYTES as u64));
@@ -92,7 +89,6 @@ machine test_offsets_fpcr_and_hosted_sequences(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Immediate offset round-trips across short, 16MiB, 33MiB, and u32::MAX boundaries.
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 0u64);
@@ -140,7 +136,6 @@ machine test_frame_protocol_and_memory_encoders(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     let id_ok: [u8; 32] = |af|::digest32_zero();
     mutable id_bad: [u8; 32] = id_ok;
@@ -327,7 +322,6 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Conditional & zero branches: CanonicalWordV1 + WidenedPairV1 + misaligned/range refusal.
     let cb1: |io|::AppendBytesResult = |sfe|::encode_conditional_branch(@mutable bufs.buf_a[..], 0u64, |sfe|::COND_NE, |sfe|::BRANCH_CANONICAL_WORD_V1, 16i64);
@@ -517,7 +511,6 @@ machine test_scalar_and_materialization_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Canonical movz / movn + movk materialization.
     let m0: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 3u8, 0u64);
@@ -594,7 +587,6 @@ machine test_saturating_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Saturating integer forms: AddU64 (8B), ClampNarrow u8 (16B) vs i8 (28B), MulI64 (24B), DivI64 (24B).
     let su: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_ADD_U64, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
@@ -632,7 +624,6 @@ machine test_trapping_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Trapping integer forms: Convert u64->i8 (16B), Convert i64->i64 (4B), Add i64 (12B), Mul u64 (20B), Rem i64 (32B), Shl i64 (32B).
     let tc1: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
@@ -670,7 +661,6 @@ machine test_atomic_and_sysreg_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Atomics: Load64 (ldar 4B), Store8 (stlr 4B), CompareExchange 8-bit (40B) vs 64-bit (36B), CompareExchangeOnce 16-bit (44B), FetchAdd 64-bit (24B).
     let al: |io|::AppendBytesResult = |sfs|::encode_atomic_form(|sfs|::ATOMIC_LOAD, |sfs|::ATOMIC_W64, 1u8, 2u8, 0u8, 0u8, 0u8, @mutable bufs.buf_a[..]);
@@ -727,7 +717,6 @@ machine test_scalar_float_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Scalar float binary golden spot-checks matching Rust `scalar_float_reg::tests`:
     // fsub d0, d0, d1 -> 0x1e61_3800 (509687808)
@@ -768,7 +757,6 @@ machine test_call_and_hosted_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // System call (20B), table call (20B), hosted exit process (16B), hosted write byte (short & large SP disp).
     let sc: |io|::AppendBytesResult = |sfs|::encode_system_call_form(64u64, @mutable bufs.buf_a[..]);
@@ -790,7 +778,6 @@ machine test_byte_sequence_loops(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // CopyBytes: 17 words = 68B; aliasing cursor/byte with inputs rejected.
     let cp: |io|::AppendBytesResult = |blf|::encode_copy_bytes_a64(0u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
@@ -878,7 +865,6 @@ machine test_ieee_float_arithmetic(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Basic binary (fadd/fsub/fmul/fdiv -> 16B) and directed rounding (40B).
     let add64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_ADD, true, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, @mutable bufs.buf_a[..]);
@@ -1004,7 +990,6 @@ machine test_ieee_float_trunc_and_from_int(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Truncations (trapping f64->i64, f64->u8, f32->u64; saturating i8/i32/u64) & FromInt (i8/u16/i64).
     let tt_i64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
@@ -1126,7 +1111,6 @@ machine test_jumps_calls_and_memory_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Unconditional jump (4B), misaligned/out-of-range refusal.
     let j_ok: |io|::AppendBytesResult = |cjm|::encode_selected_jump_form(-256i64, @mutable bufs.buf_a[..]);
@@ -1194,7 +1178,6 @@ machine test_packed_neon_forms(
 )
     satisfies IsaAarch64Tests::run
     crashes? Trap
-    terminates?
 {
     // Vector loads/stores (scaled 16B, unscaled 16B, 8B, 4B, out-of-range refusal).
     let vl16: |io|::AppendBytesResult = |pn|::encode_packed_vector_mem(true, 16u8, 0u8, 5u8, 64u32, @mutable bufs.buf_a[..]);
