@@ -2435,9 +2435,9 @@ impl<'a> Printer<'a> {
         name_start_token_index: usize,
         declaration_limit_token_index: usize,
     ) -> usize {
-        let mut token_index = name_start_token_index;
-        while token_index < declaration_limit_token_index {
-            match self.tokens[token_index].kind {
+        let mut scan_token_index = name_start_token_index;
+        while scan_token_index < declaration_limit_token_index {
+            match self.tokens[scan_token_index].kind {
                 TokenKind::Punctuation(
                     PunctuationKind::LeftParen
                     | PunctuationKind::LeftBrace
@@ -2445,45 +2445,45 @@ impl<'a> Printer<'a> {
                     | PunctuationKind::Arrow,
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
-                    let one_based_generic_close_index =
-                        self.matching_generic_bracket_indexes[token_index];
-                    if one_based_generic_close_index != 0 {
-                        token_index = one_based_generic_close_index as usize;
+                    let one_based_generic_close_token_index =
+                        self.matching_generic_bracket_indexes[scan_token_index];
+                    if one_based_generic_close_token_index != 0 {
+                        scan_token_index = one_based_generic_close_token_index as usize;
                         continue;
                     }
-                    token_index += 1;
+                    scan_token_index += 1;
                 }
                 TokenKind::Identifier
-                    if is_machine_clause_keyword(self.tokens[token_index].text) =>
+                    if is_machine_clause_keyword(self.tokens[scan_token_index].text) =>
                 {
                     break;
                 }
-                _ => token_index += 1,
+                _ => scan_token_index += 1,
             }
         }
-        token_index
+        scan_token_index
     }
 
     fn scan_to_machine_clause_or_header_end(
         &self,
-        scan_start_index: usize,
-        header_limit_index: usize,
+        scan_start_token_index: usize,
+        header_token_limit_index: usize,
     ) -> usize {
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
-        let mut generic_depth = 0usize;
-        for token_index in scan_start_index..header_limit_index {
-            let token_kind = self.tokens[token_index].kind;
-            if parenthesis_depth == 0 && bracket_depth == 0 && generic_depth == 0 {
-                if self.tokens[token_index].kind == TokenKind::Identifier
-                    && is_machine_clause_keyword(self.tokens[token_index].text)
+        let mut generic_bracket_depth = 0usize;
+        for scan_token_index in scan_start_token_index..header_token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
+            if parenthesis_depth == 0 && bracket_depth == 0 && generic_bracket_depth == 0 {
+                if self.tokens[scan_token_index].kind == TokenKind::Identifier
+                    && is_machine_clause_keyword(self.tokens[scan_token_index].text)
                 {
-                    return token_index;
+                    return scan_token_index;
                 }
                 if token_kind == TokenKind::Punctuation(PunctuationKind::LeftBrace)
                     || token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
                 {
-                    return token_index;
+                    return scan_token_index;
                 }
             }
             match token_kind {
@@ -2496,19 +2496,19 @@ impl<'a> Printer<'a> {
                     bracket_depth = bracket_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth += 1
+                    generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
                 {
-                    generic_depth = generic_depth.saturating_sub(1)
+                    generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
                 _ => {}
             }
         }
-        header_limit_index
+        header_token_limit_index
     }
 
     fn collect_machine_clause_ranges(
