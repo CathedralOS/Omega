@@ -146,17 +146,73 @@ fn plug(
 ) -> TermHandle {
     for frame in path.iter().rev() {
         let node = arena.get(frame.parent);
-        let mut children = Vec::with_capacity(4);
+        let mut inline = [value; 8];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<TermHandle>> = None;
         for (slot, (child, bound)) in node.bound_children().enumerate() {
-            children.push(if slot == frame.slot {
+            let next = if slot == frame.slot {
                 value
             } else {
                 shift(arena, child, frame.depth + bound, binders)
-            });
+            };
+            if let Some(extra) = overflow.as_mut() {
+                extra.push(next);
+            } else if len < inline.len() {
+                inline[len] = next;
+                len += 1;
+            } else {
+                let mut extra = Vec::with_capacity(len + 1);
+                extra.extend_from_slice(&inline);
+                extra.push(next);
+                overflow = Some(extra);
+            }
         }
-        value = arena.insert(node.rebuilt(&children));
+        let rebuilt = match overflow.as_deref() {
+            Some(children) => node.rebuilt(children),
+            None => node.rebuilt(&inline[..len]),
+        };
+        value = arena.insert(rebuilt);
     }
     value
+}
+
+fn abstract_subterm(
+    arena: &mut TermArena,
+    focus: TermHandle,
+    target: TermHandle,
+    depth: u32,
+) -> TermHandle {
+    if arena.structurally_equal_shifted(target, focus, depth) {
+        return arena.insert(Term::Variable(depth));
+    }
+    let node = arena.get(focus);
+    let mut inline = [focus; 8];
+    let mut len = 0usize;
+    let mut overflow: Option<Vec<TermHandle>> = None;
+    let mut changed = false;
+    for (child, bound) in node.bound_children() {
+        let rewritten = abstract_subterm(arena, child, target, depth + bound);
+        changed |= rewritten != child;
+        if let Some(extra) = overflow.as_mut() {
+            extra.push(rewritten);
+        } else if len < inline.len() {
+            inline[len] = rewritten;
+            len += 1;
+        } else {
+            let mut extra = Vec::with_capacity(len + 1);
+            extra.extend_from_slice(&inline);
+            extra.push(rewritten);
+            overflow = Some(extra);
+        }
+    }
+    if !changed {
+        return focus;
+    }
+    let rebuilt = match overflow.as_deref() {
+        Some(children) => node.rebuilt(children),
+        None => node.rebuilt(&inline[..len]),
+    };
+    arena.insert(rebuilt)
 }
 
 /// `term` with every occurrence of `target` replaced by one new variable,
@@ -168,33 +224,9 @@ pub(crate) fn abstracted(
     term: TermHandle,
     target: TermHandle,
 ) -> TermHandle {
-    let mut current = shift(arena, term, 0, 1);
+    let current = shift(arena, term, 0, 1);
     let target = shift(arena, target, 0, 1);
-    loop {
-        let mut pending = vec![(current, Vec::new(), 0u32)];
-        let mut found = None;
-        while let Some((focus, path, depth)) = pending.pop() {
-            if arena.structurally_equal_shifted(target, focus, depth) {
-                found = Some((path, depth));
-                break;
-            }
-            let node = arena.get(focus);
-            for (slot, (child, bound)) in node.bound_children().enumerate() {
-                let mut inner = path.clone();
-                inner.push(Surrounding {
-                    parent: focus,
-                    slot,
-                    depth,
-                });
-                pending.push((child, inner, depth + bound));
-            }
-        }
-        let Some((path, depth)) = found else {
-            return current;
-        };
-        let hole = arena.insert(Term::Variable(depth));
-        current = plug(arena, &path, hole, 0);
-    }
+    abstract_subterm(arena, current, target, 0)
 }
 
 /// Whether `needle` is a proper subterm of `term`.
@@ -223,8 +255,8 @@ fn charge(remaining: &mut usize) -> Result<(), SearchError> {
 
 use crate::{call_contracts, graph::Graph, hypotheses};
 use proof_admission::{
-    Declaration, DeclarationKind, Level, MathematicalProofEvidence, MathematicalCoreDecision,
-    MathematicalJudgmentReceipt, Signature, Sort, check_signature, extend_signature,
+    Declaration, DeclarationKind, Level, MathematicalCoreDecision, MathematicalJudgmentReceipt,
+    MathematicalProofEvidence, Signature, Sort, check_signature, extend_signature,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ClauseCarrier, ClauseDeclaration, ClauseIdentity,
@@ -781,13 +813,18 @@ pub(crate) fn discharge(
         }
         Err(unproved) => return Err(refused(unproved)),
     };
-    let proof_evidence =
-        MathematicalProofEvidence::with_signature(declarations.signature, premises, proof, expected);
+    let proof_evidence = MathematicalProofEvidence::with_signature(
+        declarations.signature,
+        premises,
+        proof,
+        expected,
+    );
     let receipt =
         MathematicalJudgmentReceipt::verify(&mut declarations.arena, &proof_evidence, &mut budget)
             .map_err(|error| kernel_error(error.into()))?;
-    let bytes = terminal_codec::encode_mathematical_proof_evidence(&declarations.arena, &proof_evidence)
-        .map_err(|_| unavailable("could not encode the judged mathematical term"))?;
+    let bytes =
+        terminal_codec::encode_mathematical_proof_evidence(&declarations.arena, &proof_evidence)
+            .map_err(|_| unavailable("could not encode the judged mathematical term"))?;
     Ok(Judgment {
         goal: goal.clone(),
         citations,
@@ -877,5 +914,79 @@ mod integer_bridge_tests {
                 "{unserved}"
             );
         }
+    }
+
+    #[test]
+    fn abstracted_replaces_all_occurrences_under_binders_in_one_pass() {
+        use super::{Term, TermArena, abstracted, shift};
+
+        let mut arena = TermArena::new();
+        let f = arena.insert(Term::Constant {
+            declaration: 1,
+            levels: Vec::new(),
+        });
+        let a = arena.insert(Term::Constant {
+            declaration: 2,
+            levels: Vec::new(),
+        });
+        let b = arena.insert(Term::Constant {
+            declaration: 3,
+            levels: Vec::new(),
+        });
+        let ty = arena.insert(Term::Two);
+        // target = f(a)
+        let target = arena.insert(Term::Apply {
+            function: f,
+            argument: a,
+        });
+        // body = (lambda x: Two. f(f(a))(x))(f(a))
+        let inner_var = arena.insert(Term::Variable(0));
+        let inner_app1 = arena.insert(Term::Apply {
+            function: f,
+            argument: target,
+        });
+        let inner_app2 = arena.insert(Term::Apply {
+            function: inner_app1,
+            argument: inner_var,
+        });
+        let lam = arena.insert(Term::Lambda {
+            domain: ty,
+            body: inner_app2,
+        });
+        let whole = arena.insert(Term::Apply {
+            function: lam,
+            argument: target,
+        });
+
+        let result = abstracted(&mut arena, whole, target);
+        // Expected: (lambda x: Two. f(Var(1))(Var(0)))(Var(0))
+        let hole_outer = arena.insert(Term::Variable(0));
+        let hole_inner = arena.insert(Term::Variable(1));
+        let exp_inner1 = arena.insert(Term::Apply {
+            function: f,
+            argument: hole_inner,
+        });
+        let exp_inner2 = arena.insert(Term::Apply {
+            function: exp_inner1,
+            argument: inner_var,
+        });
+        let exp_lam = arena.insert(Term::Lambda {
+            domain: ty,
+            body: exp_inner2,
+        });
+        let expected = arena.insert(Term::Apply {
+            function: exp_lam,
+            argument: hole_outer,
+        });
+        assert!(arena.structurally_equal(result, expected));
+
+        // Unchanged term when target does not occur.
+        let other = arena.insert(Term::Apply {
+            function: f,
+            argument: b,
+        });
+        let unchanged = abstracted(&mut arena, other, target);
+        let shifted_other = shift(&mut arena, other, 0, 1);
+        assert!(arena.structurally_equal(unchanged, shifted_other));
     }
 }
