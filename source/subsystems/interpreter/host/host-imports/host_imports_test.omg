@@ -2,6 +2,7 @@ use numerics_and_io.omg as nio;
 use native_provider_codecs.omg as npc;
 use native_provider_shapes.omg as nps;
 use clock_and_wasm_host.omg as cwh;
+use program_launch_policy.omg as plp;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -416,4 +417,81 @@ public machine test_clock_environment_and_wasm_host_runtime()
     require_true(|cwh|::map_linux_errno_to_wasi(-2i64) == |cwh|::WASI_ENOENT);
     require_true(|cwh|::map_linux_errno_to_wasi(-22i64) == |cwh|::WASI_EINVAL);
     require_true(|cwh|::map_linux_errno_to_wasi(-999i64) == |cwh|::WASI_EIO);
+}
+
+public machine test_program_launch_headers_paths_timeouts_and_staging()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Executable image headers: ELF, Mach-O, and PE (x64 exe vs DLL rejection).
+    let elf_header: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
+    let script_header: [u8; 4] = [35u8, 33u8, 47u8, 98u8];
+    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_ELF, @elf_header[..]));
+    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_ELF, @script_header[..]));
+
+    // Mach-O 64-bit little-endian magic 0xFEEDFACF = [0xCF, 0xFA, 0xED, 0xFE].
+    let macho_header: [u8; 4] = [207u8, 250u8, 237u8, 254u8];
+    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_MACHO, @macho_header[..]));
+
+    // Minimal 88-byte PE header with PE offset at 64, x64 machine (0x8664), executable (0x0002).
+    mutable pe_header: [u8; 88];
+    pe_header[0u64] = 77u8;
+    pe_header[1u64] = 90u8;
+    pe_header[60u64] = 64u8;
+    pe_header[64u64] = 80u8;
+    pe_header[65u64] = 69u8;
+    pe_header[66u64] = 0u8;
+    pe_header[67u64] = 0u8;
+    pe_header[68u64] = 100u8;
+    pe_header[69u64] = 134u8;
+    pe_header[86u64] = 2u8;
+    pe_header[87u64] = 0u8;
+    require_true(|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
+    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_ARM64, @pe_header[..]));
+    // Setting DLL bit (0x2000 -> byte 87 |= 0x20) rejects PE DLL as executable.
+    pe_header[87u64] = 32u8;
+    require_true(!|plp|::verify_executable_image_header(|plp|::IMAGE_FORMAT_PE_X64, @pe_header[..]));
+
+    // 2. Logical absolute & relative resource path validation.
+    let valid_prog: [u8; 12] = [
+        47u8,
+        116u8,
+        111u8,
+        111u8,
+        108u8,
+        115u8,
+        47u8,
+        112u8,
+        114u8,
+        111u8,
+        98u8,
+        101u8
+    ];
+    let bad_dotdot: [u8; 8] = [47u8, 97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 99u8];
+    let valid_rel: [u8; 7] = [105u8, 110u8, 47u8, 100u8, 97u8, 116u8, 97u8];
+    require_true(|plp|::validate_logical_program_path(@valid_prog[..], true));
+    require_true(!|plp|::validate_logical_program_path(@bad_dotdot[..], true));
+    require_true(|plp|::validate_relative_resource_path(@valid_rel[..], true));
+    require_true(!|plp|::validate_relative_resource_path(@valid_prog[..], true));
+
+    // 3. Timeout clamping, CPU scaling, staging budgets, and argument limits.
+    let def_t: |plp|::TimeoutValidationResult = |plp|::validate_grant_timeout_ms(false, 0u64);
+    require_true(def_t.is_valid && def_t.timeout_milliseconds == |plp|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
+    require_true(!|plp|::validate_grant_timeout_ms(true, 0u64).is_valid);
+    require_true(!|plp|::validate_grant_timeout_ms(true, |plp|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64).is_valid);
+    require_true(|plp|::effective_launch_timeout_ms(10000u64, 0u64) == 10000u64);
+    require_true(|plp|::effective_launch_timeout_ms(10000u64, 5000u64) == 5000u64);
+    require_true(|plp|::effective_launch_timeout_ms(10000u64, 25000u64) == 10000u64);
+    require_true(|plp|::compute_process_cpu_seconds(1u64) == 60u64);
+    require_true(|plp|::compute_process_cpu_seconds(10u64) == 160u64);
+
+    mutable budget: |plp|::StagingBudget = |plp|::StagingBudget { bytes_remaining: 1024u64, files_remaining: 2u64 };
+    require_true(|plp|::charge_staging_file(@mutable budget, 33u64, 10u64) == |plp|::STAGE_BUDGET_DEPTH_EXCEEDED);
+    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 600u64) == |plp|::STAGE_BUDGET_OK);
+    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 500u64) == |plp|::STAGE_BUDGET_BYTES_EXCEEDED);
+    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 424u64) == |plp|::STAGE_BUDGET_OK);
+    require_true(|plp|::charge_staging_file(@mutable budget, 2u64, 0u64) == |plp|::STAGE_BUDGET_FILE_COUNT_EXCEEDED);
+    require_true(|plp|::check_argument_limits(4096u64, |plp|::MAX_ARGUMENT_BYTES));
+    require_true(!|plp|::check_argument_limits(4097u64, 0u64));
 }
