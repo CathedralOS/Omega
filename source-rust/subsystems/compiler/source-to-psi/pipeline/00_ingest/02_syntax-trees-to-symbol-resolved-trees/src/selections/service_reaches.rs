@@ -12,11 +12,9 @@
 
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::data::TypeParameter;
-use crate::source_resolved::machine::Machine;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::AuthoredServiceReachRow;
 use crate::source_resolved::signature::AuthoredServiceReachTarget;
-use crate::source_resolved::signature::StateSignature;
 use crate::source_resolved::trait_definition::TraitRequirement;
 use crate::source_symbols::SymbolTable;
 use crate::source_tables::{ServiceReachApplication, ServiceReachRowTable};
@@ -32,36 +30,6 @@ pub(crate) enum PendingAuthoredServiceReach {
         keyword_source_spans: Vec<source_text::SourceSpan>,
         authored: Vec<TraitRequirement>,
     },
-}
-
-impl PendingAuthoredServiceReach {
-    fn resolve(
-        &self,
-        program: &SymbolResolvedTrees,
-        services: &mut ServiceReachTable,
-        rows: &mut ServiceReachRowTable,
-        owner: SymbolHandle,
-        installation_bound: bool,
-    ) -> Result<(ServiceReachRowId, Option<AuthoredServiceReachRow>), Diagnostic> {
-        let Self::Authored {
-            keyword_source_spans,
-            authored,
-        } = self;
-        let authored = resolve_authored_service_reach(
-            program,
-            services,
-            owner,
-            keyword_source_spans,
-            authored,
-            installation_bound,
-        )?;
-        let direct = authored
-            .as_ref()
-            .into_iter()
-            .flat_map(|row| &row.targets)
-            .map(|target| target.service);
-        Ok((row_for_service_ids(services, rows, direct), authored))
-    }
 }
 
 /*
@@ -135,7 +103,7 @@ pub(crate) fn normalize_service_reaches(
         }
     }
 
-    rows.intern(Vec::new());
+    let empty_row = rows.intern(Vec::new());
 
     // Lowering records one pending reach per newly lowered machine. Conformance
     // selection keeps their order and supplies the final ordinal of each survivor.
@@ -149,19 +117,33 @@ pub(crate) fn normalize_service_reaches(
             keyword_source_spans,
             authored,
         } = pending;
-        validate_machine_service_reaches(
-            program,
-            &services,
-            machine,
-            authored,
-            !keyword_source_spans.is_empty(),
-        )?;
-        let (row, authored) = pending.resolve(
+        if matches!(
+            machine.supply_mode,
+            source_declarations::MachineSupplyMode::ExternalRealization { .. }
+        ) && !keyword_source_spans.is_empty()
+        {
+            return Err(Diagnostic::error(format!(
+                "external leaf `{}` cannot repeat a `reaches` clause because `via` derives it from the requirement and binding; remove the leaf's `reaches` clause",
+                machine.name,
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
+        }
+        let (row, authored) = resolve_pending_reach(
             program,
             &mut services,
             &mut rows,
+            empty_row,
             machine.symbol,
             machine.service_reach_is_installation_bound,
+            keyword_source_spans,
+            authored,
+            |service_name| {
+                Diagnostic::error(format!(
+                    "machine `{}` declares unknown boundary service `{service_name}`",
+                    machine.name,
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach)
+            },
         )?;
         if machine.service_reach_row != row {
             program
@@ -203,19 +185,27 @@ pub(crate) fn normalize_service_reaches(
                     .signature
             }
         };
-        validate_signature_service_reaches(
-            program,
-            &services,
-            signature,
-            &pending.owner,
-            &pending.reaches,
-        )?;
-        let (row, authored) = pending.reaches.resolve(
+        let PendingAuthoredServiceReach::Authored {
+            keyword_source_spans,
+            authored,
+        } = &pending.reaches;
+        let (row, authored) = resolve_pending_reach(
             program,
             &mut services,
             &mut rows,
+            empty_row,
             signature.symbol,
             signature.service_reach_is_installation_bound,
+            keyword_source_spans,
+            authored,
+            |service_name| {
+                Diagnostic::error(format!(
+                    "{} state `{}` declares unknown boundary service `{service_name}`",
+                    SignatureOwnerDisplay(&pending.owner),
+                    signature.name,
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach)
+            },
         )?;
         signature_updates.push((pending.location, row));
         if let Some(authored) = authored {
@@ -288,7 +278,11 @@ pub(crate) fn normalize_service_reaches(
                         service,
                     )?);
                 }
-                refined_rows.push(row_for_service_ids(&services, &mut rows, direct));
+                refined_rows.push(if direct.is_empty() {
+                    empty_row
+                } else {
+                    row_for_service_ids(&services, &mut rows, direct)
+                });
             }
         }
         let mut refined_rows = refined_rows.into_iter();
@@ -328,28 +322,6 @@ pub(crate) fn normalize_service_reaches(
     Ok(())
 }
 
-fn validate_signature_service_reaches(
-    program: &SymbolResolvedTrees,
-    services: &ServiceReachTable,
-    signature: &StateSignature,
-    owner: &crate::lowering::lowerer::PendingSignatureOwner,
-    reaches: &PendingAuthoredServiceReach,
-) -> Result<(), Diagnostic> {
-    let PendingAuthoredServiceReach::Authored { authored, .. } = reaches;
-    for service in authored {
-        if service_for_name(&program.symbols, services, &service.name).is_none() {
-            return Err(Diagnostic::error(format!(
-                "{} state `{}` declares unknown boundary service `{}`",
-                SignatureOwnerDisplay(owner),
-                signature.name,
-                service.name,
-            ))
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
-        }
-    }
-    Ok(())
-}
-
 struct SignatureOwnerDisplay<'a>(&'a crate::lowering::lowerer::PendingSignatureOwner);
 
 impl fmt::Display for SignatureOwnerDisplay<'_> {
@@ -365,49 +337,21 @@ impl fmt::Display for SignatureOwnerDisplay<'_> {
     }
 }
 
-fn validate_machine_service_reaches(
-    program: &SymbolResolvedTrees,
-    services: &ServiceReachTable,
-    machine: &Machine,
-    authored: &[TraitRequirement],
-    is_authored: bool,
-) -> Result<(), Diagnostic> {
-    for service in authored {
-        if service_for_name(&program.symbols, services, &service.name).is_none() {
-            return Err(Diagnostic::error(format!(
-                "machine `{}` declares unknown boundary service `{}`",
-                machine.name, service.name,
-            ))
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
-        }
-    }
-
-    if matches!(
-        machine.supply_mode,
-        source_declarations::MachineSupplyMode::ExternalRealization { .. }
-    ) && is_authored
-    {
-        return Err(Diagnostic::error(format!(
-            "external leaf `{}` cannot repeat a `reaches` clause because `via` derives it from the requirement and binding; remove the leaf's `reaches` clause",
-            machine.name,
-        ))
-        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidServiceReach));
-    }
-
-    Ok(())
-}
-
-fn resolve_authored_service_reach(
+#[allow(clippy::too_many_arguments)]
+fn resolve_pending_reach(
     program: &SymbolResolvedTrees,
     services: &mut ServiceReachTable,
+    rows: &mut ServiceReachRowTable,
+    empty_row: ServiceReachRowId,
     owner: SymbolHandle,
+    installation_bound: bool,
     keyword_source_spans: &[source_text::SourceSpan],
     authored: &[TraitRequirement],
-    installation_bound: bool,
-) -> Result<Option<AuthoredServiceReachRow>, Diagnostic> {
+    mut unknown_service: impl FnMut(&DiagnosticName) -> Diagnostic,
+) -> Result<(ServiceReachRowId, Option<AuthoredServiceReachRow>), Diagnostic> {
     if keyword_source_spans.is_empty() {
         if authored.is_empty() {
-            return Ok(None);
+            return Ok((empty_row, None));
         }
         return Err(Diagnostic::error(
             "authored service-reach members have no retained `reaches` clause occurrence",
@@ -415,29 +359,31 @@ fn resolve_authored_service_reach(
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
     }
 
-    let targets = authored
-        .iter()
-        .map(|reference| {
-            let name = &reference.name;
-            let service = service_for_name(&program.symbols, services, name).ok_or_else(|| {
-                Diagnostic::error(format!(
-                "authored service-reach member `{name}` lost its exact boundary-service identity"
-            ))
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
-            })?;
-            let service = resolve_application(program, services, owner, reference, service)?;
-            Ok(AuthoredServiceReachTarget {
-                service,
-                source_span: name.source_span(),
-            })
-        })
-        .collect::<Result<Vec<_>, Diagnostic>>()?;
-    Ok(Some(AuthoredServiceReachRow {
-        owner,
-        keyword_source_spans: keyword_source_spans.to_vec(),
-        targets,
-        installation_bound,
-    }))
+    let mut targets = Vec::with_capacity(authored.len());
+    for reference in authored {
+        let name = &reference.name;
+        let service = service_for_name(&program.symbols, services, name)
+            .ok_or_else(|| unknown_service(name))?;
+        let service = resolve_application(program, services, owner, reference, service)?;
+        targets.push(AuthoredServiceReachTarget {
+            service,
+            source_span: name.source_span(),
+        });
+    }
+    let row = if targets.is_empty() {
+        empty_row
+    } else {
+        row_for_service_ids(services, rows, targets.iter().map(|target| target.service))
+    };
+    Ok((
+        row,
+        Some(AuthoredServiceReachRow {
+            owner,
+            keyword_source_spans: keyword_source_spans.to_vec(),
+            targets,
+            installation_bound,
+        }),
+    ))
 }
 
 fn resolve_application(
@@ -661,8 +607,9 @@ fn machine_parameter_spans(
 
     let type_parameters = &program.tables.declarations.data_type_parameters;
     let mut spans = Vec::new();
+    let mut seen_starts = arena::HandleSet::new();
     for root in roots {
-        collect_parameter_spans(type_parameters, root, &mut spans);
+        collect_parameter_spans(type_parameters, root, &mut seen_starts, &mut spans);
     }
     spans
 }
@@ -670,10 +617,11 @@ fn machine_parameter_spans(
 fn collect_parameter_spans(
     arena: &arena::RetainedArena<TypeParameter>,
     span: arena::HandleSpan<TypeParameter>,
+    seen_starts: &mut arena::HandleSet<TypeParameter>,
     spans: &mut Vec<arena::HandleSpan<TypeParameter>>,
 ) {
     use crate::source_resolved::data::TypeParameterKind;
-    if span.is_empty() || spans.contains(&span) {
+    if span.is_empty() || (!seen_starts.insert(span.start()) && spans.contains(&span)) {
         return;
     }
     spans.push(span);
@@ -681,7 +629,7 @@ fn collect_parameter_spans(
         if let TypeParameterKind::Machine { contract } = &parameter.kind
             && let Some(contract) = contract.structural()
         {
-            collect_parameter_spans(arena, contract.type_parameters, spans);
+            collect_parameter_spans(arena, contract.type_parameters, seen_starts, spans);
         }
     }
 }

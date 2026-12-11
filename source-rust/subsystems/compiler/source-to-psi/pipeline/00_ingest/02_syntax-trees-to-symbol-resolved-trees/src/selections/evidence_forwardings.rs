@@ -17,32 +17,25 @@ pub(crate) fn bind_evidence_forwarding_owners(
     if program.evidence_forwardings.len() <= first_forwarding {
         return;
     }
-    let named_implementations = program
-        .conformances
-        .iter()
-        .filter_map(|conformance| {
-            conformance
-                .alias
-                .as_ref()
-                .map(|alias| (alias.as_str().to_owned(), conformance.symbol))
-        })
-        .collect::<Vec<_>>();
+    let mut named_implementations: Option<Vec<(&str, symbols::SymbolHandle)>> = None;
     let resolved: Vec<_> = program.evidence_forwardings[first_forwarding..]
         .iter()
         .map(|forwarding| {
             let mut machine_symbol = forwarding.machine_symbol;
             let mut state_symbol = forwarding.state_symbol;
-            if let Some(machine) = program.machines.iter().nth(forwarding.machine_root_index)
-                && let Some(state_handle) = program
+            if forwarding.machine_root_index < program.machines.len() {
+                let machine = &program.machines[forwarding.machine_root_index];
+                if let Some(state_handle) = program
                     .machine_state_handles(machine.states)
                     .iter()
                     .find(|&&handle| {
                         program.machine_state(handle).name.as_str()
                             == forwarding.state_name.as_str()
                     })
-            {
-                machine_symbol = machine.symbol;
-                state_symbol = program.machine_state(*state_handle).symbol;
+                {
+                    machine_symbol = machine.symbol;
+                    state_symbol = program.machine_state(*state_handle).symbol;
+                }
             }
             let is_incoming = program
                 .machine(machine_symbol)
@@ -59,9 +52,26 @@ pub(crate) fn bind_evidence_forwarding_owners(
             let source_conformance = if is_incoming {
                 forwarding.source_conformance
             } else {
-                named_implementations.iter().find_map(|(alias, symbol)| {
-                    (alias == forwarding.source.as_str()).then_some(*symbol)
-                })
+                let aliases = named_implementations.get_or_insert_with(|| {
+                    let mut rows = program
+                        .conformances
+                        .iter()
+                        .filter_map(|conformance| {
+                            conformance
+                                .alias
+                                .as_ref()
+                                .map(|alias| (alias.as_str(), conformance.symbol))
+                        })
+                        .collect::<Vec<_>>();
+                    rows.sort_by_key(|(alias, _)| *alias);
+                    rows
+                });
+                let target = forwarding.source.as_str();
+                let start = aliases.partition_point(|(alias, _)| *alias < target);
+                aliases
+                    .get(start)
+                    .filter(|(alias, _)| *alias == target)
+                    .map(|(_, symbol)| *symbol)
             };
             (machine_symbol, state_symbol, source_conformance)
         })

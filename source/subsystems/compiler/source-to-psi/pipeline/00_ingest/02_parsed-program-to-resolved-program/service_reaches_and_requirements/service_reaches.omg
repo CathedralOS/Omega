@@ -1,0 +1,596 @@
+/*
+    Stage 02 service-reach normalization, single-pass authored reach resolution,
+    invocation-target application binding, and evidence-forwarding owner resolution.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/`
+    (`service_reaches.rs`, `evidence_forwardings.rs`) over flat zero-allocation tables.
+*/
+
+public const STAGE02_ABSENT: u32 = 4294967295u32;
+
+public const REACH_OK: u32 = 0u32;
+public const REACH_ERR_UNKNOWN_BOUNDARY_SERVICE: u32 = 1u32;
+public const REACH_ERR_EXTERNAL_LEAF_REPEATS_REACHES: u32 = 2u32;
+public const REACH_ERR_MISSING_KEYWORD_SPAN: u32 = 3u32;
+public const REACH_ERR_APPLIED_NON_GENERIC_SERVICE: u32 = 4u32;
+public const REACH_ERR_BARE_GENERIC_SERVICE: u32 = 5u32;
+public const REACH_ERR_APPLIED_NON_SERVICE_INVOCATION: u32 = 6u32;
+
+public const INVOCATION_RESULT_PARAMETER_OR_UNBOUND: u32 = 0u32;
+public const INVOCATION_RESULT_BOUND_SERVICE: u32 = 1u32;
+
+public data BoundaryServiceDescriptor [copy] {
+    service_id: u32;
+    has_type_or_lifetime_parameters: bool;
+    parent_edge_start: u32;
+    parent_edge_count: u32;
+}
+
+public data AuthoredReachReference [copy] {
+    resolved_service_id: u32;
+    has_arguments: bool;
+    has_lifetime_arguments: bool;
+}
+
+public data ServiceReachResolutionOutcome [copy] {
+    status: u32;
+    has_authored_row: bool;
+    closure_member_count: u64;
+}
+
+public data InvocationReferenceInput [copy] {
+    name_hash: u64;
+    resolved_service_id: u32;
+    has_arguments: bool;
+    has_lifetime_arguments: bool;
+}
+
+public data InvocationBindingOutcome [copy] {
+    status: u32;
+    binding_kind: u32;
+    bound_service_id: u32;
+}
+
+public data MachineStateSummary [copy] {
+    state_name_hash: u64;
+    state_symbol: u32;
+}
+
+public data MachineRootSummary [copy] {
+    machine_symbol: u32;
+    state_start: u32;
+    state_count: u32;
+    requires_binding_start: u32;
+    requires_binding_count: u32;
+}
+
+public data NamedConformanceAliasRow [copy] {
+    alias_hash: u64;
+    conformance_symbol: u32;
+}
+
+public data EvidenceForwardingRow [copy] {
+    machine_root_index: u32;
+    state_name_hash: u64;
+    source_name_hash: u64;
+    machine_symbol: u32;
+    state_symbol: u32;
+    source_conformance_symbol: u32;
+}
+
+// Mirrors service_reaches.rs::resolve_application arity/generic validation.
+public machine validate_service_application(
+    service_is_generic: bool,
+    has_arguments: bool,
+    has_lifetime_arguments: bool
+) -> u32 {
+    let is_applied: bool = has_arguments || has_lifetime_arguments;
+    match is_applied && service_is_generic == false {
+        true -> REACH_ERR_APPLIED_NON_GENERIC_SERVICE,
+        false ->
+            match is_applied == false && service_is_generic {
+                true -> REACH_ERR_BARE_GENERIC_SERVICE,
+                false -> REACH_OK
+            }
+    }
+}
+
+machine bitmap_is_set(
+    bitmap: @[u64],
+    service_id: u32
+) -> bool {
+    let word_index: u64 = (service_id / 64u32) as u64;
+    let bit_offset: u64 = (service_id % 64u32) as u64;
+    match word_index < bitmap.length {
+        false -> false,
+        true -> (((bitmap[word_index] >> bit_offset) & 1u64) != 0u64)
+    }
+}
+
+machine bitmap_mark(
+    bitmap: @mutable [u64],
+    service_id: u32
+) {
+    let word_index: u64 = (service_id / 64u32) as u64;
+    let bit_offset: u64 = (service_id % 64u32) as u64;
+    match word_index < bitmap.length {
+        true -> {
+            bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
+        },
+        false -> {
+        }
+    }
+}
+
+machine expand_service_closure(
+    services: @[BoundaryServiceDescriptor],
+    parent_edges: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_queue: @mutable [u32],
+    closure_out: @mutable [u32],
+    initial_queue_count: u64
+) -> u64
+    terminates?
+{
+    bfs_step(services, parent_edges, visited_bitmap, work_queue, closure_out, 0u64, initial_queue_count, 0u64)
+
+    machine enqueue_parents(
+        service_table: @[BoundaryServiceDescriptor],
+        edges: @[u32],
+        visited: @mutable [u64],
+        queue: @mutable [u32],
+        edge_index: u64,
+        edge_end: u64,
+        queue_tail: u64
+    ) -> u64
+        terminates?
+    {
+        transition edge_index >= edge_end || edge_index >= edges.length {
+            true -> queue_tail,
+            false -> {
+                let parent_service_id: u32 = edges[edge_index];
+                let parent_slot: u64 = parent_service_id as u64;
+                let already_seen: bool = bitmap_is_set(visited, parent_service_id);
+                let next_tail: u64 = match already_seen == false && parent_slot < service_table.length && queue_tail < queue.length {
+                    true -> {
+                        bitmap_mark(visited, parent_service_id);
+                        queue[queue_tail] = parent_service_id;
+                        queue_tail +% 1u64
+                    },
+                    false -> queue_tail
+                };
+                enqueue_parents(service_table, edges, visited, queue, edge_index +% 1u64, edge_end, next_tail)
+            }
+        }
+    }
+
+    machine bfs_step(
+        service_table: @[BoundaryServiceDescriptor],
+        edges: @[u32],
+        visited: @mutable [u64],
+        queue: @mutable [u32],
+        output: @mutable [u32],
+        queue_head: u64,
+        queue_tail: u64,
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition queue_head >= queue_tail || queue_head >= queue.length {
+            true -> written_count,
+            false -> {
+                let current_service_id: u32 = queue[queue_head];
+                let next_written: u64 = match written_count < output.length {
+                    true -> {
+                        output[written_count] = current_service_id;
+                        written_count +% 1u64
+                    },
+                    false -> written_count
+                };
+                let service_slot: u64 = current_service_id as u64;
+                let next_tail: u64 = match service_slot < service_table.length {
+                    false -> queue_tail,
+                    true -> {
+                        let descriptor: BoundaryServiceDescriptor = service_table[service_slot];
+                        let edge_start: u64 = descriptor.parent_edge_start as u64;
+                        let edge_end: u64 = edge_start +% (descriptor.parent_edge_count as u64);
+                        enqueue_parents(service_table, edges, visited, queue, edge_start, edge_end, queue_tail)
+                    }
+                };
+                bfs_step(service_table, edges, visited, queue, output, queue_head +% 1u64, next_tail, next_written)
+            }
+        }
+    }
+}
+
+// Mirrors service_reaches.rs::validate_machine_service_reaches + resolve_authored_service_reach fused into a single pass.
+public machine resolve_authored_service_reaches_single_pass(
+    is_external_realization_leaf: bool,
+    has_keyword_span: bool,
+    authored_references: @[AuthoredReachReference],
+    services: @[BoundaryServiceDescriptor],
+    parent_edges: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_queue: @mutable [u32],
+    closure_out: @mutable [u32]
+) -> ServiceReachResolutionOutcome
+    terminates?
+{
+    transition is_external_realization_leaf && has_keyword_span {
+        true -> ServiceReachResolutionOutcome {
+                status: REACH_ERR_EXTERNAL_LEAF_REPEATS_REACHES,
+                has_authored_row: false,
+                closure_member_count: 0u64
+            },
+        false -> {
+            transition has_keyword_span == false {
+                true -> {
+                    transition authored_references.length == 0u64 {
+                        true -> ServiceReachResolutionOutcome {
+                                status: REACH_OK,
+                                has_authored_row: false,
+                                closure_member_count: 0u64
+                            },
+                        false -> ServiceReachResolutionOutcome {
+                                status: REACH_ERR_MISSING_KEYWORD_SPAN,
+                                has_authored_row: false,
+                                closure_member_count: 0u64
+                            }
+                    }
+                },
+                false -> validate_and_seed(authored_references, services, parent_edges, visited_bitmap, work_queue, closure_out, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine validate_and_seed(
+        references: @[AuthoredReachReference],
+        service_table: @[BoundaryServiceDescriptor],
+        edges: @[u32],
+        visited: @mutable [u64],
+        queue: @mutable [u32],
+        output: @mutable [u32],
+        reference_index: u64,
+        seeded_count: u64
+    ) -> ServiceReachResolutionOutcome
+        terminates?
+    {
+        transition reference_index >= references.length {
+            true -> {
+                let closure_count: u64 = expand_service_closure(service_table, edges, visited, queue, output, seeded_count);
+                ServiceReachResolutionOutcome {
+                    status: REACH_OK,
+                    has_authored_row: true,
+                    closure_member_count: closure_count
+                }
+            },
+            false -> {
+                let reference: AuthoredReachReference = references[reference_index];
+                let service_slot: u64 = reference.resolved_service_id as u64;
+                transition reference.resolved_service_id == STAGE02_ABSENT || service_slot >= service_table.length {
+                    true -> ServiceReachResolutionOutcome {
+                            status: REACH_ERR_UNKNOWN_BOUNDARY_SERVICE,
+                            has_authored_row: false,
+                            closure_member_count: 0u64
+                        },
+                    false -> {
+                        let descriptor: BoundaryServiceDescriptor = service_table[service_slot];
+                        let app_status: u32 = validate_service_application(
+                            descriptor.has_type_or_lifetime_parameters,
+                            reference.has_arguments,
+                            reference.has_lifetime_arguments
+                        );
+                        transition app_status != REACH_OK {
+                            true -> ServiceReachResolutionOutcome {
+                                    status: app_status,
+                                    has_authored_row: false,
+                                    closure_member_count: 0u64
+                                },
+                            false -> {
+                                let already_seen: bool = bitmap_is_set(visited, reference.resolved_service_id);
+                                let next_seeded: u64 = match already_seen == false && seeded_count < queue.length {
+                                    true -> {
+                                        bitmap_mark(visited, reference.resolved_service_id);
+                                        queue[seeded_count] = reference.resolved_service_id;
+                                        seeded_count +% 1u64
+                                    },
+                                    false -> seeded_count
+                                };
+                                validate_and_seed(references, service_table, edges, visited, queue, output, reference_index +% 1u64, next_seeded)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine name_hash_in_slice(
+    hashes: @[u64],
+    target_hash: u64
+) -> bool
+    terminates?
+{
+    scan_loop(hashes, target_hash, 0u64)
+
+    machine scan_loop(
+        values: @[u64],
+        target: u64,
+        item_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition item_index >= values.length {
+            true -> false,
+            false -> {
+                transition values[item_index] == target {
+                    true -> true,
+                    false -> scan_loop(values, target, item_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors service_reaches.rs::bind_invocation_applications.
+public machine resolve_invocation_reference(
+    parameter_name_hashes: @[u64],
+    services: @[BoundaryServiceDescriptor],
+    invocation: InvocationReferenceInput
+) -> InvocationBindingOutcome
+    terminates?
+{
+    let is_parameter: bool = name_hash_in_slice(parameter_name_hashes, invocation.name_hash);
+    let is_applied: bool = invocation.has_arguments || invocation.has_lifetime_arguments;
+    transition is_parameter {
+        true -> {
+            transition is_applied {
+                true ->
+                    InvocationBindingOutcome {
+                        status: REACH_ERR_APPLIED_NON_SERVICE_INVOCATION,
+                        binding_kind: INVOCATION_RESULT_PARAMETER_OR_UNBOUND,
+                        bound_service_id: STAGE02_ABSENT
+                    },
+                false -> InvocationBindingOutcome {
+                        status: REACH_OK,
+                        binding_kind: INVOCATION_RESULT_PARAMETER_OR_UNBOUND,
+                        bound_service_id: STAGE02_ABSENT
+                    }
+            }
+        },
+        false -> {
+            let service_slot: u64 = invocation.resolved_service_id as u64;
+            transition invocation.resolved_service_id == STAGE02_ABSENT || service_slot >= services.length {
+                true -> {
+                    transition is_applied {
+                        true ->
+                            InvocationBindingOutcome {
+                                status: REACH_ERR_APPLIED_NON_SERVICE_INVOCATION,
+                                binding_kind: INVOCATION_RESULT_PARAMETER_OR_UNBOUND,
+                                bound_service_id: STAGE02_ABSENT
+                            },
+                        false ->
+                            InvocationBindingOutcome {
+                                status: REACH_OK,
+                                binding_kind: INVOCATION_RESULT_PARAMETER_OR_UNBOUND,
+                                bound_service_id: STAGE02_ABSENT
+                            }
+                    }
+                },
+                false -> {
+                    let descriptor: BoundaryServiceDescriptor = services[service_slot];
+                    let app_status: u32 = validate_service_application(
+                        descriptor.has_type_or_lifetime_parameters,
+                        invocation.has_arguments,
+                        invocation.has_lifetime_arguments
+                    );
+                    transition app_status != REACH_OK {
+                        true ->
+                            InvocationBindingOutcome {
+                                status: app_status,
+                                binding_kind: INVOCATION_RESULT_PARAMETER_OR_UNBOUND,
+                                bound_service_id: STAGE02_ABSENT
+                            },
+                        false ->
+                            InvocationBindingOutcome {
+                                status: REACH_OK,
+                                binding_kind: INVOCATION_RESULT_BOUND_SERVICE,
+                                bound_service_id: invocation.resolved_service_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_state_symbol_in_range(
+    states: @[MachineStateSummary],
+    start_index: u64,
+    end_index: u64,
+    target_state_hash: u64
+) -> u32
+    terminates?
+{
+    scan_states(states, start_index, end_index, target_state_hash)
+
+    machine scan_states(
+        rows: @[MachineStateSummary],
+        state_index: u64,
+        limit: u64,
+        target_hash: u64
+    ) -> u32
+        terminates?
+    {
+        transition state_index >= limit || state_index >= rows.length {
+            true -> STAGE02_ABSENT,
+            false -> {
+                let row: MachineStateSummary = rows[state_index];
+                transition row.state_name_hash == target_hash {
+                    true -> row.state_symbol,
+                    false -> scan_states(rows, state_index +% 1u64, limit, target_hash)
+                }
+            }
+        }
+    }
+}
+
+machine has_requires_binding_in_range(
+    requires_binding_hashes: @[u64],
+    start_index: u64,
+    end_index: u64,
+    target_source_hash: u64
+) -> bool
+    terminates?
+{
+    scan_requires(requires_binding_hashes, start_index, end_index, target_source_hash)
+
+    machine scan_requires(
+        hashes: @[u64],
+        binding_index: u64,
+        limit: u64,
+        target_hash: u64
+    ) -> bool
+        terminates?
+    {
+        transition binding_index >= limit || binding_index >= hashes.length {
+            true -> false,
+            false -> {
+                transition hashes[binding_index] == target_hash {
+                    true -> true,
+                    false -> scan_requires(hashes, binding_index +% 1u64, limit, target_hash)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_sorted_conformance_alias(
+    sorted_aliases: @[NamedConformanceAliasRow],
+    alias_hash: u64
+) -> u32
+    terminates?
+{
+    let total_aliases: u64 = sorted_aliases.length;
+    search_loop(sorted_aliases, alias_hash, 0u64, total_aliases)
+
+    machine search_loop(
+        rows: @[NamedConformanceAliasRow],
+        target_hash: u64,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> STAGE02_ABSENT,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= rows.length {
+                    true -> STAGE02_ABSENT,
+                    false -> {
+                        let row: NamedConformanceAliasRow = rows[midpoint];
+                        transition row.alias_hash == target_hash {
+                            true -> row.conformance_symbol,
+                            false -> {
+                                transition row.alias_hash < target_hash {
+                                    true -> search_loop(rows, target_hash, midpoint +% 1u64, high),
+                                    false -> search_loop(rows, target_hash, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors evidence_forwardings.rs::bind_evidence_forwarding_owners using O(1) root indexing and O(log C) alias lookup.
+public machine bind_evidence_forwarding_owners(
+    machines: @[MachineRootSummary],
+    machine_states: @[MachineStateSummary],
+    requires_binding_hashes: @[u64],
+    sorted_conformance_aliases: @[NamedConformanceAliasRow],
+    forwardings: @mutable [EvidenceForwardingRow],
+    first_forwarding_index: u64
+)
+    terminates?
+{
+    bind_step(machines, machine_states, requires_binding_hashes, sorted_conformance_aliases, forwardings, first_forwarding_index)
+
+    machine bind_step(
+        machine_table: @[MachineRootSummary],
+        state_table: @[MachineStateSummary],
+        requires_hashes: @[u64],
+        aliases: @[NamedConformanceAliasRow],
+        rows: @mutable [EvidenceForwardingRow],
+        forwarding_index: u64
+    )
+        terminates?
+    {
+        transition forwarding_index >= rows.length {
+            true -> {
+            },
+            false -> {
+                let forwarding: EvidenceForwardingRow = rows[forwarding_index];
+                let root_slot: u64 = forwarding.machine_root_index as u64;
+                let has_machine: bool = root_slot < machine_table.length;
+                let updated_machine_symbol: u32 = match has_machine {
+                    false -> forwarding.machine_symbol,
+                    true -> {
+                        let machine_row: MachineRootSummary = machine_table[root_slot];
+                        let state_start: u64 = machine_row.state_start as u64;
+                        let state_end: u64 = state_start +% (machine_row.state_count as u64);
+                        let matched_state: u32 = find_state_symbol_in_range(state_table, state_start, state_end, forwarding.state_name_hash);
+                        match matched_state != STAGE02_ABSENT {
+                            true -> machine_row.machine_symbol,
+                            false -> forwarding.machine_symbol
+                        }
+                    }
+                };
+                let updated_state_symbol: u32 = match has_machine {
+                    false -> forwarding.state_symbol,
+                    true -> {
+                        let machine_row: MachineRootSummary = machine_table[root_slot];
+                        let state_start: u64 = machine_row.state_start as u64;
+                        let state_end: u64 = state_start +% (machine_row.state_count as u64);
+                        let matched_state: u32 = find_state_symbol_in_range(state_table, state_start, state_end, forwarding.state_name_hash);
+                        match matched_state != STAGE02_ABSENT {
+                            true -> matched_state,
+                            false -> forwarding.state_symbol
+                        }
+                    }
+                };
+                let is_incoming: bool = match has_machine {
+                    false -> false,
+                    true -> {
+                        let machine_row: MachineRootSummary = machine_table[root_slot];
+                        match machine_row.machine_symbol == updated_machine_symbol {
+                            false -> false,
+                            true -> {
+                                let requirement_start: u64 = machine_row.requires_binding_start as u64;
+                                let requirement_end: u64 = requirement_start +% (machine_row.requires_binding_count as u64);
+                                has_requires_binding_in_range(requires_hashes, requirement_start, requirement_end, forwarding.source_name_hash)
+                            }
+                        }
+                    }
+                };
+                let updated_source_conformance: u32 = match is_incoming {
+                    true -> forwarding.source_conformance_symbol,
+                    false -> lookup_sorted_conformance_alias(aliases, forwarding.source_name_hash)
+                };
+                rows[forwarding_index] = EvidenceForwardingRow {
+                    machine_root_index: forwarding.machine_root_index,
+                    state_name_hash: forwarding.state_name_hash,
+                    source_name_hash: forwarding.source_name_hash,
+                    machine_symbol: updated_machine_symbol,
+                    state_symbol: updated_state_symbol,
+                    source_conformance_symbol: updated_source_conformance
+                };
+                bind_step(machine_table, state_table, requires_hashes, aliases, rows, forwarding_index +% 1u64)
+            }
+        }
+    }
+}

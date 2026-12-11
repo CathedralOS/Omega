@@ -1,0 +1,296 @@
+/*
+    Stage 02 signature-free trait-requirement resolution and diamond-safe
+    inherited overload compatibility checking.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/signature_free_requirements.rs`
+    over flat zero-allocation tables with O(1) direct trait indexing and dense visited bitmaps.
+*/
+
+public const SIGFREE_ABSENT: u32 = 4294967295u32;
+
+public const SIGFREE_OK: u32 = 0u32;
+public const SIGFREE_ERR_INVALID_PATH: u32 = 1u32;
+public const SIGFREE_ERR_TRAIT_NOT_UNIQUE: u32 = 2u32;
+public const SIGFREE_ERR_REQUIREMENT_NOT_UNIQUE: u32 = 3u32;
+
+public const TRAIT_LOOKUP_NOT_FOUND: u32 = 0u32;
+public const TRAIT_LOOKUP_UNIQUE: u32 = 1u32;
+public const TRAIT_LOOKUP_AMBIGUOUS: u32 = 2u32;
+
+public data TraitNodeRow [copy] {
+    trait_symbol: u32;
+    requirement_start: u32;
+    requirement_count: u32;
+    parent_edge_start: u32;
+    parent_edge_count: u32;
+}
+
+public data TraitRequirementRow [copy] {
+    requirement_symbol: u32;
+    name_hash: u64;
+    is_visible_from_use: bool;
+}
+
+public data SignatureFreeResolutionOutcome [copy] {
+    status: u32;
+    selected_trait_symbol: u32;
+    declaring_trait_symbol: u32;
+    requirement_symbol: u32;
+    candidate_count: u32;
+    overload_owner_trait_symbol: u32;
+}
+
+data CandidateScanState [copy] {
+    candidate_count: u32;
+    first_declaring_trait_symbol: u32;
+    first_requirement_symbol: u32;
+    all_share_first_owner: bool;
+}
+
+machine visited_bitmap_contains(
+    bitmap: @[u64],
+    trait_index: u32
+) -> bool {
+    let word_index: u64 = (trait_index / 64u32) as u64;
+    let bit_offset: u64 = (trait_index % 64u32) as u64;
+    match word_index < bitmap.length {
+        false -> false,
+        true -> (((bitmap[word_index] >> bit_offset) & 1u64) != 0u64)
+    }
+}
+
+machine visited_bitmap_mark(
+    bitmap: @mutable [u64],
+    trait_index: u32
+) {
+    let word_index: u64 = (trait_index / 64u32) as u64;
+    let bit_offset: u64 = (trait_index % 64u32) as u64;
+    match word_index < bitmap.length {
+        true -> {
+            bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
+        },
+        false -> {
+        }
+    }
+}
+
+machine collect_inherited_candidates(
+    traits: @[TraitNodeRow],
+    requirements: @[TraitRequirementRow],
+    parent_trait_indices: @[u32],
+    selected_trait_index: u32,
+    target_name_hash: u64,
+    visited_bitmap: @mutable [u64],
+    work_stack: @mutable [u32]
+) -> CandidateScanState
+    terminates?
+{
+    let initial_state: CandidateScanState = CandidateScanState {
+        candidate_count: 0u32,
+        first_declaring_trait_symbol: SIGFREE_ABSENT,
+        first_requirement_symbol: SIGFREE_ABSENT,
+        all_share_first_owner: true
+    };
+    transition work_stack.length == 0u64 {
+        true -> initial_state,
+        false -> {
+            work_stack[0u64] = selected_trait_index;
+            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, initial_state)
+        }
+    }
+
+    machine scan_trait_requirements(
+        requirement_table: @[TraitRequirementRow],
+        declaring_trait_symbol: u32,
+        target_hash: u64,
+        requirement_index: u64,
+        requirement_end: u64,
+        accumulated: CandidateScanState
+    ) -> CandidateScanState
+        terminates?
+    {
+        transition requirement_index >= requirement_end || requirement_index >= requirement_table.length {
+            true -> accumulated,
+            false -> {
+                let row: TraitRequirementRow = requirement_table[requirement_index];
+                let matches_requirement: bool = row.name_hash == target_hash && row.is_visible_from_use;
+                let updated: CandidateScanState = match matches_requirement {
+                    false -> accumulated,
+                    true -> {
+                        let next_count: u32 = match accumulated.candidate_count < 4294967295u32 {
+                            true -> accumulated.candidate_count + 1u32,
+                            false -> accumulated.candidate_count
+                        };
+                        match accumulated.candidate_count == 0u32 {
+                            true ->
+                                CandidateScanState {
+                                    candidate_count: next_count,
+                                    first_declaring_trait_symbol: declaring_trait_symbol,
+                                    first_requirement_symbol: row.requirement_symbol,
+                                    all_share_first_owner: true
+                                },
+                            false ->
+                                CandidateScanState {
+                                    candidate_count: next_count,
+                                    first_declaring_trait_symbol: accumulated.first_declaring_trait_symbol,
+                                    first_requirement_symbol: accumulated.first_requirement_symbol,
+                                    all_share_first_owner: accumulated.all_share_first_owner && declaring_trait_symbol == accumulated.first_declaring_trait_symbol
+                                }
+                        }
+                    }
+                };
+                scan_trait_requirements(requirement_table, declaring_trait_symbol, target_hash, requirement_index +% 1u64, requirement_end, updated)
+            }
+        }
+    }
+
+    machine push_parents(
+        parent_edges: @[u32],
+        stack: @mutable [u32],
+        edge_index: u64,
+        edge_end: u64,
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition edge_index >= edge_end || edge_index >= parent_edges.length {
+            true -> stack_depth,
+            false -> {
+                let next_depth: u64 = match stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = parent_edges[edge_index];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_parents(parent_edges, stack, edge_index +% 1u64, edge_end, next_depth)
+            }
+        }
+    }
+
+    machine depth_first_loop(
+        trait_table: @[TraitNodeRow],
+        requirement_table: @[TraitRequirementRow],
+        parent_edges: @[u32],
+        target_hash: u64,
+        visited: @mutable [u64],
+        stack: @mutable [u32],
+        stack_depth: u64,
+        accumulated: CandidateScanState
+    ) -> CandidateScanState
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> accumulated,
+            false -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                transition top_slot >= stack.length {
+                    true -> accumulated,
+                    false -> {
+                        let current_trait_index: u32 = stack[top_slot];
+                        let trait_slot: u64 = current_trait_index as u64;
+                        transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
+                            true -> depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, accumulated),
+                            false -> {
+                                visited_bitmap_mark(visited, current_trait_index);
+                                let trait_row: TraitNodeRow = trait_table[trait_slot];
+                                let requirement_start: u64 = trait_row.requirement_start as u64;
+                                let requirement_end: u64 = requirement_start +% (trait_row.requirement_count as u64);
+                                let next_state: CandidateScanState = scan_trait_requirements(
+                                    requirement_table,
+                                    trait_row.trait_symbol,
+                                    target_hash,
+                                    requirement_start,
+                                    requirement_end,
+                                    accumulated
+                                );
+                                let edge_start: u64 = trait_row.parent_edge_start as u64;
+                                let edge_end: u64 = edge_start +% (trait_row.parent_edge_count as u64);
+                                let next_depth: u64 = push_parents(parent_edges, stack, edge_start, edge_end, top_slot);
+                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, next_depth, next_state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors signature_free_requirements.rs::resolve_signature_free_requirement + collect_ambiguous_use.
+public machine resolve_signature_free_requirement(
+    path_segment_count: u32,
+    trait_lookup_kind: u32,
+    unique_trait_index: u32,
+    target_requirement_name_hash: u64,
+    traits: @[TraitNodeRow],
+    requirements: @[TraitRequirementRow],
+    parent_trait_indices: @[u32],
+    visited_bitmap: @mutable [u64],
+    work_stack: @mutable [u32]
+) -> SignatureFreeResolutionOutcome
+    terminates?
+{
+    transition path_segment_count < 2u32 {
+        true ->
+            SignatureFreeResolutionOutcome {
+                status: SIGFREE_ERR_INVALID_PATH,
+                selected_trait_symbol: SIGFREE_ABSENT,
+                declaring_trait_symbol: SIGFREE_ABSENT,
+                requirement_symbol: SIGFREE_ABSENT,
+                candidate_count: 0u32,
+                overload_owner_trait_symbol: SIGFREE_ABSENT
+            },
+        false -> {
+            let trait_slot: u64 = unique_trait_index as u64;
+            transition trait_lookup_kind != TRAIT_LOOKUP_UNIQUE || trait_slot >= traits.length {
+                true ->
+                    SignatureFreeResolutionOutcome {
+                        status: SIGFREE_ERR_TRAIT_NOT_UNIQUE,
+                        selected_trait_symbol: SIGFREE_ABSENT,
+                        declaring_trait_symbol: SIGFREE_ABSENT,
+                        requirement_symbol: SIGFREE_ABSENT,
+                        candidate_count: 0u32,
+                        overload_owner_trait_symbol: SIGFREE_ABSENT
+                    },
+                false -> {
+                    let selected_trait_symbol: u32 = traits[trait_slot].trait_symbol;
+                    let scanned: CandidateScanState = collect_inherited_candidates(
+                        traits,
+                        requirements,
+                        parent_trait_indices,
+                        unique_trait_index,
+                        target_requirement_name_hash,
+                        visited_bitmap,
+                        work_stack
+                    );
+                    transition scanned.candidate_count == 1u32 {
+                        true ->
+                            SignatureFreeResolutionOutcome {
+                                status: SIGFREE_OK,
+                                selected_trait_symbol: selected_trait_symbol,
+                                declaring_trait_symbol: scanned.first_declaring_trait_symbol,
+                                requirement_symbol: scanned.first_requirement_symbol,
+                                candidate_count: 1u32,
+                                overload_owner_trait_symbol: scanned.first_declaring_trait_symbol
+                            },
+                        false -> {
+                            let overload_owner: u32 = match scanned.candidate_count > 1u32 && scanned.all_share_first_owner {
+                                true -> scanned.first_declaring_trait_symbol,
+                                false -> selected_trait_symbol
+                            };
+                            SignatureFreeResolutionOutcome {
+                                status: SIGFREE_ERR_REQUIREMENT_NOT_UNIQUE,
+                                selected_trait_symbol: selected_trait_symbol,
+                                declaring_trait_symbol: SIGFREE_ABSENT,
+                                requirement_symbol: SIGFREE_ABSENT,
+                                candidate_count: scanned.candidate_count,
+                                overload_owner_trait_symbol: overload_owner
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

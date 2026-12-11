@@ -75,13 +75,12 @@ fn inherited_requirement_candidates<'program>(
     use_span: source_text::SourceSpan,
 ) -> Vec<(&'program TraitDefinition, &'program StateSignature)> {
     let mut pending = vec![selected_trait];
-    let mut visited = Vec::new();
+    let mut visited = arena::HandleSet::new();
     let mut requirements = Vec::new();
     while let Some(declaration) = pending.pop() {
-        if visited.contains(&declaration.symbol) {
+        if !visited.insert(declaration.symbol) {
             continue;
         }
-        visited.push(declaration.symbol);
         requirements.extend(
             program
                 .trait_machine_signatures(declaration.machines)
@@ -119,33 +118,29 @@ pub(crate) fn signature_free_trait_candidates<'program>(
     trait_name: &str,
     use_span: source_text::SourceSpan,
 ) -> Vec<&'program TraitDefinition> {
-    let selected = program
+    match program
         .symbols
         .lookup_signature_free_top_level_from_source_matching(
             trait_name,
             &[symbols::SymbolKind::Trait],
             use_span,
             |_| true,
-        );
-    if matches!(selected, crate::source_symbols::SymbolLookup::NotFound) {
-        return Vec::new();
-    }
-    program
-        .traits
-        .iter()
-        .filter(|definition| lookup_contains(selected, definition.symbol))
-        .collect()
-}
-
-fn lookup_contains(
-    lookup: crate::source_symbols::SymbolLookup,
-    symbol: symbols::SymbolHandle,
-) -> bool {
-    match lookup {
-        crate::source_symbols::SymbolLookup::NotFound => false,
-        crate::source_symbols::SymbolLookup::Unique(selected) => selected == symbol,
+        ) {
+        crate::source_symbols::SymbolLookup::NotFound => Vec::new(),
+        crate::source_symbols::SymbolLookup::Unique(selected) => {
+            program.trait_definition(selected).into_iter().collect()
+        }
         crate::source_symbols::SymbolLookup::Ambiguous { first, second } => {
-            first == symbol || second == symbol
+            let mut matches = Vec::with_capacity(2);
+            if let Some(definition) = program.trait_definition(first) {
+                matches.push(definition);
+            }
+            if second != first
+                && let Some(definition) = program.trait_definition(second)
+            {
+                matches.push(definition);
+            }
+            matches
         }
     }
 }
@@ -380,8 +375,8 @@ pub(crate) fn bind_requirement_binding_expressions(
             continue;
         };
         let path = [binding.trait_name.clone(), binding.requirement.clone()];
-        let rendered = format!("{}::{}", binding.trait_name, binding.requirement);
         let exact = resolve_signature_free_requirement(program, &path).map_err(|error| {
+            let rendered = format!("{}::{}", binding.trait_name, binding.requirement);
             let reason = match error {
                 SignatureFreeRequirementResolutionError::InvalidPath => {
                     format!("binding expression `{rendered}` must name an exact `Trait::requirement`")

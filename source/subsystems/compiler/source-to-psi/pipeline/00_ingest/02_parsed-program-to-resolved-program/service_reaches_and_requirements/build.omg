@@ -1,0 +1,8 @@
+use service_reaches_and_requirements_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_service_reaches_and_requirements" };
+    _ = builder.tests.group::<|service_reaches_and_requirements_test|::Stage02ServiceReachesAndRequirementsTests::run>();
+}
