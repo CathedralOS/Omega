@@ -1,0 +1,14 @@
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/process_exit_native.omg;
+
+machine entry_start() reaches |process_exit|::ProcessExit {
+    let input: [u8; 32] = [1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8];
+    mutable output: [u8; 16];
+    asm { vextracti128_low_u8x32 output, input }
+    transition output[0] == 1u8 {
+        true -> pass(),
+        false -> fail()
+    }
+    machine pass() { |process_exit_native|::ProcessExitPrimitive(0); }
+    machine fail() { |process_exit_native|::ProcessExitPrimitive(1); }
+}

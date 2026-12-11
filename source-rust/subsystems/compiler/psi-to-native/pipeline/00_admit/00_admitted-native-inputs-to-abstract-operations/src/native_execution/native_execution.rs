@@ -15,7 +15,7 @@ pub fn prepare_program(
     authorization: &psi_authorization::AdmittedTerminalArtifact,
 ) -> Result<PreparedNativeExecution, Vec<Diagnostic>> {
     let binding = proposal.scope_source().program(authorization)?;
-    let scope = derive_native_scope(binding)?;
+    let scope = derive_native_scope(binding, proposal.providers().x86_scalar_fma)?;
     let program = provider_bindings::bind(proposal, authorization, scope)?;
     let root = proposal.scope_source().root();
     let progress_scope = match root {
@@ -71,7 +71,7 @@ pub fn prepare_callable<'a>(
         execution
             .checked_providers()
             .callable(artifact, proposal.scope_source(), entry)?;
-    let scope = derive_native_scope(binding)?;
+    let scope = derive_native_scope(binding, proposal.providers().x86_scalar_fma)?;
     let coverage =
         provider_bindings::callable_coverage(proposal, artifact, &scope, execution.selection())?;
     if let terminal_psi::TargetMachineCallable::Machine(entry_machine) = entry {

@@ -1,0 +1,6 @@
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "packed_feature" };
+    builder.x86_deployment_features = X86DeploymentFeatures::Baseline;
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+}

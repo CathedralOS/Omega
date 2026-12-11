@@ -126,6 +126,9 @@ fn scope_with_roots(
         )
         .map_err(|reason| NativeExecutionScopeError::TargetContext(reason.to_string()))?;
     TargetReach::derive(ScopeInputs {
+        features: target::target_profile_baseline_features(
+            target::TargetProfile::from_canonical_target_name(target).unwrap(),
+        ),
         profile: target::TargetProfile::from_canonical_target_name(target).unwrap(),
         artifact: reloaded.view(),
         entry,
@@ -716,6 +719,9 @@ fn emission_records_a_callback_only_when_its_registrar_runs() {
     ];
     for (entry, reached) in [(machine_id(1), false), (machine_id(2), true)] {
         let scope = TargetReach::derive(ScopeInputs {
+            features: target::target_profile_baseline_features(
+                target::TargetProfile::from_canonical_target_name("windows_x86_64").unwrap(),
+            ),
             profile: target::TargetProfile::from_canonical_target_name("windows_x86_64").unwrap(),
             artifact: artifact.view(),
             entry,

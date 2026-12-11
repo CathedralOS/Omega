@@ -727,3 +727,49 @@ machine entry_start() reaches |process_exit|::ProcessExit terminates? {
     );
     assert_eq!(native.status.code(), psi.status.code());
 }
+
+#[test]
+fn packed_feature_admission_matches_the_build_deployment() {
+    let template = include_str!("../../../fixtures/packed_feature_admission/build.omg");
+    for (source, mnemonic, feature) in [
+        (
+            include_str!("../../../fixtures/packed_feature_admission/fma.omg"),
+            "vfmaddps",
+            "fma3",
+        ),
+        (
+            include_str!("../../../fixtures/packed_feature_admission/extract.omg"),
+            "vextracti128_low_u8x32",
+            "avx2",
+        ),
+    ] {
+        for (profile, target, accepts) in [
+            ("Baseline", "linux_x86_64", false),
+            ("AvxFma3", "linux_x86_64", feature == "fma3"),
+            ("Baseline", "linux_arm64", true),
+        ] {
+            let build = template
+                .replace("::Baseline", &format!("::{profile}"))
+                .replace("linux_x86_64", target);
+            let project = stage(
+                "packed_feature",
+                &[("build.omg", &build), ("main.omg", source)],
+            );
+            for command in ["--check", "build"] {
+                let result = omega(project.path(), &[command, "--target", target, "build.omg"]);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert_eq!(
+                    result.status.success(),
+                    accepts,
+                    "{command} {mnemonic} {profile} {target}: {stderr}"
+                );
+                if !accepts {
+                    assert!(
+                        stderr.contains(mnemonic) && stderr.contains(feature),
+                        "{stderr}"
+                    );
+                }
+            }
+        }
+    }
+}

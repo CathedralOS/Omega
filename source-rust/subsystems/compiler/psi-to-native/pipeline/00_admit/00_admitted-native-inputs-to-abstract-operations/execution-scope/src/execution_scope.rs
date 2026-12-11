@@ -3,6 +3,7 @@
 
 #[path = "assembly_returns/assembly_returns.rs"]
 mod assembly_returns;
+mod simd;
 
 use native_execution_reach::{ExecutionReach, ReachedCallback};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
@@ -14,8 +15,10 @@ use terminal_semantics::closed_owned_sequence_bounds;
 /// Follow the selected entry and provider edges in the checked program.
 pub fn derive_native_scope(
     binding: NativeScopeBinding<'_>,
+    deployment: Option<target::AdmittedX86ScalarFmaProvider>,
 ) -> Result<NativeExecutionScope, Vec<diagnostics::Diagnostic>> {
     let reach = TargetReach::derive(ScopeInputs {
+        features: simd::deployment_features(binding.profile(), deployment),
         profile: binding.profile(),
         artifact: binding.artifact(),
         entry: binding.entry(),
@@ -51,6 +54,7 @@ pub fn derive_native_scope(
 
 /// Sources of native calls for one checked proposal and entry.
 struct ScopeInputs<'a> {
+    features: Option<target::TargetBaselineFeatures>,
     profile: target::TargetProfile,
     artifact: terminal_codec::TerminalArtifactView<'a>,
     entry: MachineId,
@@ -132,6 +136,7 @@ struct ScopeBoundaryIndex<'a> {
 impl TargetReach {
     fn derive(input: ScopeInputs<'_>) -> Result<Self, NativeExecutionScopeError> {
         let ScopeInputs {
+            features,
             profile,
             artifact,
             entry,
@@ -286,6 +291,7 @@ impl TargetReach {
                     )));
                 }
                 for operation in &block.operations {
+                    simd::check(&operation.kind, features, target)?;
                     if profile.is_wasm() {
                         if !installed_helpers.is_empty()
                             && installed_helpers

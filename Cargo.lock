@@ -1245,6 +1245,7 @@ dependencies = [
  "calling-conventions",
  "diagnostics",
  "function-identity",
+ "language-core",
  "native-execution-reach",
  "operation-operands",
  "provider-correspondence",
