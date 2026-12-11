@@ -4,7 +4,6 @@ use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use access_vocabulary::StableCapability;
-use std::collections::BTreeSet;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralAffineDiscard,
     StructuralPathQualification, StructuralPathSegment, TerminalAccessLifecyclePlan,
@@ -228,7 +227,7 @@ impl TerminalExecution<'_> {
         let selected = |region: &StructuralAffineDiscard| {
             storage.case_at_projection(self, &value, &region.path)
         };
-        let mut expected_claims = BTreeSet::from([extent_path.clone()]);
+        let mut expected_claims = crate::SortedIdSet::from_iter([extent_path.clone()]);
         for path in &custody.claim_paths {
             let mut destination = value_path.clone();
             destination.extend_from_slice(path);

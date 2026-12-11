@@ -101,7 +101,7 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let mut expected = BTreeSet::new();
+        let mut expected = crate::SortedIdSet::new();
         for claim in &custody.claim_paths {
             if let Some(suffix) = claim.strip_prefix(field_path) {
                 if !expected.insert(suffix.to_vec()) {

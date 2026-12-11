@@ -308,7 +308,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn bind_expected_access_claims(
         &self,
         result: &terminal_psi::StructuralOperationResult,
-        expected: &mut std::collections::BTreeSet<Vec<terminal_psi::StructuralPathSegment>>,
+        expected: &mut crate::SortedIdSet<Vec<terminal_psi::StructuralPathSegment>>,
         selected: &impl Fn(
             &terminal_psi::StructuralAffineDiscard,
         ) -> Option<semantic_vocabulary::StructuralCaseId>,

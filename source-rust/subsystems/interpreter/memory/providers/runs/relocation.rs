@@ -9,7 +9,6 @@ use crate::storage::byte_sequences::storage::ByteSequenceStorage;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use semantic_vocabulary::IntegerValue;
-use std::collections::BTreeSet;
 use terminal_psi::{
     BoundaryMachineDeclaration, Operation, OperationKind, StructuralPathQualification,
     StructuralPathSegment, TerminalAccessLifecyclePlan, TerminalAccessOwner,
@@ -296,7 +295,8 @@ impl TerminalExecution<'_> {
             structural_arguments,
             completion_receipts,
         )?;
-        let mut expected = BTreeSet::from([new_backing_home.path.clone(), vacated_path]);
+        let mut expected =
+            crate::SortedIdSet::from_iter([new_backing_home.path.clone(), vacated_path]);
         self.bind_expected_access_claims(result, &mut expected, &selected, |binding| {
             crate::engine::custody::bind_result_claim(&mut claims, binding, result)
         })?;
