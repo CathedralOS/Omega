@@ -141,7 +141,8 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         argument: &mut StaticMachineArgument,
     ) {
-        if !argument.type_reference.is_valid()
+        if (!self.static_name_substitutions.is_empty() || !self.scoped_arguments.is_empty())
+            && !argument.type_reference.is_valid()
             && argument.application.is_none()
             && argument.const_literal.is_none()
             && argument.evidence_projection.is_none()
@@ -149,24 +150,28 @@ impl SyntaxCopy<'_> {
         {
             // An alias formal is selected at this authored operand. A copied
             // header may also supply a lexical argument by its original name.
-            let exact =
-                self.static_name_substitutions
-                    .iter()
-                    .find_map(|(site, spelling, actual)| {
-                        (*site == name.source_span() && spelling == name.as_str(other))
-                            .then_some(*actual)
-                    });
-            if let Some(actual) = exact {
-                *argument = StaticMachineArgument {
-                    type_reference: actual,
-                    ..Default::default()
-                };
-                return;
+            let name_str = name.as_str(other);
+            let name_span = name.source_span();
+            if !self.static_name_substitutions.is_empty() {
+                let exact =
+                    self.static_name_substitutions
+                        .iter()
+                        .find_map(|(site, spelling, actual)| {
+                            (*site == name_span && spelling == name_str).then_some(*actual)
+                        });
+                if let Some(actual) = exact {
+                    *argument = StaticMachineArgument {
+                        type_reference: actual,
+                        ..Default::default()
+                    };
+                    return;
+                }
             }
-            if let Some(actual) = self
-                .scoped_arguments
-                .iter()
-                .find(|arg| arg.binder == name.as_str(other))
+            if !self.scoped_arguments.is_empty()
+                && let Some(actual) = self
+                    .scoped_arguments
+                    .iter()
+                    .find(|arg| arg.binder == name_str)
             {
                 *argument = self.static_argument_for_actual(actual.ty);
                 return;
@@ -196,6 +201,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<StateHandle>,
     ) -> HandleSpan<StateHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.state_handles(span).iter().copied(),
             |this, handle| {
@@ -222,6 +230,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<StateSignatureHandle>,
     ) -> HandleSpan<StateSignatureHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.state_signatures(span).iter().copied(),
             |this, handle| {
@@ -251,6 +262,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<StateParameterHandle>,
     ) -> HandleSpan<StateParameterHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.state_parameters(span).iter().copied(),
             |this, handle| {
@@ -274,6 +288,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<StatementHandle>,
     ) -> HandleSpan<StatementHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.items.statements(span).iter().copied(),
             |this, handle| {
@@ -507,18 +524,33 @@ impl SyntaxCopy<'_> {
                 ))
             }
             StatementNode::Transition(transition) => {
-                let patterns = other
-                    .statements
-                    .transition_patterns(transition.patterns)
-                    .iter()
-                    .map(|source| crate::statement::TransitionPattern {
-                        is_structural: source.is_structural,
-                        subject: self.copy_expression_handle(other, source.subject),
-                        capture: self.copy_match_subject(other, source.capture),
-                        pattern: self.copy_destructure_pattern(other, source.pattern),
-                    })
-                    .collect::<Vec<_>>();
-                let patterns = self.statements.insert_transition_patterns(patterns);
+                let patterns = if transition.patterns.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let patterns = other
+                        .statements
+                        .transition_patterns(transition.patterns)
+                        .iter()
+                        .map(|source| crate::statement::TransitionPattern {
+                            is_structural: source.is_structural,
+                            subject: self.copy_expression_handle(other, source.subject),
+                            capture: self.copy_match_subject(other, source.capture),
+                            pattern: self.copy_destructure_pattern(other, source.pattern),
+                        })
+                        .collect::<Vec<_>>();
+                    self.statements.insert_transition_patterns(patterns)
+                };
+                let proof_selectors = if transition.proof_selectors.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    self.statements.insert_outcome_proof_selectors(
+                        other
+                            .statements
+                            .outcome_proof_selectors(transition.proof_selectors)
+                            .iter()
+                            .cloned(),
+                    )
+                };
                 StatementNode::Transition(TableTransition {
                     patterns,
                     target: self.copy_transition_target(other, transition.target),
@@ -529,13 +561,7 @@ impl SyntaxCopy<'_> {
                             self.copy_expression_handle(other, expression),
                         ),
                     },
-                    proof_selectors: self.statements.insert_outcome_proof_selectors(
-                        other
-                            .statements
-                            .outcome_proof_selectors(transition.proof_selectors)
-                            .iter()
-                            .cloned(),
-                    ),
+                    proof_selectors,
                     exit: transition.exit,
                     subject_count: transition.subject_count,
                     ends_dispatch: transition.ends_dispatch,
@@ -576,27 +602,30 @@ impl SyntaxCopy<'_> {
             return TypeReferenceHandle::invalid();
         }
 
-        let supplied = self
-            .type_substitutions
-            .iter()
-            .find_map(|(source, actual)| (*source == handle).then_some(*actual));
+        let supplied = if self.type_substitutions.is_empty() {
+            None
+        } else {
+            self.type_substitutions
+                .iter()
+                .find_map(|(source, actual)| (*source == handle).then_some(*actual))
+        };
         let lexical = if !self.scoped_arguments.is_empty()
             && let TypeReferenceNode::Named(name) = other.type_references.type_reference(handle)
         {
+            let name_str = name.as_str(other);
             self.scoped_arguments
                 .iter()
-                .find(|arg| arg.binder == name.as_str(other))
+                .find(|arg| arg.binder == name_str)
                 .map(|arg| arg.ty)
         } else {
             None
         };
         if let Some(actual) = supplied.or(lexical) {
-            let origins = other
+            let mut origins = other
                 .type_references
                 .type_alias_applications(handle)
-                .cloned()
-                .collect::<Vec<_>>();
-            if origins.is_empty() && lexical.is_none() {
+                .peekable();
+            if origins.peek().is_none() && lexical.is_none() {
                 self.supplied_type_copies.push(actual);
                 return actual;
             }
@@ -649,28 +678,40 @@ impl SyntaxCopy<'_> {
                             self.copy_type_reference_handle(other, *use_type),
                         )
                     }
-                    crate::types::FixedArrayLength::ConstParameter(name) => self
-                        .static_name_substitutions
-                        .iter()
-                        .find_map(|(span, spelling, actual)| {
-                            (*span == name.source_span() && spelling == name.as_str(other))
-                                .then_some(crate::types::FixedArrayLength::Expression(*actual))
-                        })
-                        .or_else(|| {
-                            let actual = self
-                                .scoped_arguments
+                    crate::types::FixedArrayLength::ConstParameter(name) => {
+                        if self.static_name_substitutions.is_empty()
+                            && self.scoped_arguments.is_empty()
+                        {
+                            length.clone()
+                        } else {
+                            let name_str = name.as_str(other);
+                            let name_span = name.source_span();
+                            self.static_name_substitutions
                                 .iter()
-                                .find(|argument| argument.binder == name.as_str(other))?
-                                .ty;
-                            if let TypeReferenceNode::Named(value) =
-                                self.type_references.type_reference(actual)
-                                && let Ok(length) = value.as_str(&**self).parse()
-                            {
-                                return Some(crate::types::FixedArrayLength::Literal(length));
-                            }
-                            Some(crate::types::FixedArrayLength::Expression(actual))
-                        })
-                        .unwrap_or_else(|| length.clone()),
+                                .find_map(|(span, spelling, actual)| {
+                                    (*span == name_span && spelling == name_str).then_some(
+                                        crate::types::FixedArrayLength::Expression(*actual),
+                                    )
+                                })
+                                .or_else(|| {
+                                    let actual = self
+                                        .scoped_arguments
+                                        .iter()
+                                        .find(|argument| argument.binder == name_str)?
+                                        .ty;
+                                    if let TypeReferenceNode::Named(value) =
+                                        self.type_references.type_reference(actual)
+                                        && let Ok(length) = value.as_str(&**self).parse()
+                                    {
+                                        return Some(crate::types::FixedArrayLength::Literal(
+                                            length,
+                                        ));
+                                    }
+                                    Some(crate::types::FixedArrayLength::Expression(actual))
+                                })
+                                .unwrap_or_else(|| length.clone())
+                        }
+                    }
                     length => length.clone(),
                 };
                 self.type_references
@@ -757,21 +798,18 @@ impl SyntaxCopy<'_> {
                     .iter()
                     .copied(),
             );
-        }
-        if let Some(normalization) = other.type_references.const_argument_normalization(handle)
-            && normalization.authored_expression.is_valid()
-        {
-            let expression = self.copy_expression_handle(other, normalization.authored_expression);
-            self.type_references
-                .retain_const_argument_expression(copied, expression);
-        }
-        if let Some(normalization) = other.type_references.const_argument_normalization(handle)
-            && normalization.materialized_expression.is_valid()
-        {
-            let expression =
-                self.copy_expression_handle(other, normalization.materialized_expression);
-            self.type_references
-                .retain_const_argument_materialized_expression(copied, expression);
+            if normalization.authored_expression.is_valid() {
+                let expression =
+                    self.copy_expression_handle(other, normalization.authored_expression);
+                self.type_references
+                    .retain_const_argument_expression(copied, expression);
+            }
+            if normalization.materialized_expression.is_valid() {
+                let expression =
+                    self.copy_expression_handle(other, normalization.materialized_expression);
+                self.type_references
+                    .retain_const_argument_materialized_expression(copied, expression);
+            }
         }
         if origin.is_valid() {
             let application = self.copy_type_reference_handle(other, origin);
@@ -803,6 +841,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<TypeReferenceHandle>,
     ) -> HandleSpan<TypeReferenceHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other
                 .type_references
@@ -819,6 +860,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<TypeConstraintNode>,
     ) -> HandleSpan<TypeConstraintNode> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_mapped_span(
             other.type_references.constraints(span),
             |this, constraint| match constraint {
@@ -861,10 +905,10 @@ impl SyntaxCopy<'_> {
         {
             return *copied;
         }
-        let subject = copied_subject.unwrap_or_else(|| {
-            self.copy_expression_handle(other, other.expressions.match_subject(capture).subject)
-        });
-        let copied = match other.expressions.match_subject(capture).purpose {
+        let captured = other.expressions.match_subject(capture);
+        let subject =
+            copied_subject.unwrap_or_else(|| self.copy_expression_handle(other, captured.subject));
+        let copied = match captured.purpose {
             crate::expression::SubjectCapturePurpose::Match => {
                 self.expressions.insert_match_subject(subject)
             }
@@ -887,6 +931,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         fields: HandleSpan<crate::expression::TableMatchField>,
     ) -> HandleSpan<crate::expression::TableMatchField> {
+        if fields.is_empty() {
+            return HandleSpan::empty();
+        }
         use crate::expression::{MatchFieldAction, TableMatchField};
         let fields = other
             .expressions
@@ -916,13 +963,17 @@ impl SyntaxCopy<'_> {
         let head = self.copy_expression_handle(other, pattern.head);
         let fields = self.copy_match_fields(other, pattern.fields);
         let guard = self.copy_expression_handle(other, pattern.guard);
-        let proof_selectors = self.statements.insert_outcome_proof_selectors(
-            other
-                .statements
-                .outcome_proof_selectors(pattern.proof_selectors)
-                .iter()
-                .cloned(),
-        );
+        let proof_selectors = if pattern.proof_selectors.is_empty() {
+            HandleSpan::empty()
+        } else {
+            self.statements.insert_outcome_proof_selectors(
+                other
+                    .statements
+                    .outcome_proof_selectors(pattern.proof_selectors)
+                    .iter()
+                    .cloned(),
+            )
+        };
         TableDestructurePattern {
             subject_binding: self.copy_expression_handle(other, pattern.subject_binding),
             application_type: self.copy_type_reference_handle(other, pattern.application_type),
@@ -960,53 +1011,73 @@ impl SyntaxCopy<'_> {
 
         let expression = match other.expressions.expression(handle) {
             ExpressionNode::Match(dispatch) => {
-                let captures = other
-                    .expressions
-                    .match_captures(*dispatch)
-                    .iter()
-                    .map(|&capture| self.copy_match_subject(other, capture))
-                    .collect::<Vec<_>>();
-                let subjects = self.expressions.insert_match_captures(captures);
-                let mut arms =
-                    Vec::with_capacity(other.expressions.match_arms(dispatch.arms).len());
-                for arm in other.expressions.match_arms(dispatch.arms) {
-                    let patterns = other
+                let subjects = if dispatch.subjects.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let captures = other
                         .expressions
-                        .match_patterns(arm.patterns)
+                        .match_captures(*dispatch)
                         .iter()
-                        .map(|pattern| match *pattern {
-                            MatchPattern::Value(value) => {
-                                MatchPattern::Value(self.copy_expression_handle(other, value))
-                            }
-                            MatchPattern::Wildcard => MatchPattern::Wildcard,
-                            MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
-                                self.copy_destructure_pattern(other, pattern),
-                            ),
-                        })
+                        .map(|&capture| self.copy_match_subject(other, capture))
                         .collect::<Vec<_>>();
-                    arms.push(TableMatchArm {
-                        patterns: self.expressions.insert_match_patterns(patterns),
-                        guard: self.copy_expression_handle(other, arm.guard),
-                        value: self.copy_expression_handle(other, arm.value),
-                        source_span: arm.source_span,
-                    });
-                }
-                let arms = self.expressions.insert_match_arms(arms);
+                    self.expressions.insert_match_captures(captures)
+                };
+                let arms = if dispatch.arms.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let source_arms = other.expressions.match_arms(dispatch.arms);
+                    let mut arms = Vec::with_capacity(source_arms.len());
+                    for arm in source_arms {
+                        let patterns = if arm.patterns.is_empty() {
+                            HandleSpan::empty()
+                        } else {
+                            let patterns = other
+                                .expressions
+                                .match_patterns(arm.patterns)
+                                .iter()
+                                .map(|pattern| match *pattern {
+                                    MatchPattern::Value(value) => MatchPattern::Value(
+                                        self.copy_expression_handle(other, value),
+                                    ),
+                                    MatchPattern::Wildcard => MatchPattern::Wildcard,
+                                    MatchPattern::Destructure(pattern) => {
+                                        MatchPattern::Destructure(
+                                            self.copy_destructure_pattern(other, pattern),
+                                        )
+                                    }
+                                })
+                                .collect::<Vec<_>>();
+                            self.expressions.insert_match_patterns(patterns)
+                        };
+                        arms.push(TableMatchArm {
+                            patterns,
+                            guard: self.copy_expression_handle(other, arm.guard),
+                            value: self.copy_expression_handle(other, arm.value),
+                            source_span: arm.source_span,
+                        });
+                    }
+                    self.expressions.insert_match_arms(arms)
+                };
                 ExpressionNode::Match(TableMatchExpression { subjects, arms })
             }
             ExpressionNode::Block(block) => {
-                let statements = other
-                    .statements
-                    .block_statements(block.statements)
-                    .iter()
-                    .map(|statement| {
-                        let statement =
-                            self.copy_statement_node(other, other.statements.statement(*statement));
-                        self.statements.insert(statement)
-                    })
-                    .collect::<Vec<_>>();
+                let statements = if block.statements.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let statements = other
+                        .statements
+                        .block_statements(block.statements)
+                        .iter()
+                        .map(|statement| {
+                            let statement = self
+                                .copy_statement_node(other, other.statements.statement(*statement));
+                            self.statements.insert(statement)
+                        })
+                        .collect::<Vec<_>>();
+                    self.statements.insert_block_statements(statements)
+                };
                 ExpressionNode::Block(crate::expression::TableBlockExpression {
-                    statements: self.statements.insert_block_statements(statements),
+                    statements,
                     tail: if block.tail.is_valid() {
                         self.copy_expression_handle(other, block.tail)
                     } else {
@@ -1058,11 +1129,14 @@ impl SyntaxCopy<'_> {
                 receiver: self.copy_expression_handle(other, call.receiver),
                 target: call.target.clone(),
                 lifetime_arguments: call.lifetime_arguments.clone(),
-                machine_arguments: call
-                    .machine_arguments
-                    .iter()
-                    .map(|argument| self.copy_static_machine_argument(other, argument))
-                    .collect(),
+                machine_arguments: if call.machine_arguments.is_empty() {
+                    Box::default()
+                } else {
+                    call.machine_arguments
+                        .iter()
+                        .map(|argument| self.copy_static_machine_argument(other, argument))
+                        .collect()
+                },
                 arguments: self.copy_expression_handle_list(other, call.arguments),
                 evidence_arguments: call.evidence_arguments.clone(),
                 operational_acknowledgement: call.operational_acknowledgement,
@@ -1098,14 +1172,19 @@ impl SyntaxCopy<'_> {
                 members: path,
                 application: path_application,
             } => {
-                let mut selection = StaticMachineArgument {
-                    application: path_application.clone(),
-                    ..Default::default()
+                let application = if path_application.is_some() {
+                    let mut selection = StaticMachineArgument {
+                        application: path_application.clone(),
+                        ..Default::default()
+                    };
+                    self.remap_static_machine_argument(other, &mut selection);
+                    selection.application
+                } else {
+                    None
                 };
-                self.remap_static_machine_argument(other, &mut selection);
                 ExpressionNode::Name {
-                    members: self.copy_expression_identifier_span(other, path.to_owned()),
-                    application: selection.application,
+                    members: self.copy_expression_identifier_span(other, *path),
+                    application,
                 }
             }
             ExpressionNode::Range(range) => ExpressionNode::Range(TableRangeExpression {
@@ -1169,6 +1248,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<ExpressionHandle>,
     ) -> HandleSpan<ExpressionHandle> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         let copied_handles: Vec<_> = other
             .expressions
             .expression_handles(span)
@@ -1185,6 +1267,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<TableStructLiteralField>,
     ) -> HandleSpan<TableStructLiteralField> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         let copied_fields: Vec<_> = other
             .expressions
             .struct_fields(span)
@@ -1204,6 +1289,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<Identifier>,
     ) -> HandleSpan<Identifier> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_span(
             other.items.identifier_path_members(span).iter().cloned(),
             |this, member| this.items.append_identifier_path_member(member),
@@ -1215,6 +1303,9 @@ impl SyntaxCopy<'_> {
         other: &SyntaxTrees,
         span: HandleSpan<Identifier>,
     ) -> HandleSpan<Identifier> {
+        if span.is_empty() {
+            return HandleSpan::empty();
+        }
         self.copy_span(
             other
                 .expressions
@@ -1245,8 +1336,12 @@ impl SyntaxCopy<'_> {
     pub(crate) fn copy_span<T>(
         &mut self,
         values: impl IntoIterator<Item = T>,
-        append: impl FnMut(&mut Self, T) -> Handle<T>,
+        mut append: impl FnMut(&mut Self, T) -> Handle<T>,
     ) -> HandleSpan<T> {
-        self.copy_mapped_span(values, |_, value| value, append)
+        let mut span = HandleSpan::empty();
+        for value in values {
+            span.push_contiguous(append(self, value));
+        }
+        span
     }
 }

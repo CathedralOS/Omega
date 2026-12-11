@@ -1,0 +1,74 @@
+public data SuppliedTypeDisposition [copy] {
+    case ReuseActualDirect;
+    case FreshOccurrenceAndRetainOrigins;
+}
+
+public data SpanCopyMode [copy] {
+    case SkipEmpty;
+    case DirectAppend;
+    case MapThenAppend;
+}
+
+public data ConstNormalizationCopyPlan [copy] {
+    copy_normalization: bool;
+    copy_authored_expression: bool;
+    copy_materialized_expression: bool;
+}
+
+public machine decide_supplied_type_disposition(
+    from_lexical_binder: bool,
+    alias_origin_count: u64
+) -> SuppliedTypeDisposition {
+    match !from_lexical_binder && alias_origin_count == 0u64 {
+        true -> SuppliedTypeDisposition::ReuseActualDirect,
+        false -> SuppliedTypeDisposition::FreshOccurrenceAndRetainOrigins
+    }
+}
+
+public machine plan_const_normalization_copy(
+    has_normalization: bool,
+    authored_expr_valid: bool,
+    materialized_expr_valid: bool
+) -> ConstNormalizationCopyPlan {
+    match has_normalization {
+        false -> ConstNormalizationCopyPlan {
+                copy_normalization: false,
+                copy_authored_expression: false,
+                copy_materialized_expression: false
+            },
+        true ->
+            ConstNormalizationCopyPlan {
+                copy_normalization: true,
+                copy_authored_expression: authored_expr_valid,
+                copy_materialized_expression: materialized_expr_valid
+            }
+    }
+}
+
+public machine choose_span_copy_mode(
+    count: u64,
+    transforms_elements: bool
+) -> SpanCopyMode {
+    match count == 0u64 {
+        true -> SpanCopyMode::SkipEmpty,
+        false -> {
+            match transforms_elements {
+                true -> SpanCopyMode::MapThenAppend,
+                false -> SpanCopyMode::DirectAppend
+            }
+        }
+    }
+}
+
+public machine needs_static_name_lookup(
+    exact_sub_count: u64,
+    scoped_arg_count: u64
+) -> bool {
+    exact_sub_count > 0u64 || scoped_arg_count > 0u64
+}
+
+public machine name_expression_needs_application_remap(
+    has_application: bool
+) -> bool {
+    has_application
+}
