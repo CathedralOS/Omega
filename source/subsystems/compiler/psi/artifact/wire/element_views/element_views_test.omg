@@ -1,0 +1,187 @@
+use element_views.omg as ev;
+
+public trait ElementViewsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_establish_and_subslice_element_views()
+    satisfies ElementViewsTests::run
+    crashes? Trap
+{
+    let shared_view: |ev|::ViewResultSpec = |ev|::ViewResultSpec {
+        is_structural: true,
+        multiplicity: |ev|::MULT_UNRESTRICTED,
+        quals_empty: true,
+        projected_all_elements_only: true,
+        projected_empty: true,
+        establishments_empty: true,
+        claims_empty: true,
+        shape_kind: |ev|::SHAPE_ELEMENT_VIEW,
+        has_view_access: true,
+        view_access: |ev|::ACCESS_SHARED_BORROW,
+        fixed_descriptor_ok: false,
+        is_fresh_op_result: true,
+        element_type: 42u64
+    };
+    let mut_view_with_proj: |ev|::ViewResultSpec = |ev|::ViewResultSpec {
+        is_structural: true,
+        multiplicity: |ev|::MULT_AFFINE,
+        quals_empty: true,
+        projected_all_elements_only: true,
+        projected_empty: false,
+        establishments_empty: true,
+        claims_empty: true,
+        shape_kind: |ev|::SHAPE_ELEMENT_VIEW,
+        has_view_access: true,
+        view_access: |ev|::ACCESS_MUTABLE_BORROW,
+        fixed_descriptor_ok: false,
+        is_fresh_op_result: true,
+        element_type: 42u64
+    };
+    let empty_doms: [u64; 0] = [];
+    let req_doms: [u64; 1] = [7u64];
+    let contract_ok: [u64; 2] = [3u64, 7u64];
+    let contract_miss: [u64; 1] = [3u64];
+
+    require_true(|ev|::validate_establish_element_view(shared_view, false, @empty_doms[..], @empty_doms[..], false) == |ev|::ERR_OK);
+    require_true(|ev|::validate_establish_element_view(shared_view, true, @empty_doms[..], @empty_doms[..], false) == |ev|::ERR_INVALID_RESULT_SLOT);
+    require_true(|ev|::validate_establish_element_view(mut_view_with_proj, true, @req_doms[..], @contract_ok[..], false) == |ev|::ERR_OK);
+    require_true(|ev|::validate_establish_element_view(mut_view_with_proj, true, @req_doms[..], @contract_miss[..], false) == |ev|::ERR_MEMBERSHIP_UNCOVERED);
+    require_true(|ev|::validate_establish_element_view(mut_view_with_proj, true, @req_doms[..], @contract_miss[..], true) == |ev|::ERR_OK);
+
+    // Subslice checks
+    require_true(|ev|::validate_element_view_subslice(
+        shared_view,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_ELEMENT_VIEW,
+        42u64,
+        true,
+        @empty_doms[..],
+        @empty_doms[..],
+        false
+    ) == |ev|::ERR_OK);
+    require_true(|ev|::validate_element_view_subslice(
+        mut_view_with_proj,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_ELEMENT_VIEW,
+        42u64,
+        true,
+        @req_doms[..],
+        @contract_ok[..],
+        false
+    ) == |ev|::ERR_SUBSLICE_MISMATCH);
+    require_true(|ev|::validate_element_view_subslice(
+        mut_view_with_proj,
+        |ev|::ACCESS_MUTABLE_BORROW,
+        true,
+        |ev|::SHAPE_ELEMENT_VIEW,
+        42u64,
+        false,
+        @req_doms[..],
+        @contract_ok[..],
+        false
+    ) == |ev|::ERR_MEASUREMENT_MISMATCH);
+}
+
+public machine test_fixed_array_length_and_read()
+    satisfies ElementViewsTests::run
+    crashes? Trap
+{
+    let affine_ref: |ev|::ViewResultSpec = |ev|::ViewResultSpec {
+        is_structural: true,
+        multiplicity: |ev|::MULT_AFFINE,
+        quals_empty: true,
+        projected_all_elements_only: true,
+        projected_empty: true,
+        establishments_empty: true,
+        claims_empty: true,
+        shape_kind: |ev|::SHAPE_OTHER,
+        has_view_access: false,
+        view_access: 0u32,
+        fixed_descriptor_ok: false,
+        is_fresh_op_result: true,
+        element_type: 0u64
+    };
+    require_true(|ev|::validate_element_view_fixed_array(
+        affine_ref,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_ELEMENT_VIEW,
+        42u64,
+        true,
+        true,
+        16u64,
+        16u64,
+        42u64,
+        false,
+        true
+    ) == |ev|::ERR_OK);
+    require_true(|ev|::validate_element_view_fixed_array(
+        affine_ref,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_BORROWED_BYTE_VIEW,
+        0u64,
+        true,
+        true,
+        8u64,
+        8u64,
+        1u64,
+        true,
+        true
+    ) == |ev|::ERR_OK);
+    require_true(|ev|::validate_element_view_fixed_array(
+        affine_ref,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_BORROWED_BYTE_VIEW,
+        0u64,
+        true,
+        true,
+        8u64,
+        8u64,
+        1u64,
+        false,
+        true
+    ) == |ev|::ERR_FIXED_ARRAY_EXTENT_ELEM);
+    require_true(|ev|::validate_element_view_fixed_array(
+        affine_ref,
+        |ev|::ACCESS_SHARED_BORROW,
+        true,
+        |ev|::SHAPE_ELEMENT_VIEW,
+        42u64,
+        true,
+        true,
+        16u64,
+        16u64,
+        42u64,
+        false,
+        false
+    ) == |ev|::ERR_MEASUREMENT_MISMATCH);
+
+    require_true(|ev|::validate_element_view_length(|ev|::ACCESS_SHARED_BORROW, true, |ev|::SHAPE_ELEMENT_VIEW, true) == |ev|::ERR_OK);
+    require_true(|ev|::validate_element_view_length(|ev|::ACCESS_WRITE_ONLY_BORROW, true, |ev|::SHAPE_ELEMENT_VIEW, true) == |ev|::ERR_SOURCE_NOT_READABLE);
+    require_true(|ev|::validate_element_view_length(|ev|::ACCESS_SHARED_BORROW, true, |ev|::SHAPE_OTHER, true) == |ev|::ERR_LENGTH_NOT_VIEW);
+
+    require_true(|ev|::validate_element_view_read(|ev|::ACCESS_SHARED_BORROW, true, true, |ev|::SHAPE_ELEMENT_VIEW, true, 64u64, true, 64u64) == |ev|::ERR_OK);
+    require_true(|ev|::validate_element_view_read(|ev|::ACCESS_MUTABLE_BORROW, true, true, |ev|::SHAPE_ELEMENT_VIEW, true, 64u64, true, 64u64) == |ev|::ERR_READ_NOT_SHARED);
+    require_true(|ev|::validate_element_view_read(|ev|::ACCESS_SHARED_BORROW, true, true, |ev|::SHAPE_ELEMENT_VIEW, true, 64u64, true, 32u64) == |ev|::ERR_READ_SCALAR_MISMATCH);
+}

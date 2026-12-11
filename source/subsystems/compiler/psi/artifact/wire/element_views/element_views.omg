@@ -1,0 +1,313 @@
+// Pure Omega port of PSI wire element-views storage foundation validators:
+// element-view result slot checks, establish / mutable-establish / subslice /
+// fixed-array / length / read validation, and universal element membership checks.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/element_views.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_NO_STRUCTURAL_RESULT: u32 = 1u32;
+public const ERR_INVALID_RESULT_SLOT: u32 = 2u32;
+public const ERR_SOURCE_NOT_READABLE: u32 = 3u32;
+public const ERR_SOURCE_UNDECLARED: u32 = 4u32;
+public const ERR_SUBSLICE_MISMATCH: u32 = 5u32;
+public const ERR_MEASUREMENT_MISMATCH: u32 = 6u32;
+public const ERR_FIXED_ARRAY_QUAL: u32 = 7u32;
+public const ERR_FIXED_ARRAY_ACCESS: u32 = 8u32;
+public const ERR_FIXED_ARRAY_SOURCE_SHAPE: u32 = 9u32;
+public const ERR_FIXED_ARRAY_REF_RESULT: u32 = 10u32;
+public const ERR_FIXED_ARRAY_EXTENT_ELEM: u32 = 11u32;
+public const ERR_LENGTH_NOT_VIEW: u32 = 12u32;
+public const ERR_LENGTH_NOT_U64: u32 = 13u32;
+public const ERR_READ_NOT_SHARED: u32 = 14u32;
+public const ERR_READ_NOT_VIEW: u32 = 15u32;
+public const ERR_READ_NO_LEAF: u32 = 16u32;
+public const ERR_READ_SCALAR_MISMATCH: u32 = 17u32;
+public const ERR_MEMBERSHIP_NOT_VIEW: u32 = 18u32;
+public const ERR_MEMBERSHIP_UNCOVERED: u32 = 19u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const SHAPE_OTHER: u32 = 0u32;
+public const SHAPE_ELEMENT_VIEW: u32 = 1u32;
+public const SHAPE_BORROWED_BYTE_VIEW: u32 = 2u32;
+public const SHAPE_BORROWED_BYTE_CARRIER: u32 = 3u32;
+
+public data ViewResultSpec [copy] {
+    is_structural: bool;
+    multiplicity: u32;
+    quals_empty: bool;
+    projected_all_elements_only: bool;
+    projected_empty: bool;
+    establishments_empty: bool;
+    claims_empty: bool;
+    shape_kind: u32;
+    has_view_access: bool;
+    view_access: u32;
+    fixed_descriptor_ok: bool;
+    is_fresh_op_result: bool;
+    element_type: u64;
+}
+
+public machine element_view_result_slot(
+    res: ViewResultSpec,
+    expected_multiplicity: u32
+) -> bool {
+    let access_ok: bool = match !res.has_view_access {
+        true -> true,
+        false ->
+            match expected_multiplicity == MULT_UNRESTRICTED {
+                true -> res.view_access == ACCESS_SHARED_BORROW,
+                false ->
+                    match expected_multiplicity == MULT_AFFINE {
+                        true -> res.view_access == ACCESS_MUTABLE_BORROW,
+                        false -> false
+                    }
+            }
+    };
+    let shape_ok: bool = (res.shape_kind == SHAPE_ELEMENT_VIEW && access_ok) || res.shape_kind == SHAPE_BORROWED_BYTE_VIEW || (res.shape_kind == SHAPE_BORROWED_BYTE_CARRIER
+        && res.fixed_descriptor_ok);
+    res.is_structural && res.multiplicity == expected_multiplicity && res.quals_empty && res.projected_all_elements_only && res.establishments_empty
+        && res.claims_empty && shape_ok && res.is_fresh_op_result
+}
+
+public machine validate_element_memberships(
+    res: ViewResultSpec,
+    required_domains: @[u64],
+    contract_domains: @[u64],
+    source_is_empty: bool
+) -> u32 {
+    match res.projected_empty {
+        true -> ERR_OK,
+        false ->
+            match res.shape_kind != SHAPE_ELEMENT_VIEW {
+                true -> ERR_MEMBERSHIP_NOT_VIEW,
+                false ->
+                    match source_is_empty {
+                        true -> ERR_OK,
+                        false ->
+                            match all_contained(required_domains, contract_domains, 0u64) {
+                                true -> ERR_OK,
+                                false -> ERR_MEMBERSHIP_UNCOVERED
+                            }
+                    }
+            }
+    }
+
+    machine contains_u64(
+        haystack: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= haystack.length
+        terminates by haystack.length - idx
+    {
+        match idx >= haystack.length {
+            true -> false,
+            false ->
+                match haystack[idx] == needle {
+                    true -> true,
+                    false -> contains_u64(haystack, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine all_contained(
+        needles: @[u64],
+        haystack: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= needles.length
+        terminates by needles.length - idx
+    {
+        match idx >= needles.length {
+            true -> true,
+            false ->
+                match contains_u64(haystack, needles[idx], 0u64) {
+                    false -> false,
+                    true -> all_contained(needles, haystack, idx + 1u64)
+                }
+        }
+    }
+}
+
+public machine validate_establish_element_view(
+    res: ViewResultSpec,
+    is_mutable: bool,
+    required_domains: @[u64],
+    contract_domains: @[u64],
+    source_is_empty: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_NO_STRUCTURAL_RESULT,
+        false -> {
+            let expected_mult: u32 = match is_mutable {
+                true -> MULT_AFFINE,
+                false -> MULT_UNRESTRICTED
+            };
+            match !element_view_result_slot(res, expected_mult) {
+                true -> ERR_INVALID_RESULT_SLOT,
+                false -> validate_element_memberships(res, required_domains, contract_domains, source_is_empty)
+            }
+        }
+    }
+}
+
+public machine validate_element_view_subslice(
+    res: ViewResultSpec,
+    source_access: u32,
+    has_source_root: bool,
+    source_shape_kind: u32,
+    source_element_type: u64,
+    measurement_ok: bool,
+    required_domains: @[u64],
+    contract_domains: @[u64],
+    source_is_empty: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_NO_STRUCTURAL_RESULT,
+        false ->
+            match res.multiplicity == MULT_LINEAR || !element_view_result_slot(res, res.multiplicity) {
+                true -> ERR_INVALID_RESULT_SLOT,
+                false ->
+                    match source_access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> ERR_SOURCE_NOT_READABLE,
+                        false ->
+                            match !has_source_root {
+                                true -> ERR_SOURCE_UNDECLARED,
+                                false -> {
+                                    let affine_access_ok: bool = res.multiplicity != MULT_AFFINE || source_access == ACCESS_OWNED || source_access == ACCESS_MUTABLE_BORROW;
+                                    let same_element: bool = source_shape_kind == SHAPE_ELEMENT_VIEW && res.shape_kind == SHAPE_ELEMENT_VIEW && source_element_type == res.element_type;
+                                    match !affine_access_ok || !same_element {
+                                        true -> ERR_SUBSLICE_MISMATCH,
+                                        false ->
+                                            match !measurement_ok {
+                                                true -> ERR_MEASUREMENT_MISMATCH,
+                                                false -> validate_element_memberships(res, required_domains, contract_domains, source_is_empty)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_element_view_fixed_array(
+    res: ViewResultSpec,
+    source_access: u32,
+    has_source_root: bool,
+    source_shape_kind: u32,
+    source_element_type: u64,
+    result_is_shared_ref: bool,
+    referent_is_fixed_array: bool,
+    array_extent: u64,
+    expected_extent: u64,
+    array_element_type: u64,
+    array_element_is_u8: bool,
+    measured: bool
+) -> u32 {
+    match !res.is_structural {
+        true -> ERR_NO_STRUCTURAL_RESULT,
+        false ->
+            match res.multiplicity != MULT_AFFINE || !res.quals_empty || !res.projected_empty || !res.claims_empty {
+                true -> ERR_FIXED_ARRAY_QUAL,
+                false ->
+                    match source_access != ACCESS_SHARED_BORROW {
+                        true -> ERR_FIXED_ARRAY_ACCESS,
+                        false ->
+                            match !has_source_root {
+                                true -> ERR_SOURCE_UNDECLARED,
+                                false ->
+                                    match source_shape_kind != SHAPE_ELEMENT_VIEW && source_shape_kind != SHAPE_BORROWED_BYTE_VIEW {
+                                        true -> ERR_FIXED_ARRAY_SOURCE_SHAPE,
+                                        false ->
+                                            match !result_is_shared_ref {
+                                                true -> ERR_FIXED_ARRAY_REF_RESULT,
+                                                false -> {
+                                                    let elem_ok: bool = match source_shape_kind == SHAPE_ELEMENT_VIEW {
+                                                        true -> array_element_type == source_element_type,
+                                                        false -> array_element_is_u8
+                                                    };
+                                                    match !referent_is_fixed_array || array_extent != expected_extent || !elem_ok {
+                                                        true -> ERR_FIXED_ARRAY_EXTENT_ELEM,
+                                                        false ->
+                                                            match measured {
+                                                                true -> ERR_OK,
+                                                                false -> ERR_MEASUREMENT_MISMATCH
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_element_view_length(
+    source_access: u32,
+    has_source_root: bool,
+    source_shape_kind: u32,
+    result_is_u64: bool
+) -> u32 {
+    match source_access == ACCESS_WRITE_ONLY_BORROW {
+        true -> ERR_SOURCE_NOT_READABLE,
+        false ->
+            match !has_source_root {
+                true -> ERR_SOURCE_UNDECLARED,
+                false ->
+                    match source_shape_kind != SHAPE_ELEMENT_VIEW {
+                        true -> ERR_LENGTH_NOT_VIEW,
+                        false ->
+                            match result_is_u64 {
+                                true -> ERR_OK,
+                                false -> ERR_LENGTH_NOT_U64
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_element_view_read(
+    source_access: u32,
+    has_source_root: bool,
+    measured: bool,
+    source_shape_kind: u32,
+    has_leaf_scalar: bool,
+    expected_scalar: u64,
+    has_scalar_result: bool,
+    actual_scalar: u64
+) -> u32 {
+    match source_access != ACCESS_SHARED_BORROW {
+        true -> ERR_READ_NOT_SHARED,
+        false ->
+            match !has_source_root {
+                true -> ERR_SOURCE_UNDECLARED,
+                false ->
+                    match !measured {
+                        true -> ERR_MEASUREMENT_MISMATCH,
+                        false ->
+                            match source_shape_kind != SHAPE_ELEMENT_VIEW {
+                                true -> ERR_READ_NOT_VIEW,
+                                false ->
+                                    match !has_leaf_scalar {
+                                        true -> ERR_READ_NO_LEAF,
+                                        false ->
+                                            match has_scalar_result && actual_scalar == expected_scalar {
+                                                true -> ERR_OK,
+                                                false -> ERR_READ_SCALAR_MISMATCH
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
