@@ -621,22 +621,18 @@ public machine complete_machine_qualifications(
                     match res_slice.found {
                         false -> after_coercions,
                         true ->
-                            match after_coercions.emitted_count <= out_rows.length {
-                                false -> CompleteOutcome { status: QUAL_ERR_CAPACITY, emitted_count: 0u64 },
-                                true ->
-                                    emit_normal_exit_domains_loop(
-                                        machine_id,
-                                        result_val_id,
-                                        domains,
-                                        set_members,
-                                        res_slice.start,
-                                        res_slice.len,
-                                        0u64,
-                                        return_edges,
-                                        out_rows,
-                                        after_coercions.emitted_count
-                                    )
-                            }
+                            emit_normal_exit_domains_loop(
+                                machine_id,
+                                result_val_id,
+                                domains,
+                                set_members,
+                                res_slice.start,
+                                res_slice.len,
+                                0u64,
+                                return_edges,
+                                out_rows,
+                                after_coercions.emitted_count
+                            )
                     }
                 }
             }
