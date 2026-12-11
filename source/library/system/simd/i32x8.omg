@@ -253,7 +253,8 @@ public machine bit_or(
 public machine shift_right_logical<const Count: u64>(
     input: @|simd|::Lanes<i32, 8>
 ) -> |simd|::Lanes<i32, 8>
-requires Count < 32u64 {
+    requires Count < 32u64
+{
     mutable values: [i32; 8];
     asm { vpsrld_i32x8 values, input.values, Count }
     |simd|::Lanes { values: values }
@@ -270,7 +271,9 @@ public machine permute_var(
 }
 
 // Little-endian 32-byte bitcast from eight i32 lanes to thirty-two u8 bytes.
-public machine to_u8x32(input: @|simd|::Lanes<i32, 8>) -> |simd|::Lanes<u8, 32> {
+public machine to_u8x32(
+    input: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<u8, 32> {
     mutable values: [u8; 32];
     asm { bitcast_i32x8_to_u8x32 values, input.values }
     |simd|::Lanes { values: values }

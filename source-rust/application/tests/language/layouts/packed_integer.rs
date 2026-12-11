@@ -8287,8 +8287,25 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
             &["build.omg"],
         );
         assert!(output.status.success(), "{report}");
-        let binary = scratch.path().join("out-linux_x86_64/omega-program");
+        let binary = scratch.path().join("build/omega-program");
         let disassembly = disassemble_linux_x86_64(&binary);
+        let register_only_dots = disassembly
+            .split("\tret\n")
+            .filter(|body| {
+                body.contains("vpmaddubsw")
+                    && body.contains("ymm")
+                    && !body.contains("xmm")
+                    && !body.contains("rsp")
+                    && !body.contains("rbp")
+                    && !body.contains("\tpush")
+                    && !body.contains("\tpop")
+                    && !body.contains("\tcall")
+            })
+            .count();
+        assert!(
+            register_only_dots >= 2,
+            "expected both dot helpers to use YMM registers without stack traffic:\n{disassembly}"
+        );
         for mnemonic in ["vpmaddubsw", "vpmaddwd", "vpaddd", "vcvtph2ps", "vcvtps2ph"] {
             assert!(
                 disassembly
