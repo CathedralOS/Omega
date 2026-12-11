@@ -260,13 +260,31 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     let after: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
     require_true(after.some && after.handle.generation == 2u32);
 
-    // Hierarchy cycle detector: acyclic tree passes, 2-cycle and self-cycle reject.
+    // Hierarchy cycle detector: top-down tree uses zero chain pushes,
+    // out-of-order acyclic chain succeeds via chain walk, cycles reject.
     let tree: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
-    require_true(|sa|::hierarchy_parents_acyclic(@tree[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
+    let tree_stats: |sa|::HierarchyAcyclicStats = |sa|::hierarchy_parents_acyclic_with_stats(
+        @tree[..],
+        @mutable bufs.hier_state[..],
+        @mutable bufs.hier_chain[..]
+    );
+    require_true(tree_stats.acyclic && tree_stats.chain_pushes == 0u64);
+    let out_of_order: [u32; 4] = [2u32, 3u32, 4u32, 0u32];
+    let ooo_stats: |sa|::HierarchyAcyclicStats = |sa|::hierarchy_parents_acyclic_with_stats(
+        @out_of_order[..],
+        @mutable bufs.hier_state[..],
+        @mutable bufs.hier_chain[..]
+    );
+    require_true(ooo_stats.acyclic && ooo_stats.chain_pushes > 0u64);
     let cycle: [u32; 3] = [2u32, 3u32, 1u32];
     require_true(!|sa|::hierarchy_parents_acyclic(@cycle[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
     let self_cycle: [u32; 2] = [1u32, 0u32];
-    require_true(!|sa|::hierarchy_parents_acyclic(@self_cycle[..], @mutable bufs.hier_state[..], @mutable bufs.hier_chain[..]));
+    let self_stats: |sa|::HierarchyAcyclicStats = |sa|::hierarchy_parents_acyclic_with_stats(
+        @self_cycle[..],
+        @mutable bufs.hier_state[..],
+        @mutable bufs.hier_chain[..]
+    );
+    require_true(!self_stats.acyclic && self_stats.chain_pushes == 0u64);
 }
 
 public machine test_id_table_id_set_and_index_hasher(
@@ -362,6 +380,7 @@ public machine test_hierarchy_arena(
 {
     |hi|::hierarchy_init(@mutable bufs.hier);
     require_true(|hi|::hierarchy_is_empty(@bufs.hier));
+    require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
 
     let root: |h|::OptHandle = |hi|::hierarchy_insert_root(@mutable bufs.hier);
     require_true(root.some);
@@ -369,6 +388,9 @@ public machine test_hierarchy_arena(
 
     let kids: |h|::OptHandleSpan = |hi|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 2u32);
     require_true(kids.some && kids.span.count == 2u32);
+    require_true(|hi|::hierarchy_child_count(@bufs.hier, root.handle) == 2u32);
+    let c1: |h|::OptHandle = |hi|::hierarchy_child_at(@bufs.hier, root.handle, 1u32);
+    require_true(c1.some && !|hi|::hierarchy_child_at(@bufs.hier, root.handle, 2u32).some);
     // Second child range on same parent must be refused.
     require_true(!|hi|::hierarchy_insert_children(@mutable bufs.hier, root.handle, 1u32).some);
 

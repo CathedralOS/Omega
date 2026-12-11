@@ -191,32 +191,58 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
     ) -> Result<Self, record_storage::RecordError> {
         let nodes = Storage::read(input)?;
         for (handle, node) in nodes.iter() {
-            if node.parent().is_valid() && !nodes.is_valid(node.parent()) {
+            let parent = node.parent();
+            if parent.is_valid() && !nodes.is_valid(parent) {
                 return Err(input.error("hierarchy parent does not name live storage"));
             }
-            if !nodes.contains_span(node.children()) {
-                return Err(input.error("hierarchy child range does not name live storage"));
-            }
-            if node
-                .children()
-                .handles()
-                .any(|child| nodes.get(child).parent() != handle)
-            {
-                return Err(input.error("hierarchy child range disagrees with its parent"));
+            let children = node.children();
+            if !children.is_empty() {
+                if !nodes.contains_span(children) {
+                    return Err(input.error("hierarchy child range does not name live storage"));
+                }
+                if children
+                    .handles()
+                    .any(|child| nodes.get(child).parent() != handle)
+                {
+                    return Err(input.error("hierarchy child range disagrees with its parent"));
+                }
             }
         }
-        input.allocate(
-            nodes
-                .storage_len()
-                .checked_mul(1 + std::mem::size_of::<usize>())
-                .ok_or_else(|| input.error("hierarchy validation allocation overflow"))?,
-        )?;
+        let storage_len = nodes.storage_len();
+        if storage_len == 0 || nodes.is_empty() {
+            return Ok(Self {
+                nodes,
+                marker: PhantomData,
+            });
+        }
+        input.allocate(storage_len)?;
         // 0 = unvisited, 1 = visiting (on active chain), 2 = completed (acyclic).
-        let mut state = vec![0u8; nodes.storage_len()];
-        let mut chain = Vec::with_capacity(state.len());
-        for (handle, _) in nodes.iter() {
+        let mut state = vec![0u8; storage_len];
+        // Allocated lazily: top-down hierarchies resolve every node in O(1)
+        // via root or already-completed parent checks without touching `chain`.
+        let mut chain: Vec<usize> = Vec::new();
+        for (handle, node) in nodes.iter() {
+            let start_position = handle.arena_index() as usize - 1;
+            if state[start_position] == 2 {
+                continue;
+            }
+            let parent = node.parent();
+            if !parent.is_valid() {
+                state[start_position] = 2;
+                continue;
+            }
+            let parent_position = parent.arena_index() as usize - 1;
+            if state[parent_position] == 2 {
+                state[start_position] = 2;
+                continue;
+            }
+            if parent_position == start_position {
+                return Err(input.error("hierarchy parent chain is cyclic"));
+            }
             chain.clear();
-            let mut current = handle;
+            state[start_position] = 1;
+            push_chain_slot(input, &mut chain, storage_len, start_position)?;
+            let mut current = parent;
             while current.is_valid() {
                 let position = current.arena_index() as usize - 1;
                 match state[position] {
@@ -225,7 +251,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
                     _ => {}
                 }
                 state[position] = 1;
-                chain.push(position);
+                push_chain_slot(input, &mut chain, storage_len, position)?;
                 current = nodes.get(current).parent();
             }
             for &position in &chain {
@@ -237,4 +263,28 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T> + record_storage::Record> re
             marker: PhantomData,
         })
     }
+}
+
+fn push_chain_slot<Context>(
+    input: &mut record_storage::RecordReader<'_, Context>,
+    chain: &mut Vec<usize>,
+    storage_len: usize,
+    position: usize,
+) -> Result<(), record_storage::RecordError> {
+    if chain.len() == chain.capacity() {
+        let old_capacity = chain.capacity();
+        let target_capacity = if old_capacity == 0 {
+            16.min(storage_len)
+        } else {
+            old_capacity.saturating_mul(2).min(storage_len)
+        };
+        let growth = target_capacity.saturating_sub(old_capacity);
+        let growth_bytes = growth
+            .checked_mul(std::mem::size_of::<usize>())
+            .ok_or_else(|| input.error("hierarchy validation allocation overflow"))?;
+        input.allocate(growth_bytes)?;
+        chain.reserve_exact(growth);
+    }
+    chain.push(position);
+    Ok(())
 }

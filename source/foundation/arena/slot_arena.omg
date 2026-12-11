@@ -372,17 +372,24 @@ public machine slot_arena_clear(
     }
 }
 
+public data HierarchyAcyclicStats [copy] {
+    acyclic: bool;
+    chain_pushes: u64;
+}
+
 // Validates that a parent-index array (`parents[i] = 0` means root, `1..=count` means parent)
 // contains no cycles, using a single flat 1-byte-per-slot state array (0=unvisited, 1=visiting, 2=done).
-public machine hierarchy_parents_acyclic(
+// Root nodes and top-down children whose parent is already verified acyclic resolve in O(1)
+// without writing to `chain`.
+public machine hierarchy_parents_acyclic_with_stats(
     parents: @[u32],
     state: @mutable [u8],
     chain: @mutable [u64]
-) -> bool
+) -> HierarchyAcyclicStats
     requires parents.length <= state.length && parents.length <= chain.length
 {
     zero_state(state, 0u64, parents.length);
-    check_all(parents, state, chain, 0u64)
+    check_all(parents, state, chain, 0u64, 0u64)
 
     machine zero_state(
         state: @mutable [u8],
@@ -402,22 +409,64 @@ public machine hierarchy_parents_acyclic(
         }
     }
 
+    machine inc_pushes(
+        count: u64
+    ) -> u64 {
+        match count < 18446744073709551615u64 {
+            true -> count + 1u64,
+            _ -> count
+        }
+    }
+
     machine check_all(
         parents: @[u32],
         state: @mutable [u8],
         chain: @mutable [u64],
-        node_index: u64
-    ) -> bool
+        node_index: u64,
+        chain_pushes: u64
+    ) -> HierarchyAcyclicStats
         requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
         terminates by parents.length - node_index
     {
         transition node_index < parents.length {
             true ->
-                match walk(parents, state, chain, node_index, 0u64) {
-                    true -> check_all(parents, state, chain, node_index + 1u64),
-                    _ -> false
+                match state [node_index] == 2u8 {
+                    true -> check_all(parents, state, chain, node_index + 1u64, chain_pushes),
+                    _ -> {
+                        let parent_raw: u32 = parents[node_index];
+                        match parent_raw == 0u32 {
+                            true -> {
+                                state [node_index] = 2u8;
+                                check_all(parents, state, chain, node_index + 1u64, chain_pushes)
+                            },
+                            _ -> {
+                                let parent_index: u64 = (parent_raw - 1u32) as u64;
+                                match parent_index < parents.length && parent_index < state.length {
+                                    true ->
+                                        match state [parent_index] == 2u8 {
+                                            true -> {
+                                                state [node_index] = 2u8;
+                                                check_all(parents, state, chain, node_index + 1u64, chain_pushes)
+                                            },
+                                            _ ->
+                                                match parent_index == node_index {
+                                                    true -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes },
+                                                    _ -> {
+                                                        let step: HierarchyAcyclicStats = walk(parents, state, chain, node_index, 0u64, chain_pushes);
+                                                        match step.acyclic {
+                                                            true -> check_all(parents, state, chain, node_index + 1u64, step.chain_pushes),
+                                                            _ -> step
+                                                        }
+                                                    }
+                                                }
+                                        },
+                                    _ -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes }
+                                }
+                            }
+                        }
+                    }
                 },
-            _ -> true
+            _ -> HierarchyAcyclicStats { acyclic: true, chain_pushes: chain_pushes }
         }
     }
 
@@ -426,34 +475,36 @@ public machine hierarchy_parents_acyclic(
         state: @mutable [u8],
         chain: @mutable [u64],
         current_node: u64,
-        chain_length: u64
-    ) -> bool
+        chain_length: u64,
+        chain_pushes: u64
+    ) -> HierarchyAcyclicStats
         requires current_node < parents.length && chain_length <= parents.length && parents.length <= state.length && parents.length <= chain.length
         terminates by parents.length - chain_length
     {
         match state [current_node] {
             2u8 -> {
                 mark_done(state, chain, 0u64, chain_length);
-                true
+                HierarchyAcyclicStats { acyclic: true, chain_pushes: chain_pushes }
             },
-            1u8 -> false,
+            1u8 -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes },
             _ ->
                 match chain_length >= parents.length {
-                    true -> false,
+                    true -> HierarchyAcyclicStats { acyclic: false, chain_pushes: chain_pushes },
                     _ -> {
                         state [current_node] = 1u8;
                         chain[chain_length] = current_node;
+                        let next_pushes: u64 = inc_pushes(chain_pushes);
                         let parent_raw: u32 = parents[current_node];
                         match parent_raw == 0u32 {
                             true -> {
                                 mark_done(state, chain, 0u64, chain_length + 1u64);
-                                true
+                                HierarchyAcyclicStats { acyclic: true, chain_pushes: next_pushes }
                             },
                             _ -> {
                                 let parent_index: u64 = (parent_raw - 1u32) as u64;
                                 match parent_index < parents.length {
-                                    true -> walk(parents, state, chain, parent_index, chain_length + 1u64),
-                                    _ -> false
+                                    true -> walk(parents, state, chain, parent_index, chain_length + 1u64, next_pushes),
+                                    _ -> HierarchyAcyclicStats { acyclic: false, chain_pushes: next_pushes }
                                 }
                             }
                         }
@@ -487,4 +538,14 @@ public machine hierarchy_parents_acyclic(
             }
         }
     }
+}
+
+public machine hierarchy_parents_acyclic(
+    parents: @[u32],
+    state: @mutable [u8],
+    chain: @mutable [u64]
+) -> bool
+    requires parents.length <= state.length && parents.length <= chain.length
+{
+    hierarchy_parents_acyclic_with_stats(parents, state, chain).acyclic
 }

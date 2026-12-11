@@ -185,6 +185,29 @@ public machine hierarchy_children(
     }
 }
 
+public machine hierarchy_child_count(
+    hier: @HierarchyArena,
+    parent: |h|::Handle
+) -> u32 {
+    let children: |h|::OptHandleSpan = hierarchy_children(hier, parent);
+    match children.some {
+        true -> children.span.count,
+        _ -> 0u32
+    }
+}
+
+public machine hierarchy_child_at(
+    hier: @HierarchyArena,
+    parent: |h|::Handle,
+    offset: u32
+) -> |h|::OptHandle {
+    let children: |h|::OptHandleSpan = hierarchy_children(hier, parent);
+    match children.some {
+        true -> |h|::span_handle_at(children.span, offset),
+        _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
+    }
+}
+
 // Validates live parent handles, live child spans, child->parent backpointer
 // agreement, and acyclicity across all live rows using caller-provided scratch.
 public machine hierarchy_validate(
@@ -195,13 +218,18 @@ public machine hierarchy_validate(
 ) -> bool
     requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length
 {
-    let slot_count: u64 = match hier.slots.len <= |sa|::ARENA_MAX_SLOTS {
-        true -> hier.slots.len,
-        _ -> |sa|::ARENA_MAX_SLOTS
-    };
-    match check_links(hier, parents_scratch, 0u64, slot_count) {
-        true -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch),
-        _ -> false
+    match hier.slots.active_count == 0u64 || hier.slots.len == 0u64 {
+        true -> true,
+        _ -> {
+            let slot_count: u64 = match hier.slots.len <= |sa|::ARENA_MAX_SLOTS {
+                true -> hier.slots.len,
+                _ -> |sa|::ARENA_MAX_SLOTS
+            };
+            match check_links(hier, parents_scratch, 0u64, slot_count) {
+                true -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch),
+                _ -> false
+            }
+        }
     }
 
     machine check_links(
@@ -236,12 +264,10 @@ public machine hierarchy_validate(
                             _ -> true
                         };
                         let children: |h|::HandleSpan = hierarchy.links[slot_index].children;
-                        let children_ok: bool = |sa|::slot_arena_span_valid(@hierarchy.slots, children) && check_children_parent(
-                            hierarchy,
-                            self_handle,
-                            children,
-                            0u32
-                        );
+                        let children_ok: bool = match |h|::span_is_empty(children) {
+                            true -> true,
+                            _ -> |sa|::slot_arena_span_valid(@hierarchy.slots, children) && check_children_parent(hierarchy, self_handle, children, 0u32)
+                        };
                         match parent_ok && children_ok {
                             true -> {
                                 parents_scratch[slot_index] = parent_handle.arena_index;
