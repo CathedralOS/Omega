@@ -1,0 +1,593 @@
+// Inline-16 + open-addressed `FlatU64Set`, `IntegerTheoryTier` / `TierNeeds`
+// DAG tier resolution, and `IdentityGraph` bidirectional shortest-path search
+// with flat failed-pair memoization.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// bounded_denotation/{bounded_denotation.rs, propositions/equality.rs}` 1:1.
+
+public const FLAT_U64_INLINE_CAP: u64 = 16u64;
+public const FLAT_U64_TABLE_CAP: u64 = 128u64;
+public const FLAT_U64_BUCKET_CAP: u64 = 256u64;
+public const FLAT_U64_BUCKET_MASK: u64 = 255u64;
+
+public data FlatU64Set {
+    inline_keys: [u64; 16];
+    inline_len: u64;
+    spilled: bool;
+    table_keys: [u64; 128];
+    table_len: u64;
+    buckets: [u32; 256];
+}
+
+public data IntegerTheoryTier [copy] {
+    case None;
+    case Core;
+    case Order;
+    case Standard;
+    case Div;
+    case Bitwise;
+    case DivBitwise;
+    case IeeeArith;
+    case IeeeDivSqrt;
+}
+
+public data TierNeeds [copy] {
+    base: IntegerTheoryTier;
+    div: bool;
+    bitwise: bool;
+    ieee_arith: bool;
+    ieee_div_sqrt: bool;
+}
+
+public data ProofDagNode [copy] {
+    node_id: u64;
+    tier: IntegerTheoryTier;
+    child_a: u64;
+    has_child_a: bool;
+    child_b: u64;
+    has_child_b: bool;
+}
+
+public data DagScanResult [copy] {
+    tier: IntegerTheoryTier;
+    visited_count: u64;
+}
+
+public data IdentityEdge [copy] {
+    carrier: u32;
+    from: u32;
+    to: u32;
+}
+
+public data PathSearchResult [copy] {
+    found: bool;
+    hops: u64;
+    cached_failure: bool;
+}
+
+public machine flat_u64_set_new(
+) -> FlatU64Set {
+    zero_value::<FlatU64Set>()
+}
+
+public machine flat_u64_pack_pair(
+    left: u32,
+    right: u32
+) -> u64 {
+    (left as u64) | ((right as u64) << 32u64)
+}
+
+public machine flat_u64_hash(
+    key: u64
+) -> u64 {
+    let mixed: u64 = key *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+machine inline_contains_loop(
+    keys: @[u64; 16],
+    len: u64,
+    key: u64,
+    idx: u64
+) -> bool
+    requires len <= 16u64 && idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match keys[idx] == key {
+                true -> true,
+                false -> inline_contains_loop(keys, len, key, idx + 1u64)
+            }
+    }
+}
+
+machine table_probe_contains(
+    keys: @[u64; 128],
+    len: u64,
+    buckets: @[u32; 256],
+    key: u64,
+    slot: u64,
+    rem: u64
+) -> bool
+    requires len <= 128u64 && slot < 256u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> false,
+        false -> {
+            let stored: u32 = buckets[slot];
+            match stored == 0u32 {
+                true -> false,
+                false -> {
+                    let entry_idx: u64 = (stored - 1u32) as u64;
+                    match entry_idx < len && keys[entry_idx] == key {
+                        true -> true,
+                        false -> table_probe_contains(keys, len, buckets, key, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flat_u64_set_contains(
+    set: @FlatU64Set,
+    key: u64
+) -> bool {
+    match set.spilled {
+        false -> {
+            let len: u64 = match set.inline_len <= 16u64 {
+                true -> set.inline_len,
+                false -> 16u64
+            };
+            inline_contains_loop(@set.inline_keys, len, key, 0u64)
+        },
+        true -> {
+            let len: u64 = match set.table_len <= 128u64 {
+                true -> set.table_len,
+                false -> 128u64
+            };
+            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
+            table_probe_contains(@set.table_keys, len, @set.buckets, key, start, FLAT_U64_BUCKET_CAP)
+        }
+    }
+}
+
+machine bucket_insert_entry(
+    buckets: @mutable [u32; 256],
+    entry_index_plus_one: u32,
+    slot: u64,
+    rem: u64
+)
+    requires slot < 256u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> {
+        },
+        false ->
+            match buckets[slot] == 0u32 {
+                true -> {
+                    buckets[slot] = entry_index_plus_one;
+                },
+                false -> bucket_insert_entry(buckets, entry_index_plus_one, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+            }
+    }
+}
+
+machine spill_copy_loop(
+    set: @mutable FlatU64Set,
+    idx: u64
+)
+    requires idx <= 16u64
+    terminates by 16u64 - idx
+{
+    match idx == 16u64 {
+        true -> {
+        },
+        false -> {
+            let k: u64 = set.inline_keys[idx];
+            set.table_keys[idx] = k;
+            let start: u64 = flat_u64_hash(k) & FLAT_U64_BUCKET_MASK;
+            bucket_insert_entry(@mutable set.buckets, (idx + 1u64) as u32, start, FLAT_U64_BUCKET_CAP);
+            spill_copy_loop(set, idx + 1u64)
+        }
+    }
+}
+
+machine table_probe_insert(
+    set: @mutable FlatU64Set,
+    key: u64,
+    slot: u64,
+    rem: u64
+) -> bool
+    requires slot < 256u64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> false,
+        false -> {
+            let stored: u32 = set.buckets[slot];
+            match stored == 0u32 {
+                true ->
+                    match set.table_len < 128u64 {
+                        true -> {
+                            let pos: u64 = set.table_len;
+                            set.table_keys[pos] = key;
+                            set.table_len = pos + 1u64;
+                            set.buckets[slot] = (pos + 1u64) as u32;
+                            true
+                        },
+                        false -> false
+                    },
+                false -> {
+                    let entry_idx: u64 = (stored - 1u32) as u64;
+                    match entry_idx < 128u64 && set.table_keys[entry_idx] == key {
+                        true -> false,
+                        false -> table_probe_insert(set, key, (slot + 1u64) & FLAT_U64_BUCKET_MASK, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flat_u64_set_insert(
+    set: @mutable FlatU64Set,
+    key: u64
+) -> bool {
+    match set.spilled {
+        false -> {
+            let len: u64 = match set.inline_len <= 16u64 {
+                true -> set.inline_len,
+                false -> 16u64
+            };
+            match inline_contains_loop(@set.inline_keys, len, key, 0u64) {
+                true -> false,
+                false ->
+                    match len < 16u64 {
+                        true -> {
+                            set.inline_keys[len] = key;
+                            set.inline_len = len + 1u64;
+                            true
+                        },
+                        false -> {
+                            set.spilled = true;
+                            set.table_len = 16u64;
+                            spill_copy_loop(set, 0u64);
+                            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
+                            table_probe_insert(set, key, start, FLAT_U64_BUCKET_CAP)
+                        }
+                    }
+            }
+        },
+        true -> {
+            let start: u64 = flat_u64_hash(key) & FLAT_U64_BUCKET_MASK;
+            table_probe_insert(set, key, start, FLAT_U64_BUCKET_CAP)
+        }
+    }
+}
+
+public machine tier_rank(
+    tier: IntegerTheoryTier
+) -> u8 {
+    match tier {
+        IntegerTheoryTier::None -> 0u8,
+        IntegerTheoryTier::Core -> 1u8,
+        IntegerTheoryTier::Order -> 2u8,
+        IntegerTheoryTier::Standard -> 3u8,
+        IntegerTheoryTier::Div -> 4u8,
+        IntegerTheoryTier::Bitwise -> 5u8,
+        IntegerTheoryTier::DivBitwise -> 6u8,
+        IntegerTheoryTier::IeeeArith -> 7u8,
+        IntegerTheoryTier::IeeeDivSqrt -> 8u8
+    }
+}
+
+public machine tier_eq(
+    a: IntegerTheoryTier,
+    b: IntegerTheoryTier
+) -> bool {
+    tier_rank(a) == tier_rank(b)
+}
+
+public machine tier_needs_new(
+) -> TierNeeds {
+    TierNeeds {
+        base: IntegerTheoryTier::None,
+        div: false,
+        bitwise: false,
+        ieee_arith: false,
+        ieee_div_sqrt: false
+    }
+}
+
+machine bump_base_tier(
+    prev: IntegerTheoryTier,
+    next: IntegerTheoryTier
+) -> IntegerTheoryTier {
+    match tier_rank(next) > tier_rank(prev) {
+        true -> next,
+        false -> prev
+    }
+}
+
+// Mirrors `bounded_denotation.rs::TierNeeds::need` 1:1.
+public machine tier_needs_need(
+    needs: TierNeeds,
+    next: IntegerTheoryTier
+) -> TierNeeds {
+    match next {
+        IntegerTheoryTier::None -> needs,
+        IntegerTheoryTier::Core ->
+            TierNeeds {
+                base: bump_base_tier(needs.base, next),
+                div: needs.div,
+                bitwise: needs.bitwise,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::Order ->
+            TierNeeds {
+                base: bump_base_tier(needs.base, next),
+                div: needs.div,
+                bitwise: needs.bitwise,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::Standard ->
+            TierNeeds {
+                base: bump_base_tier(needs.base, next),
+                div: needs.div,
+                bitwise: needs.bitwise,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::Div ->
+            TierNeeds {
+                base: needs.base,
+                div: true,
+                bitwise: needs.bitwise,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::Bitwise ->
+            TierNeeds {
+                base: needs.base,
+                div: needs.div,
+                bitwise: true,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::DivBitwise ->
+            TierNeeds {
+                base: needs.base,
+                div: true,
+                bitwise: true,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::IeeeArith ->
+            TierNeeds {
+                base: needs.base,
+                div: needs.div,
+                bitwise: needs.bitwise,
+                ieee_arith: true,
+                ieee_div_sqrt: needs.ieee_div_sqrt
+            },
+        IntegerTheoryTier::IeeeDivSqrt ->
+            TierNeeds {
+                base: needs.base,
+                div: needs.div,
+                bitwise: needs.bitwise,
+                ieee_arith: needs.ieee_arith,
+                ieee_div_sqrt: true
+            }
+    }
+}
+
+// Mirrors `bounded_denotation.rs::TierNeeds::resolve` 1:1.
+public machine tier_needs_resolve(
+    needs: TierNeeds
+) -> IntegerTheoryTier {
+    match needs.ieee_div_sqrt || (needs.ieee_arith && (needs.div || needs.bitwise)) {
+        true -> IntegerTheoryTier::IeeeDivSqrt,
+        false ->
+            match needs.ieee_arith {
+                true -> IntegerTheoryTier::IeeeArith,
+                false ->
+                    match needs.div && needs.bitwise {
+                        true -> IntegerTheoryTier::DivBitwise,
+                        false ->
+                            match needs.bitwise {
+                                true -> IntegerTheoryTier::Bitwise,
+                                false ->
+                                    match needs.div {
+                                        true -> IntegerTheoryTier::Div,
+                                        false -> needs.base
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_proof_dag_loop(
+    nodes: @[ProofDagNode],
+    visited: @mutable FlatU64Set,
+    stack: @mutable [u64; 64],
+    stack_len: u64,
+    needs: TierNeeds,
+    visited_count: u64,
+    fuel: u64
+) -> DagScanResult
+    requires stack_len <= 64u64
+    terminates by fuel
+{
+    match fuel == 0u64 || stack_len == 0u64 {
+        true -> DagScanResult {
+                tier: tier_needs_resolve(needs),
+                visited_count: visited_count
+            },
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            let idx: u64 = stack[top];
+            match idx >= nodes.length {
+                true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, fuel - 1u64),
+                false -> {
+                    let node: ProofDagNode = nodes[idx];
+                    match !flat_u64_set_insert(visited, node.node_id) {
+                        true -> scan_proof_dag_loop(nodes, visited, stack, top, needs, visited_count, fuel - 1u64),
+                        false -> {
+                            let next_needs: TierNeeds = tier_needs_need(needs, node.tier);
+                            let next_count: u64 = match visited_count < 1000000u64 {
+                                true -> visited_count + 1u64,
+                                false -> visited_count
+                            };
+                            let after_a: u64 = match node.has_child_a && top < 64u64 {
+                                true -> {
+                                    stack[top] = node.child_a;
+                                    top + 1u64
+                                },
+                                false -> top
+                            };
+                            let after_b: u64 = match node.has_child_b && after_a < 64u64 {
+                                true -> {
+                                    stack[after_a] = node.child_b;
+                                    after_a + 1u64
+                                },
+                                false -> after_a
+                            };
+                            scan_proof_dag_loop(nodes, visited, stack, after_b, next_needs, next_count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bounded_denotation.rs::required_integer_theory_tier` DAG traversal 1:1.
+public machine scan_proof_dag_tier(
+    nodes: @[ProofDagNode],
+    root: u64,
+    visited: @mutable FlatU64Set
+) -> DagScanResult {
+    mutable stack: [u64; 64] = zero_value::<[u64; 64]>();
+    stack[0u64] = root;
+    scan_proof_dag_loop(nodes, visited, @mutable stack, 1u64, tier_needs_new(), 0u64, 256u64)
+}
+
+// Mirrors `equality.rs::IdentityGraph::paths_to` + `failed_pairs` `FlatU64Set` memoization 1:1.
+machine bfs_expand_edges(
+    edges: @[IdentityEdge],
+    carrier: u32,
+    at: u32,
+    at_hops: u64,
+    queue_node: @mutable [u32; 64],
+    queue_hops: @mutable [u64; 64],
+    tail: u64,
+    seen: @mutable FlatU64Set,
+    edge_idx: u64
+) -> u64
+    requires tail <= 64u64 && edge_idx <= edges.length
+    ensures result <= 64u64
+    terminates by edges.length - edge_idx
+{
+    match edge_idx == edges.length {
+        true -> tail,
+        false -> {
+            let e: IdentityEdge = edges[edge_idx];
+            let next_tail: u64 = match e.carrier == carrier {
+                false -> tail,
+                true -> {
+                    let has_neighbor: bool = e.from == at || e.to == at;
+                    let neighbor: u32 = match e.from == at {
+                        true -> e.to,
+                        false -> e.from
+                    };
+                    match has_neighbor && tail < 64u64 {
+                        true ->
+                            match flat_u64_set_insert(seen, neighbor as u64) {
+                                true -> {
+                                    queue_node[tail] = neighbor;
+                                    queue_hops[tail] = match at_hops < 1000000u64 {
+                                        true -> at_hops + 1u64,
+                                        false -> at_hops
+                                    };
+                                    tail + 1u64
+                                },
+                                false -> tail
+                            },
+                        false -> tail
+                    }
+                }
+            };
+            bfs_expand_edges(edges, carrier, at, at_hops, queue_node, queue_hops, next_tail, seen, edge_idx + 1u64)
+        }
+    }
+}
+
+machine bfs_loop(
+    edges: @[IdentityEdge],
+    carrier: u32,
+    target: u32,
+    queue_node: @mutable [u32; 64],
+    queue_hops: @mutable [u64; 64],
+    head: u64,
+    tail: u64,
+    seen: @mutable FlatU64Set,
+    fuel: u64
+) -> PathSearchResult
+    requires head <= 64u64 && tail <= 64u64
+    terminates by fuel
+{
+    match fuel == 0u64 || head >= tail {
+        true -> PathSearchResult { found: false, hops: 0u64, cached_failure: false },
+        false -> {
+            let at: u32 = queue_node[head];
+            let hops: u64 = queue_hops[head];
+            match at == target {
+                true -> PathSearchResult { found: true, hops: hops, cached_failure: false },
+                false -> {
+                    let next_tail: u64 = bfs_expand_edges(edges, carrier, at, hops, queue_node, queue_hops, tail, seen, 0u64);
+                    bfs_loop(edges, carrier, target, queue_node, queue_hops, head + 1u64, next_tail, seen, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine identity_graph_find_path(
+    edges: @[IdentityEdge],
+    carrier: u32,
+    start: u32,
+    end: u32,
+    failed_pairs: @mutable FlatU64Set
+) -> PathSearchResult {
+    let packed: u64 = flat_u64_pack_pair(start, end);
+    match flat_u64_set_contains(failed_pairs, packed) {
+        true -> PathSearchResult { found: false, hops: 0u64, cached_failure: true },
+        false ->
+            match start == end {
+                true -> PathSearchResult { found: true, hops: 0u64, cached_failure: false },
+                false -> {
+                    mutable queue_node: [u32; 64] = zero_value::<[u32; 64]>();
+                    mutable queue_hops: [u64; 64] = zero_value::<[u64; 64]>();
+                    mutable seen: FlatU64Set = flat_u64_set_new();
+                    _ = flat_u64_set_insert(@mutable seen, start as u64);
+                    queue_node[0u64] = start;
+                    queue_hops[0u64] = 0u64;
+                    let res: PathSearchResult = bfs_loop(edges, carrier, end, @mutable queue_node, @mutable queue_hops, 0u64, 1u64, @mutable seen, 64u64);
+                    match res.found {
+                        true -> res,
+                        false -> {
+                            _ = flat_u64_set_insert(failed_pairs, packed);
+                            res
+                        }
+                    }
+                }
+            }
+    }
+}

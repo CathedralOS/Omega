@@ -1,3 +1,4 @@
+use flat_set_and_tier_scan.omg as fsts;
 use ieee_and_numerals.omg as ian;
 use transport_rewrite.omg as tr;
 
@@ -173,4 +174,131 @@ public machine test_transport_bitset_dfs_and_split_atom()
     ];
     let sp: |tr|::SplitAtomResult = |tr|::pick_two_split_atom(@ctx[..], 99u64, true);
     require_true(sp.found && sp.atom == 20u64);
+}
+
+machine insert_packed_range(
+    set: @mutable |fsts|::FlatU64Set,
+    idx: u32,
+    limit: u32
+)
+    crashes? Trap
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> {
+        },
+        false -> {
+            let k: u64 = |fsts|::flat_u64_pack_pair(idx, idx *% 7u32);
+            require_true(!|fsts|::flat_u64_set_contains(set, k));
+            require_true(|fsts|::flat_u64_set_insert(set, k));
+            require_true(!|fsts|::flat_u64_set_insert(set, k));
+            require_true(|fsts|::flat_u64_set_contains(set, k));
+            insert_packed_range(set, idx + 1u32, limit)
+        }
+    }
+}
+
+public machine test_flat_u64_set_inline_and_spill()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    mutable set: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
+    // Positive + negative twin for boundary keys 0 and u64::MAX while inline.
+    require_true(!|fsts|::flat_u64_set_contains(@set, 0u64));
+    require_true(|fsts|::flat_u64_set_insert(@mutable set, 0u64));
+    require_true(!|fsts|::flat_u64_set_insert(@mutable set, 0u64));
+    require_true(|fsts|::flat_u64_set_contains(@set, 0u64));
+    require_true(|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
+    require_true(!|fsts|::flat_u64_set_insert(@mutable set, 18446744073709551615u64));
+    require_true(!set.spilled);
+
+    // Spill past 16 entries into open-addressed buckets and verify every entry.
+    insert_packed_range(@mutable set, 1u32, 48u32);
+    require_true(set.spilled);
+    require_true(|fsts|::flat_u64_set_contains(@set, 0u64));
+    require_true(|fsts|::flat_u64_set_contains(@set, 18446744073709551615u64));
+    require_true(|fsts|::flat_u64_set_contains(@set, |fsts|::flat_u64_pack_pair(47u32, 329u32)));
+    // Negative twin: absent key must return false after spill.
+    require_true(!|fsts|::flat_u64_set_contains(@set, 999999u64));
+}
+
+public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Shared diamond DAG:
+    // 0: Div (shared leaf)
+    // 1: Bitwise -> child 0
+    // 2: Order -> child 0
+    // 3: Core -> children 1, 2
+    // Expected resolved tier = DivBitwise, visited_count = 4 (node 0 visited ONCE!).
+    let dag: [|fsts|::ProofDagNode; 4] = [
+        |fsts|::ProofDagNode {
+            node_id: 100u64,
+            tier: |fsts|::IntegerTheoryTier::Div,
+            child_a: 0u64,
+            has_child_a: false,
+            child_b: 0u64,
+            has_child_b: false
+        },
+        |fsts|::ProofDagNode {
+            node_id: 200u64,
+            tier: |fsts|::IntegerTheoryTier::Bitwise,
+            child_a: 0u64,
+            has_child_a: true,
+            child_b: 0u64,
+            has_child_b: false
+        },
+        |fsts|::ProofDagNode {
+            node_id: 300u64,
+            tier: |fsts|::IntegerTheoryTier::Order,
+            child_a: 0u64,
+            has_child_a: true,
+            child_b: 0u64,
+            has_child_b: false
+        },
+        |fsts|::ProofDagNode {
+            node_id: 400u64,
+            tier: |fsts|::IntegerTheoryTier::Core,
+            child_a: 1u64,
+            has_child_a: true,
+            child_b: 2u64,
+            has_child_b: true
+        }
+    ];
+    mutable visited: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
+    let res: |fsts|::DagScanResult = |fsts|::scan_proof_dag_tier(@dag[..], 3u64, @mutable visited);
+    require_true(|fsts|::tier_eq(res.tier, |fsts|::IntegerTheoryTier::DivBitwise));
+    require_true(res.visited_count == 4u64);
+
+    // Lattice upgrade check: IeeeArith + Div -> IeeeDivSqrt; Order + Standard -> Standard.
+    let n1: |fsts|::TierNeeds = |fsts|::tier_needs_need(
+        |fsts|::tier_needs_need(|fsts|::tier_needs_new(), |fsts|::IntegerTheoryTier::IeeeArith),
+        |fsts|::IntegerTheoryTier::Div
+    );
+    require_true(|fsts|::tier_eq(|fsts|::tier_needs_resolve(n1), |fsts|::IntegerTheoryTier::IeeeDivSqrt));
+    let n2: |fsts|::TierNeeds = |fsts|::tier_needs_need(
+        |fsts|::tier_needs_need(|fsts|::tier_needs_new(), |fsts|::IntegerTheoryTier::Order),
+        |fsts|::IntegerTheoryTier::Standard
+    );
+    require_true(|fsts|::tier_eq(|fsts|::tier_needs_resolve(n2), |fsts|::IntegerTheoryTier::Standard));
+
+    // IdentityGraph BFS + failed_pairs FlatU64Set memoization:
+    // Carrier 1: 10 <-> 20 <-> 30; Carrier 2: 30 <-> 40 (wrong carrier!).
+    let edges: [|fsts|::IdentityEdge; 3] = [
+        |fsts|::IdentityEdge { carrier: 1u32, from: 20u32, to: 10u32 },
+        |fsts|::IdentityEdge { carrier: 1u32, from: 20u32, to: 30u32 },
+        |fsts|::IdentityEdge { carrier: 2u32, from: 30u32, to: 40u32 }
+    ];
+    mutable failed: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
+    // Positive twin: reverse edge 10 -> 20 -> 30 succeeds in 2 hops.
+    let p_ok: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 30u32, @mutable failed);
+    require_true(p_ok.found && p_ok.hops == 2u64 && !p_ok.cached_failure);
+
+    // Negative twin: 10 -> 40 on carrier 1 fails and caches (10, 40) in failed_pairs.
+    let p_miss1: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 40u32, @mutable failed);
+    require_true(!p_miss1.found && !p_miss1.cached_failure);
+    let p_miss2: |fsts|::PathSearchResult = |fsts|::identity_graph_find_path(@edges[..], 1u32, 10u32, 40u32, @mutable failed);
+    require_true(!p_miss2.found && p_miss2.cached_failure);
 }

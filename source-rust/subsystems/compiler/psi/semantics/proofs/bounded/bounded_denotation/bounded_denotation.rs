@@ -15,9 +15,9 @@ use arena::HandleKeyMap;
 use bignum::BigInt;
 use mathematical_kernel::{
     Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
-    MathematicalProofEvidence, Signature, Sort, Term, TermArena, TermHandle,
-    proof_evidence_assumption_closure_count, infer_sort, shift, substitute,
-    verify_mathematical_proof_evidence, weak_head_normalize_retaining,
+    MathematicalProofEvidence, Signature, Sort, Term, TermArena, TermHandle, infer_sort,
+    proof_evidence_assumption_closure_count, shift, substitute, verify_mathematical_proof_evidence,
+    weak_head_normalize_retaining,
 };
 use semantic_vocabulary::{
     ContentAlgebra, ContentAlgebraKind, ContentTerm, IntegerCarrier, IntegerMathLiteral,
@@ -664,10 +664,9 @@ fn required_integer_theory_tier(
     scan_props(&mut prop_work, &mut scalar_work, &mut math_work, &mut needs);
 
     let mut nodes = vec![proof];
-    let mut visited: std::collections::HashSet<*const ProofNode, arena::BuildIndexHasher> =
-        std::collections::HashSet::default();
+    let mut visited = FlatU64Set::new();
     while let Some(node) = nodes.pop() {
-        if !visited.insert(std::ptr::from_ref(node)) {
+        if !visited.insert(std::ptr::from_ref(node) as usize as u64) {
             continue;
         }
         prop_work.push(&node.conclusion);
@@ -900,6 +899,116 @@ use vocabulary::{
     unbounded_integer,
 };
 
+const FLAT_U64_INLINE_CAP: usize = 16;
+
+/// Inline-16 + open-addressed `u64` set for visited proof nodes and failed equality pairs.
+/// Avoids heap allocation on small proofs and replaces `HashSet`/`BTreeSet` on large ones.
+pub(crate) enum FlatU64Set {
+    Inline {
+        keys: [u64; FLAT_U64_INLINE_CAP],
+        len: u8,
+    },
+    Table {
+        keys: Vec<u64>,
+        buckets: Vec<u32>,
+    },
+}
+
+impl FlatU64Set {
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self::Inline {
+            keys: [0; FLAT_U64_INLINE_CAP],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn hash_u64(key: u64) -> usize {
+        let mixed = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, key: u64) -> bool {
+        match self {
+            Self::Inline { keys, len } => keys[..usize::from(*len)].contains(&key),
+            Self::Table { keys, buckets } => {
+                let mask = buckets.len() - 1;
+                let mut slot = Self::hash_u64(key) & mask;
+                loop {
+                    let stored = buckets[slot];
+                    if stored == 0 {
+                        return false;
+                    }
+                    if keys[(stored - 1) as usize] == key {
+                        return true;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: u64) -> bool {
+        match self {
+            Self::Inline { keys, len } => {
+                let count = usize::from(*len);
+                if keys[..count].contains(&key) {
+                    return false;
+                }
+                if count < FLAT_U64_INLINE_CAP {
+                    keys[count] = key;
+                    *len = (count + 1) as u8;
+                    return true;
+                }
+                let mut spilled = Vec::with_capacity(FLAT_U64_INLINE_CAP * 2);
+                spilled.extend_from_slice(keys);
+                spilled.push(key);
+                let buckets = Self::build_buckets(&spilled, 64);
+                *self = Self::Table {
+                    keys: spilled,
+                    buckets,
+                };
+                true
+            }
+            Self::Table { keys, buckets } => {
+                if (keys.len() + 1) * 4 >= buckets.len() * 3 {
+                    let next_cap = buckets.len() * 2;
+                    *buckets = Self::build_buckets(keys, next_cap);
+                }
+                let mask = buckets.len() - 1;
+                let mut slot = Self::hash_u64(key) & mask;
+                loop {
+                    let stored = buckets[slot];
+                    if stored == 0 {
+                        keys.push(key);
+                        buckets[slot] = keys.len() as u32;
+                        return true;
+                    }
+                    if keys[(stored - 1) as usize] == key {
+                        return false;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn build_buckets(keys: &[u64], cap: usize) -> Vec<u32> {
+        let mut buckets = vec![0u32; cap];
+        let mask = cap - 1;
+        for (idx, &key) in keys.iter().enumerate() {
+            let mut slot = Self::hash_u64(key) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (idx + 1) as u32;
+        }
+        buckets
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/utilities.rs"]
 pub(crate) mod test_utilities;
@@ -1124,5 +1233,26 @@ mod tier_tests {
             .is_err(),
             "false tighter multiplication bound must be rejected"
         );
+    }
+
+    #[test]
+    fn flat_u64_set_handles_inline_spill_and_rehash() {
+        let mut set = FlatU64Set::new();
+        assert!(!set.contains(0));
+        assert!(set.insert(0));
+        assert!(!set.insert(0));
+        assert!(set.contains(0));
+        assert!(set.insert(u64::MAX));
+        assert!(!set.insert(u64::MAX));
+        for i in 1u64..80u64 {
+            let packed = i | ((i * 7) << 32);
+            assert!(!set.contains(packed));
+            assert!(set.insert(packed));
+            assert!(!set.insert(packed));
+            assert!(set.contains(packed));
+        }
+        assert!(set.contains(0));
+        assert!(set.contains(u64::MAX));
+        assert!(!set.contains(999_999));
     }
 }

@@ -1020,13 +1020,14 @@ impl Denotation {
             TagOne,
         }
         let r = |p, g, e| R { p, g, e };
-        let mut failed_pairs: BTreeSet<(u32, u32)> = BTreeSet::new();
+        let mut failed_pairs = crate::bounded_denotation::FlatU64Set::new();
         let (mut pending, mut work) = (Vec::new(), W::Coerce(r(prem, goal, ev)));
         'drive: loop {
             let mut val = match work {
                 W::Coerce(x) => {
                     let key = (x.p.arena_index(), x.g.arena_index());
-                    if failed_pairs.contains(&key) {
+                    let packed_key = (key.0 as u64) | ((key.1 as u64) << 32);
+                    if failed_pairs.contains(packed_key) {
                         None
                     } else if let Some(n) = rem.checked_sub(1) {
                         *rem = n;
@@ -1190,7 +1191,7 @@ impl Denotation {
                 match pending.pop() {
                     Some(P::MemoFail(key)) => {
                         if val.is_none() && *rem > 0 {
-                            failed_pairs.insert(key);
+                            failed_pairs.insert((key.0 as u64) | ((key.1 as u64) << 32));
                         }
                     }
                     Some(P::Fallback(x)) => {
