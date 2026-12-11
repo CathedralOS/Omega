@@ -1,0 +1,8 @@
+use propositions_float_meaning_test.omg as pfmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_propositions_float_meaning" };
+    _ = builder.tests.group::<|pfmtest|::PropositionsFloatMeaningTests::run>();
+}
