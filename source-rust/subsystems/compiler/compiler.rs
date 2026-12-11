@@ -191,10 +191,18 @@ fn review_publication_providers(
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]
     })?;
+    // Reverse-sorted worklist so `pop` visits packages in ascending PackageKeyIdentity order.
     let mut pending = direct.clone();
-    let mut imported = std::collections::BTreeMap::new();
-    while let Some(package) = pending.pop_first() {
-        if imported.contains_key(&package) {
+    pending.reverse();
+    let mut imported: Vec<(
+        semantic_vocabulary::PackageKeyIdentity,
+        std::sync::Arc<component_description::VerifiedComponent>,
+    )> = Vec::with_capacity(direct.len());
+    while let Some(package) = pending.pop() {
+        if imported
+            .binary_search_by_key(&package, |(key, _)| *key)
+            .is_ok()
+        {
             continue;
         }
         let description = inputs.independent_component_descriptions().get(&package)
@@ -216,15 +224,31 @@ fn review_publication_providers(
                     .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
             ]
         })?;
-        pending.extend(description.independent_suppliers().iter().copied());
-        imported.insert(package, std::sync::Arc::new(verified));
+        let mut added = false;
+        for &supplier in description.independent_suppliers() {
+            if imported
+                .binary_search_by_key(&supplier, |(key, _)| *key)
+                .is_err()
+            {
+                pending.push(supplier);
+                added = true;
+            }
+        }
+        if added {
+            pending.sort_unstable_by(|left, right| right.cmp(left));
+            pending.dedup();
+        }
+        let insert_at = imported
+            .binary_search_by_key(&package, |(key, _)| *key)
+            .expect_err("package verified absent before insertion");
+        imported.insert(insert_at, (package, std::sync::Arc::new(verified)));
     }
     let component_assumptions = runtime_consent::component_assumptions(
-        imported.iter().map(|(&key, value)| (key, value.as_ref())),
+        imported.iter().map(|(key, value)| (*key, value.as_ref())),
     )?;
     // Consent covers the entire selected closure. Only the immediate suppliers
     // are candidates for this Product's provider slots.
-    imported.retain(|package, _| direct.contains(package));
+    imported.retain(|(package, _)| direct.binary_search(package).is_ok());
     let (artifact, providers, _) = publication.into_parts();
     let subject = artifact.view().identity();
     let authorized = authorize_current_compilation(artifact)?;
@@ -242,7 +266,7 @@ fn review_publication_providers(
             package_compilation::IndependentComponentDescription::new(
                 inputs.root(),
                 subject,
-                direct,
+                direct.into_iter().collect(),
                 bytes,
             )
         }),

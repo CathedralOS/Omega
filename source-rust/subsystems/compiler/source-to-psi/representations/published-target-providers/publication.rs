@@ -58,15 +58,16 @@ pub fn issue_target_provider_demand(
 }
 
 impl PublishedTargetProviders {
-    /// Supply the independently selected packages for this target. Explicit Build selections
-    /// participate in this closure even when the entry calls none of their methods.
+    /// Supply the independently selected packages for this target in canonical sorted order.
+    /// Explicit Build selections participate in this closure even when the entry calls none of
+    /// their methods.
     pub fn independent_packages(
         &self,
-    ) -> Result<std::collections::BTreeSet<semantic_vocabulary::PackageKeyIdentity>, String> {
+    ) -> Result<Vec<semantic_vocabulary::PackageKeyIdentity>, String> {
         let SourceProviderDemand::Target { closed, .. } = &self.demand else {
-            return Ok(Default::default());
+            return Ok(Vec::new());
         };
-        closed
+        let mut packages: Vec<semantic_vocabulary::PackageKeyIdentity> = closed
             .selection()
             .providers()
             .iter()
@@ -79,7 +80,10 @@ impl PublishedTargetProviders {
                     "separately compiled supplier needs a package-owned provider".to_owned()
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        packages.sort_unstable();
+        packages.dedup();
+        Ok(packages)
     }
 
     pub fn receive(
