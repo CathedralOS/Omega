@@ -254,25 +254,85 @@ pub(super) struct BranchTargets {
     arms: Vec<(IncomingEdge, Vec<LockResource>)>,
 }
 
-impl BranchTargets {
-    fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
-        let arm = match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
-            Ok(i) => &mut self.arms[i].1,
-            Err(i) => {
-                self.arms.insert(i, (edge, Vec::new()));
-                &mut self.arms[i].1
+fn merge_sorted_lock_resources(target: &mut Vec<LockResource>, incoming: &[LockResource]) -> bool {
+    if incoming.is_empty() {
+        return false;
+    }
+    if target.is_empty() {
+        target.extend_from_slice(incoming);
+        return true;
+    }
+    if let (Some(last_target), Some(first_incoming)) = (target.last(), incoming.first())
+        && last_target < first_incoming
+    {
+        target.extend_from_slice(incoming);
+        return true;
+    }
+    let mut target_index = 0;
+    let mut incoming_index = 0;
+    let mut all_present = true;
+    while incoming_index < incoming.len() {
+        if target_index >= target.len() {
+            all_present = false;
+            break;
+        }
+        match target[target_index].cmp(&incoming[incoming_index]) {
+            std::cmp::Ordering::Less => target_index += 1,
+            std::cmp::Ordering::Equal => {
+                target_index += 1;
+                incoming_index += 1;
             }
-        };
-        let mut changed = false;
-        for lock in locks {
-            if let Err(i) = arm.binary_search(lock) {
-                arm.insert(i, lock.clone());
-                changed = true;
-            }
-            if let Err(i) = self.targets.binary_search(lock) {
-                self.targets.insert(i, lock.clone());
+            std::cmp::Ordering::Greater => {
+                all_present = false;
+                break;
             }
         }
+    }
+    if all_present {
+        return false;
+    }
+    let mut merged = Vec::with_capacity(target.len() + incoming.len());
+    let mut old_iter = target.drain(..).peekable();
+    let mut incoming_slice = incoming;
+    while let (Some(old_head), Some(new_head)) = (old_iter.peek(), incoming_slice.first()) {
+        match old_head.cmp(new_head) {
+            std::cmp::Ordering::Less => merged.push(old_iter.next().unwrap()),
+            std::cmp::Ordering::Equal => {
+                merged.push(old_iter.next().unwrap());
+                incoming_slice = &incoming_slice[1..];
+            }
+            std::cmp::Ordering::Greater => {
+                merged.push(new_head.clone());
+                incoming_slice = &incoming_slice[1..];
+            }
+        }
+    }
+    merged.extend(old_iter);
+    merged.extend_from_slice(incoming_slice);
+    *target = merged;
+    true
+}
+
+impl BranchTargets {
+    fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
+        let arm = if self
+            .arms
+            .last()
+            .is_none_or(|(last_edge, _)| *last_edge < edge)
+        {
+            self.arms.push((edge, Vec::new()));
+            &mut self.arms.last_mut().unwrap().1
+        } else {
+            match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
+                Ok(arm_index) => &mut self.arms[arm_index].1,
+                Err(arm_index) => {
+                    self.arms.insert(arm_index, (edge, Vec::new()));
+                    &mut self.arms[arm_index].1
+                }
+            }
+        };
+        let changed = merge_sorted_lock_resources(arm, locks);
+        merge_sorted_lock_resources(&mut self.targets, locks);
         changed
     }
 }
@@ -344,12 +404,24 @@ impl LockTargets {
         if let (Self::ByEdge(a), Self::ByEdge(b)) = (self, other)
             && a.join == b.join
         {
-            return a.arms.iter().any(|(edge, targets)| {
-                targets.binary_search(left).is_ok()
-                    && b.arms
-                        .binary_search_by_key(edge, |arm| arm.0)
-                        .is_ok_and(|i| b.arms[i].1.binary_search(right).is_ok())
-            });
+            let mut left_index = 0;
+            let mut right_index = 0;
+            while left_index < a.arms.len() && right_index < b.arms.len() {
+                match a.arms[left_index].0.cmp(&b.arms[right_index].0) {
+                    std::cmp::Ordering::Less => left_index += 1,
+                    std::cmp::Ordering::Greater => right_index += 1,
+                    std::cmp::Ordering::Equal => {
+                        if a.arms[left_index].1.binary_search(left).is_ok()
+                            && b.arms[right_index].1.binary_search(right).is_ok()
+                        {
+                            return true;
+                        }
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                }
+            }
+            return false;
         }
         true
     }
@@ -359,23 +431,22 @@ impl LockTargets {
             return false;
         }
         let mut changed = self.forget_edges();
-        for lock in incoming.resources() {
-            match self {
-                Self::One(old) if old != lock => {
-                    let mut targets = vec![old.clone(), lock.clone()];
-                    targets.sort_unstable();
+        let incoming_resources = incoming.resources();
+        match self {
+            Self::One(old) => {
+                if incoming_resources.len() == 1 && &incoming_resources[0] == old {
+                    return changed;
+                }
+                let mut targets = vec![old.clone()];
+                changed |= merge_sorted_lock_resources(&mut targets, incoming_resources);
+                if targets.len() > 1 {
                     *self = Self::Several(targets);
-                    changed = true;
                 }
-                Self::Several(targets) => {
-                    if let Err(index) = targets.binary_search(lock) {
-                        targets.insert(index, lock.clone());
-                        changed = true;
-                    }
-                }
-                Self::One(_) => {}
-                Self::ByEdge(_) => unreachable!(),
             }
+            Self::Several(targets) => {
+                changed |= merge_sorted_lock_resources(targets, incoming_resources);
+            }
+            Self::ByEdge(_) => unreachable!(),
         }
         changed
     }
