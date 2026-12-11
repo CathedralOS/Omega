@@ -1,0 +1,1219 @@
+/*
+Psi/artifact/declaration-encoding/places.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/places.rs`
+and `source-rust/subsystems/compiler/psi/types/structural_path_encoding.rs`.
+
+Encodes and decodes `StructuralPlaceKind`, `StructuralPathSegment`,
+`ReferenceOriginProjection`, operand paths, qualification paths, and static
+declared-lifetime paths with identical wire tags and refusal semantics.
+*/
+
+use error.omg as err;
+use wire.omg as w;
+
+public const PL_MAX_SEGMENTS: u64 = 16u64;
+
+// StructuralPathSegment wire tags (`semantic_vocabulary::structural_path_encoding::SegmentTag`).
+public const SEG_FIELD: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_REFERENT: u8 = 3u8;
+public const SEG_FIXED_RANGE: u8 = 4u8;
+// Tag 5 is retired and refused with CODEC_ERR_INVALID_TAG.
+public const SEG_RUNTIME_INDEX: u8 = 6u8;
+public const SEG_CASE: u8 = 7u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 8u8;
+public const SEG_ORIGIN_ELEMENT: u8 = 9u8;
+public const SEG_ALL_ELEMENTS: u8 = 10u8;
+
+// StructuralPlaceKind wire tags (`places.rs`).
+public const PLACE_PARAMETER: u8 = 1u8;
+public const PLACE_RESULT: u8 = 2u8;
+public const PLACE_TRIVIAL_AFFINE_LOCAL: u8 = 3u8;
+public const PLACE_BYTE_SEQUENCE_LITERAL: u8 = 4u8;
+public const PLACE_PROVIDER_ATTACHMENT: u8 = 5u8;
+public const PLACE_OPERATION_RESULT: u8 = 6u8;
+public const PLACE_TRIVIAL_AFFINE_CONSTRUCTED: u8 = 7u8;
+public const PLACE_BLOCK_PARAMETER: u8 = 8u8;
+
+// ScalarType wire tags (`terms/scalar_types.rs`) used by RepresentationView.
+public const SCALAR_BOOLEAN: u8 = 1u8;
+public const SCALAR_INTEGER: u8 = 2u8;
+public const SCALAR_IEEE_FLOAT: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+
+public const FLOAT_BINARY32: u8 = 1u8;
+public const FLOAT_BINARY64: u8 = 2u8;
+
+public data ScalarTypeWire [copy] {
+    tag: u8;
+    // For Integer: carrier_sign tag (1..5), width_bits (u16).
+    // For IeeeFloat: float_fmt (1=f32, 2=f64).
+    // For Callable: contract_id (non-zero u64).
+    sub_tag: u8;
+    width_bits: u16;
+    contract_id: u64;
+}
+
+public data ReadScalarTypeResult [copy] {
+    status: u8;
+    value: ScalarTypeWire;
+}
+
+public data StructuralPathSeg [copy] {
+    tag: u8;
+    field_index: u32;
+    u64_a: u64;
+    u64_b: u64;
+    has_scalar: bool;
+    stored_scalar: ScalarTypeWire;
+}
+
+public data ReadSegmentResult [copy] {
+    status: u8;
+    value: StructuralPathSeg;
+}
+
+public data StructuralPathList [copy] {
+    segments: [StructuralPathSeg; 16];
+    len: u64;
+}
+
+public data StructuralPlaceWire [copy] {
+    tag: u8;
+    ordinal_or_pos: u32;
+    id_a: u64;
+    id_b: u64;
+    id_c: u64;
+    index: u64;
+}
+
+public data ReadPlaceResult [copy] {
+    status: u8;
+    value: StructuralPlaceWire;
+}
+
+public machine encode_scalar_type_wire(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    scalar: ScalarTypeWire
+) -> u8
+    terminates?
+{
+    match scalar.tag {
+        1u8 -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
+        2u8 -> {
+            match scalar.sub_tag >= 1u8 && scalar.sub_tag <= 5u8 {
+                false -> |err|::CODEC_ERR_INVALID_TAG,
+                true -> {
+                    let s1: u8 = |w|::write_u8(writer, buf, SCALAR_INTEGER);
+                    match s1 != |err|::CODEC_OK {
+                        true -> s1,
+                        _ -> {
+                            let s2: u8 = |w|::write_u8(writer, buf, scalar.sub_tag);
+                            match s2 != |err|::CODEC_OK {
+                                true -> s2,
+                                _ ->
+                                    match scalar.sub_tag == 1u8 || scalar.sub_tag == 2u8 {
+                                        true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                                        _ -> |err|::CODEC_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        3u8 -> {
+            match scalar.sub_tag == FLOAT_BINARY32 || scalar.sub_tag == FLOAT_BINARY64 {
+                false -> |err|::CODEC_ERR_INVALID_TAG,
+                true -> {
+                    let s1: u8 = |w|::write_u8(writer, buf, SCALAR_IEEE_FLOAT);
+                    match s1 != |err|::CODEC_OK {
+                        true -> s1,
+                        _ -> |w|::write_u8(writer, buf, scalar.sub_tag)
+                    }
+                }
+            }
+        },
+        4u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SCALAR_CALLABLE);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> |w|::write_id(writer, buf, scalar.contract_id)
+            }
+        },
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_scalar_type_wire(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> ReadScalarTypeResult
+    terminates?
+{
+    let zero: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    match rtag.status != |err|::CODEC_OK {
+        true -> ReadScalarTypeResult { status: rtag.status, value: zero },
+        _ ->
+            match rtag.value {
+                1u8 ->
+                    ReadScalarTypeResult {
+                        status: |err|::CODEC_OK,
+                        value: ScalarTypeWire {
+                            tag: SCALAR_BOOLEAN,
+                            sub_tag: 0u8,
+                            width_bits: 0u16,
+                            contract_id: 0u64
+                        }
+                    },
+                2u8 -> {
+                    let rsub: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+                    match rsub.status != |err|::CODEC_OK {
+                        true -> ReadScalarTypeResult { status: rsub.status, value: zero },
+                        _ ->
+                            match rsub.value >= 1u8 && rsub.value <= 5u8 {
+                                false -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
+                                true ->
+                                    match rsub.value == 1u8 || rsub.value == 2u8 {
+                                        true -> {
+                                            let rw: |w|::ReadU16Result = |w|::read_u16(reader, bytes);
+                                            match rw.status != |err|::CODEC_OK {
+                                                true -> ReadScalarTypeResult { status: rw.status, value: zero },
+                                                _ ->
+                                                    ReadScalarTypeResult {
+                                                        status: |err|::CODEC_OK,
+                                                        value: ScalarTypeWire {
+                                                            tag: SCALAR_INTEGER,
+                                                            sub_tag: rsub.value,
+                                                            width_bits: rw.value,
+                                                            contract_id: 0u64
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ ->
+                                            ReadScalarTypeResult {
+                                                status: |err|::CODEC_OK,
+                                                value: ScalarTypeWire {
+                                                    tag: SCALAR_INTEGER,
+                                                    sub_tag: rsub.value,
+                                                    width_bits: 0u16,
+                                                    contract_id: 0u64
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                },
+                3u8 -> {
+                    let rfmt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+                    match rfmt.status != |err|::CODEC_OK {
+                        true -> ReadScalarTypeResult { status: rfmt.status, value: zero },
+                        _ ->
+                            match rfmt.value == FLOAT_BINARY32 || rfmt.value == FLOAT_BINARY64 {
+                                false -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
+                                true ->
+                                    ReadScalarTypeResult {
+                                        status: |err|::CODEC_OK,
+                                        value: ScalarTypeWire {
+                                            tag: SCALAR_IEEE_FLOAT,
+                                            sub_tag: rfmt.value,
+                                            width_bits: 0u16,
+                                            contract_id: 0u64
+                                        }
+                                    }
+                            }
+                    }
+                },
+                4u8 -> {
+                    let rid: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match rid.status != |err|::CODEC_OK {
+                        true -> ReadScalarTypeResult { status: rid.status, value: zero },
+                        _ ->
+                            ReadScalarTypeResult {
+                                status: |err|::CODEC_OK,
+                                value: ScalarTypeWire {
+                                    tag: SCALAR_CALLABLE,
+                                    sub_tag: 0u8,
+                                    width_bits: 0u16,
+                                    contract_id: rid.value
+                                }
+                            }
+                    }
+                },
+                _ -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
+            }
+    }
+}
+
+public machine encode_structural_place_kind(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    place: StructuralPlaceWire
+) -> u8
+    terminates?
+{
+    match place.tag {
+        1u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_PARAMETER);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> |w|::write_u32(writer, buf, place.ordinal_or_pos)
+            }
+        },
+        2u8 -> |w|::write_u8(writer, buf, PLACE_RESULT),
+        3u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_TRIVIAL_AFFINE_LOCAL);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_id(writer, buf, place.id_a)
+                    }
+                }
+            }
+        },
+        4u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_BYTE_SEQUENCE_LITERAL);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_id(writer, buf, place.id_a)
+                    }
+                }
+            }
+        },
+        5u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_PROVIDER_ATTACHMENT);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> {
+                            let s3: u8 = |w|::write_id(writer, buf, place.id_b);
+                            match s3 != |err|::CODEC_OK {
+                                true -> s3,
+                                _ -> |w|::write_id(writer, buf, place.id_c)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        6u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_OPERATION_RESULT);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_id(writer, buf, place.id_b)
+                    }
+                }
+            }
+        },
+        7u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_TRIVIAL_AFFINE_CONSTRUCTED);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_u32(writer, buf, place.ordinal_or_pos);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> {
+                            let s3: u8 = |w|::write_id(writer, buf, place.id_a);
+                            match s3 != |err|::CODEC_OK {
+                                true -> s3,
+                                _ -> {
+                                    let s4: u8 = |w|::write_id(writer, buf, place.id_b);
+                                    match s4 != |err|::CODEC_OK {
+                                        true -> s4,
+                                        _ -> |w|::write_u64(writer, buf, place.index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        8u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, PLACE_BLOCK_PARAMETER);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_id(writer, buf, place.id_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_u32(writer, buf, place.ordinal_or_pos)
+                    }
+                }
+            }
+        },
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_structural_place_kind(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> ReadPlaceResult
+    terminates?
+{
+    let zero: StructuralPlaceWire = StructuralPlaceWire {
+        tag: 0u8,
+        ordinal_or_pos: 0u32,
+        id_a: 0u64,
+        id_b: 0u64,
+        id_c: 0u64,
+        index: 0u64
+    };
+    let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+    match rtag.status != |err|::CODEC_OK {
+        true -> ReadPlaceResult { status: rtag.status, value: zero },
+        _ ->
+            match rtag.value {
+                1u8 -> {
+                    let rpos: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                    match rpos.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: rpos.status, value: zero },
+                        _ ->
+                            ReadPlaceResult {
+                                status: |err|::CODEC_OK,
+                                value: StructuralPlaceWire {
+                                    tag: PLACE_PARAMETER,
+                                    ordinal_or_pos: rpos.value,
+                                    id_a: 0u64,
+                                    id_b: 0u64,
+                                    id_c: 0u64,
+                                    index: 0u64
+                                }
+                            }
+                    }
+                },
+                2u8 ->
+                    ReadPlaceResult {
+                        status: |err|::CODEC_OK,
+                        value: StructuralPlaceWire {
+                            tag: PLACE_RESULT,
+                            ordinal_or_pos: 0u32,
+                            id_a: 0u64,
+                            id_b: 0u64,
+                            id_c: 0u64,
+                            index: 0u64
+                        }
+                    },
+                3u8 -> {
+                    let rord: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                    match rord.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: rord.status, value: zero },
+                        _ -> {
+                            let rty: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            match rty.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: rty.status, value: zero },
+                                _ ->
+                                    ReadPlaceResult {
+                                        status: |err|::CODEC_OK,
+                                        value: StructuralPlaceWire {
+                                            tag: PLACE_TRIVIAL_AFFINE_LOCAL,
+                                            ordinal_or_pos: rord.value,
+                                            id_a: rty.value,
+                                            id_b: 0u64,
+                                            id_c: 0u64,
+                                            index: 0u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                4u8 -> {
+                    let rord: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                    match rord.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: rord.status, value: zero },
+                        _ -> {
+                            let rty: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            match rty.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: rty.status, value: zero },
+                                _ ->
+                                    ReadPlaceResult {
+                                        status: |err|::CODEC_OK,
+                                        value: StructuralPlaceWire {
+                                            tag: PLACE_BYTE_SEQUENCE_LITERAL,
+                                            ordinal_or_pos: rord.value,
+                                            id_a: rty.value,
+                                            id_b: 0u64,
+                                            id_c: 0u64,
+                                            index: 0u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                5u8 -> {
+                    let ra: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match ra.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: ra.status, value: zero },
+                        _ -> {
+                            let rb: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            match rb.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: rb.status, value: zero },
+                                _ -> {
+                                    let rc: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                                    match rc.status != |err|::CODEC_OK {
+                                        true -> ReadPlaceResult { status: rc.status, value: zero },
+                                        _ ->
+                                            ReadPlaceResult {
+                                                status: |err|::CODEC_OK,
+                                                value: StructuralPlaceWire {
+                                                    tag: PLACE_PROVIDER_ATTACHMENT,
+                                                    ordinal_or_pos: 0u32,
+                                                    id_a: ra.value,
+                                                    id_b: rb.value,
+                                                    id_c: rc.value,
+                                                    index: 0u64
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                6u8 -> {
+                    let ra: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match ra.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: ra.status, value: zero },
+                        _ -> {
+                            let rb: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            match rb.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: rb.status, value: zero },
+                                _ ->
+                                    ReadPlaceResult {
+                                        status: |err|::CODEC_OK,
+                                        value: StructuralPlaceWire {
+                                            tag: PLACE_OPERATION_RESULT,
+                                            ordinal_or_pos: 0u32,
+                                            id_a: ra.value,
+                                            id_b: rb.value,
+                                            id_c: 0u64,
+                                            index: 0u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                7u8 -> {
+                    let rord: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                    match rord.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: rord.status, value: zero },
+                        _ -> {
+                            let ra: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                            match ra.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: ra.status, value: zero },
+                                _ -> {
+                                    let rb: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                                    match rb.status != |err|::CODEC_OK {
+                                        true -> ReadPlaceResult { status: rb.status, value: zero },
+                                        _ -> {
+                                            let ridx: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                                            match ridx.status != |err|::CODEC_OK {
+                                                true -> ReadPlaceResult { status: ridx.status, value: zero },
+                                                _ ->
+                                                    ReadPlaceResult {
+                                                        status: |err|::CODEC_OK,
+                                                        value: StructuralPlaceWire {
+                                                            tag: PLACE_TRIVIAL_AFFINE_CONSTRUCTED,
+                                                            ordinal_or_pos: rord.value,
+                                                            id_a: ra.value,
+                                                            id_b: rb.value,
+                                                            id_c: 0u64,
+                                                            index: ridx.value
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                8u8 -> {
+                    let ra: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match ra.status != |err|::CODEC_OK {
+                        true -> ReadPlaceResult { status: ra.status, value: zero },
+                        _ -> {
+                            let rpos: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+                            match rpos.status != |err|::CODEC_OK {
+                                true -> ReadPlaceResult { status: rpos.status, value: zero },
+                                _ ->
+                                    ReadPlaceResult {
+                                        status: |err|::CODEC_OK,
+                                        value: StructuralPlaceWire {
+                                            tag: PLACE_BLOCK_PARAMETER,
+                                            ordinal_or_pos: rpos.value,
+                                            id_a: ra.value,
+                                            id_b: 0u64,
+                                            id_c: 0u64,
+                                            index: 0u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> ReadPlaceResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
+            }
+    }
+}
+
+public machine encode_path_segment(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    seg: StructuralPathSeg
+) -> u8
+    terminates?
+{
+    match seg.tag {
+        1u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIELD);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> |w|::write_u32(writer, buf, seg.field_index)
+            }
+        },
+        2u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIXED_INDEX);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> |w|::write_u64(writer, buf, seg.u64_a)
+            }
+        },
+        3u8 -> |w|::write_u8(writer, buf, SEG_REFERENT),
+        4u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_FIXED_RANGE);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_u64(writer, buf, seg.u64_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_u64(writer, buf, seg.u64_b)
+                    }
+                }
+            }
+        },
+        6u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_RUNTIME_INDEX);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_id(writer, buf, seg.u64_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> |w|::write_id(writer, buf, seg.u64_b)
+                    }
+                }
+            }
+        },
+        7u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_CASE);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> |w|::write_id(writer, buf, seg.u64_a)
+            }
+        },
+        8u8 -> {
+            let s1: u8 = |w|::write_u8(writer, buf, SEG_REPRESENTATION_VIEW);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> {
+                    let s2: u8 = |w|::write_id(writer, buf, seg.u64_a);
+                    match s2 != |err|::CODEC_OK {
+                        true -> s2,
+                        _ -> {
+                            let s3: u8 = |w|::write_bool(writer, buf, seg.has_scalar);
+                            match s3 != |err|::CODEC_OK {
+                                true -> s3,
+                                _ ->
+                                    match seg.has_scalar {
+                                        true -> encode_scalar_type_wire(writer, buf, seg.stored_scalar),
+                                        _ -> |err|::CODEC_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        10u8 -> |w|::write_u8(writer, buf, SEG_ALL_ELEMENTS),
+        _ -> |err|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_path_segment_with_tag(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    tag: u8
+) -> ReadSegmentResult
+    terminates?
+{
+    let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let zero: StructuralPathSeg = StructuralPathSeg {
+        tag: 0u8,
+        field_index: 0u32,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: zero_scalar
+    };
+    match tag {
+        1u8 -> {
+            let rf: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
+            match rf.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: rf.status, value: zero },
+                _ ->
+                    ReadSegmentResult {
+                        status: |err|::CODEC_OK,
+                        value: StructuralPathSeg {
+                            tag: SEG_FIELD,
+                            field_index: rf.value,
+                            u64_a: 0u64,
+                            u64_b: 0u64,
+                            has_scalar: false,
+                            stored_scalar: zero_scalar
+                        }
+                    }
+            }
+        },
+        2u8 -> {
+            let ri: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+            match ri.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: ri.status, value: zero },
+                _ ->
+                    ReadSegmentResult {
+                        status: |err|::CODEC_OK,
+                        value: StructuralPathSeg {
+                            tag: SEG_FIXED_INDEX,
+                            field_index: 0u32,
+                            u64_a: ri.value,
+                            u64_b: 0u64,
+                            has_scalar: false,
+                            stored_scalar: zero_scalar
+                        }
+                    }
+            }
+        },
+        3u8 ->
+            ReadSegmentResult {
+                status: |err|::CODEC_OK,
+                value: StructuralPathSeg {
+                    tag: SEG_REFERENT,
+                    field_index: 0u32,
+                    u64_a: 0u64,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                }
+            },
+        4u8 -> {
+            let rs: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+            match rs.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: rs.status, value: zero },
+                _ -> {
+                    let re: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                    match re.status != |err|::CODEC_OK {
+                        true -> ReadSegmentResult { status: re.status, value: zero },
+                        _ ->
+                            ReadSegmentResult {
+                                status: |err|::CODEC_OK,
+                                value: StructuralPathSeg {
+                                    tag: SEG_FIXED_RANGE,
+                                    field_index: 0u32,
+                                    u64_a: rs.value,
+                                    u64_b: re.value,
+                                    has_scalar: false,
+                                    stored_scalar: zero_scalar
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        6u8 -> {
+            let ri: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            match ri.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: ri.status, value: zero },
+                _ -> {
+                    let ro: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+                    match ro.status != |err|::CODEC_OK {
+                        true -> ReadSegmentResult { status: ro.status, value: zero },
+                        _ ->
+                            ReadSegmentResult {
+                                status: |err|::CODEC_OK,
+                                value: StructuralPathSeg {
+                                    tag: SEG_RUNTIME_INDEX,
+                                    field_index: 0u32,
+                                    u64_a: ri.value,
+                                    u64_b: ro.value,
+                                    has_scalar: false,
+                                    stored_scalar: zero_scalar
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        7u8 -> {
+            let rc: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            match rc.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: rc.status, value: zero },
+                _ ->
+                    ReadSegmentResult {
+                        status: |err|::CODEC_OK,
+                        value: StructuralPathSeg {
+                            tag: SEG_CASE,
+                            field_index: 0u32,
+                            u64_a: rc.value,
+                            u64_b: 0u64,
+                            has_scalar: false,
+                            stored_scalar: zero_scalar
+                        }
+                    }
+            }
+        },
+        8u8 -> {
+            let rt: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+            match rt.status != |err|::CODEC_OK {
+                true -> ReadSegmentResult { status: rt.status, value: zero },
+                _ -> {
+                    let rb: |w|::ReadBoolResult = |w|::read_bool(reader, bytes);
+                    match rb.status != |err|::CODEC_OK {
+                        true -> ReadSegmentResult { status: rb.status, value: zero },
+                        _ ->
+                            match rb.value {
+                                true -> {
+                                    let rsc: ReadScalarTypeResult = decode_scalar_type_wire(reader, bytes);
+                                    match rsc.status != |err|::CODEC_OK {
+                                        true -> ReadSegmentResult { status: rsc.status, value: zero },
+                                        _ ->
+                                            ReadSegmentResult {
+                                                status: |err|::CODEC_OK,
+                                                value: StructuralPathSeg {
+                                                    tag: SEG_REPRESENTATION_VIEW,
+                                                    field_index: 0u32,
+                                                    u64_a: rt.value,
+                                                    u64_b: 0u64,
+                                                    has_scalar: true,
+                                                    stored_scalar: rsc.value
+                                                }
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    ReadSegmentResult {
+                                        status: |err|::CODEC_OK,
+                                        value: StructuralPathSeg {
+                                            tag: SEG_REPRESENTATION_VIEW,
+                                            field_index: 0u32,
+                                            u64_a: rt.value,
+                                            u64_b: 0u64,
+                                            has_scalar: false,
+                                            stored_scalar: zero_scalar
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        10u8 ->
+            ReadSegmentResult {
+                status: |err|::CODEC_OK,
+                value: StructuralPathSeg {
+                    tag: SEG_ALL_ELEMENTS,
+                    field_index: 0u32,
+                    u64_a: 0u64,
+                    u64_b: 0u64,
+                    has_scalar: false,
+                    stored_scalar: zero_scalar
+                }
+            },
+        _ -> ReadSegmentResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
+    }
+}
+
+machine pl_check_operand_loop(
+    path: @StructuralPathList,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= PL_MAX_SEGMENTS
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let tag: u8 = path.segments[idx].tag;
+            transition tag == SEG_REPRESENTATION_VIEW || tag == SEG_ALL_ELEMENTS {
+                true -> false,
+                _ -> pl_check_operand_loop(path, idx + 1u64, len)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine pl_check_lifetime_loop(
+    path: @StructuralPathList,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= PL_MAX_SEGMENTS
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let tag: u8 = path.segments[idx].tag;
+            let ok: bool = tag == SEG_FIELD || tag == SEG_CASE || tag == SEG_FIXED_INDEX || tag == SEG_REFERENT || tag == SEG_ALL_ELEMENTS;
+            transition ok {
+                true -> pl_check_lifetime_loop(path, idx + 1u64, len),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine pl_encode_segs_loop(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList,
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len && len <= PL_MAX_SEGMENTS
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let st: u8 = encode_path_segment(writer, buf, path.segments[idx]);
+            match st != |err|::CODEC_OK {
+                true -> st,
+                _ -> pl_encode_segs_loop(writer, buf, path, idx + 1u64, len)
+            }
+        },
+        _ -> |err|::CODEC_OK
+    }
+}
+
+machine pl_decode_segs_loop(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    idx: u64,
+    count: u64,
+    out: @mutable StructuralPathList
+) -> u8
+    requires idx <= count && count <= PL_MAX_SEGMENTS
+    terminates?
+{
+    transition idx < count {
+        true -> {
+            let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            match rtag.status != |err|::CODEC_OK {
+                true -> rtag.status,
+                _ -> {
+                    let rseg: ReadSegmentResult = decode_path_segment_with_tag(reader, bytes, rtag.value);
+                    match rseg.status != |err|::CODEC_OK {
+                        true -> rseg.status,
+                        _ -> {
+                            out.segments[idx] = rseg.value;
+                            pl_decode_segs_loop(reader, bytes, idx + 1u64, count, out)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |err|::CODEC_OK
+    }
+}
+
+public machine encode_qualification_path(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList
+) -> u8
+    terminates?
+{
+    let len: u64 = path.len;
+    match len <= PL_MAX_SEGMENTS {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true -> {
+            let s1: u8 = |w|::write_len(writer, buf, len);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> pl_encode_segs_loop(writer, buf, path, 0u64, len)
+            }
+        }
+    }
+}
+
+public machine decode_qualification_path(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable StructuralPathList
+) -> u8
+    terminates?
+{
+    out.len = 0u64;
+    let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
+    match rcnt.status != |err|::CODEC_OK {
+        true -> rcnt.status,
+        _ ->
+            match rcnt.value <= PL_MAX_SEGMENTS {
+                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                true -> {
+                    let st: u8 = pl_decode_segs_loop(reader, bytes, 0u64, rcnt.value, out);
+                    match st != |err|::CODEC_OK {
+                        true -> st,
+                        _ -> {
+                            out.len = rcnt.value;
+                            |err|::CODEC_OK
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_structural_path(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList
+) -> u8
+    terminates?
+{
+    let len: u64 = path.len;
+    match len <= PL_MAX_SEGMENTS {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true ->
+            match pl_check_operand_loop(path, 0u64, len) {
+                false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> encode_qualification_path(writer, buf, path)
+            }
+    }
+}
+
+public machine decode_structural_path(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable StructuralPathList
+) -> u8
+    terminates?
+{
+    let st: u8 = decode_qualification_path(reader, bytes, out);
+    match st != |err|::CODEC_OK {
+        true -> st,
+        _ -> {
+            let len: u64 = out.len;
+            match len <= PL_MAX_SEGMENTS {
+                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                true ->
+                    match pl_check_operand_loop(out, 0u64, len) {
+                        false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        true -> |err|::CODEC_OK
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_declared_lifetime_path(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList
+) -> u8
+    terminates?
+{
+    let len: u64 = path.len;
+    match len <= PL_MAX_SEGMENTS {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true ->
+            match pl_check_lifetime_loop(path, 0u64, len) {
+                false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                true -> encode_qualification_path(writer, buf, path)
+            }
+    }
+}
+
+public machine decode_declared_lifetime_path(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable StructuralPathList
+) -> u8
+    terminates?
+{
+    let st: u8 = decode_qualification_path(reader, bytes, out);
+    match st != |err|::CODEC_OK {
+        true -> st,
+        _ -> {
+            let len: u64 = out.len;
+            match len <= PL_MAX_SEGMENTS {
+                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                true ->
+                    match pl_check_lifetime_loop(out, 0u64, len) {
+                        false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        true -> |err|::CODEC_OK
+                    }
+            }
+        }
+    }
+}
+
+machine pl_encode_origin_loop(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList,
+    idx: u64,
+    len: u64
+) -> u8
+    requires idx <= len && len <= PL_MAX_SEGMENTS
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            let seg: StructuralPathSeg = path.segments[idx];
+            match seg.tag == SEG_ALL_ELEMENTS {
+                true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ ->
+                    match seg.tag == SEG_ORIGIN_ELEMENT {
+                        true -> {
+                            let s1: u8 = |w|::write_u8(writer, buf, SEG_ORIGIN_ELEMENT);
+                            match s1 != |err|::CODEC_OK {
+                                true -> s1,
+                                _ -> pl_encode_origin_loop(writer, buf, path, idx + 1u64, len)
+                            }
+                        },
+                        _ -> {
+                            let st: u8 = encode_path_segment(writer, buf, seg);
+                            match st != |err|::CODEC_OK {
+                                true -> st,
+                                _ -> pl_encode_origin_loop(writer, buf, path, idx + 1u64, len)
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> |err|::CODEC_OK
+    }
+}
+
+machine pl_decode_origin_loop(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    idx: u64,
+    count: u64,
+    out: @mutable StructuralPathList
+) -> u8
+    requires idx <= count && count <= PL_MAX_SEGMENTS
+    terminates?
+{
+    let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    transition idx < count {
+        true -> {
+            let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            match rtag.status != |err|::CODEC_OK {
+                true -> rtag.status,
+                _ ->
+                    match rtag.value == SEG_ORIGIN_ELEMENT {
+                        true -> {
+                            out.segments[idx] = StructuralPathSeg {
+                                tag: SEG_ORIGIN_ELEMENT,
+                                field_index: 0u32,
+                                u64_a: 0u64,
+                                u64_b: 0u64,
+                                has_scalar: false,
+                                stored_scalar: zero_scalar
+                            };
+                            pl_decode_origin_loop(reader, bytes, idx + 1u64, count, out)
+                        },
+                        _ ->
+                            match rtag.value == SEG_ALL_ELEMENTS {
+                                true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                _ -> {
+                                    let rseg: ReadSegmentResult = decode_path_segment_with_tag(reader, bytes, rtag.value);
+                                    match rseg.status != |err|::CODEC_OK {
+                                        true -> rseg.status,
+                                        _ -> {
+                                            out.segments[idx] = rseg.value;
+                                            pl_decode_origin_loop(reader, bytes, idx + 1u64, count, out)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        _ -> |err|::CODEC_OK
+    }
+}
+
+public machine encode_reference_origin_path(
+    writer: @mutable |w|::WireWriter,
+    buf: @mutable [u8],
+    path: @StructuralPathList
+) -> u8
+    terminates?
+{
+    let len: u64 = path.len;
+    match len <= PL_MAX_SEGMENTS {
+        false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+        true -> {
+            let s1: u8 = |w|::write_len(writer, buf, len);
+            match s1 != |err|::CODEC_OK {
+                true -> s1,
+                _ -> pl_encode_origin_loop(writer, buf, path, 0u64, len)
+            }
+        }
+    }
+}
+
+public machine decode_reference_origin_path(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable StructuralPathList
+) -> u8
+    terminates?
+{
+    out.len = 0u64;
+    let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
+    match rcnt.status != |err|::CODEC_OK {
+        true -> rcnt.status,
+        _ ->
+            match rcnt.value <= PL_MAX_SEGMENTS {
+                false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
+                true -> {
+                    let st: u8 = pl_decode_origin_loop(reader, bytes, 0u64, rcnt.value, out);
+                    match st != |err|::CODEC_OK {
+                        true -> st,
+                        _ -> {
+                            out.len = rcnt.value;
+                            |err|::CODEC_OK
+                        }
+                    }
+                }
+            }
+    }
+}

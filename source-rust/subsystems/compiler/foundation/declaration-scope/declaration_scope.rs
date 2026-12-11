@@ -19,9 +19,11 @@ pub trait DeclarationSelectionAuthority: Send + Sync {
 /// Each requester can name its own declarations and those of its direct dependencies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageDeclarationScope {
-    owners: BTreeMap<PackageKeyIdentity, Vec<PackageKeyIdentity>>,
+    requesters: Vec<PackageKeyIdentity>,
+    owner_offsets: Vec<u32>,
+    owner_pool: Vec<PackageKeyIdentity>,
     // Names belong to the current package graph and only affect diagnostics.
-    names: Option<BTreeMap<PackageKeyIdentity, String>>,
+    names: Option<Vec<(PackageKeyIdentity, String)>>,
 }
 
 pub use PackageDeclarationScope as ProductDeclarationScope;
@@ -31,30 +33,51 @@ impl PackageDeclarationScope {
         packages: impl IntoIterator<Item = &'a PackageKeyIdentity>,
         edges: impl IntoIterator<Item = (PackageKeyIdentity, PackageKeyIdentity)>,
     ) -> Self {
-        let mut owners = packages
-            .into_iter()
-            .map(|&package| (package, vec![package]))
-            .collect::<BTreeMap<_, _>>();
+        let mut requesters = packages.into_iter().copied().collect::<Vec<_>>();
+        requesters.sort_unstable();
+        requesters.dedup();
+        let mut pairs = Vec::with_capacity(requesters.len());
+        for (index, &package) in requesters.iter().enumerate() {
+            pairs.push((index as u32, package));
+        }
         for (requester, owner) in edges {
-            if owners.contains_key(&owner)
-                && let Some(row) = owners.get_mut(&requester)
+            if requesters.binary_search(&owner).is_ok()
+                && let Ok(requester_index) = requesters.binary_search(&requester)
             {
-                row.push(owner);
+                pairs.push((requester_index as u32, owner));
             }
         }
-        for row in owners.values_mut() {
-            row.sort_unstable();
-            row.dedup();
+        pairs.sort_unstable();
+        pairs.dedup();
+        let mut owner_offsets = Vec::with_capacity(requesters.len() + 1);
+        let mut owner_pool = Vec::with_capacity(pairs.len());
+        let mut cursor = 0usize;
+        for requester_index in 0..requesters.len() {
+            owner_offsets.push(owner_pool.len() as u32);
+            while cursor < pairs.len() && pairs[cursor].0 as usize == requester_index {
+                owner_pool.push(pairs[cursor].1);
+                cursor += 1;
+            }
         }
+        owner_offsets.push(owner_pool.len() as u32);
         Self {
-            owners,
+            requesters,
+            owner_offsets,
+            owner_pool,
             names: None,
         }
     }
 
     pub fn with_package_names(mut self, names: BTreeMap<PackageKeyIdentity, String>) -> Self {
-        self.names = Some(names);
+        self.names = Some(names.into_iter().collect());
         self
+    }
+
+    fn owners_of(&self, requester: PackageKeyIdentity) -> Option<&[PackageKeyIdentity]> {
+        let index = self.requesters.binary_search(&requester).ok()?;
+        let start = self.owner_offsets[index] as usize;
+        let end = self.owner_offsets[index + 1] as usize;
+        Some(&self.owner_pool[start..end])
     }
 
     /// Whether source checked under `previous` may be reused under `current`.
@@ -80,15 +103,13 @@ impl PackageDeclarationScope {
         };
         for requester in requesters {
             let new = current
-                .owners
-                .get(&requester)
+                .owners_of(requester)
                 .ok_or("current declaration scope does not cover a requesting package")?;
             let kept = match previous {
                 None => new.binary_search(&requester).is_ok(),
                 Some(previous) => {
                     let prev_owners = previous
-                        .owners
-                        .get(&requester)
+                        .owners_of(requester)
                         .ok_or("retained declaration scope does not cover a requesting package")?;
                     is_sorted_subset(prev_owners, new)
                 }
@@ -105,8 +126,7 @@ impl PackageDeclarationScope {
         requester: PackageKeyIdentity,
         owner: PackageKeyIdentity,
     ) -> bool {
-        self.owners
-            .get(&requester)
+        self.owners_of(requester)
             .is_some_and(|owners| owners.binary_search(&owner).is_ok())
     }
 }
@@ -129,8 +149,9 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
         let digest =
             std::str::from_utf8(&hex_bytes).expect("hex nibbles are always valid ASCII UTF-8");
         match &self.names {
-            Some(names) => match names.get(&identity) {
-                Some(name) => {
+            Some(names) => match names.binary_search_by_key(&identity, |(id, _)| *id) {
+                Ok(index) => {
+                    let name = &names[index].1;
                     let mut out = String::with_capacity(name.len() + 64 + 5);
                     out.push('`');
                     out.push_str(name);
@@ -139,7 +160,7 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
                     out.push(')');
                     out
                 }
-                None => digest.to_owned(),
+                Err(_) => digest.to_owned(),
             },
             None => {
                 let mut out = String::with_capacity(8 + 64);
@@ -182,7 +203,7 @@ mod tests {
         assert!(!scope.allows_declaration_selection(a, c));
         assert!(!scope.allows_declaration_selection(a, outsider));
         assert!(!scope.allows_declaration_selection(outsider, b));
-        assert_eq!(scope.owners[&a], [a, b]);
+        assert_eq!(scope.owners_of(a), Some(&[a, b][..]));
     }
 
     #[test]
