@@ -7,7 +7,6 @@ machine read_byte(
 ) -> u8
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
@@ -33,7 +32,6 @@ machine read_word(
 ) -> u32
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     let b0: u8 = blocks? read_byte();
     let b1: u8 = blocks? read_byte();
@@ -510,9 +508,10 @@ machine copy_stream_range(
     index: u64,
     end: u64
 )
+    requires index <= 196608
+    terminates by 2 * (196608 - index) + 1
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     transition index < end && index < 196608 {
         true -> blocks? copy_one(input, index, end),
@@ -526,8 +525,8 @@ machine copy_stream_range(
         end: u64
     )
         requires index < 196608
+        terminates by 2 * (196608 - index)
         blocks?
-        terminates?
     {
         input.bytes[index] = blocks? read_byte();
         transition {
@@ -539,26 +538,16 @@ machine copy_stream_range(
 machine discard_stream_bytes(
     remaining: u32
 )
+    terminates by remaining
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     transition remaining > 0 {
-        true -> blocks? drop_one(remaining),
+        true -> {
+            _ = blocks? read_byte();
+            blocks? discard_stream_bytes(remaining - 1)
+        },
         _ -> {
-        }
-    }
-
-    machine drop_one(
-        remaining: u32
-    )
-        requires remaining > 0
-        blocks?
-        terminates?
-    {
-        _ = blocks? read_byte();
-        transition {
-            _ -> blocks? discard_stream_bytes(remaining - 1)
         }
     }
 }
@@ -568,14 +557,51 @@ machine stream_compact(
     written: u32,
     remaining: u32
 )
+    requires remaining <= 4194304
+    terminates by remaining
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     let found: u64 = find_next_skip(input, written, remaining);
     transition found == 0 {
         true -> blocks? finish(input, written, remaining),
-        _ -> blocks? skip_found(input, written, remaining, found)
+        _ -> {
+            let kind: u64 = found / 1024;
+            let idx: u64 = found % 1024;
+            let pc: u32 = input.package_count;
+            let ec: u32 = input.edge_count;
+            let uc: u32 = input.unit_count;
+            transition pc <= 64 && ec <= 256 && uc <= 512 && idx < 512 {
+                true -> {
+                    let unit_base: u64 = pc as u64 * 3 + ec as u64 * 4;
+                    let build_base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5;
+                    let row_off: u64 = match kind == 2 {
+                        true -> build_base + idx * 5,
+                        _ -> unit_base + idx * 5
+                    };
+                    transition row_off < 6462 {
+                        true -> {
+                            let ss: u32 = read_row(input, row_off + 1);
+                            let se: u32 = read_row(input, row_off + 2);
+                            transition ss <= 196608 && written <= ss && ss < se && se <= remaining {
+                                true -> {
+                                    let skip_len: u32 = se - ss;
+                                    blocks? copy_stream_range(input, written as u64, ss as u64);
+                                    blocks? discard_stream_bytes(skip_len);
+                                    write_row(input, row_off + 1, 0);
+                                    write_row(input, row_off + 2, 0);
+                                    shift_all_offsets(input, se, skip_len);
+                                    blocks? stream_compact(input, ss, remaining - skip_len)
+                                },
+                                _ -> |input_packet|::capacity_exceeded()
+                            }
+                        },
+                        _ -> |input_packet|::malformed()
+                    }
+                },
+                _ -> |input_packet|::malformed()
+            }
+        }
     }
 
     machine finish(
@@ -584,9 +610,8 @@ machine stream_compact(
         remaining: u32
     )
         blocks?
-        terminates?
     {
-        transition remaining > 196608 {
+        transition remaining > 196608 || written > 196608 {
             true -> |input_packet|::capacity_exceeded(),
             _ -> blocks? finish_copy(input, written, remaining)
         }
@@ -597,140 +622,11 @@ machine stream_compact(
         written: u32,
         remaining: u32
     )
-        requires remaining <= 196608
+        requires written <= 196608, remaining <= 196608
         blocks?
-        terminates?
     {
         blocks? copy_stream_range(input, written as u64, remaining as u64);
         input.buffer_length = remaining;
-    }
-
-    machine skip_found(
-        input: @mutable |input_packet|::ConstructionInput,
-        written: u32,
-        remaining: u32,
-        found: u64
-    )
-        blocks?
-        terminates?
-    {
-        let kind: u64 = found / 1024;
-        let idx: u64 = found % 1024;
-        let pc: u32 = input.package_count;
-        let ec: u32 = input.edge_count;
-        let uc: u32 = input.unit_count;
-        transition pc <= 64 && ec <= 256 && uc <= 512 && idx < 512 {
-            true -> blocks? skip_row(input, written, remaining, pc, ec, uc, kind, idx),
-            _ -> |input_packet|::malformed()
-        }
-    }
-
-    machine skip_row(
-        input: @mutable |input_packet|::ConstructionInput,
-        written: u32,
-        remaining: u32,
-        pc: u32,
-        ec: u32,
-        uc: u32,
-        kind: u64,
-        idx: u64
-    )
-        requires pc <= 64, ec <= 256, uc <= 512, idx < 512
-        blocks?
-        terminates?
-    {
-        let unit_base: u64 = pc as u64 * 3 + ec as u64 * 4;
-        let build_base: u64 = pc as u64 * 5 + ec as u64 * 4 + uc as u64 * 5;
-        transition kind == 2 {
-            true -> blocks? check_row_off(input, written, remaining, build_base + idx * 5),
-            _ -> blocks? check_row_off(input, written, remaining, unit_base + idx * 5)
-        }
-    }
-
-    machine check_row_off(
-        input: @mutable |input_packet|::ConstructionInput,
-        written: u32,
-        remaining: u32,
-        row_off: u64
-    )
-        blocks?
-        terminates?
-    {
-        transition row_off < 6462 {
-            true -> blocks? skip_row_at(input, written, remaining, row_off),
-            _ -> |input_packet|::malformed()
-        }
-    }
-
-    machine skip_row_at(
-        input: @mutable |input_packet|::ConstructionInput,
-        written: u32,
-        remaining: u32,
-        row_off: u64
-    )
-        requires row_off < 6462
-        blocks?
-        terminates?
-    {
-        let ss: u32 = read_row(input, row_off + 1);
-        let se: u32 = read_row(input, row_off + 2);
-        transition ss <= 196608 && written <= ss && ss < se && se <= remaining {
-            true -> blocks? apply_skip(input, written, remaining, row_off, ss, se),
-            _ -> |input_packet|::capacity_exceeded()
-        }
-    }
-
-    machine apply_skip(
-        input: @mutable |input_packet|::ConstructionInput,
-        written: u32,
-        remaining: u32,
-        row_off: u64,
-        ss: u32,
-        se: u32
-    )
-        requires row_off < 6462, ss <= 196608, written <= ss, ss < se, se <= remaining
-        blocks?
-        terminates?
-    {
-        let skip_len: u32 = se - ss;
-        blocks? copy_stream_range(input, written as u64, ss as u64);
-        blocks? discard_stream_bytes(skip_len);
-        write_row(input, row_off + 1, 0);
-        write_row(input, row_off + 2, 0);
-        shift_all_offsets(input, se, skip_len);
-        transition {
-            _ -> blocks? compact_next(input, ss, remaining, skip_len)
-        }
-    }
-
-    machine compact_next(
-        input: @mutable |input_packet|::ConstructionInput,
-        ss: u32,
-        remaining: u32,
-        skip_len: u32
-    )
-        blocks?
-        terminates?
-    {
-        transition skip_len <= remaining {
-            true -> blocks? compact_next_ok(input, ss, remaining, skip_len),
-            _ -> |input_packet|::malformed()
-        }
-    }
-
-    machine compact_next_ok(
-        input: @mutable |input_packet|::ConstructionInput,
-        ss: u32,
-        remaining: u32,
-        skip_len: u32
-    )
-        requires skip_len <= remaining
-        blocks?
-        terminates?
-    {
-        transition {
-            _ -> blocks? stream_compact(input, ss, remaining - skip_len)
-        }
     }
 }
 
@@ -739,7 +635,6 @@ public machine read_input(
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     input.has_build_sources = false;
     input.build_unit_count = 0;
@@ -753,7 +648,6 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         let version_word: u32 = blocks? read_word();
         transition version_word {
@@ -767,7 +661,6 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         input.has_build_sources = true;
         transition {
@@ -779,7 +672,6 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         input.package_count = blocks? read_word();
         input.edge_count = blocks? read_word();
@@ -798,7 +690,6 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         input.build_unit_count = blocks? read_word();
         transition input.package_count <= 64 && input.build_unit_count > 0 && input.build_unit_count <= 512 {
@@ -812,7 +703,6 @@ public machine read_input(
     )
         requires input.package_count <= 64, input.build_unit_count <= 512
         blocks?
-        terminates?
     {
         let extra: u64 = input.package_count as u64 * 2 + input.build_unit_count as u64 * 5;
         transition {
@@ -826,7 +716,6 @@ public machine read_input(
     )
         requires extra <= 2688
         blocks?
-        terminates?
     {
         transition input.buffer_length > 4194304 {
             true -> |input_packet|::capacity_exceeded(),
@@ -840,7 +729,6 @@ public machine read_input(
     )
         requires extra <= 2688, input.buffer_length <= 4194304
         blocks?
-        terminates?
     {
         let packages: u64 = input.package_count as u64;
         let edges: u64 = input.edge_count as u64;
@@ -859,8 +747,9 @@ public machine read_input(
         index: u64,
         count: u64
     )
+        requires index <= 6464
+        terminates by 2 * (6464 - index) + 1
         blocks?
-        terminates?
     {
         transition index < count && index < 6464 {
             true -> blocks? row(input, index, count),
@@ -872,7 +761,6 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         transition input.buffer_length <= 196608 {
             true -> blocks? bytes(input, 0),
@@ -884,12 +772,14 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput
     )
         blocks?
-        terminates?
     {
         let blen: u32 = input.buffer_length;
-        blocks? stream_compact(input, 0, blen);
-        transition {
-            _ -> blocks? end()
+        transition blen <= 4194304 {
+            true -> {
+                blocks? stream_compact(input, 0, blen);
+                blocks? end()
+            },
+            _ -> |input_packet|::capacity_exceeded()
         }
     }
 
@@ -899,8 +789,8 @@ public machine read_input(
         count: u64
     )
         requires index < 6464
+        terminates by 2 * (6464 - index)
         blocks?
-        terminates?
     {
         input.rows[index] = blocks? read_word();
         transition {
@@ -912,8 +802,9 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput,
         index: u64
     )
+        requires index <= 196608
+        terminates by 2 * (196608 - index) + 1
         blocks?
-        terminates?
     {
         transition index < input.buffer_length as u64 && index < 196608 {
             true -> blocks? byte(input, index),
@@ -926,8 +817,8 @@ public machine read_input(
         index: u64
     )
         requires index < 196608
+        terminates by 2 * (196608 - index)
         blocks?
-        terminates?
     {
         input.bytes[index] = blocks? read_byte();
         transition {
@@ -937,7 +828,6 @@ public machine read_input(
 
     machine end()
         blocks?
-        terminates?
     {
         let trailing: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition trailing {

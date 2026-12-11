@@ -3168,15 +3168,17 @@ machine scan_build_tok(
 // --- Packet reader & standalone Alpha entry ---
 
 machine read_pkt_loop(
-    st: @mutable |acor|::CompilerState
+    st: @mutable |acor|::CompilerState,
+    idx: u64
 )
+    requires idx <= |acor|::PKT_CAP
+    terminates by 3 * (|acor|::PKT_CAP - idx) + 2
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     let b: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition b {
-        |console|::ByteRead::Byte { value } -> blocks? read_pkt_store(st, value),
+        |console|::ByteRead::Byte { value } -> blocks? read_pkt_store(st, idx, value),
         _ -> {
         }
     }
@@ -3184,14 +3186,14 @@ machine read_pkt_loop(
 
 machine read_pkt_store(
     st: @mutable |acor|::CompilerState,
+    idx: u64,
     value: i32
 )
-    requires value >= 0 && value <= 255
+    requires idx <= |acor|::PKT_CAP, value >= 0 && value <= 255
+    terminates by 3 * (|acor|::PKT_CAP - idx) + 1
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
-    let idx: u64 = st.pkt_len;
     transition idx < |acor|::PKT_CAP {
         true -> blocks? read_pkt_next(st, idx, value as u8),
         _ -> |process_exit|::ProcessExit::exit_process(252)
@@ -3203,14 +3205,15 @@ machine read_pkt_next(
     idx: u64,
     byte: u8
 )
+    requires idx < |acor|::PKT_CAP
+    terminates by 3 * (|acor|::PKT_CAP - idx)
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
-    terminates?
 {
     |acor|::pkt_put(st, idx, byte);
-    st.pkt_len = ((idx as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    st.pkt_len = idx + 1;
     transition {
-        _ -> blocks? read_pkt_loop(st)
+        _ -> blocks? read_pkt_loop(st, idx + 1)
     }
 }
 
@@ -3472,10 +3475,9 @@ public machine compile_and_publish(
 public machine alpha_entry()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     blocks?
-    terminates?
 {
     mutable st: |acor|::CompilerState;
-    blocks? read_pkt_loop(@mutable st);
+    blocks? read_pkt_loop(@mutable st, 0);
     parse_packet_header(@mutable st);
     match st.err == 0 {
         true -> {
