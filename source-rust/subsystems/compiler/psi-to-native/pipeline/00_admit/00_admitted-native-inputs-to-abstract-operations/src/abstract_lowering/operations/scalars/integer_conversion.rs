@@ -10,50 +10,48 @@ pub(crate) fn lower(
     operation: &Operation,
     value_types: &ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    let result = operation.result.expect_scalar();
+    Ok(match &operation.kind {
         OperationKind::IntegerWiden { operand } => {
-            let Some(ScalarType::Integer(source_type)) = value_types.get(&operand).copied() else {
+            let Some(ScalarType::Integer(source_type)) = value_types.get(operand).copied() else {
                 return Err(LoweringError::VerifiedIntegerWidenMalformed(operation.id));
             };
-            let Some(target_type) = operation.result.expect_scalar().scalar_type.as_integer()
-            else {
+            let Some(target_type) = result.scalar_type.as_integer() else {
                 return Err(LoweringError::VerifiedIntegerWidenMalformed(operation.id));
             };
             AbstractOperation::IntegerWiden {
                 psi_operation: operation.id,
-                result: operation.result.expect_scalar().id,
+                result: result.id,
                 source_type,
                 target_type,
-                operand,
+                operand: *operand,
             }
         }
         OperationKind::IntegerExactCast {
             operand,
             obligation,
         } => {
-            let Some(ScalarType::Integer(source_type)) = value_types.get(&operand).copied() else {
+            let Some(ScalarType::Integer(source_type)) = value_types.get(operand).copied() else {
                 return Err(LoweringError::VerifiedIntegerExactCastMalformed(
                     operation.id,
                 ));
             };
-            let Some(target_type) = operation.result.expect_scalar().scalar_type.as_integer()
-            else {
+            let Some(target_type) = result.scalar_type.as_integer() else {
                 return Err(LoweringError::VerifiedIntegerExactCastMalformed(
                     operation.id,
                 ));
             };
             AbstractOperation::IntegerExactCast {
                 psi_operation: operation.id,
-                obligation,
-                result: operation.result.expect_scalar().id,
+                obligation: *obligation,
+                result: result.id,
                 source_type,
                 target_type,
-                operand,
+                operand: *operand,
             }
         }
         OperationKind::ScalarRepresentationView { operand, .. } => {
-            let result = operation.result.expect_scalar();
-            let source_type = value_types.get(&operand).copied().ok_or(
+            let source_type = value_types.get(operand).copied().ok_or(
                 LoweringError::VerifiedScalarRepresentationViewMalformed(operation.id),
             )?;
             terminal_semantics::ScalarRepresentationViewPair::classify(
@@ -68,7 +66,7 @@ pub(crate) fn lower(
                 result: result.id,
                 source_type,
                 target_type: result.scalar_type,
-                operand,
+                operand: *operand,
             }
         }
         _ => unreachable!("integer-conversion router is exhaustive"),

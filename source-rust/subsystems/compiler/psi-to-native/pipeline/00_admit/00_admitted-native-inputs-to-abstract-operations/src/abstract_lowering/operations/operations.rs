@@ -37,17 +37,19 @@ impl ValueTypeTable {
             semantic_vocabulary::ScalarType,
         )>,
     ) -> Self {
-        rows.sort_by_key(|(id, _)| *id);
-        let mut write = 0;
-        for read in 0..rows.len() {
-            if write > 0 && rows[write - 1].0 == rows[read].0 {
-                rows[write - 1] = rows[read];
-            } else {
-                rows[write] = rows[read];
-                write += 1;
+        if rows.len() > 1 && !rows.windows(2).all(|window| window[0].0 < window[1].0) {
+            rows.sort_by_key(|(id, _)| *id);
+            let mut write = 0;
+            for read in 0..rows.len() {
+                if write > 0 && rows[write - 1].0 == rows[read].0 {
+                    rows[write - 1] = rows[read];
+                } else {
+                    rows[write] = rows[read];
+                    write += 1;
+                }
             }
+            rows.truncate(write);
         }
-        rows.truncate(write);
         Self { rows }
     }
 
@@ -56,6 +58,14 @@ impl ValueTypeTable {
         &self,
         id: &semantic_vocabulary::ValueId,
     ) -> Option<&semantic_vocabulary::ScalarType> {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some((candidate, scalar_type)) = self.rows.get(slot)
+            && candidate == id
+        {
+            return Some(scalar_type);
+        }
         self.rows
             .binary_search_by_key(id, |(candidate, _)| *candidate)
             .ok()
@@ -71,17 +81,19 @@ pub(crate) struct BlockTable<'a> {
 impl<'a> BlockTable<'a> {
     pub(crate) fn from_blocks(blocks: &'a [terminal_psi::Block]) -> Self {
         let mut rows: Vec<_> = blocks.iter().map(|block| (block.id, block)).collect();
-        rows.sort_by_key(|(id, _)| *id);
-        let mut write = 0;
-        for read in 0..rows.len() {
-            if write > 0 && rows[write - 1].0 == rows[read].0 {
-                rows[write - 1] = rows[read];
-            } else {
-                rows[write] = rows[read];
-                write += 1;
+        if rows.len() > 1 && !rows.windows(2).all(|window| window[0].0 < window[1].0) {
+            rows.sort_by_key(|(id, _)| *id);
+            let mut write = 0;
+            for read in 0..rows.len() {
+                if write > 0 && rows[write - 1].0 == rows[read].0 {
+                    rows[write - 1] = rows[read];
+                } else {
+                    rows[write] = rows[read];
+                    write += 1;
+                }
             }
+            rows.truncate(write);
         }
-        rows.truncate(write);
         Self { rows }
     }
 
@@ -90,6 +102,14 @@ impl<'a> BlockTable<'a> {
         &self,
         id: &semantic_vocabulary::BlockId,
     ) -> Option<&&'a terminal_psi::Block> {
+        if let Some(slot) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some((candidate, block)) = self.rows.get(slot)
+            && candidate == id
+        {
+            return Some(block);
+        }
         self.rows
             .binary_search_by_key(id, |(candidate, _)| *candidate)
             .ok()

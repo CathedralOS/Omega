@@ -11,7 +11,7 @@ pub(super) fn lower(
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
 ) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    Ok(match &operation.kind {
         OperationKind::SelectMachine { descriptor } => {
             let result = operation
                 .result
@@ -26,7 +26,7 @@ pub(super) fn lower(
             AbstractOperation::SelectMachine {
                 psi_operation: operation.id,
                 result: result.into(),
-                descriptor,
+                descriptor: *descriptor,
             }
         }
         OperationKind::CallMachine {
@@ -38,8 +38,8 @@ pub(super) fn lower(
             requirement_obligations,
             crash_continuations,
             ..
-        } => AbstractOperation::CallStructural {
-            opening: packages
+        } => {
+            let opening = packages
                 .invocation_contract(machine.id, operation.id)
                 .map(|_| -> Result<_, LoweringError> {
                     let admitted_contracts = packages
@@ -57,28 +57,34 @@ pub(super) fn lower(
                         stored_arguments,
                     })
                 })
-                .transpose()?,
-            psi_operation: operation.id,
-            suspension_crossing: operation.suspension_crossing,
-            callee: AbstractCallTarget::Callable { callee, contract },
-            arguments,
-            structural_arguments,
-            claim_transfers,
-            requirement_obligations,
-            crash_continuations,
-            result: match &operation.result {
-                terminal_psi::OperationResult::Unit => AbstractStructuralCallResult::Unit,
-                terminal_psi::OperationResult::Scalar(result) => {
-                    AbstractStructuralCallResult::Scalar((*result).into())
-                }
-                terminal_psi::OperationResult::Structural(result) => {
-                    AbstractStructuralCallResult::Structural {
-                        result: result.clone(),
-                        selected_evidence: Vec::new(),
+                .transpose()?;
+            AbstractOperation::CallStructural {
+                opening,
+                psi_operation: operation.id,
+                suspension_crossing: operation.suspension_crossing,
+                callee: AbstractCallTarget::Callable {
+                    callee: *callee,
+                    contract: *contract,
+                },
+                arguments: arguments.clone(),
+                structural_arguments: structural_arguments.clone(),
+                claim_transfers: claim_transfers.clone(),
+                requirement_obligations: requirement_obligations.clone(),
+                crash_continuations: crash_continuations.clone(),
+                result: match &operation.result {
+                    terminal_psi::OperationResult::Unit => AbstractStructuralCallResult::Unit,
+                    terminal_psi::OperationResult::Scalar(result) => {
+                        AbstractStructuralCallResult::Scalar((*result).into())
                     }
-                }
-            },
-        },
+                    terminal_psi::OperationResult::Structural(result) => {
+                        AbstractStructuralCallResult::Structural {
+                            result: result.clone(),
+                            selected_evidence: Vec::new(),
+                        }
+                    }
+                },
+            }
+        }
         OperationKind::CallUnit {
             callee,
             arguments,
@@ -92,12 +98,12 @@ pub(super) fn lower(
             opening: None,
             psi_operation: operation.id,
             suspension_crossing: operation.suspension_crossing,
-            callee: callee.into(),
-            arguments,
-            structural_arguments,
-            claim_transfers,
-            requirement_obligations,
-            crash_continuations,
+            callee: (*callee).into(),
+            arguments: arguments.clone(),
+            structural_arguments: structural_arguments.clone(),
+            claim_transfers: claim_transfers.clone(),
+            requirement_obligations: requirement_obligations.clone(),
+            crash_continuations: crash_continuations.clone(),
             result: AbstractStructuralCallResult::Unit,
         },
         OperationKind::CallStructuralScalar {
@@ -116,12 +122,12 @@ pub(super) fn lower(
                 psi_operation: operation.id,
                 suspension_crossing: operation.suspension_crossing,
                 result: AbstractStructuralCallResult::Scalar(result.into()),
-                callee: callee.into(),
-                arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
+                callee: (*callee).into(),
+                arguments: arguments.clone(),
+                structural_arguments: structural_arguments.clone(),
+                claim_transfers: claim_transfers.clone(),
+                requirement_obligations: requirement_obligations.clone(),
+                crash_continuations: crash_continuations.clone(),
             }
         }
         OperationKind::CallStructural {
@@ -131,9 +137,29 @@ pub(super) fn lower(
             requirement_obligations,
             crash_continuations,
             selected_evidence,
+        } => {
+            let Some(result) = operation.result.structural().cloned() else {
+                return Err(LoweringError::UnsupportedStructuralResult(machine.id));
+            };
+            AbstractOperation::CallStructural {
+                opening: None,
+                psi_operation: operation.id,
+                suspension_crossing: operation.suspension_crossing,
+                result: AbstractStructuralCallResult::Structural {
+                    result,
+                    selected_evidence: selected_evidence.clone(),
+                },
+                callee: (*callee).into(),
+                arguments: Vec::new(),
+                structural_arguments: structural_arguments.clone(),
+                claim_transfers: claim_transfers.clone(),
+                requirement_obligations: requirement_obligations.clone(),
+                crash_continuations: crash_continuations.clone(),
+            }
         }
-        | OperationKind::CallStructuralWithScalarArguments {
+        OperationKind::CallStructuralWithScalarArguments {
             callee,
+            arguments,
             structural_arguments,
             claim_transfers,
             requirement_obligations,
@@ -144,26 +170,20 @@ pub(super) fn lower(
             let Some(result) = operation.result.structural().cloned() else {
                 return Err(LoweringError::UnsupportedStructuralResult(machine.id));
             };
-            let arguments = match &operation.kind {
-                OperationKind::CallStructuralWithScalarArguments { arguments, .. } => {
-                    arguments.clone()
-                }
-                _ => Vec::new(),
-            };
             AbstractOperation::CallStructural {
                 opening: None,
                 psi_operation: operation.id,
                 suspension_crossing: operation.suspension_crossing,
                 result: AbstractStructuralCallResult::Structural {
                     result,
-                    selected_evidence,
+                    selected_evidence: selected_evidence.clone(),
                 },
-                callee: callee.into(),
-                arguments,
-                structural_arguments,
-                claim_transfers,
-                requirement_obligations,
-                crash_continuations,
+                callee: (*callee).into(),
+                arguments: arguments.clone(),
+                structural_arguments: structural_arguments.clone(),
+                claim_transfers: claim_transfers.clone(),
+                requirement_obligations: requirement_obligations.clone(),
+                crash_continuations: crash_continuations.clone(),
             }
         }
         OperationKind::BoundaryCall {
@@ -173,31 +193,39 @@ pub(super) fn lower(
             completion_receipts,
             ..
         } => {
-            let mut completion_claim_sources = machine
-                .entry_claims
-                .iter()
-                .cloned()
-                .map(|entry| CompletionClaimSource {
-                    claim: entry.claim,
-                    entry: Some(entry),
-                    content: None,
-                })
-                .collect::<Vec<_>>();
-            for content in &machine.content_entry_claims {
-                if let Some(source) = completion_claim_sources
-                    .iter_mut()
-                    .find(|source| source.claim == content.claim)
-                {
-                    source.content = Some(content.clone());
+            let completion_claim_sources =
+                if machine.entry_claims.is_empty() && machine.content_entry_claims.is_empty() {
+                    Vec::new()
                 } else {
-                    completion_claim_sources.push(CompletionClaimSource {
-                        claim: content.claim,
-                        entry: None,
-                        content: Some(content.clone()),
-                    });
-                }
-            }
-            completion_claim_sources.sort();
+                    let mut completion_claim_sources = Vec::with_capacity(
+                        machine.entry_claims.len() + machine.content_entry_claims.len(),
+                    );
+                    completion_claim_sources.extend(machine.entry_claims.iter().cloned().map(
+                        |entry| CompletionClaimSource {
+                            claim: entry.claim,
+                            entry: Some(entry),
+                            content: None,
+                        },
+                    ));
+                    for content in &machine.content_entry_claims {
+                        if let Some(source) = completion_claim_sources
+                            .iter_mut()
+                            .find(|source| source.claim == content.claim)
+                        {
+                            source.content = Some(content.clone());
+                        } else {
+                            completion_claim_sources.push(CompletionClaimSource {
+                                claim: content.claim,
+                                entry: None,
+                                content: Some(content.clone()),
+                            });
+                        }
+                    }
+                    if completion_claim_sources.len() > 1 {
+                        completion_claim_sources.sort();
+                    }
+                    completion_claim_sources
+                };
             AbstractOperation::BoundaryCall {
                 psi_operation: operation.id,
                 suspension_crossing: operation.suspension_crossing,
@@ -212,11 +240,11 @@ pub(super) fn lower(
                         abstract_operations::AbstractBoundaryResult::Structural(result.clone())
                     }
                 },
-                boundary,
-                arguments,
-                structural_arguments,
+                boundary: *boundary,
+                arguments: arguments.clone(),
+                structural_arguments: structural_arguments.clone(),
                 completion_claim_sources,
-                completion_receipts,
+                completion_receipts: completion_receipts.clone(),
             }
         }
         OperationKind::Call {
@@ -226,16 +254,19 @@ pub(super) fn lower(
             erased_proof_arguments: _,
             requirement_obligations,
             crash_continuations,
-        } => AbstractOperation::Call {
-            psi_operation: operation.id,
-            suspension_crossing: operation.suspension_crossing,
-            result: operation.result.expect_scalar().id,
-            scalar_type: operation.result.expect_scalar().scalar_type,
-            callee,
-            arguments,
-            requirement_obligations,
-            crash_continuations,
-        },
+        } => {
+            let result = operation.result.expect_scalar();
+            AbstractOperation::Call {
+                psi_operation: operation.id,
+                suspension_crossing: operation.suspension_crossing,
+                result: result.id,
+                scalar_type: result.scalar_type,
+                callee: *callee,
+                arguments: arguments.clone(),
+                requirement_obligations: requirement_obligations.clone(),
+                crash_continuations: crash_continuations.clone(),
+            }
+        }
         _ => unreachable!("call router is exhaustive"),
     })
 }

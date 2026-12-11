@@ -8,21 +8,21 @@ pub(crate) fn lower(
     operation: &Operation,
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
 ) -> Result<AbstractOperation, LoweringError> {
-    let invalid = LoweringError::VerifiedIeeeFloatMalformed(operation.id);
-    let result = operation.result.scalar().ok_or(invalid.clone())?;
-    Ok(match operation.kind.clone() {
+    let invalid = || LoweringError::VerifiedIeeeFloatMalformed(operation.id);
+    let result = operation.result.scalar().ok_or_else(invalid)?;
+    Ok(match &operation.kind {
         OperationKind::FloatResultPolicy { policy } => {
             let Some(format) = result.scalar_type.as_ieee_float() else {
-                return Err(invalid);
+                return Err(invalid());
             };
             if !policy.accepts_operand_types(format, |value| value_types.get(&value).copied()) {
-                return Err(invalid);
+                return Err(invalid());
             }
             AbstractOperation::FloatResultPolicy {
                 psi_operation: operation.id,
                 result: result.id,
                 format,
-                policy,
+                policy: *policy,
             }
         }
         OperationKind::IeeeFloatCompare {
@@ -30,31 +30,31 @@ pub(crate) fn lower(
             left,
             right,
         } => {
-            let Some(ScalarType::IeeeFloat(format)) = value_types.get(&left).copied() else {
-                return Err(invalid);
+            let Some(ScalarType::IeeeFloat(format)) = value_types.get(left).copied() else {
+                return Err(invalid());
             };
             if result.scalar_type != ScalarType::Boolean
-                || value_types.get(&right) != Some(&ScalarType::IeeeFloat(format))
+                || value_types.get(right) != Some(&ScalarType::IeeeFloat(format))
             {
-                return Err(invalid);
+                return Err(invalid());
             }
             AbstractOperation::IeeeFloatCompare {
                 psi_operation: operation.id,
                 result: result.id,
-                comparison,
+                comparison: *comparison,
                 format,
-                left,
-                right,
+                left: *left,
+                right: *right,
             }
         }
         OperationKind::IeeeFloatConstant { value } => {
             if result.scalar_type != ScalarType::IeeeFloat(value.format()) {
-                return Err(LoweringError::VerifiedIeeeFloatMalformed(operation.id));
+                return Err(invalid());
             }
             AbstractOperation::IeeeFloatConstant {
                 psi_operation: operation.id,
                 result: result.id,
-                value,
+                value: *value,
             }
         }
         OperationKind::NearestIeeeFloatFusedMultiplyAdd {
@@ -63,17 +63,17 @@ pub(crate) fn lower(
             addend,
         } => {
             let Some(format) = result.scalar_type.as_ieee_float() else {
-                return Err(LoweringError::VerifiedIeeeFloatMalformed(operation.id));
+                return Err(invalid());
             };
             AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
                 psi_operation: operation.id,
                 result: result.id,
                 format,
-                left,
-                right,
-                addend,
+                left: *left,
+                right: *right,
+                addend: *addend,
             }
         }
-        _ => return Err(invalid),
+        _ => return Err(invalid()),
     })
 }

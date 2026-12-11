@@ -14,80 +14,87 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
             ($a, $b, $c, $d, $e)
         };
     }
-    let (policy, operator, obligation, left, right) = match operation.kind.clone() {
+    let (policy, operator, obligation, left, right) = match &operation.kind {
         OperationKind::WrappingIntegerAdd { left, right } => {
-            (Policy::Wrapping, Operator::Add, None, left, right)
+            (Policy::Wrapping, Operator::Add, None, *left, *right)
         }
         OperationKind::ExactIntegerAdd {
             left,
             right,
             obligation,
-        } => (Policy::Exact, Operator::Add, Some(obligation), left, right),
+        } => (
+            Policy::Exact,
+            Operator::Add,
+            Some(*obligation),
+            *left,
+            *right,
+        ),
         OperationKind::SaturatingIntegerAdd { left, right } => {
-            (Policy::Saturating, Operator::Add, None, left, right)
+            (Policy::Saturating, Operator::Add, None, *left, *right)
         }
         OperationKind::WrappingIntegerSubtract { left, right } => {
-            (Policy::Wrapping, Operator::Subtract, None, left, right)
+            (Policy::Wrapping, Operator::Subtract, None, *left, *right)
         }
         OperationKind::ExactIntegerSubtract {
             left,
             right,
             obligation,
-        } => r!(Policy::Exact => Operator::Subtract => Some(obligation) => left => right),
+        } => r!(Policy::Exact => Operator::Subtract => Some(*obligation) => *left => *right),
         OperationKind::SaturatingIntegerSubtract { left, right } => {
-            (Policy::Saturating, Operator::Subtract, None, left, right)
+            (Policy::Saturating, Operator::Subtract, None, *left, *right)
         }
         OperationKind::WrappingIntegerMultiply { left, right } => {
-            (Policy::Wrapping, Operator::Multiply, None, left, right)
+            (Policy::Wrapping, Operator::Multiply, None, *left, *right)
         }
         OperationKind::ExactIntegerMultiply {
             left,
             right,
             obligation,
-        } => r!(Policy::Exact => Operator::Multiply => Some(obligation) => left => right),
+        } => r!(Policy::Exact => Operator::Multiply => Some(*obligation) => *left => *right),
         OperationKind::SaturatingIntegerMultiply { left, right } => {
-            (Policy::Saturating, Operator::Multiply, None, left, right)
+            (Policy::Saturating, Operator::Multiply, None, *left, *right)
         }
         OperationKind::WrappingIntegerDivide {
             left,
             right,
             obligation,
-        } => r!(Policy::Wrapping => Operator::Divide => Some(obligation) => left => right),
+        } => r!(Policy::Wrapping => Operator::Divide => Some(*obligation) => *left => *right),
         OperationKind::ExactIntegerDivide {
             left,
             right,
             obligation,
-        } => r!(Policy::Exact => Operator::Divide => Some(obligation) => left => right),
+        } => r!(Policy::Exact => Operator::Divide => Some(*obligation) => *left => *right),
         OperationKind::SaturatingIntegerDivide {
             left,
             right,
             obligation,
-        } => r!(Policy::Saturating => Operator::Divide => Some(obligation) => left => right),
+        } => r!(Policy::Saturating => Operator::Divide => Some(*obligation) => *left => *right),
         OperationKind::WrappingIntegerRemainder {
             left,
             right,
             obligation,
-        } => r!(Policy::Wrapping => Operator::Remainder => Some(obligation) => left => right),
+        } => r!(Policy::Wrapping => Operator::Remainder => Some(*obligation) => *left => *right),
         OperationKind::ExactIntegerRemainder {
             left,
             right,
             obligation,
-        } => r!(Policy::Exact => Operator::Remainder => Some(obligation) => left => right),
+        } => r!(Policy::Exact => Operator::Remainder => Some(*obligation) => *left => *right),
         OperationKind::SaturatingIntegerRemainder {
             left,
             right,
             obligation,
-        } => r!(Policy::Saturating => Operator::Remainder => Some(obligation) => left => right),
+        } => r!(Policy::Saturating => Operator::Remainder => Some(*obligation) => *left => *right),
         _ => unreachable!("arithmetic router is exhaustive"),
     };
-    let Some(scalar_type) = operation.result.expect_scalar().scalar_type.as_integer() else {
+    let result = operation.result.expect_scalar();
+    let Some(scalar_type) = result.scalar_type.as_integer() else {
         return Err(malformed(policy, operator, operation.id));
     };
     let arithmetic = IntegerArithmetic::new(policy, operator, obligation)
         .ok_or_else(|| malformed(policy, operator, operation.id))?;
     Ok(AbstractOperation::IntegerArithmetic {
         psi_operation: operation.id,
-        result: operation.result.expect_scalar().id,
+        result: result.id,
         scalar_type,
         arithmetic,
         left,

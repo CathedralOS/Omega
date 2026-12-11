@@ -4,32 +4,33 @@ use terminal_psi::{Operation, OperationKind};
 use crate::abstract_lowering::operations::LoweringError;
 
 pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, LoweringError> {
-    Ok(match operation.kind.clone() {
+    let result = operation.result.expect_scalar();
+    Ok(match &operation.kind {
         OperationKind::IntegerConstant { value } => AbstractOperation::IntegerConstant {
             observed: None,
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            scalar_type: operation.result.expect_scalar().scalar_type,
-            value,
+            result: result.id,
+            scalar_type: result.scalar_type,
+            value: *value,
         },
         OperationKind::IntegerEqual { left, right } => AbstractOperation::IntegerEqual {
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            left,
-            right,
+            result: result.id,
+            left: *left,
+            right: *right,
         },
         OperationKind::IntegerLessThan { left, right } => AbstractOperation::IntegerLessThan {
             psi_operation: operation.id,
-            result: operation.result.expect_scalar().id,
-            left,
-            right,
+            result: result.id,
+            left: *left,
+            right: *right,
         },
         OperationKind::IntegerLessOrEqual { left, right } => {
             AbstractOperation::IntegerLessOrEqual {
                 psi_operation: operation.id,
-                result: operation.result.expect_scalar().id,
-                left,
-                right,
+                result: result.id,
+                left: *left,
+                right: *right,
             }
         }
         _ => unreachable!("integer constant-and-relation router is exhaustive"),

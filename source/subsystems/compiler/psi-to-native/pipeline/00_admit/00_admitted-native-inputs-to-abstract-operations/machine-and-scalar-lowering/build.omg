@@ -1,0 +1,8 @@
+use machine_and_scalar_lowering_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_machine_and_scalar_lowering" };
+    _ = builder.tests.group::<|machine_and_scalar_lowering_test|::AdmitMachineAndScalarLoweringTests::run>();
+}

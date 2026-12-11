@@ -21,44 +21,45 @@ pub(super) fn lower_machine(
     let result = machine.result.scalar();
     let blocks = BlockTable::from_blocks(&machine.blocks);
     let mut lowered_blocks = Vec::with_capacity(machine.blocks.len());
-    let value_types = ValueTypeTable::from_rows(
-        machine
-            .parameters
+    let scalar_value_capacity = machine.parameters.len()
+        + usize::from(result.is_some())
+        + machine
+            .blocks
             .iter()
-            .chain(result.iter())
-            .chain(machine.block_parameters())
-            .chain(machine.blocks.iter().flat_map(|block| {
-                block
-                    .operations
-                    .iter()
-                    .filter_map(|operation| operation.result.scalar_ref())
-            }))
-            .map(|value| (value.id, value.scalar_type))
-            .collect(),
-    );
-    let byte_sequence_literals = machine
-        .structural_places
+            .map(|block| block.parameters.len() + block.operations.len())
+            .sum::<usize>();
+    let mut value_type_rows = Vec::with_capacity(scalar_value_capacity);
+    for value in machine
+        .parameters
         .iter()
-        .filter_map(|place| match place.kind {
+        .chain(result.iter())
+        .chain(machine.block_parameters())
+        .chain(machine.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .filter_map(|operation| operation.result.scalar_ref())
+        }))
+    {
+        value_type_rows.push((value.id, value.scalar_type));
+    }
+    let value_types = ValueTypeTable::from_rows(value_type_rows);
+    let mut byte_sequence_literals = Vec::new();
+    let mut unit_affine_locals = Vec::new();
+    for place in &machine.structural_places {
+        match place.kind {
             StructuralPlaceKind::ByteSequenceLiteral {
                 declaration_ordinal,
                 structural_type,
-            } => Some((place, declaration_ordinal, structural_type)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let unit_affine_locals = machine
-        .structural_places
-        .iter()
-        .filter_map(|place| match place.kind {
-            semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal {
+            } => byte_sequence_literals.push((place, declaration_ordinal, structural_type)),
+            StructuralPlaceKind::TrivialAffineLocal {
                 declaration_ordinal,
                 structural_type,
                 ..
-            } => Some((place, declaration_ordinal, structural_type)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+            } => unit_affine_locals.push((place, declaration_ordinal, structural_type)),
+            _ => {}
+        }
+    }
     let mut lowered_unit_affine_locals = Vec::new();
 
     for block in &machine.blocks {
