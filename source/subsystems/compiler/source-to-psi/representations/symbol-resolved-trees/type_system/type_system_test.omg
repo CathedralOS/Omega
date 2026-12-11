@@ -1,0 +1,177 @@
+use type_system.omg as ts;
+
+public trait TypeSystemTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine generic_record(
+    argument_count: u64,
+    lifetime_argument_count: u64,
+    opening_start: u64,
+    opening_count: u64
+) -> |ts|::TypeReferenceRecord {
+    |ts|::TypeReferenceRecord {
+        kind: |ts|::TypeReferenceKind::Generic,
+        child_index: 0u64,
+        symbol: 10u64,
+        supplied_operand_owner: 0u64,
+        lexical_owner: 0u64,
+        argument_count: argument_count,
+        lifetime_argument_count: lifetime_argument_count,
+        opening_start: opening_start,
+        opening_count: opening_count
+    }
+}
+
+public machine test_bare_package_lowering()
+    satisfies TypeSystemTests::run
+    crashes? Trap
+{
+    let bare: |ts|::TypeReferenceRecord = generic_record(0u64, 0u64, 2u64, 1u64);
+    assert_true(|ts|::generic_opens_bare_package(bare));
+    assert_true(
+        match |ts|::lowered_node_kind(bare) {
+            |ts|::TypeReferenceKind::Named -> true,
+            _ -> false
+        }
+    );
+
+    let with_type_arg: |ts|::TypeReferenceRecord = generic_record(1u64, 0u64, 2u64, 1u64);
+    assert_true(!|ts|::generic_opens_bare_package(with_type_arg));
+    assert_true(
+        match |ts|::lowered_node_kind(with_type_arg) {
+            |ts|::TypeReferenceKind::Generic -> true,
+            _ -> false
+        }
+    );
+
+    let with_lifetime_arg: |ts|::TypeReferenceRecord = generic_record(0u64, 1u64, 2u64, 1u64);
+    assert_true(!|ts|::generic_opens_bare_package(with_lifetime_arg));
+    assert_true(|ts|::span_reservation_is_empty(0u64));
+    assert_true(!|ts|::span_reservation_is_empty(2u64));
+    assert_true(!|ts|::needs_supplied_operand_owner_row(0u64, 0u64));
+    assert_true(|ts|::needs_supplied_operand_owner_row(5u64, 0u64));
+    assert_true(|ts|::needs_supplied_operand_owner_row(0u64, 9u64));
+}
+
+public machine test_annotation_opening_and_lexical_owner_peeling()
+    satisfies TypeSystemTests::run
+    crashes? Trap
+{
+    let records: [|ts|::TypeReferenceRecord; 6] = [
+        generic_record(0u64, 0u64, 4u64, 2u64),
+        |ts|::TypeReferenceRecord {
+            kind: |ts|::TypeReferenceKind::Constrained,
+            child_index: 0u64,
+            symbol: 0u64,
+            supplied_operand_owner: 0u64,
+            lexical_owner: 0u64,
+            argument_count: 0u64,
+            lifetime_argument_count: 0u64,
+            opening_start: 0u64,
+            opening_count: 0u64
+        },
+        |ts|::TypeReferenceRecord {
+            kind: |ts|::TypeReferenceKind::Reference,
+            child_index: 1u64,
+            symbol: 0u64,
+            supplied_operand_owner: 0u64,
+            lexical_owner: 0u64,
+            argument_count: 0u64,
+            lifetime_argument_count: 0u64,
+            opening_start: 0u64,
+            opening_count: 0u64
+        },
+        |ts|::TypeReferenceRecord {
+            kind: |ts|::TypeReferenceKind::Slice,
+            child_index: 2u64,
+            symbol: 0u64,
+            supplied_operand_owner: 0u64,
+            lexical_owner: 0u64,
+            argument_count: 0u64,
+            lifetime_argument_count: 0u64,
+            opening_start: 0u64,
+            opening_count: 0u64
+        },
+        |ts|::TypeReferenceRecord {
+            kind: |ts|::TypeReferenceKind::ConstExpression,
+            child_index: 0u64,
+            symbol: 0u64,
+            supplied_operand_owner: 0u64,
+            lexical_owner: 77u64,
+            argument_count: 0u64,
+            lifetime_argument_count: 0u64,
+            opening_start: 0u64,
+            opening_count: 0u64
+        },
+        |ts|::TypeReferenceRecord {
+            kind: |ts|::TypeReferenceKind::AliasUse,
+            child_index: 4u64,
+            symbol: 0u64,
+            supplied_operand_owner: 0u64,
+            lexical_owner: 0u64,
+            argument_count: 0u64,
+            lifetime_argument_count: 0u64,
+            opening_start: 0u64,
+            opening_count: 0u64
+        }
+    ];
+
+    let fast_empty: |ts|::OpeningSpan = |ts|::annotation_opening_span(@records[..], 0u64, 2u64);
+    assert_true(fast_empty.start == 0u64 && fast_empty.count == 0u64);
+
+    let peeled: |ts|::OpeningSpan = |ts|::annotation_opening_span(@records[..], 6u64, 2u64);
+    assert_true(peeled.start == 4u64 && peeled.count == 2u64);
+
+    let through_slice: |ts|::OpeningSpan = |ts|::annotation_opening_span(@records[..], 6u64, 3u64);
+    assert_true(through_slice.count == 0u64);
+
+    assert_true(|ts|::operand_lexical_owner_for_tree(@records[..], 5u64) == 77u64);
+    assert_true(|ts|::operand_lexical_owner_for_tree(@records[..], 4u64) == 77u64);
+    assert_true(|ts|::operand_lexical_owner_for_tree(@records[..], 2u64) == 0u64);
+}
+
+public machine test_supplied_operand_owner_binary_lookup()
+    satisfies TypeSystemTests::run
+    crashes? Trap
+{
+    let empty: [|ts|::SuppliedOperandOwnerRow; 0] = [];
+    assert_true(|ts|::lookup_supplied_operand_owner(@empty[..], 3u64) == 0u64);
+    assert_true(|ts|::lookup_operand_lexical_owner(@empty[..], 3u64) == 0u64);
+
+    let rows: [|ts|::SuppliedOperandOwnerRow; 4] = [
+        |ts|::SuppliedOperandOwnerRow { reference_index: 2u64, owner: 11u64, lexical_owner: 101u64 },
+        |ts|::SuppliedOperandOwnerRow { reference_index: 5u64, owner: 22u64, lexical_owner: 0u64 },
+        |ts|::SuppliedOperandOwnerRow { reference_index: 9u64, owner: 0u64, lexical_owner: 303u64 },
+        |ts|::SuppliedOperandOwnerRow { reference_index: 15u64, owner: 44u64, lexical_owner: 404u64 }
+    ];
+
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 0u64) == 0u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 1u64) == 0u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 2u64) == 11u64);
+    assert_true(|ts|::lookup_operand_lexical_owner(@rows[..], 2u64) == 101u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 5u64) == 22u64);
+    assert_true(|ts|::lookup_operand_lexical_owner(@rows[..], 5u64) == 0u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 7u64) == 0u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 9u64) == 0u64);
+    assert_true(|ts|::lookup_operand_lexical_owner(@rows[..], 9u64) == 303u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 15u64) == 44u64);
+    assert_true(|ts|::lookup_operand_lexical_owner(@rows[..], 15u64) == 404u64);
+    assert_true(|ts|::lookup_supplied_operand_owner(@rows[..], 99u64) == 0u64);
+}

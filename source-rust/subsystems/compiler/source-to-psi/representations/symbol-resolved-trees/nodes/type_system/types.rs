@@ -259,6 +259,9 @@ impl TypeReferenceArena {
     }
 
     pub fn annotation_openings(&self, reference: &TypeReference) -> &[PackageOpening] {
+        if self.package_openings.is_empty() {
+            return &[];
+        }
         self.package_openings
             .span_or_empty(self.annotation_opening_span(reference))
     }
@@ -328,21 +331,34 @@ impl TypeReferenceTable {
         self.nodes.type_references.insert(type_reference)
     }
 
+    fn supplied_operand_owner_row(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<&SuppliedOperandOwner> {
+        if !reference.is_valid() || self.supplied_operand_owners.is_empty() {
+            return None;
+        }
+        let target = reference.arena_index();
+        let slot = self
+            .supplied_operand_owners
+            .partition_point(|row| row.reference.arena_index() < target);
+        self.supplied_operand_owners
+            .iter_from(slot)
+            .next()
+            .and_then(|(_, row)| (row.reference == reference).then_some(row))
+    }
+
     pub fn supplied_operand_owner(
         &self,
         reference: TypeReferenceHandle,
     ) -> OperandLifetimeOwnerHandle {
-        self.supplied_operand_owners
-            .iter()
-            .find_map(|(_, row)| (row.reference == reference).then_some(row.owner))
-            .unwrap_or_default()
+        self.supplied_operand_owner_row(reference)
+            .map_or_else(Default::default, |row| row.owner)
     }
 
     pub fn operand_lexical_owner(&self, reference: TypeReferenceHandle) -> SymbolHandle {
-        self.supplied_operand_owners
-            .iter()
-            .find_map(|(_, row)| (row.reference == reference).then_some(row.lexical_owner))
-            .unwrap_or_default()
+        self.supplied_operand_owner_row(reference)
+            .map_or_else(Default::default, |row| row.lexical_owner)
     }
 
     pub fn insert_type_reference_handles(
@@ -358,6 +374,9 @@ impl TypeReferenceTable {
         &mut self,
         count: u32,
     ) -> HandleSpan<TypeReferenceHandle> {
+        if count == 0 {
+            return HandleSpan::empty();
+        }
         self.spans.type_reference_handles.insert_many(
             std::iter::repeat_with(TypeReferenceHandle::invalid)
                 .take(usize::try_from(count).expect("type reference handle span count overflow")),
@@ -384,6 +403,9 @@ impl TypeReferenceTable {
     }
 
     pub fn reserve_constraints(&mut self, count: u32) -> HandleSpan<TypeConstraintNode> {
+        if count == 0 {
+            return HandleSpan::empty();
+        }
         self.spans.constraints.insert_many(
             std::iter::repeat_with(TypeConstraintNode::default)
                 .take(usize::try_from(count).expect("type constraint span count overflow")),
@@ -410,6 +432,9 @@ impl TypeReferenceTable {
         source_constraints: &Arena<TypeConstraint>,
         source_expressions: crate::source_resolved::expression::ExpressionSource<'_>,
     ) -> HandleSpan<TypeReferenceHandle> {
+        if type_references.is_empty() {
+            return HandleSpan::empty();
+        }
         let span = self.reserve_type_reference_handles(
             type_references
                 .len()
@@ -446,6 +471,9 @@ impl TypeReferenceTable {
         source_expressions: crate::source_resolved::expression::ExpressionSource<'_>,
     ) -> HandleSpan<TypeConstraintNode> {
         let source = source_constraints.span_or_empty(constraints);
+        if source.is_empty() {
+            return HandleSpan::empty();
+        }
         let span = self.reserve_constraints(
             source
                 .len()
@@ -681,9 +709,12 @@ impl TypeReference {
     }
 
     pub fn operand_lexical_owner(&self) -> SymbolHandle {
-        match self {
+        let mut current = self;
+        while let Self::AliasUse { expansion, .. } = current {
+            current = expansion;
+        }
+        match current {
             Self::ConstExpression(expression) => expression.lexical_owner,
-            Self::AliasUse { expansion, .. } => expansion.operand_lexical_owner(),
             _ => SymbolHandle::invalid(),
         }
     }
@@ -839,9 +870,13 @@ impl TypeReference {
         &self,
         symbols: &crate::source_symbols::SymbolTable,
     ) -> Option<PrimitiveType> {
-        match self {
+        let mut current = self;
+        while let TypeReference::AliasUse { expansion, .. } = current {
+            current = expansion;
+        }
+        match current {
             TypeReference::Named { symbol, .. } => symbols.primitive_type(*symbol),
-            TypeReference::AliasUse { expansion, .. } => expansion.primitive_type(symbols),
+            TypeReference::AliasUse { .. } => unreachable!("AliasUse peeled above"),
             TypeReference::Reference(_)
             | TypeReference::Constrained(_)
             | TypeReference::FixedArray(_)
