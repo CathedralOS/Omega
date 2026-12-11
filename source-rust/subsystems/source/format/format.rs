@@ -126,40 +126,73 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
         return Ok(());
     }
     if path_metadata.is_dir() {
-        let mut child_paths: Vec<PathBuf> = std::fs::read_dir(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?
-            .map(|entry| {
-                entry
-                    .map(|directory_entry| directory_entry.path())
-                    .map_err(|error| format!("{}: {error}", path.display()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if !child_paths.is_sorted() {
-            child_paths.sort();
-        }
-        for child_path in child_paths {
-            let child_metadata = std::fs::metadata(&child_path)
-                .map_err(|error| format!("{}: {error}", child_path.display()))?;
-            if child_metadata.is_dir() {
+        return collect_omg_files_in_dir(path, source_files);
+    }
+    Err(format!(
+        "{}: not a regular file or directory",
+        path.display()
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum ChildEntryKind {
+    Directory,
+    File,
+    NeedsMetadata,
+}
+
+fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut children: Vec<(PathBuf, ChildEntryKind)> = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+        let directory_entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+        let child_path = directory_entry.path();
+        let entry_kind = match directory_entry.file_type() {
+            Ok(file_type) if file_type.is_dir() => {
                 if let Some(directory_name) =
                     child_path.file_name().and_then(std::ffi::OsStr::to_str)
                     && matches!(directory_name, ".git" | "target" | "build" | ".agents")
                 {
                     continue;
                 }
-                collect_omg_files(&child_path, source_files)?;
-            } else if child_metadata.is_file()
-                && child_path.extension().and_then(std::ffi::OsStr::to_str) == Some("omg")
-            {
-                source_files.push(child_path);
+                ChildEntryKind::Directory
+            }
+            Ok(file_type) if file_type.is_file() => {
+                if child_path.extension().and_then(std::ffi::OsStr::to_str) != Some("omg") {
+                    continue;
+                }
+                ChildEntryKind::File
+            }
+            Ok(_) | Err(_) => ChildEntryKind::NeedsMetadata,
+        };
+        children.push((child_path, entry_kind));
+    }
+    if !children.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+        children.sort_by(|(left, _), (right, _)| left.cmp(right));
+    }
+    for (child_path, entry_kind) in children {
+        match entry_kind {
+            ChildEntryKind::Directory => collect_omg_files_in_dir(&child_path, source_files)?,
+            ChildEntryKind::File => source_files.push(child_path),
+            ChildEntryKind::NeedsMetadata => {
+                let child_metadata = std::fs::metadata(&child_path)
+                    .map_err(|error| format!("{}: {error}", child_path.display()))?;
+                if child_metadata.is_dir() {
+                    if let Some(directory_name) =
+                        child_path.file_name().and_then(std::ffi::OsStr::to_str)
+                        && matches!(directory_name, ".git" | "target" | "build" | ".agents")
+                    {
+                        continue;
+                    }
+                    collect_omg_files_in_dir(&child_path, source_files)?;
+                } else if child_metadata.is_file()
+                    && child_path.extension().and_then(std::ffi::OsStr::to_str) == Some("omg")
+                {
+                    source_files.push(child_path);
+                }
             }
         }
-        return Ok(());
     }
-    Err(format!(
-        "{}: not a regular file or directory",
-        path.display()
-    ))
+    Ok(())
 }
 
 fn format_diagnostic(

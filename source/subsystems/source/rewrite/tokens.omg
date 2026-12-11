@@ -115,54 +115,52 @@ machine classify_word(
 ) -> u16
     reaches none
 {
-    transition word_equals(word, @KW_MACHINE[..]) {
-        true -> TOK_MACHINE,
-        _ -> {
-            transition word_equals(word, @KW_TERMINATES[..]) {
-                true -> TOK_TERMINATES,
-                _ -> {
-                    transition word_equals(word, @KW_SUSPENDS[..]) {
-                        true -> TOK_SUSPENDS,
-                        _ -> {
-                            transition word_equals(word, @KW_BLOCKS[..]) {
-                                true -> TOK_BLOCKS,
-                                _ -> {
-                                    transition word_equals(word, @KW_CRASHES[..]) {
-                                        true -> TOK_CRASHES,
-                                        _ -> {
-                                            transition word_equals(word, @KW_INVOKES[..]) {
-                                                true -> TOK_INVOKES,
-                                                _ -> {
-                                                    transition word_equals(word, @KW_REQUIRES[..]) {
-                                                        true -> TOK_REQUIRES,
-                                                        _ -> {
-                                                            transition word_equals(word, @KW_ENSURES[..]) {
-                                                                true -> TOK_ENSURES,
-                                                                _ -> {
-                                                                    transition word_equals(word, @KW_REACHES[..]) {
-                                                                        true -> TOK_REACHES,
-                                                                        _ -> {
-                                                                            transition word_equals(word, @KW_CLOBBERS[..]) {
-                                                                                true -> TOK_CLOBBERS,
-                                                                                _ -> TOK_IDENT
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+    match word.length {
+        6u64 ->
+            match word_equals(word, @KW_BLOCKS[..]) {
+                true -> TOK_BLOCKS,
+                _ -> TOK_IDENT
+            },
+        7u64 ->
+            match word_equals(word, @KW_MACHINE[..]) {
+                true -> TOK_MACHINE,
+                _ ->
+                    match word_equals(word, @KW_CRASHES[..]) {
+                        true -> TOK_CRASHES,
+                        _ ->
+                            match word_equals(word, @KW_INVOKES[..]) {
+                                true -> TOK_INVOKES,
+                                _ ->
+                                    match word_equals(word, @KW_ENSURES[..]) {
+                                        true -> TOK_ENSURES,
+                                        _ ->
+                                            match word_equals(word, @KW_REACHES[..]) {
+                                                true -> TOK_REACHES,
+                                                _ -> TOK_IDENT
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
-            }
-        }
+            },
+        8u64 ->
+            match word_equals(word, @KW_SUSPENDS[..]) {
+                true -> TOK_SUSPENDS,
+                _ ->
+                    match word_equals(word, @KW_REQUIRES[..]) {
+                        true -> TOK_REQUIRES,
+                        _ ->
+                            match word_equals(word, @KW_CLOBBERS[..]) {
+                                true -> TOK_CLOBBERS,
+                                _ -> TOK_IDENT
+                            }
+                    }
+            },
+        10u64 ->
+            match word_equals(word, @KW_TERMINATES[..]) {
+                true -> TOK_TERMINATES,
+                _ -> TOK_IDENT
+            },
+        _ -> TOK_IDENT
     }
 }
 
@@ -320,38 +318,40 @@ public machine scan_code_tokens(
 {
     table.token_count = 0u64;
     table.overflowed = false;
-    scan_loop(source, table, 0u64, source.length);
+    scan_loop(source, table, 0u64);
     !table.overflowed
 
     machine scan_loop(
         source: @[u8],
         table: @mutable CodeTokenTable,
-        byte_index: u64,
-        remaining_steps: u64
+        byte_index: u64
     )
         requires byte_index <= source.length
         reaches none
-        terminates by remaining_steps
+        terminates by source.length - byte_index
     {
-        transition byte_index < source.length && remaining_steps > 0u64 {
+        transition byte_index < source.length {
             true -> {
                 let current_byte: u8 = source[byte_index];
                 let next_byte_index: u64 = byte_index + 1u64;
-                let next_steps: u64 = remaining_steps - 1u64;
                 transition is_whitespace(current_byte) {
-                    true -> scan_loop(source, table, next_byte_index, next_steps),
+                    true -> scan_loop(source, table, next_byte_index),
                     _ -> {
                         transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 47u8 {
                             true -> {
                                 let after_comment: u64 = skip_line_comment(source, next_byte_index + 1u64);
-                                scan_loop(source, table, after_comment, next_steps)
+                                transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
+                                    true -> scan_loop(source, table, after_comment),
+                                    _ -> {
+                                    }
+                                }
                             },
                             _ -> {
                                 transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 42u8 {
                                     true -> {
                                         let after_comment: u64 = skip_block_comment(source, next_byte_index + 1u64, 1u64);
-                                        transition after_comment > byte_index && after_comment <= source.length {
-                                            true -> scan_loop(source, table, after_comment, next_steps),
+                                        transition after_comment <= source.length && source.length - after_comment < source.length - byte_index {
+                                            true -> scan_loop(source, table, after_comment),
                                             _ -> {
                                             }
                                         }
@@ -362,19 +362,27 @@ public machine scan_code_tokens(
                                                 let word_end: u64 = scan_ident_end(source, next_byte_index);
                                                 let kind: u16 = classify_word(@source[byte_index..word_end]);
                                                 push_code_token(table, CodeToken { kind: kind, start: byte_index, len: word_end - byte_index });
-                                                scan_loop(source, table, word_end, next_steps)
+                                                transition word_end <= source.length && source.length - word_end < source.length - byte_index {
+                                                    true -> scan_loop(source, table, word_end),
+                                                    _ -> {
+                                                    }
+                                                }
                                             },
                                             _ -> {
                                                 transition current_byte == 34u8 {
                                                     true -> {
                                                         let string_end: u64 = scan_string_end(source, next_byte_index);
                                                         push_code_token(table, CodeToken { kind: TOK_OTHER, start: byte_index, len: string_end - byte_index });
-                                                        scan_loop(source, table, string_end, next_steps)
+                                                        transition string_end <= source.length && source.length - string_end < source.length - byte_index {
+                                                            true -> scan_loop(source, table, string_end),
+                                                            _ -> {
+                                                            }
+                                                        }
                                                     },
                                                     _ -> {
                                                         let kind: u16 = classify_punct(current_byte);
                                                         push_code_token(table, CodeToken { kind: kind, start: byte_index, len: 1u64 });
-                                                        scan_loop(source, table, next_byte_index, next_steps)
+                                                        scan_loop(source, table, next_byte_index)
                                                     }
                                                 }
                                             }
