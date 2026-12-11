@@ -1,5 +1,4 @@
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
     StructuralResultClaimBinding, StructuralTypeDeclaration,
@@ -131,15 +130,13 @@ fn matches_paths<'catalogue, 'returns>(
     catalogue: impl IntoIterator<Item = &'catalogue [StructuralPathSegment]>,
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    let mut catalogue_paths = BTreeMap::new();
+    let mut catalogue_paths: Vec<(&'catalogue [StructuralPathSegment], bool)> = Vec::new();
     let mut unconditional_count = 0usize;
     for path in catalogue {
         let is_unconditional = !path
             .iter()
             .any(|segment| matches!(segment, StructuralPathSegment::Case(_)));
-        if catalogue_paths.insert(path, is_unconditional).is_some() {
-            return false;
-        }
+        catalogue_paths.push((path, is_unconditional));
         if is_unconditional {
             unconditional_count += 1;
         }
@@ -147,7 +144,14 @@ fn matches_paths<'catalogue, 'returns>(
     if catalogue_paths.is_empty() {
         return returns.into_iter().all(|bindings| bindings.is_empty());
     }
-    let mut seen_paths = BTreeSet::new();
+    catalogue_paths.sort_unstable_by_key(|&(path, _)| path);
+    if catalogue_paths
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0)
+    {
+        return false;
+    }
+    let mut seen = vec![false; catalogue_paths.len()];
     for bindings in returns {
         if bindings.len() < unconditional_count
             || bindings.len() > catalogue_paths.len()
@@ -157,17 +161,18 @@ fn matches_paths<'catalogue, 'returns>(
         {
             return false;
         }
-        seen_paths.clear();
+        seen.fill(false);
         let mut unconditional_seen = 0usize;
         for binding in bindings {
             let path = binding.path.as_slice();
-            if !seen_paths.insert(path) {
-                return false;
-            }
-            let Some(&is_unconditional) = catalogue_paths.get(path) else {
+            let Ok(index) = catalogue_paths.binary_search_by_key(&path, |&(entry, _)| entry) else {
                 return false;
             };
-            if is_unconditional {
+            if seen[index] {
+                return false;
+            }
+            seen[index] = true;
+            if catalogue_paths[index].1 {
                 unconditional_seen += 1;
             }
         }

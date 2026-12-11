@@ -7,7 +7,6 @@ pub use write_frames::{
 };
 
 use semantic_vocabulary::{BlockId, PlaceId, ValueId};
-use std::collections::BTreeSet;
 use terminal_psi::StructuralPathSegment;
 
 pub type Position = (BlockId, u32);
@@ -2435,16 +2434,20 @@ impl Region {
 pub fn resolve(aliases: &AliasSources, root: PlaceId, projection: Projection) -> Vec<Region> {
     let mut result = Vec::new();
     let mut pending = vec![(root, projection, Vec::<PlaceId>::new())];
-    let mut expanded = BTreeSet::new();
+    let mut expanded: Vec<(PlaceId, Projection)> = Vec::new();
     while let Some((place, projection, mut visited)) = pending.pop() {
         if visited.contains(&place) {
             continue;
         }
         visited.push(place);
-        let key = (place, projection.clone());
-        if !expanded.insert(key) {
+        let Err(index) = expanded.binary_search_by(|(existing_place, existing_proj)| {
+            existing_place
+                .cmp(&place)
+                .then_with(|| existing_proj.cmp(&projection))
+        }) else {
             continue;
-        }
+        };
+        expanded.insert(index, (place, projection.clone()));
         match aliases
             .iter()
             .find(|(alias, _)| *alias == place)
