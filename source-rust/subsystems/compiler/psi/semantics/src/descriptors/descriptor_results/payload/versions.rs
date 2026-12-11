@@ -27,7 +27,6 @@ pub(crate) enum ScalarCaptureFailure {
 }
 
 pub(crate) struct ScalarCaptureAnalysis {
-    positions: BTreeMap<DescriptorPosition, usize>,
     coordinates: Vec<DescriptorPosition>,
     entry: usize,
     steps: Vec<ScalarCaptureStep>,
@@ -38,23 +37,17 @@ pub(crate) struct ScalarCaptureAnalysis {
 
 impl ScalarCaptureAnalysis {
     pub fn new(machine: &DescriptorMachine) -> Result<Self, &'static str> {
-        let positions = machine
-            .flow
-            .keys()
-            .copied()
-            .enumerate()
-            .map(|(index, position)| (position, index))
-            .collect::<BTreeMap<_, _>>();
-        let entry = *positions
-            .get(&machine.entry)
-            .ok_or("scalar capture graph has no entry")?;
-        let mut steps = Vec::with_capacity(positions.len());
+        let coordinates: Vec<DescriptorPosition> = machine.flow.keys().copied().collect();
+        let entry = coordinates
+            .binary_search(&machine.entry)
+            .map_err(|_| "scalar capture graph has no entry")?;
+        let mut steps = Vec::with_capacity(coordinates.len());
         for (&position, step) in &machine.flow {
             let mut successors = Vec::with_capacity(step.successors.len());
             for edge in &step.successors {
-                let target = *positions
-                    .get(&edge.target)
-                    .ok_or("scalar capture graph has an absent target")?;
+                let target = coordinates
+                    .binary_search(&edge.target)
+                    .map_err(|_| "scalar capture graph has an absent target")?;
                 let parameters = if edge.target.1 == 0 {
                     machine
                         .payload_scalar_parameters
@@ -80,8 +73,7 @@ impl ScalarCaptureAnalysis {
             versions: vec![None; steps.len()],
             queued: vec![false; steps.len()],
             pending: VecDeque::new(),
-            coordinates: positions.keys().copied().collect(),
-            positions,
+            coordinates,
             steps,
         })
     }
@@ -93,14 +85,14 @@ impl ScalarCaptureAnalysis {
         values: &[ValueId],
         includes_edge: impl Fn(DescriptorPosition, usize) -> bool,
     ) -> Result<bool, ScalarCaptureFailure> {
-        let source = *self
-            .positions
-            .get(&source)
-            .ok_or(ScalarCaptureFailure::UnknownPosition(source))?;
-        let observation = *self
-            .positions
-            .get(&observation)
-            .ok_or(ScalarCaptureFailure::UnknownPosition(observation))?;
+        let source = self
+            .coordinates
+            .binary_search(&source)
+            .map_err(|_| ScalarCaptureFailure::UnknownPosition(source))?;
+        let observation = self
+            .coordinates
+            .binary_search(&observation)
+            .map_err(|_| ScalarCaptureFailure::UnknownPosition(observation))?;
         if values.len() <= 1 {
             return self.solve(source, observation, values, includes_edge);
         }

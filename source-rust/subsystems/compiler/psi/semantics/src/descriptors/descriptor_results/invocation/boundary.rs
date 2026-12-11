@@ -453,15 +453,21 @@ pub(crate) fn selected_checked_provider_bodies(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<Vec<semantic_vocabulary::MachineId>> {
-    let mut installations = std::collections::BTreeMap::new();
+    let mut installations = Vec::new();
     selected_provider_choices(module, declaration, |target, identity, provider| {
         let key = (identity, provider);
-        match installations.insert(target, key) {
-            Some(previous) if previous != key => None,
-            _ => Some(()),
+        match installations.binary_search_by_key(&target, |&(t, _)| t) {
+            Ok(idx) if installations[idx].1 != key => None,
+            Ok(_) => Some(()),
+            Err(idx) => {
+                installations.insert(idx, (target, key));
+                Some(())
+            }
         }
     })?;
-    let providers: std::collections::BTreeSet<_> = installations.into_values().collect();
+    let mut providers: Vec<_> = installations.into_iter().map(|(_, key)| key).collect();
+    providers.sort_unstable();
+    providers.dedup();
     let mut bodies = Vec::with_capacity(providers.len());
     for (identity, provider) in providers {
         bodies.push(checked_candidate_body(

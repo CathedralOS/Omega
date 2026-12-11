@@ -1,15 +1,13 @@
 use super::*;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
 type Conditions = FlatIdMap<ValueId, bool>;
 type PositionSet = HashSet<DescriptorPosition, arena::BuildIndexHasher>;
-type EdgeSet = HashSet<(DescriptorPosition, usize), arena::BuildIndexHasher>;
-type PositionMap<T> = HashMap<DescriptorPosition, T, arena::BuildIndexHasher>;
 
 pub(crate) struct Reachability {
-    positions: PositionSet,
-    edges: EdgeSet,
+    positions: Vec<DescriptorPosition>,
+    edges: Vec<(DescriptorPosition, usize)>,
 }
 
 impl Reachability {
@@ -19,7 +17,11 @@ impl Reachability {
         previous: &Self,
         flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     ) -> Option<VecDeque<DescriptorPosition>> {
-        if !previous.positions.is_subset(&self.positions) || !previous.edges.is_subset(&self.edges)
+        if !previous.positions.iter().all(|p| self.contains(*p))
+            || !previous
+                .edges
+                .iter()
+                .all(|&(pos, ord)| self.includes_edge(pos, ord))
         {
             return None;
         }
@@ -29,7 +31,7 @@ impl Reachability {
                 return None;
             }
         }
-        let mut frontier: Vec<DescriptorPosition> = previous
+        let frontier: Vec<DescriptorPosition> = previous
             .positions
             .iter()
             .copied()
@@ -41,7 +43,6 @@ impl Reachability {
                 })
             })
             .collect();
-        frontier.sort_unstable();
         Some(VecDeque::from(frontier))
     }
 
@@ -62,7 +63,7 @@ impl Reachability {
                 return None;
             }
         }
-        let mut frontier: Vec<DescriptorPosition> = previous
+        let frontier: Vec<DescriptorPosition> = previous
             .positions
             .iter()
             .copied()
@@ -76,41 +77,58 @@ impl Reachability {
                     })
             })
             .collect();
-        frontier.sort_unstable();
         Some(VecDeque::from(frontier))
     }
 
     pub(crate) fn merge(&mut self, previous: Self) {
-        self.positions.extend(previous.positions);
-        self.edges.extend(previous.edges);
+        if !previous.positions.is_empty() {
+            self.positions.extend(previous.positions);
+            self.positions.sort_unstable();
+            self.positions.dedup();
+        }
+        if !previous.edges.is_empty() {
+            self.edges.extend(previous.edges);
+            self.edges.sort_unstable();
+            self.edges.dedup();
+        }
     }
 
     pub(crate) fn contains(&self, position: DescriptorPosition) -> bool {
-        self.positions.contains(&position)
+        self.positions.binary_search(&position).is_ok()
     }
 
     pub(crate) fn includes_edge(&self, position: DescriptorPosition, ordinal: usize) -> bool {
-        self.edges.contains(&(position, ordinal))
+        self.edges.binary_search(&(position, ordinal)).is_ok()
     }
 }
 
-pub(crate) type IncomingFlow = PositionMap<Vec<(DescriptorPosition, usize)>>;
+pub(crate) struct IncomingFlow {
+    positions: Vec<DescriptorPosition>,
+    incoming: Vec<Vec<(usize, usize)>>,
+}
+
+impl IncomingFlow {
+    #[inline]
+    fn index(&self, position: DescriptorPosition) -> Option<usize> {
+        self.positions.binary_search(&position).ok()
+    }
+}
 
 pub(crate) fn incoming_flow(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
 ) -> Option<IncomingFlow> {
-    let mut incoming: IncomingFlow =
-        PositionMap::with_capacity_and_hasher(flow.len(), arena::BuildIndexHasher);
-    for (&position, step) in flow {
+    let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
+    let mut incoming: Vec<Vec<(usize, usize)>> = vec![Vec::new(); positions.len()];
+    for (src_idx, step) in flow.values().enumerate() {
         for (ordinal, edge) in step.successors.iter().enumerate() {
-            flow.get(&edge.target)?;
-            incoming
-                .entry(edge.target)
-                .or_default()
-                .push((position, ordinal));
+            let dst_idx = positions.binary_search(&edge.target).ok()?;
+            incoming[dst_idx].push((src_idx, ordinal));
         }
     }
-    Some(incoming)
+    Some(IncomingFlow {
+        positions,
+        incoming,
+    })
 }
 
 pub(crate) fn predecessors(
@@ -128,6 +146,7 @@ pub(crate) fn reaches_entry_with_incoming(
     known_reaches_entry: &mut PositionSet,
 ) -> Option<bool> {
     QueryFlow {
+        #[cfg(test)]
         flow: &machine.flow,
         predicates: &machine.payload_edge_predicates,
         bindings: &machine.payload_scalar_bindings,
@@ -146,6 +165,7 @@ pub(crate) fn edge_is_feasible(
     machine.flow.get(&target)?;
     Some(
         QueryFlow {
+            #[cfg(test)]
             flow: &machine.flow,
             predicates: &machine.payload_edge_predicates,
             bindings: &machine.payload_scalar_bindings,
@@ -163,6 +183,7 @@ pub(crate) fn predecessors_with_incoming(
     query: DescriptorPosition,
 ) -> Option<Reachability> {
     QueryFlow {
+        #[cfg(test)]
         flow: &machine.flow,
         predicates: &machine.payload_edge_predicates,
         bindings: &machine.payload_scalar_bindings,
@@ -173,6 +194,7 @@ pub(crate) fn predecessors_with_incoming(
 }
 
 struct QueryFlow<'flow> {
+    #[cfg(test)]
     flow: &'flow BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     predicates: &'flow BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
     bindings: &'flow BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
@@ -194,45 +216,47 @@ impl QueryFlow<'_> {
         query: DescriptorPosition,
         known_reaches_entry: &mut PositionSet,
     ) -> Option<bool> {
-        self.flow.get(&query)?;
+        let query_idx = incoming.index(query)?;
         if query == entry || known_reaches_entry.contains(&query) {
             return Some(true);
         }
+        let n = incoming.positions.len();
         if self.predicates.is_empty() {
-            let mut visited = PositionSet::default();
-            visited.insert(query);
-            let mut pending = VecDeque::from([query]);
+            let mut visited = vec![false; n];
+            visited[query_idx] = true;
+            let mut pending = VecDeque::from([query_idx]);
             let mut remaining = 65_536usize;
-            while let Some(destination) = pending.pop_front() {
+            while let Some(dst_idx) = pending.pop_front() {
                 remaining = remaining.checked_sub(1)?;
-                for &(position, _) in incoming.get(&destination).into_iter().flatten() {
+                for &(src_idx, _) in &incoming.incoming[dst_idx] {
+                    let position = incoming.positions[src_idx];
                     if position == entry || known_reaches_entry.contains(&position) {
                         known_reaches_entry.insert(query);
                         return Some(true);
                     }
-                    if visited.insert(position) {
-                        pending.push_back(position);
+                    if !visited[src_idx] {
+                        visited[src_idx] = true;
+                        pending.push_back(src_idx);
                     }
                 }
             }
             return Some(false);
         }
-        let mut conditions = PositionMap::default();
-        conditions.insert(query, Conditions::new());
-        let mut in_queue = PositionSet::default();
-        in_queue.insert(query);
-        let mut pending = VecDeque::from([query]);
+        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
+        conditions[query_idx] = Some(Conditions::new());
+        let mut in_queue = vec![false; n];
+        in_queue[query_idx] = true;
+        let mut pending = VecDeque::from([query_idx]);
         let mut remaining = 65_536usize;
-        while let Some(destination) = pending.pop_front() {
-            in_queue.remove(&destination);
+        while let Some(dst_idx) = pending.pop_front() {
+            in_queue[dst_idx] = false;
             remaining = remaining.checked_sub(1)?;
-            for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
-                let Some(arrival) = self.before_edge(
-                    position,
-                    ordinal,
-                    destination,
-                    conditions.get(&destination)?,
-                ) else {
+            let destination = incoming.positions[dst_idx];
+            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+                let position = incoming.positions[src_idx];
+                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                else {
                     continue;
                 };
                 if position == entry
@@ -241,16 +265,17 @@ impl QueryFlow<'_> {
                     known_reaches_entry.insert(query);
                     return Some(true);
                 }
-                let changed = if let Some(previous) = conditions.get_mut(&position) {
+                let changed = if let Some(previous) = conditions[src_idx].as_mut() {
                     let count = previous.len();
                     previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
                     previous.len() != count
                 } else {
-                    conditions.insert(position, arrival);
+                    conditions[src_idx] = Some(arrival);
                     true
                 };
-                if changed && in_queue.insert(position) {
-                    pending.push_back(position);
+                if changed && !in_queue[src_idx] {
+                    in_queue[src_idx] = true;
+                    pending.push_back(src_idx);
                 }
             }
         }
@@ -262,61 +287,76 @@ impl QueryFlow<'_> {
         incoming: &IncomingFlow,
         query: DescriptorPosition,
     ) -> Option<Reachability> {
-        self.flow.get(&query)?;
+        let query_idx = incoming.index(query)?;
+        let n = incoming.positions.len();
         if self.predicates.is_empty() {
-            let mut positions = PositionSet::default();
-            positions.insert(query);
-            let mut edges = EdgeSet::default();
-            let mut pending = VecDeque::from([query]);
+            let mut visited = vec![false; n];
+            visited[query_idx] = true;
+            let mut edges = Vec::new();
+            let mut pending = VecDeque::from([query_idx]);
             let mut remaining = 65_536usize;
-            while let Some(destination) = pending.pop_front() {
+            while let Some(dst_idx) = pending.pop_front() {
                 remaining = remaining.checked_sub(1)?;
-                for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
-                    edges.insert((position, ordinal));
-                    if positions.insert(position) {
-                        pending.push_back(position);
+                for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+                    edges.push((incoming.positions[src_idx], ordinal));
+                    if !visited[src_idx] {
+                        visited[src_idx] = true;
+                        pending.push_back(src_idx);
                     }
                 }
             }
+            let positions: Vec<DescriptorPosition> = incoming
+                .positions
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &pos)| visited[idx].then_some(pos))
+                .collect();
+            edges.sort_unstable();
+            edges.dedup();
             return Some(Reachability { positions, edges });
         }
-        let mut conditions = PositionMap::default();
-        conditions.insert(query, Conditions::new());
-        let mut edges = EdgeSet::default();
-        let mut in_queue = PositionSet::default();
-        in_queue.insert(query);
-        let mut pending = VecDeque::from([query]);
+        let mut conditions: Vec<Option<Conditions>> = vec![None; n];
+        conditions[query_idx] = Some(Conditions::new());
+        let mut edges = Vec::new();
+        let mut in_queue = vec![false; n];
+        in_queue[query_idx] = true;
+        let mut pending = VecDeque::from([query_idx]);
         let mut remaining = 65_536usize;
-        while let Some(destination) = pending.pop_front() {
-            in_queue.remove(&destination);
+        while let Some(dst_idx) = pending.pop_front() {
+            in_queue[dst_idx] = false;
             remaining = remaining.checked_sub(1)?;
-            for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
-                let Some(arrival) = self.before_edge(
-                    position,
-                    ordinal,
-                    destination,
-                    conditions.get(&destination)?,
-                ) else {
+            let destination = incoming.positions[dst_idx];
+            let dst_cond = conditions[dst_idx].as_ref()?.clone();
+            for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+                let position = incoming.positions[src_idx];
+                let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
+                else {
                     continue;
                 };
-                edges.insert((position, ordinal));
-                let changed = if let Some(previous) = conditions.get_mut(&position) {
+                edges.push((position, ordinal));
+                let changed = if let Some(previous) = conditions[src_idx].as_mut() {
                     let count = previous.len();
                     previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
                     previous.len() != count
                 } else {
-                    conditions.insert(position, arrival);
+                    conditions[src_idx] = Some(arrival);
                     true
                 };
-                if changed && in_queue.insert(position) {
-                    pending.push_back(position);
+                if changed && !in_queue[src_idx] {
+                    in_queue[src_idx] = true;
+                    pending.push_back(src_idx);
                 }
             }
         }
-        Some(Reachability {
-            positions: conditions.into_keys().collect(),
-            edges,
-        })
+        let positions: Vec<DescriptorPosition> = incoming
+            .positions
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &pos)| conditions[idx].is_some().then_some(pos))
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        Some(Reachability { positions, edges })
     }
 
     fn before_edge(

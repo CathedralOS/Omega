@@ -385,7 +385,7 @@ pub fn scalar_payload_expression(
 pub struct TerminalScalarExpressions<'machine> {
     index: crate::MachineScalarIndex<'machine>,
     types: super::FlatIdMap<ValueId, ScalarType>,
-    step_denotations: std::cell::RefCell<arena::HandleKeyMap<ValueId, Option<ScalarTerm>>>,
+    step_denotations: std::cell::RefCell<super::FlatIdMap<ValueId, Option<ScalarTerm>>>,
 }
 
 impl<'machine> TerminalScalarExpressions<'machine> {
@@ -404,7 +404,7 @@ impl<'machine> TerminalScalarExpressions<'machine> {
         Self {
             index: crate::MachineScalarIndex::new(machine),
             types,
-            step_denotations: std::cell::RefCell::new(arena::HandleKeyMap::default()),
+            step_denotations: std::cell::RefCell::new(super::FlatIdMap::new()),
         }
     }
 

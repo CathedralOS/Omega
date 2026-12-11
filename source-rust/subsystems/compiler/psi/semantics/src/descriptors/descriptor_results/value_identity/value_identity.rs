@@ -4,7 +4,7 @@ use crate::descriptors::descriptor_lifetimes::{
 };
 use arena::IdTable;
 use semantic_vocabulary::{InvocationSite, OperationId};
-use std::collections::HashMap;
+use std::hash::{BuildHasher, Hash};
 
 pub(crate) mod flow;
 use flow::{location_type, require_acyclic_relevant};
@@ -17,7 +17,85 @@ pub enum ValueIdentitySeed {
 
 type QueryResult<T> = Result<T, &'static str>;
 type IdentityFlow = BTreeMap<DescriptorPosition, DescriptorFlowStep>;
-pub(crate) type HashIndexMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
+
+pub(crate) struct HashIndexMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K: Eq + Hash, V> HashIndexMap<K, V> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        if cap == 0 {
+            return Self::new();
+        }
+        let slots_len = ((cap * 10) / 7 + 1).next_power_of_two().max(8);
+        let mut slots = Vec::with_capacity(slots_len);
+        slots.resize_with(slots_len, || None);
+        Self { slots, len: 0 }
+    }
+
+    fn hash_key(key: &K) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[idx] {
+            if existing == key {
+                return Some(value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn contains_key(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+            if existing == &key {
+                return Some(std::mem::replace(existing_value, value));
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, value));
+        self.len += 1;
+        None
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
 
 pub struct ValueIdentityAnalysis<'a> {
     module: &'a TerminalModule,
@@ -47,10 +125,9 @@ impl<'a> ValueIdentityAnalysis<'a> {
         let machine = exactly_one(reference_graph.iter(), |body| body.id == identity)
             .ok_or("value identity reference graph is absent or ambiguous")?;
         let op_count: usize = body.blocks.iter().map(|block| block.operations.len()).sum();
-        let mut operations =
-            HashIndexMap::with_capacity_and_hasher(op_count, arena::BuildIndexHasher);
+        let mut operations = HashIndexMap::with_capacity(op_count);
         let mut position_rows = Vec::with_capacity(op_count);
-        let mut terminal_positions = HashIndexMap::with_hasher(arena::BuildIndexHasher);
+        let mut terminal_positions = HashIndexMap::new();
         for block in &body.blocks {
             for (index, operation) in block.operations.iter().enumerate() {
                 let position = (
@@ -128,11 +205,11 @@ impl<'a> ValueIdentityAnalysis<'a> {
                 &module.types.structural_types,
                 reference_graph,
             ),
-            cuts: HashIndexMap::with_hasher(arena::BuildIndexHasher),
-            flows: HashIndexMap::with_hasher(arena::BuildIndexHasher),
-            actuals: HashIndexMap::with_hasher(arena::BuildIndexHasher),
-            values: HashIndexMap::with_hasher(arena::BuildIndexHasher),
-            results: HashIndexMap::with_hasher(arena::BuildIndexHasher),
+            cuts: HashIndexMap::new(),
+            flows: HashIndexMap::new(),
+            actuals: HashIndexMap::new(),
+            values: HashIndexMap::new(),
+            results: HashIndexMap::new(),
         })
     }
 
@@ -206,7 +283,10 @@ impl<'a> ValueIdentityAnalysis<'a> {
                 let position = self
                     .operation_position(operation)
                     .ok_or("value identity result producer is absent")?;
-                let result = self.operations[&position]
+                let result = self
+                    .operations
+                    .get(&position)
+                    .expect("indexed operation")
                     .result
                     .as_structural()
                     .ok_or("value identity seed has no structural result")?;
@@ -217,7 +297,12 @@ impl<'a> ValueIdentityAnalysis<'a> {
             }
         };
         self.prepare_cut(observation);
-        let relevant = self.cuts[&observation].as_ref().map_err(|reason| *reason)?;
+        let relevant = self
+            .cuts
+            .get(&observation)
+            .expect("prepared cut")
+            .as_ref()
+            .map_err(|reason| *reason)?;
         if !relevant.contains(establishment) || !relevant.contains(self.machine.entry) {
             return Err("value identity seed does not precede this observation");
         }
@@ -226,7 +311,10 @@ impl<'a> ValueIdentityAnalysis<'a> {
             let observed = self.normalize_actual(observation, actual);
             self.actuals.insert(actual_key.clone(), observed);
         }
-        let observed = self.actuals[&actual_key]
+        let observed = self
+            .actuals
+            .get(&actual_key)
+            .expect("cached actual")
             .as_ref()
             .map_err(|reason| *reason)?;
         if location_type(self.module, self.machine, &value)?
@@ -240,19 +328,29 @@ impl<'a> ValueIdentityAnalysis<'a> {
                 self.machine,
                 &self.operations,
                 &mut self.analysis,
-                self.cuts[&observation].as_ref().map_err(|reason| *reason)?,
+                self.cuts
+                    .get(&observation)
+                    .expect("prepared cut")
+                    .as_ref()
+                    .map_err(|reason| *reason)?,
                 observation,
             );
             self.flows.insert(observation, adapted);
         }
-        let flow = self.flows[&observation]
+        let flow = self
+            .flows
+            .get(&observation)
+            .expect("cached adapted flow")
             .as_ref()
             .map_err(|reason| *reason)?;
-        let known = self.values.entry((seed, observation)).or_insert_with(|| {
-            value_locations(flow, establishment, &value, at_entry)
+        let value_key = (seed, observation);
+        if !self.values.contains_key(&value_key) {
+            let locs = value_locations(flow, establishment, &value, at_entry)
                 .remove(&observation)
-                .unwrap_or_default()
-        });
+                .unwrap_or_default();
+            self.values.insert(value_key, locs);
+        }
+        let known = self.values.get(&value_key).expect("cached value locations");
         if !known.contains(observed) {
             return Err(
                 "actual value is not the specified unchanged value; transformations and ordinary call returns supply no identity",

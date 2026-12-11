@@ -150,12 +150,12 @@ pub(crate) fn require_acyclic_relevant(
     relevant: &payload_reachability::Reachability,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let mut incoming = HashIndexMap::with_hasher(arena::BuildIndexHasher);
-    for &position in flow.keys() {
-        if relevant.contains(position) {
-            incoming.insert(position, 0usize);
-        }
-    }
+    let positions: Vec<DescriptorPosition> = flow
+        .keys()
+        .copied()
+        .filter(|&position| relevant.contains(position))
+        .collect();
+    let mut incoming = vec![0usize; positions.len()];
     for (&position, step) in flow {
         if !relevant.contains(position) {
             continue;
@@ -164,28 +164,33 @@ pub(crate) fn require_acyclic_relevant(
             if !relevant.includes_edge(position, ordinal) {
                 continue;
             }
-            *incoming
-                .get_mut(&edge.target)
-                .ok_or("value identity edge has no target")? += 1;
+            let target_idx = positions
+                .binary_search(&edge.target)
+                .map_err(|_| "value identity edge has no target")?;
+            incoming[target_idx] += 1;
         }
     }
-    if incoming.get(&entry) != Some(&0) {
+    let entry_idx = positions
+        .binary_search(&entry)
+        .map_err(|_| "value identity entry is cyclic or absent")?;
+    if incoming[entry_idx] != 0 {
         return Err("value identity entry is cyclic or absent");
     }
-    let mut pending = vec![entry];
+    let mut pending = vec![entry_idx];
     let mut count = 0usize;
-    while let Some(position) = pending.pop() {
+    while let Some(pos_idx) = pending.pop() {
         count += 1;
+        let position = positions[pos_idx];
         for (ordinal, edge) in flow[&position].successors.iter().enumerate() {
             if !relevant.includes_edge(position, ordinal) {
                 continue;
             }
-            let remaining = incoming
-                .get_mut(&edge.target)
-                .ok_or("value identity edge has no target")?;
-            *remaining -= 1;
-            if *remaining == 0 {
-                pending.push(edge.target);
+            let target_idx = positions
+                .binary_search(&edge.target)
+                .map_err(|_| "value identity edge has no target")?;
+            incoming[target_idx] -= 1;
+            if incoming[target_idx] == 0 {
+                pending.push(target_idx);
             }
         }
     }
@@ -199,31 +204,34 @@ pub(crate) fn require_acyclic(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
 ) -> Result<(), &'static str> {
-    let mut incoming = HashIndexMap::with_capacity_and_hasher(flow.len(), arena::BuildIndexHasher);
-    for &position in flow.keys() {
-        incoming.insert(position, 0usize);
-    }
+    let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
+    let mut incoming = vec![0usize; positions.len()];
     for step in flow.values() {
         for edge in &step.successors {
-            *incoming
-                .get_mut(&edge.target)
-                .ok_or("value identity edge has no target")? += 1;
+            let target_idx = positions
+                .binary_search(&edge.target)
+                .map_err(|_| "value identity edge has no target")?;
+            incoming[target_idx] += 1;
         }
     }
-    if incoming.get(&entry) != Some(&0) {
+    let entry_idx = positions
+        .binary_search(&entry)
+        .map_err(|_| "value identity entry is cyclic or absent")?;
+    if incoming[entry_idx] != 0 {
         return Err("value identity entry is cyclic or absent");
     }
-    let mut pending = vec![entry];
+    let mut pending = vec![entry_idx];
     let mut count = 0;
-    while let Some(position) = pending.pop() {
+    while let Some(pos_idx) = pending.pop() {
         count += 1;
+        let position = positions[pos_idx];
         for edge in &flow[&position].successors {
-            let remaining = incoming
-                .get_mut(&edge.target)
-                .ok_or("value identity edge has no target")?;
-            *remaining -= 1;
-            if *remaining == 0 {
-                pending.push(edge.target);
+            let target_idx = positions
+                .binary_search(&edge.target)
+                .map_err(|_| "value identity edge has no target")?;
+            incoming[target_idx] -= 1;
+            if incoming[target_idx] == 0 {
+                pending.push(target_idx);
             }
         }
     }

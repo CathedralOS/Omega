@@ -36,52 +36,92 @@ pub(crate) fn descriptor_residence_live_positions(
     observes: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> BTreeSet<DescriptorPosition> {
     type Occurrence = (DescriptorPosition, ResidenceName);
-    let mut pending = Vec::new();
+    let mut occurrences: Vec<Occurrence> = Vec::new();
+    let mut by_occurrence: Vec<(Occurrence, usize)> = Vec::new();
+    let mut predecessors: Vec<Vec<usize>> = Vec::new();
+    let mut visited: Vec<bool> = Vec::new();
+    let mut pending: Vec<usize> = Vec::new();
+
+    let intern_occ = |occurrences: &mut Vec<Occurrence>,
+                      by_occurrence: &mut Vec<(Occurrence, usize)>,
+                      predecessors: &mut Vec<Vec<usize>>,
+                      visited: &mut Vec<bool>,
+                      occ: Occurrence|
+     -> (usize, bool) {
+        match by_occurrence.binary_search_by(|(existing, _)| existing.cmp(&occ)) {
+            Ok(slot) => (by_occurrence[slot].1, false),
+            Err(slot) => {
+                let id = occurrences.len();
+                occurrences.push(occ.clone());
+                by_occurrence.insert(slot, (occ, id));
+                predecessors.push(Vec::new());
+                visited.push(false);
+                (id, true)
+            }
+        }
+    };
+
     if at_entry {
-        pending.push((birth, ResidenceName::Storage(residence.clone())));
+        let (id, _) = intern_occ(
+            &mut occurrences,
+            &mut by_occurrence,
+            &mut predecessors,
+            &mut visited,
+            (birth, ResidenceName::Storage(residence.clone())),
+        );
+        pending.push(id);
     } else if let Some(step) = steps.get(&birth) {
         if step.successors.is_empty() {
             return BTreeSet::new();
         }
         for edge in &step.successors {
-            pending.push((edge.target, ResidenceName::Storage(residence.clone())));
+            let (id, inserted) = intern_occ(
+                &mut occurrences,
+                &mut by_occurrence,
+                &mut predecessors,
+                &mut visited,
+                (edge.target, ResidenceName::Storage(residence.clone())),
+            );
+            if inserted {
+                pending.push(id);
+            }
         }
     } else {
         return BTreeSet::new();
     }
-    let mut visited = BTreeSet::new();
-    let mut predecessors = BTreeMap::<Occurrence, BTreeSet<Occurrence>>::new();
-    let mut observations = Vec::new();
-    let mut escaped = Vec::new();
-    while let Some(occurrence) = pending.pop() {
-        if !visited.insert(occurrence.clone()) {
+
+    let mut observations: Vec<usize> = Vec::new();
+    let mut escaped: Vec<DescriptorPosition> = Vec::new();
+    while let Some(occ_id) = pending.pop() {
+        if visited[occ_id] {
             continue;
         }
-        let (position, name) = &occurrence;
-        let Some(step) = steps.get(position) else {
+        visited[occ_id] = true;
+        let (position, name) = occurrences[occ_id].clone();
+        let Some(step) = steps.get(&position) else {
             continue;
         };
         let location = name.location();
         if step
             .observed_inputs()
-            .any(|input| observes(*position, input) && input.overlaps(location))
+            .any(|input| observes(position, input) && input.overlaps(location))
         {
-            observations.push(occurrence.clone());
+            observations.push(occ_id);
             if step.may_escape {
-                escaped.push(*position);
+                escaped.push(position);
             }
         }
         let mut outputs = Vec::new();
-        match name {
+        match &name {
             ResidenceName::Storage(_) => {
-                if at_entry || *position != birth || location != residence {
+                if at_entry || position != birth || location != residence {
                     outputs.push(name.clone());
                 }
                 if !rules.captures.is_empty() {
                     for (source, destination) in &step.derivations {
                         if source.overlaps(location)
                             && rules.captures.contains(&(
-                                *position,
+                                position,
                                 source.clone(),
                                 destination.clone(),
                             ))
@@ -103,7 +143,7 @@ pub(crate) fn descriptor_residence_live_positions(
                     if let Some(target) = location.transported(source, destination)
                         && (rules.captures.is_empty()
                             || !rules.captures.contains(&(
-                                *position,
+                                position,
                                 source.clone(),
                                 destination.clone(),
                             )))
@@ -154,18 +194,16 @@ pub(crate) fn descriptor_residence_live_positions(
                     }
                 }
                 for destination in destinations {
-                    let next = (edge.target, destination);
-                    if visited.contains(&next) {
-                        predecessors
-                            .entry(next)
-                            .or_default()
-                            .insert(occurrence.clone());
-                    } else {
-                        predecessors
-                            .entry(next.clone())
-                            .or_default()
-                            .insert(occurrence.clone());
-                        pending.push(next);
+                    let (next_id, _) = intern_occ(
+                        &mut occurrences,
+                        &mut by_occurrence,
+                        &mut predecessors,
+                        &mut visited,
+                        (edge.target, destination),
+                    );
+                    predecessors[next_id].push(occ_id);
+                    if !visited[next_id] {
+                        pending.push(next_id);
                     }
                 }
             }
@@ -174,18 +212,20 @@ pub(crate) fn descriptor_residence_live_positions(
     if observations.is_empty() {
         return BTreeSet::new();
     }
-    let mut observed = BTreeSet::new();
+    let mut observed = vec![false; occurrences.len()];
     let mut live = BTreeSet::new();
-    while let Some(occurrence) = observations.pop() {
-        if observed.insert(occurrence.clone()) {
-            live.insert(occurrence.0);
-            observations.extend(predecessors.get(&occurrence).into_iter().flatten().cloned());
+    while let Some(occ_id) = observations.pop() {
+        if !observed[occ_id] {
+            observed[occ_id] = true;
+            live.insert(occurrences[occ_id].0);
+            observations.extend_from_slice(&predecessors[occ_id]);
         }
     }
     if !escaped.is_empty() {
-        let mut escaped_positions = BTreeSet::new();
+        let mut escaped_positions = Vec::new();
         while let Some(position) = escaped.pop() {
-            if escaped_positions.insert(position) {
+            if let Err(pos) = escaped_positions.binary_search(&position) {
+                escaped_positions.insert(pos, position);
                 live.insert(position);
                 if let Some(step) = steps.get(&position) {
                     escaped.extend(step.successors.iter().map(|edge| edge.target));
