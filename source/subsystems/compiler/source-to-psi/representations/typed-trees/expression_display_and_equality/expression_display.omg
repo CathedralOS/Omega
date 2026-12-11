@@ -1,0 +1,380 @@
+/*
+    Single-buffer expression display writers for binary/unary operators,
+    name paths, call labels, match arms, and destructure patterns
+    (`typed-trees/expressions/values/expression/display.rs`).
+*/
+
+public const BINOP_ADD: u8 = 0u8;
+public const BINOP_AND: u8 = 1u8;
+public const BINOP_BIT_AND: u8 = 2u8;
+public const BINOP_BIT_OR: u8 = 3u8;
+public const BINOP_BIT_XOR: u8 = 4u8;
+public const BINOP_DIV: u8 = 5u8;
+public const BINOP_EQ: u8 = 6u8;
+public const BINOP_GT: u8 = 7u8;
+public const BINOP_GE: u8 = 8u8;
+public const BINOP_LT: u8 = 9u8;
+public const BINOP_LE: u8 = 10u8;
+public const BINOP_MOD: u8 = 11u8;
+public const BINOP_MUL: u8 = 12u8;
+public const BINOP_NE: u8 = 13u8;
+public const BINOP_OR: u8 = 14u8;
+public const BINOP_SHL: u8 = 15u8;
+public const BINOP_SHR: u8 = 16u8;
+public const BINOP_SUB: u8 = 17u8;
+public const BINOP_IN: u8 = 18u8;
+
+public const UNOP_BIT_NOT: u8 = 0u8;
+public const UNOP_LOG_NOT: u8 = 1u8;
+public const UNOP_DEREF: u8 = 2u8;
+
+public const FIELD_ACTION_BIND_SAME: u8 = 0u8;
+public const FIELD_ACTION_BIND_ALIAS: u8 = 1u8;
+public const FIELD_ACTION_EQUAL: u8 = 2u8;
+public const FIELD_ACTION_WAIVE: u8 = 3u8;
+
+public data TextSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data DestructureFieldRow [copy] {
+    member: TextSlice;
+    action: u8;
+    payload: TextSlice;
+}
+
+public data ProofSelectorRow [copy] {
+    output_field: TextSlice;
+    binding: TextSlice;
+}
+
+machine push_byte(
+    out: @mutable [u8],
+    pos: u64,
+    byte: u8
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    match pos < out.length {
+        true -> {
+            out[pos] = byte;
+            pos + 1u64
+        },
+        false -> pos
+    }
+}
+
+machine push_slice_loop(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires start <= src.length
+    requires len <= src.length - start
+    requires idx <= len
+    requires pos <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> pos,
+        true ->
+            match pos < out.length {
+                false -> pos,
+                true -> {
+                    out[pos] = src[start + idx];
+                    push_slice_loop(src, start, len, idx + 1u64, out, pos + 1u64)
+                }
+            }
+    }
+}
+
+public machine push_text_slice(
+    pool: @[u8],
+    slice: TextSlice,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    match slice.start <= pool.length && slice.len <= pool.length - slice.start {
+        true -> push_slice_loop(pool, slice.start, slice.len, 0u64, out, pos),
+        false -> pos
+    }
+}
+
+machine push_two(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    let p1: u64 = push_byte(out, pos, b0);
+    push_byte(out, p1, b1)
+}
+
+machine push_three(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    let p1: u64 = push_byte(out, pos, b0);
+    let p2: u64 = push_byte(out, p1, b1);
+    push_byte(out, p2, b2)
+}
+
+machine push_four(
+    out: @mutable [u8],
+    pos: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    let p1: u64 = push_two(out, pos, b0, b1);
+    push_two(out, p1, b2, b3)
+}
+
+/*
+    Write `BinaryOperator::display_name` directly into `out`.
+*/
+public machine write_binary_operator(
+    op: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    match op {
+        0u8 -> push_byte(out, pos, 43u8), // +
+        1u8 -> push_two(out, pos, 38u8, 38u8), // &&
+        2u8 -> push_byte(out, pos, 38u8), // &
+        3u8 -> push_byte(out, pos, 124u8), // |
+        4u8 -> push_byte(out, pos, 94u8), // ^
+        5u8 -> push_byte(out, pos, 47u8), // /
+        6u8 -> push_two(out, pos, 61u8, 61u8), // ==
+        7u8 -> push_byte(out, pos, 62u8), // >
+        8u8 -> push_two(out, pos, 62u8, 61u8), // >=
+        9u8 -> push_byte(out, pos, 60u8), // <
+        10u8 -> push_two(out, pos, 60u8, 61u8), // <=
+        11u8 -> push_byte(out, pos, 37u8), // %
+        12u8 -> push_byte(out, pos, 42u8), // *
+        13u8 -> push_two(out, pos, 33u8, 61u8), // !=
+        14u8 -> push_two(out, pos, 124u8, 124u8), // ||
+        15u8 -> push_two(out, pos, 60u8, 60u8), // <<
+        16u8 -> push_two(out, pos, 62u8, 62u8), // >>
+        17u8 -> push_byte(out, pos, 45u8), // -
+        18u8 -> push_two(out, pos, 105u8, 110u8), // in
+        _ -> pos
+    }
+}
+
+/*
+    Write `UnaryOperator::display_name` directly into `out`.
+*/
+public machine write_unary_operator(
+    op: u8,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    match op {
+        0u8 -> push_byte(out, pos, 126u8), // ~
+        1u8 -> push_byte(out, pos, 33u8), // !
+        2u8 -> push_byte(out, pos, 36u8), // $
+        _ -> pos
+    }
+}
+
+/*
+    Write `::`-joined identifier path segments into a single buffer
+    (`write_display_name_path`).
+*/
+machine write_name_path_loop(
+    pool: @[u8],
+    segments: @[TextSlice],
+    len: u64,
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires len <= segments.length
+    requires idx <= len
+    requires pos <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> pos,
+        true -> {
+            let p1: u64 = match idx > 0u64 {
+                true -> push_two(out, pos, 58u8, 58u8),
+                false -> pos
+            };
+            let p2: u64 = push_text_slice(pool, segments[idx], out, p1);
+            write_name_path_loop(pool, segments, len, idx + 1u64, out, p2)
+        }
+    }
+}
+
+public machine write_name_path(
+    pool: @[u8],
+    segments: @[TextSlice],
+    len: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires len <= segments.length
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    write_name_path_loop(pool, segments, len, 0u64, out, pos)
+}
+
+/*
+    Write a single destructure pattern (`head { fields[, ..][; proofs] }[ if guard]`)
+    directly into one buffer without intermediate `Vec<String>` allocations
+    (`write_match_pattern`).
+*/
+machine write_destructure_fields_loop(
+    pool: @[u8],
+    fields: @[DestructureFieldRow],
+    len: u64,
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires len <= fields.length
+    requires idx <= len
+    requires pos <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> pos,
+        true -> {
+            let p1: u64 = match idx > 0u64 {
+                true -> push_two(out, pos, 44u8, 32u8), // ", "
+                false -> pos
+            };
+            let row: DestructureFieldRow = fields[idx];
+            let p2: u64 = push_text_slice(pool, row.member, out, p1);
+            let p3: u64 = match row.action {
+                0u8 -> p2,
+                1u8 -> {
+                    let pa: u64 = push_four(out, p2, 32u8, 97u8, 115u8, 32u8); // " as "
+                    push_text_slice(pool, row.payload, out, pa)
+                },
+                2u8 -> {
+                    let pe: u64 = push_two(out, p2, 58u8, 32u8); // ": "
+                    push_text_slice(pool, row.payload, out, pe)
+                },
+                _ -> {
+                    let pw: u64 = push_four(out, p2, 32u8, 97u8, 115u8, 32u8); // " as "
+                    push_byte(out, pw, 95u8) // "_"
+                }
+            };
+            write_destructure_fields_loop(pool, fields, len, idx + 1u64, out, p3)
+        }
+    }
+}
+
+machine write_proof_selectors_loop(
+    pool: @[u8],
+    selectors: @[ProofSelectorRow],
+    len: u64,
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires len <=
+    selectors.length
+    requires idx <= len
+    requires pos <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> pos,
+        true -> {
+            let p1: u64 = match idx > 0u64 {
+                true -> push_two(out, pos, 44u8, 32u8), // ", "
+                false -> pos
+            };
+            let row: ProofSelectorRow = selectors[idx];
+            let p2: u64 = push_text_slice(pool, row.output_field, out, p1);
+            let p3: u64 = push_two(out, p2, 58u8, 32u8); // ": "
+            let p4: u64 = push_text_slice(pool, row.binding, out, p3);
+            write_proof_selectors_loop(pool, selectors, len, idx + 1u64, out, p4)
+        }
+    }
+}
+
+public machine write_destructure_pattern(
+    pool: @[u8],
+    head: TextSlice,
+    fields: @[DestructureFieldRow],
+    field_len: u64,
+    has_rest: bool,
+    selectors: @[ProofSelectorRow],
+    selector_len: u64,
+    has_guard: bool,
+    guard: TextSlice,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires field_len <= fields.length
+    requires selector_len <=
+    selectors.length
+    requires pos <= out.length
+    ensures result <= out.length
+{
+    let p1: u64 = push_text_slice(pool, head, out, pos);
+    let p2: u64 = push_three(out, p1, 32u8, 123u8, 32u8); // " { "
+    let p3: u64 = write_destructure_fields_loop(pool, fields, field_len, 0u64, out, p2);
+    let p4: u64 = match has_rest {
+        false -> p3,
+        true -> {
+            let pr: u64 = match field_len > 0u64 {
+                true -> push_two(out, p3, 44u8, 32u8),
+                false -> p3
+            };
+            push_two(out, pr, 46u8, 46u8) // ".."
+        }
+    };
+    let p5: u64 = match selector_len > 0u64 {
+        false -> p4,
+        true -> {
+            let ps: u64 = push_two(out, p4, 59u8, 32u8); // "; "
+            write_proof_selectors_loop(pool, selectors, selector_len, 0u64, out, ps)
+        }
+    };
+    let p6: u64 = push_two(out, p5, 32u8, 125u8); // " }"
+    match has_guard {
+        false -> p6,
+        true -> {
+            let pg: u64 = push_four(out, p6, 32u8, 105u8, 102u8, 32u8); // " if "
+            push_text_slice(pool, guard, out, pg)
+        }
+    }
+}
