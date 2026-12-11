@@ -44,48 +44,46 @@ public machine index_hasher_write_u32(
 public machine index_hasher_write_bytes(
     h: IndexHasher,
     bytes: @[u8]
-) -> IndexHasher
-    terminates?
-{
+) -> IndexHasher {
     chunk_loop(h, bytes, 0u64)
 
     machine chunk_loop(
-        h: IndexHasher,
+        hasher: IndexHasher,
         bytes: @[u8],
-        pos: u64
+        byte_position: u64
     ) -> IndexHasher
-        requires pos <= bytes.length
-        terminates?
+        requires byte_position <= bytes.length
+        terminates by bytes.length - byte_position
     {
-        let w: |cb|::OptU64 = |cb|::u64_at(bytes, pos);
-        transition w.some && bytes.length - pos >= 8u64 {
-            true -> chunk_loop(index_hasher_add(h, w.value), bytes, pos + 8u64),
+        let word_option: |cb|::OptU64 = |cb|::u64_at(bytes, byte_position);
+        transition word_option.some && bytes.length - byte_position >= 8u64 {
+            true -> chunk_loop(index_hasher_add(hasher, word_option.value), bytes, byte_position + 8u64),
             _ ->
-                match pos < bytes.length {
+                match byte_position < bytes.length {
                     true -> {
                         mutable tail: [u8; 8];
-                        copy_tail(bytes, pos, @mutable tail, 0u64);
+                        copy_tail(bytes, byte_position, @mutable tail, 0u64);
                         let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
-                        index_hasher_add(h, word)
+                        index_hasher_add(hasher, word)
                     },
-                    _ -> h
+                    _ -> hasher
                 }
         }
     }
 
     machine copy_tail(
         bytes: @[u8],
-        pos: u64,
+        byte_position: u64,
         tail: @mutable [u8; 8],
-        i: u64
+        tail_index: u64
     )
-        requires pos <= bytes.length && i <= 8u64
-        terminates?
+        requires byte_position <= bytes.length && tail_index <= 8u64
+        terminates by 8u64 - tail_index
     {
-        transition pos < bytes.length && i < 8u64 {
+        transition byte_position < bytes.length && tail_index < 8u64 {
             true -> {
-                tail[i] = bytes[pos];
-                copy_tail(bytes, pos + 1u64, tail, i + 1u64)
+                tail[tail_index] = bytes[byte_position];
+                copy_tail(bytes, byte_position + 1u64, tail, tail_index + 1u64)
             },
             _ -> {
             }

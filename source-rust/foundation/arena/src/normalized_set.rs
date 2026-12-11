@@ -25,8 +25,24 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
     pub fn from_normalized_identities(identities: impl IntoIterator<Item = Id>) -> Self {
         let mut items: Vec<Id> = identities.into_iter().collect();
         if items.len() > 1 {
-            items.sort_unstable();
-            items.dedup();
+            let mut already_sorted = true;
+            let mut has_duplicates = false;
+            for pair in items.windows(2) {
+                match pair[0].cmp(&pair[1]) {
+                    Ordering::Less => {}
+                    Ordering::Equal => has_duplicates = true,
+                    Ordering::Greater => {
+                        already_sorted = false;
+                        break;
+                    }
+                }
+            }
+            if !already_sorted {
+                items.sort_unstable();
+                items.dedup();
+            } else if has_duplicates {
+                items.dedup();
+            }
         }
         Self(items)
     }

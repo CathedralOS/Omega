@@ -136,15 +136,15 @@ public machine lookup_page_position(
 machine zero_u32_loop(
     buf: @mutable [u32],
     count: u64,
-    idx: u64
+    entry_index: u64
 )
-    requires count <= buf.length
-    terminates?
+    requires entry_index <= count && count <= buf.length
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            buf[idx] = 0u32;
-            zero_u32_loop(buf, count, idx + 1u64)
+            buf[entry_index] = 0u32;
+            zero_u32_loop(buf, count, entry_index + 1u64)
         },
         false -> {
         }
@@ -157,31 +157,31 @@ machine fill_positions_loop(
     first_gen: u32,
     page_positions: @mutable [u32],
     span: u64,
-    pos: u64
+    page_index: u64
 ) -> bool
-    requires additional_count <= additional_pages.length
+    requires page_index <= additional_count && additional_count <= additional_pages.length
     requires span <= page_positions.length
-    terminates?
+    terminates by additional_count - page_index
 {
-    match pos < additional_count {
+    match page_index < additional_count {
         false -> true,
         true -> {
-            let gen: u32 = additional_pages[pos].generation;
-            match gen >= first_gen {
+            let generation: u32 = additional_pages[page_index].generation;
+            match generation >= first_gen {
                 false -> false,
                 true -> {
-                    let offset: u64 = (gen - first_gen) as u64;
+                    let offset: u64 = (generation - first_gen) as u64;
                     match offset < span {
                         false -> false,
                         true ->
                             match offset < page_positions.length {
                                 false -> false,
                                 true ->
-                                    match pos < 0xFFFF_FFFEu64 {
+                                    match page_index < 0xFFFF_FFFEu64 {
                                         false -> false,
                                         true -> {
-                                            page_positions[offset] = (pos + 1u64) as u32;
-                                            fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, pos + 1u64)
+                                            page_positions[offset] = (page_index + 1u64) as u32;
+                                            fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, page_index + 1u64)
                                         }
                                     }
                             }
@@ -200,9 +200,7 @@ public machine index_page_positions(
     page_positions: @mutable [u32],
     positions_len_out: @mutable u64,
     page_base_out: @mutable u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match additional_count == 0u64 {
         true -> {
             $positions_len_out = 0u64;
@@ -238,20 +236,31 @@ public machine index_page_positions(
 
 machine partition_generation_loop(
     additional_pages: @[PageEntry],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     target_generation: u32
 ) -> u64
-    requires hi <= additional_pages.length
-    terminates?
+    requires low <= high && high <= additional_pages.length
+    terminates by high - low
 {
-    match lo < hi {
-        false -> lo,
+    match low < high {
+        false -> low,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let mid: u64 = low + ((high - low) / 2u64);
             match additional_pages[mid].generation < target_generation {
-                true -> partition_generation_loop(additional_pages, mid + 1u64, hi, target_generation),
-                false -> partition_generation_loop(additional_pages, lo, mid, target_generation)
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    transition high - next_low < high - low {
+                        true -> partition_generation_loop(additional_pages, next_low, high, target_generation),
+                        _ -> next_low
+                    }
+                },
+                false -> {
+                    transition mid - low < high - low {
+                        true -> partition_generation_loop(additional_pages, low, mid, target_generation),
+                        _ -> mid
+                    }
+                }
             }
         }
     }
@@ -262,9 +271,7 @@ public machine first_page_at_or_after(
     additional_pages: @[PageEntry],
     additional_count: u64,
     target_generation: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     match additional_count <= additional_pages.length {
         true -> partition_generation_loop(additional_pages, 0u64, additional_count, target_generation),
         false -> 0u64
@@ -273,17 +280,17 @@ public machine first_page_at_or_after(
 
 machine shift_pages_right(
     pages: @mutable [PageEntry],
-    insert_at: u64,
-    cur: u64
+    insert_position: u64,
+    current_index: u64
 )
-    requires cur < pages.length
-    terminates?
+    requires insert_position <= current_index && current_index < pages.length
+    terminates by current_index - insert_position
 {
-    match cur > insert_at {
+    match current_index > insert_position {
         true -> {
-            let prev: u64 = cur - 1u64;
-            pages[cur] = pages[prev];
-            shift_pages_right(pages, insert_at, prev)
+            let previous_index: u64 = current_index - 1u64;
+            pages[current_index] = pages[previous_index];
+            shift_pages_right(pages, insert_position, previous_index)
         },
         false -> {
         }
@@ -300,9 +307,7 @@ public machine insert_page_sorted(
     page_base: @mutable u32,
     first_generation: u32,
     entry: PageEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     let count: u64 = $additional_count;
     match entry.generation > first_generation {
         false -> false,
@@ -310,19 +315,19 @@ public machine insert_page_sorted(
             match count < additional_pages.length {
                 false -> false,
                 true -> {
-                    let pos: u64 = first_page_at_or_after(additional_pages, count, entry.generation);
-                    match pos <= count {
+                    let insert_position: u64 = first_page_at_or_after(additional_pages, count, entry.generation);
+                    match insert_position <= count {
                         false -> false,
                         true -> {
-                            let dup: bool = match pos < count {
-                                true -> additional_pages[pos].generation == entry.generation,
+                            let duplicate: bool = match insert_position < count {
+                                true -> additional_pages[insert_position].generation == entry.generation,
                                 false -> false
                             };
-                            match dup {
+                            match duplicate {
                                 true -> false,
                                 false -> {
-                                    shift_pages_right(additional_pages, pos, count);
-                                    additional_pages[pos] = entry;
+                                    shift_pages_right(additional_pages, insert_position, count);
+                                    additional_pages[insert_position] = entry;
                                     let next_count: u64 = count + 1u64;
                                     $additional_count = next_count;
                                     index_page_positions(additional_pages, next_count, page_positions, positions_len, page_base)
@@ -336,34 +341,31 @@ public machine insert_page_sorted(
 }
 
 machine copy_taken_pages_loop(
-    src: @[PageEntry],
-    dst: @mutable [PageEntry],
-    split: u64,
-    total: u64,
-    idx: u64,
-    active_acc: u64
+    source: @[PageEntry],
+    destination: @mutable [PageEntry],
+    split_index: u64,
+    taken_count: u64,
+    entry_index: u64,
+    active_accumulator: u64
 ) -> u64
-    requires total <= src.length
-    requires split <= total
-    requires (total - split) <= dst.length
-    terminates?
+    requires split_index <= source.length
+    requires taken_count <= source.length - split_index
+    requires taken_count <= destination.length
+    requires entry_index <= taken_count
+    terminates by taken_count - entry_index
 {
-    match idx < total - split {
-        false -> active_acc,
-        true ->
-            match idx < dst.length {
-                false -> active_acc,
-                true -> {
-                    let entry: PageEntry = src[split + idx];
-                    dst[idx] = entry;
-                    let room: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - active_acc;
-                    let next_active: u64 = match entry.live_count <= room {
-                        true -> active_acc + entry.live_count,
-                        false -> 0xFFFF_FFFF_FFFF_FFFFu64
-                    };
-                    copy_taken_pages_loop(src, dst, split, total, idx + 1u64, next_active)
-                }
-            }
+    match entry_index < taken_count {
+        false -> active_accumulator,
+        true -> {
+            let entry: PageEntry = source[split_index + entry_index];
+            destination[entry_index] = entry;
+            let room: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - active_accumulator;
+            let next_active: u64 = match entry.live_count <= room {
+                true -> active_accumulator + entry.live_count,
+                false -> 0xFFFF_FFFF_FFFF_FFFFu64
+            };
+            copy_taken_pages_loop(source, destination, split_index, taken_count, entry_index + 1u64, next_active)
+        }
     }
 }
 
@@ -381,9 +383,7 @@ public machine take_pages_from(
     taken_positions: @mutable [u32],
     taken_positions_len: @mutable u64,
     taken_page_base: @mutable u32
-) -> SplitPagesResult
-    terminates?
-{
+) -> SplitPagesResult {
     let count: u64 = $additional_count;
     match split_generation > first_generation {
         false -> SplitPagesResult {
@@ -401,8 +401,8 @@ public machine take_pages_from(
                         taken_active: 0u64
                     },
                 true -> {
-                    let split: u64 = first_page_at_or_after(additional_pages, count, split_generation);
-                    match split <= count {
+                    let split_index: u64 = first_page_at_or_after(additional_pages, count, split_generation);
+                    match split_index <= count {
                         false -> SplitPagesResult {
                                 ok: false,
                                 kept_count: count,
@@ -410,7 +410,7 @@ public machine take_pages_from(
                                 taken_active: 0u64
                             },
                         true -> {
-                            let taken_count: u64 = count - split;
+                            let taken_count: u64 = count - split_index;
                             match taken_count <= taken_pages.length {
                                 false -> SplitPagesResult {
                                         ok: false,
@@ -419,13 +419,13 @@ public machine take_pages_from(
                                         taken_active: 0u64
                                     },
                                 true -> {
-                                    let taken_active: u64 = copy_taken_pages_loop(additional_pages, taken_pages, split, count, 0u64, 0u64);
-                                    $additional_count = split;
-                                    let kept_ok: bool = index_page_positions(additional_pages, split, page_positions, positions_len, page_base);
+                                    let taken_active: u64 = copy_taken_pages_loop(additional_pages, taken_pages, split_index, taken_count, 0u64, 0u64);
+                                    $additional_count = split_index;
+                                    let kept_ok: bool = index_page_positions(additional_pages, split_index, page_positions, positions_len, page_base);
                                     let taken_ok: bool = index_page_positions(taken_pages, taken_count, taken_positions, taken_positions_len, taken_page_base);
                                     SplitPagesResult {
                                         ok: kept_ok && taken_ok,
-                                        kept_count: split,
+                                        kept_count: split_index,
                                         taken_count: taken_count,
                                         taken_active: taken_active
                                     }
@@ -441,25 +441,25 @@ public machine take_pages_from(
 machine validate_pages_loop(
     pages: @[PageEntry],
     count: u64,
-    idx: u64,
-    prev_gen: u32,
-    live_acc: u64,
+    page_index: u64,
+    previous_generation: u32,
+    live_accumulator: u64,
     expected_live: u64
 ) -> bool
-    requires count <= pages.length
-    requires live_acc <= expected_live
-    terminates?
+    requires page_index <= count && count <= pages.length
+    requires live_accumulator <= expected_live
+    terminates by count - page_index
 {
-    match idx < count {
-        false -> live_acc == expected_live,
+    match page_index < count {
+        false -> live_accumulator == expected_live,
         true -> {
-            let entry: PageEntry = pages[idx];
-            match entry.generation > prev_gen {
+            let entry: PageEntry = pages[page_index];
+            match entry.generation > previous_generation {
                 false -> false,
                 true ->
-                    match entry.live_count <= expected_live - live_acc {
+                    match entry.live_count <= expected_live - live_accumulator {
                         false -> false,
-                        true -> validate_pages_loop(pages, count, idx + 1u64, entry.generation, live_acc + entry.live_count, expected_live)
+                        true -> validate_pages_loop(pages, count, page_index + 1u64, entry.generation, live_accumulator + entry.live_count, expected_live)
                     }
             }
         }
@@ -476,9 +476,7 @@ public machine validate_decoded_pages(
     additional_pages: @[PageEntry],
     additional_count: u64,
     expected_active_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match first_generation == 0u32 {
         true -> false,
         false ->

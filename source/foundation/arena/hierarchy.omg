@@ -16,23 +16,21 @@ public data HierarchyArena {
 
 public machine hierarchy_init(
     hier: @mutable HierarchyArena
-)
-    terminates?
-{
+) {
     |sa|::slot_arena_init(@mutable hier.slots);
     clear_links(hier, 0u64)
 
     machine clear_links(
-        hier: @mutable HierarchyArena,
-        i: u64
+        hierarchy: @mutable HierarchyArena,
+        slot_index: u64
     )
-        requires i <= |sa|::ARENA_MAX_SLOTS
-        terminates?
+        requires slot_index <= |sa|::ARENA_MAX_SLOTS
+        terminates by |sa|::ARENA_MAX_SLOTS - slot_index
     {
-        transition i < |sa|::ARENA_MAX_SLOTS {
+        transition slot_index < |sa|::ARENA_MAX_SLOTS {
             true -> {
-                hier.links[i] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
-                clear_links(hier, i + 1u64)
+                hierarchy.links[slot_index] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
+                clear_links(hierarchy, slot_index + 1u64)
             },
             _ -> {
             }
@@ -54,17 +52,15 @@ public machine hierarchy_is_empty(
 
 public machine hierarchy_insert_root(
     hier: @mutable HierarchyArena
-) -> |h|::OptHandle
-    terminates?
-{
-    let res: |h|::OptHandle = |sa|::slot_arena_append(@mutable hier.slots);
-    match res.some && res.handle.arena_index >= 1u32 {
+) -> |h|::OptHandle {
+    let allocated: |h|::OptHandle = |sa|::slot_arena_append(@mutable hier.slots);
+    match allocated.some && allocated.handle.arena_index >= 1u32 {
         true -> {
-            let idx: u64 = (res.handle.arena_index - 1u32) as u64;
-            match idx < |sa|::ARENA_MAX_SLOTS {
+            let slot_index: u64 = (allocated.handle.arena_index - 1u32) as u64;
+            match slot_index < |sa|::ARENA_MAX_SLOTS {
                 true -> {
-                    hier.links[idx] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
-                    res
+                    hier.links[slot_index] = HierarchyNodeLinks { parent: |h|::handle_invalid(), children: |h|::span_empty() };
+                    allocated
                 },
                 _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
             }
@@ -77,47 +73,45 @@ public machine hierarchy_insert_children(
     hier: @mutable HierarchyArena,
     parent: |h|::Handle,
     count: u32
-) -> |h|::OptHandleSpan
-    terminates?
-{
-    let pr: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, parent);
-    match !pr.valid || pr.storage_index >= |sa|::ARENA_MAX_SLOTS {
+) -> |h|::OptHandleSpan {
+    let parent_resolved: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, parent);
+    match !parent_resolved.valid || parent_resolved.storage_index >= |sa|::ARENA_MAX_SLOTS {
         true -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() },
         _ ->
-            match !|h|::span_is_empty(hier.links[pr.storage_index].children) {
+            match !|h|::span_is_empty(hier.links[parent_resolved.storage_index].children) {
                 true -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() },
                 _ -> {
-                    let span_res: |h|::OptHandleSpan = |sa|::slot_arena_alloc_span(@mutable hier.slots, count);
-                    match span_res.some {
+                    let span_result: |h|::OptHandleSpan = |sa|::slot_arena_alloc_span(@mutable hier.slots, count);
+                    match span_result.some {
                         true -> {
-                            init_children(hier, parent, span_res.span, 0u32);
-                            hier.links[pr.storage_index].children = span_res.span;
-                            span_res
+                            init_children(hier, parent, span_result.span, 0u32);
+                            hier.links[parent_resolved.storage_index].children = span_result.span;
+                            span_result
                         },
-                        _ -> span_res
+                        _ -> span_result
                     }
                 }
             }
     }
 
     machine init_children(
-        hier: @mutable HierarchyArena,
+        hierarchy: @mutable HierarchyArena,
         parent: |h|::Handle,
         span: |h|::HandleSpan,
-        off: u32
+        child_offset: u32
     )
-        requires off <= span.count
-        terminates?
+        requires child_offset <= span.count
+        terminates by span.count - child_offset
     {
-        transition off < span.count {
+        transition child_offset < span.count {
             true -> {
-                let ch: |h|::OptHandle = |h|::span_handle_at(span, off);
-                match ch.some && ch.handle.arena_index >= 1u32 {
+                let child: |h|::OptHandle = |h|::span_handle_at(span, child_offset);
+                match child.some && child.handle.arena_index >= 1u32 {
                     true -> {
-                        let idx: u64 = (ch.handle.arena_index - 1u32) as u64;
-                        match idx < |sa|::ARENA_MAX_SLOTS {
+                        let slot_index: u64 = (child.handle.arena_index - 1u32) as u64;
+                        match slot_index < |sa|::ARENA_MAX_SLOTS {
                             true -> {
-                                hier.links[idx] = HierarchyNodeLinks { parent: parent, children: |h|::span_empty() };
+                                hierarchy.links[slot_index] = HierarchyNodeLinks { parent: parent, children: |h|::span_empty() };
                             },
                             _ -> {
                             }
@@ -126,7 +120,7 @@ public machine hierarchy_insert_children(
                     _ -> {
                     }
                 };
-                init_children(hier, parent, span, off + 1u32)
+                init_children(hierarchy, parent, span, child_offset + 1u32)
             },
             _ -> {
             }
@@ -137,20 +131,18 @@ public machine hierarchy_insert_children(
 public machine hierarchy_insert_supplemental_child(
     hier: @mutable HierarchyArena,
     parent: |h|::Handle
-) -> |h|::OptHandle
-    terminates?
-{
+) -> |h|::OptHandle {
     match !|sa|::slot_arena_is_valid(@hier.slots, parent) {
         true -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() },
         _ -> {
-            let res: |h|::OptHandle = |sa|::slot_arena_append(@mutable hier.slots);
-            match res.some && res.handle.arena_index >= 1u32 {
+            let allocated: |h|::OptHandle = |sa|::slot_arena_append(@mutable hier.slots);
+            match allocated.some && allocated.handle.arena_index >= 1u32 {
                 true -> {
-                    let idx: u64 = (res.handle.arena_index - 1u32) as u64;
-                    match idx < |sa|::ARENA_MAX_SLOTS {
+                    let slot_index: u64 = (allocated.handle.arena_index - 1u32) as u64;
+                    match slot_index < |sa|::ARENA_MAX_SLOTS {
                         true -> {
-                            hier.links[idx] = HierarchyNodeLinks { parent: parent, children: |h|::span_empty() };
-                            res
+                            hier.links[slot_index] = HierarchyNodeLinks { parent: parent, children: |h|::span_empty() };
+                            allocated
                         },
                         _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
                     }
@@ -165,9 +157,9 @@ public machine hierarchy_parent(
     hier: @HierarchyArena,
     node: |h|::Handle
 ) -> |h|::Handle {
-    let r: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, node);
-    match r.valid && r.storage_index < |sa|::ARENA_MAX_SLOTS {
-        true -> hier.links[r.storage_index].parent,
+    let resolved: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, node);
+    match resolved.valid && resolved.storage_index < |sa|::ARENA_MAX_SLOTS {
+        true -> hier.links[resolved.storage_index].parent,
         _ -> |h|::handle_invalid()
     }
 }
@@ -175,19 +167,17 @@ public machine hierarchy_parent(
 public machine hierarchy_children(
     hier: @HierarchyArena,
     parent: |h|::Handle
-) -> |h|::OptHandleSpan
-    terminates?
-{
-    let r: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, parent);
-    match !r.valid || r.storage_index >= |sa|::ARENA_MAX_SLOTS {
+) -> |h|::OptHandleSpan {
+    let resolved: |sa|::SlotResolveResult = |sa|::slot_arena_resolve(@hier.slots, parent);
+    match !resolved.valid || resolved.storage_index >= |sa|::ARENA_MAX_SLOTS {
         true -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() },
         _ -> {
-            let ch: |h|::HandleSpan = hier.links[r.storage_index].children;
-            match |h|::span_is_empty(ch) {
+            let children: |h|::HandleSpan = hier.links[resolved.storage_index].children;
+            match |h|::span_is_empty(children) {
                 true -> |h|::OptHandleSpan { some: true, span: |h|::span_empty() },
                 _ ->
-                    match |sa|::slot_arena_span_valid(@hier.slots, ch) {
-                        true -> |h|::OptHandleSpan { some: true, span: ch },
+                    match |sa|::slot_arena_span_valid(@hier.slots, children) {
+                        true -> |h|::OptHandleSpan { some: true, span: children },
                         _ -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() }
                     }
             }
@@ -204,54 +194,58 @@ public machine hierarchy_validate(
     chain_scratch: @mutable [u64]
 ) -> bool
     requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length
-    terminates?
 {
-    let n: u64 = match hier.slots.len <= |sa|::ARENA_MAX_SLOTS {
+    let slot_count: u64 = match hier.slots.len <= |sa|::ARENA_MAX_SLOTS {
         true -> hier.slots.len,
         _ -> |sa|::ARENA_MAX_SLOTS
     };
-    match check_links(hier, parents_scratch, 0u64, n) {
-        true -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..n], state_scratch, chain_scratch),
+    match check_links(hier, parents_scratch, 0u64, slot_count) {
+        true -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch),
         _ -> false
     }
 
     machine check_links(
-        hier: @HierarchyArena,
+        hierarchy: @HierarchyArena,
         parents_scratch: @mutable [u32],
-        i: u64,
-        n: u64
+        slot_index: u64,
+        slot_count: u64
     ) -> bool
-        requires i <= n && n <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
-        terminates?
+        requires slot_index <= slot_count && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
+        terminates by slot_count - slot_index
     {
-        transition i < n {
+        transition slot_index < slot_count {
             true -> {
-                let live: bool = match hier.slots.implicit_slot_metadata {
+                let live: bool = match hierarchy.slots.implicit_slot_metadata {
                     true -> true,
-                    _ -> hier.slots.occupied[i]
+                    _ -> hierarchy.slots.occupied[slot_index]
                 };
                 match !live {
                     true -> {
-                        parents_scratch[i] = 0u32;
-                        check_links(hier, parents_scratch, i + 1u64, n)
+                        parents_scratch[slot_index] = 0u32;
+                        check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count)
                     },
                     _ -> {
-                        let gen: u32 = match hier.slots.implicit_slot_metadata {
-                            true -> hier.slots.fresh_generation,
-                            _ -> hier.slots.generations[i]
+                        let generation: u32 = match hierarchy.slots.implicit_slot_metadata {
+                            true -> hierarchy.slots.fresh_generation,
+                            _ -> hierarchy.slots.generations[slot_index]
                         };
-                        let self_h: |h|::Handle = |h|::handle_from_parts((i + 1u64) as u32, gen);
-                        let p: |h|::Handle = hier.links[i].parent;
-                        let p_ok: bool = match |h|::handle_is_valid(p) {
-                            true -> |sa|::slot_arena_is_valid(@hier.slots, p),
+                        let self_handle: |h|::Handle = |h|::handle_from_parts((slot_index + 1u64) as u32, generation);
+                        let parent_handle: |h|::Handle = hierarchy.links[slot_index].parent;
+                        let parent_ok: bool = match |h|::handle_is_valid(parent_handle) {
+                            true -> |sa|::slot_arena_is_valid(@hierarchy.slots, parent_handle),
                             _ -> true
                         };
-                        let ch: |h|::HandleSpan = hier.links[i].children;
-                        let ch_ok: bool = |sa|::slot_arena_span_valid(@hier.slots, ch) && check_children_parent(hier, self_h, ch, 0u32);
-                        match p_ok && ch_ok {
+                        let children: |h|::HandleSpan = hierarchy.links[slot_index].children;
+                        let children_ok: bool = |sa|::slot_arena_span_valid(@hierarchy.slots, children) && check_children_parent(
+                            hierarchy,
+                            self_handle,
+                            children,
+                            0u32
+                        );
+                        match parent_ok && children_ok {
                             true -> {
-                                parents_scratch[i] = p.arena_index;
-                                check_links(hier, parents_scratch, i + 1u64, n)
+                                parents_scratch[slot_index] = parent_handle.arena_index;
+                                check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count)
                             },
                             _ -> false
                         }
@@ -263,19 +257,19 @@ public machine hierarchy_validate(
     }
 
     machine check_children_parent(
-        hier: @HierarchyArena,
+        hierarchy: @HierarchyArena,
         parent: |h|::Handle,
         span: |h|::HandleSpan,
-        off: u32
+        child_offset: u32
     ) -> bool
-        requires off <= span.count
-        terminates?
+        requires child_offset <= span.count
+        terminates by span.count - child_offset
     {
-        transition off < span.count {
+        transition child_offset < span.count {
             true -> {
-                let ch: |h|::OptHandle = |h|::span_handle_at(span, off);
-                match ch.some && |h|::handle_eq(hierarchy_parent(hier, ch.handle), parent) {
-                    true -> check_children_parent(hier, parent, span, off + 1u32),
+                let child: |h|::OptHandle = |h|::span_handle_at(span, child_offset);
+                match child.some && |h|::handle_eq(hierarchy_parent(hierarchy, child.handle), parent) {
+                    true -> check_children_parent(hierarchy, parent, span, child_offset + 1u32),
                     _ -> false
                 }
             },
