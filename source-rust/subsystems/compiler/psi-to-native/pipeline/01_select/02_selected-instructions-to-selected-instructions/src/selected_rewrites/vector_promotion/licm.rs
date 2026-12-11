@@ -162,7 +162,9 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
     if borrowed_types.is_empty() {
         return places;
     }
-    borrowed_types.sort_unstable();
+    if !borrowed_types.is_sorted() {
+        borrowed_types.sort_unstable();
+    }
     borrowed_types.dedup();
     let is_borrowed_descriptor_type = |ty_id| borrowed_types.binary_search(&ty_id).is_ok();
 
@@ -197,7 +199,9 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
             | StructuralPlaceKind::Result => {}
         }
     }
-    places.sort_unstable();
+    if !places.is_sorted() {
+        places.sort_unstable();
+    }
     places
 }
 
@@ -732,6 +736,32 @@ fn bit_count(bits: &[u64]) -> usize {
     bits.iter().map(|w| w.count_ones() as usize).sum()
 }
 
+fn lookup_block_pos(
+    blocks: &selected_instructions::SelectedBlocks,
+    blocks_sorted: bool,
+    block_index_by_id: &StampMap<usize>,
+    target: SelectedBlockId,
+) -> Option<usize> {
+    if !blocks_sorted {
+        return block_index_by_id.get(target.0).copied();
+    }
+    let direct = target.0 as usize;
+    if blocks.get(direct).is_some_and(|block| block.id == target) {
+        return Some(direct);
+    }
+    let mut low = 0usize;
+    let mut high = blocks.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match blocks[mid].id.cmp(&target) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Some(mid),
+        }
+    }
+    None
+}
+
 /// Computes the peak number of simultaneously live `class_vregs` virtual registers
 /// across all instructions in `ordered` using flat dense bitsets.
 #[allow(clippy::too_many_arguments)]
@@ -742,6 +772,7 @@ fn compute_loop_peak_class_live(
     ordered: &[usize],
     doms: &Dominators,
     succs: &[Vec<usize>],
+    blocks_sorted: bool,
     block_index_by_id: &StampMap<usize>,
     class_vreg_ordinal: &StampMap<usize>,
     num_class_vregs: usize,
@@ -768,7 +799,8 @@ fn compute_loop_peak_class_live(
             continue;
         };
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(block.0)
+            && let Some(b_idx) =
+                lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
         {
             has_any_def[ord] = true;
             if in_loop[b_idx] || doms.dominates(b_idx, header) {
@@ -866,7 +898,8 @@ fn compute_loop_peak_class_live(
     for r in &function.virtual_registers {
         if let Some(&ord) = class_vreg_ordinal.get(r.id.0)
             && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(block.0)
+            && let Some(b_idx) =
+                lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
             && block_to_local[b_idx] != usize::MAX
         {
             let loc = block_to_local[b_idx];
@@ -915,8 +948,12 @@ fn compute_loop_peak_class_live(
         }
         let mut has_outside_succ = false;
         for succ in terminator_successors(&block.terminator) {
-            if let Some(&s_idx) = block_index_by_id.get(succ.block.0)
-                && !in_loop[s_idx]
+            if let Some(s_idx) = lookup_block_pos(
+                &function.blocks,
+                blocks_sorted,
+                block_index_by_id,
+                succ.block,
+            ) && !in_loop[s_idx]
             {
                 has_outside_succ = true;
             }
@@ -1154,11 +1191,23 @@ pub(super) fn hoist_loop_invariants(
         return false;
     }
 
-    let mut block_index_by_id: StampMap<usize> = StampMap::with_capacity(num_blocks);
-    for (i, b) in function.blocks.iter().enumerate() {
-        block_index_by_id.insert(b.id.0, i);
+    let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
+    let mut block_index_by_id: StampMap<usize> = if blocks_sorted {
+        StampMap::new()
+    } else {
+        StampMap::with_capacity(num_blocks)
+    };
+    if !blocks_sorted {
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            block_index_by_id.insert(block.id.0, block_index);
+        }
     }
-    let Some(&entry_idx) = block_index_by_id.get(function.entry_block.0) else {
+    let Some(entry_idx) = lookup_block_pos(
+        &function.blocks,
+        blocks_sorted,
+        &block_index_by_id,
+        function.entry_block,
+    ) else {
         return false;
     };
 
@@ -1166,7 +1215,12 @@ pub(super) fn hoist_loop_invariants(
     let mut succs: Vec<Vec<usize>> = vec![Vec::new(); num_blocks];
     for (u, block) in function.blocks.iter().enumerate() {
         for succ in terminator_successors(&block.terminator) {
-            if let Some(&v) = block_index_by_id.get(succ.block.0) {
+            if let Some(v) = lookup_block_pos(
+                &function.blocks,
+                blocks_sorted,
+                &block_index_by_id,
+                succ.block,
+            ) {
                 succs[u].push(v);
                 preds[v].push(u);
             }
@@ -1201,13 +1255,17 @@ pub(super) fn hoist_loop_invariants(
                 }
             }
         }
-        ordered.sort_unstable();
+        if !ordered.is_sorted() {
+            ordered.sort_unstable();
+        }
         loops_by_header.push((h, in_loop, ordered));
     }
     if loops_by_header.is_empty() {
         return false;
     }
-    loops_by_header.sort_by_key(|(h, _, ordered)| (ordered.len(), *h));
+    if !loops_by_header.is_sorted_by_key(|(h, _, ordered)| (ordered.len(), *h)) {
+        loops_by_header.sort_by_key(|(h, _, ordered)| (ordered.len(), *h));
+    }
 
     // Track single-def virtual registers across the entire function.
     let mut def_counts: StampMap<usize> = StampMap::with_capacity(function.virtual_registers.len());
@@ -1249,7 +1307,8 @@ pub(super) fn hoist_loop_invariants(
             num_gpr_vregs += 1;
         }
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(&b_idx) = block_index_by_id.get(block.0)
+            && let Some(b_idx) =
+                lookup_block_pos(&function.blocks, blocks_sorted, &block_index_by_id, block)
         {
             param_block_list.push((r.id, b_idx));
             param_block_map.insert(r.id.0, b_idx);
@@ -1406,12 +1465,14 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        // Build loop-local pointer origin map only when pass-through header params exist;
-        // otherwise borrow the function-wide map directly without cloning.
+        // Build loop-local pointer origin map only when at least one pass-through
+        // header param actually maps to a known pointer origin; otherwise borrow
+        // the function-wide map directly without cloning or scanning the loop.
         let owned_loop_ptr_origins;
-        let loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)> = if invariant_header_param_list
-            .is_empty()
-        {
+        let has_invariant_ptr_origin = invariant_header_param_list
+            .iter()
+            .any(|&(_, outside)| ptr_info.origins.get(&outside).is_some());
+        let loop_ptr_origins: &VregStampMap<(LicmPtrRoot, u32)> = if !has_invariant_ptr_origin {
             &ptr_info.origins
         } else {
             let mut map = ptr_info.origins.clone();
@@ -1420,39 +1481,64 @@ pub(super) fn hoist_loop_invariants(
                     map.insert(param, orig);
                 }
             }
-            for _ in 0..3 {
-                let prev = map.len();
-                for &b in &ordered_blocks {
-                    for inst in &function.blocks[b].instructions {
-                        #[allow(clippy::wildcard_enum_match_arm)]
-                        // Loop pointer-origin propagation tracks only CopyI64 and AddressOffset.
-                        match inst.kind {
-                            SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                                let dst = inst.operands[1].virtual_register;
-                                if !is_multi_def(dst)
-                                    && let Some(&orig) = map.get(&inst.operands[0].virtual_register)
+            let prev = map.len();
+            let mut loop_ptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> =
+                Vec::new();
+            for &b in &ordered_blocks {
+                for inst in &function.blocks[b].instructions {
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    // Loop pointer-origin propagation tracks only CopyI64 and AddressOffset.
+                    match inst.kind {
+                        SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                            let dst = inst.operands[1].virtual_register;
+                            if !is_multi_def(dst) {
+                                let src = inst.operands[0].virtual_register;
+                                if let Some(&orig) = map.get(&src) {
+                                    map.insert(dst, orig);
+                                }
+                                loop_ptr_edges.push((src, dst, None));
+                            }
+                        }
+                        SelectedInstructionKind::AddressOffset { byte_offset }
+                            if inst.operands.len() == 2 =>
+                        {
+                            let dst = inst.operands[1].virtual_register;
+                            if !is_multi_def(dst) {
+                                let src = inst.operands[0].virtual_register;
+                                if let Some(&(root, off)) = map.get(&src)
+                                    && let Some(sum) = off.checked_add(byte_offset)
                                 {
+                                    map.insert(dst, (root, sum));
+                                }
+                                loop_ptr_edges.push((src, dst, Some(byte_offset)));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if map.len() != prev {
+                for _ in 1..3 {
+                    let round_prev = map.len();
+                    for &(src, dst, maybe_offset) in &loop_ptr_edges {
+                        match maybe_offset {
+                            None => {
+                                if let Some(&orig) = map.get(&src) {
                                     map.insert(dst, orig);
                                 }
                             }
-                            SelectedInstructionKind::AddressOffset { byte_offset }
-                                if inst.operands.len() == 2 =>
-                            {
-                                let dst = inst.operands[1].virtual_register;
-                                if !is_multi_def(dst)
-                                    && let Some(&(root, off)) =
-                                        map.get(&inst.operands[0].virtual_register)
+                            Some(byte_offset) => {
+                                if let Some(&(root, off)) = map.get(&src)
                                     && let Some(sum) = off.checked_add(byte_offset)
                                 {
                                     map.insert(dst, (root, sum));
                                 }
                             }
-                            _ => {}
                         }
                     }
-                }
-                if map.len() == prev {
-                    break;
+                    if map.len() == round_prev {
+                        break;
+                    }
                 }
             }
             owned_loop_ptr_origins = map;
@@ -1467,6 +1553,7 @@ pub(super) fn hoist_loop_invariants(
             &ordered_blocks,
             &doms,
             &succs,
+            blocks_sorted,
             &block_index_by_id,
             &vec_vregs,
             num_vec_vregs,
@@ -1478,6 +1565,7 @@ pub(super) fn hoist_loop_invariants(
             &ordered_blocks,
             &doms,
             &succs,
+            blocks_sorted,
             &block_index_by_id,
             &gpr_vregs,
             num_gpr_vregs,

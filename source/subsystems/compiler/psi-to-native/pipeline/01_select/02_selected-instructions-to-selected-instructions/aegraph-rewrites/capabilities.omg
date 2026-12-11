@@ -408,9 +408,7 @@ public machine is_power_of_two_u64(
 
 public machine trailing_zeros_u64(
     x: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition x == 0u64 {
         true -> 64u8,
         false -> ctz_loop(x, 0u8)
@@ -421,7 +419,8 @@ machine ctz_loop(
     v: u64,
     acc: u8
 ) -> u8
-    terminates?
+    requires acc <= 64u8
+    terminates by 64u8 - acc
 {
     transition acc >= 64u8 || (v & 1u64) != 0u64 {
         true -> acc,
@@ -432,9 +431,7 @@ machine ctz_loop(
 public machine shr_u64(
     v: u64,
     shift: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition shift >= 64u8 {
         true -> 0u64,
         false -> shr_u64_loop(v, shift)
@@ -445,7 +442,7 @@ machine shr_u64_loop(
     v: u64,
     rem: u8
 ) -> u64
-    terminates?
+    terminates by rem
 {
     transition rem == 0u8 {
         true -> v,
@@ -456,9 +453,7 @@ machine shr_u64_loop(
 public machine shl_u64_wrap(
     v: u64,
     shift: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let s: u8 = shift & 63u8;
     shl_u64_loop(v, s)
 }
@@ -467,7 +462,7 @@ machine shl_u64_loop(
     v: u64,
     rem: u8
 ) -> u64
-    terminates?
+    terminates by rem
 {
     transition rem == 0u8 {
         true -> v,
@@ -491,9 +486,7 @@ public machine fits_in_i16(
 // Minimum unsigned bit width `w` (1..=63) such that `0 <= r.min_v <= r.max_v < 2^w`, or 255 if none.
 public machine range_unsigned_bit_width(
     r: ValueRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     let mv: i64 = r.max_v;
     transition !r.has || r.min_v < 0i64 || mv < 0i64 {
         true -> 255u8,
@@ -508,7 +501,8 @@ machine ubw_loop(
     v: u64,
     bits: u8
 ) -> u8
-    terminates?
+    requires bits <= 64u8
+    terminates by 64u8 - bits
 {
     transition v == 0u64 || bits >= 64u8 {
         true -> bits,

@@ -96,7 +96,9 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
             | VirtualRegisterOrigin::InstructionResult { .. } => {}
         }
     }
-    structural_obs_insts.sort_unstable();
+    if !structural_obs_insts.is_sorted() {
+        structural_obs_insts.sort_unstable();
+    }
     structural_obs_insts.dedup();
 
     let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> = function
@@ -104,7 +106,9 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
         .iter()
         .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
         .collect();
-    protected_foreign_places.sort_unstable();
+    if !protected_foreign_places.is_sorted() {
+        protected_foreign_places.sort_unstable();
+    }
     protected_foreign_places.dedup();
 
     let mut abi_transport_vregs: Vec<VirtualRegisterId> = if protected_foreign_places.is_empty() {
@@ -132,7 +136,9 @@ fn collect_protected_sets(function: &SelectedFunction) -> ProtectedSets {
             })
             .collect()
     };
-    abi_transport_vregs.sort_unstable();
+    if !abi_transport_vregs.is_sorted() {
+        abi_transport_vregs.sort_unstable();
+    }
     abi_transport_vregs.dedup();
 
     for block in &function.blocks {
@@ -466,7 +472,9 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         .iter()
         .filter_map(|r| origin_instruction(r.origin).map(|id| (id, r.id)))
         .collect();
-    origin_pairs.sort_unstable();
+    if !origin_pairs.is_sorted() {
+        origin_pairs.sort_unstable();
+    }
 
     let max_vreg = protected.max_vreg;
 

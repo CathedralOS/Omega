@@ -17,15 +17,13 @@ public trait AegraphRewritesTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -48,54 +46,55 @@ machine require_true(
 machine reset_u64(
     buf: @mutable [u64],
     val: u64,
-    idx: u64
+    elem_index: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= buf.length {
+    transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = val;
-            reset_u64(buf, val, idx + 1u64)
+            buf[elem_index] = val;
+            reset_u64(buf, val, elem_index + 1u64)
         }
     }
 }
 
 machine reset_bool(
     buf: @mutable [bool],
-    idx: u64
+    elem_index: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= buf.length {
+    transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = false;
-            reset_bool(buf, idx + 1u64)
+            buf[elem_index] = false;
+            reset_bool(buf, elem_index + 1u64)
         }
     }
 }
 
 machine reset_ranges(
     buf: @mutable [|cap|::ValueRange],
-    idx: u64
+    elem_index: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= buf.length {
+    transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = |cap|::range_none();
-            reset_ranges(buf, idx + 1u64)
+            buf[elem_index] = |cap|::range_none();
+            reset_ranges(buf, elem_index + 1u64)
         }
     }
 }
 
 machine reset_all(
     bufs: @mutable TestBufs
-) -> u64
-    terminates?
-{
+) -> u64 {
     _ = reset_u64(@mutable bufs.class_head[..], |cap|::EMPTY_ID, 0u64);
     _ = reset_u64(@mutable bufs.node_next[..], |cap|::EMPTY_ID, 0u64);
     _ = reset_bool(@mutable bufs.const_has[..], 0u64);
@@ -109,7 +108,6 @@ public machine test_flags_mul_strength_and_add_fusion(
 )
     satisfies AegraphRewritesTests::run
     crashes? Trap
-    terminates?
 {
     // Verify signed vs unsigned KnownFlagOutcome (-1 < 1 signed, but MAX > 1 unsigned).
     let neg1: u64 = 18446744073709551615u64;
@@ -195,7 +193,6 @@ public machine test_bitwise_shifts_ranges_and_select(
 )
     satisfies AegraphRewritesTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_all(bufs);
     let fl: |cap|::KnownFlagOutcome = |cap|::known_flags_some(5u64, 5u64);
@@ -333,7 +330,6 @@ public machine test_vector_fusion_and_range_narrowing(
 )
     satisfies AegraphRewritesTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());

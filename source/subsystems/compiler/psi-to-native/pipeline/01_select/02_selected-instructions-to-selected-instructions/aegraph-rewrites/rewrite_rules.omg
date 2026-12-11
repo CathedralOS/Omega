@@ -113,9 +113,7 @@ public machine collect_node_rewrites(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition node.kind {
         3u8 -> rewrite_add(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
         4u8 -> rewrite_sub(class_id, node.a, node.b, caps, nodes, class_head, node_next, const_has, const_val, out_equivs, out_unions, counts),
@@ -159,9 +157,7 @@ machine rewrite_add(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ha: bool = class_has_const(const_has, a);
     let hb: bool = class_has_const(const_has, b);
     transition ha && hb {
@@ -265,9 +261,7 @@ machine rewrite_add_fuse_side_if(
     node_next: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition cond {
         true -> rewrite_add_fuse_side(class_id, other, operand, caps, nodes, class_head, node_next, out_equivs, counts),
         false -> counts
@@ -284,9 +278,7 @@ machine rewrite_add_fuse_side(
     node_next: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let any_cap: bool = caps.max_add_shifted_left > 0u8 || caps.has_shifted_alu || caps.has_madd;
     transition any_cap {
         false -> counts,
@@ -305,7 +297,7 @@ machine rewrite_add_fuse_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -368,9 +360,7 @@ machine rewrite_sub(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ha: bool = class_has_const(const_has, a);
     let hb: bool = class_has_const(const_has, b);
     transition ha && hb {
@@ -414,7 +404,7 @@ machine rewrite_shifted_sub_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition !enabled || nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -457,9 +447,7 @@ machine rewrite_mul(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let c1: EmitCounts = rewrite_mul_side(class_id, a, b, caps, const_has, const_val, out_equivs, out_unions, counts);
     transition a != b {
         true -> rewrite_mul_side(class_id, b, a, caps, const_has, const_val, out_equivs, out_unions, c1),
@@ -477,9 +465,7 @@ machine rewrite_mul_side(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, c_class) {
         false -> counts,
         true -> {
@@ -583,9 +569,7 @@ machine rewrite_shl_imm(
     const_val: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, a) && c2 <= 63u64 {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::shl_u64_wrap(class_const_val(const_val, a), c2 as u8))),
         false ->
@@ -605,9 +589,7 @@ machine rewrite_shr_u_imm(
     const_val: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, a) && c2 <= 63u64 {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(|cap|::shr_u64(class_const_val(const_val, a), c2 as u8))),
         false ->
@@ -627,7 +609,7 @@ machine fuse_shift_chain_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -671,9 +653,7 @@ machine rewrite_shr_s_imm(
     ranges: @[|cap|::ValueRange],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ra: |cap|::ValueRange = class_range(ranges, a);
     let non_neg: bool = ra.has && ra.min_v >= 0i64 && caps.can_introduce_shift_or_mask;
     let c1: EmitCounts = push_equiv_if(non_neg, out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_SHR_U_IMM, a, c2));
@@ -691,7 +671,7 @@ machine fuse_shrs_chain_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -744,9 +724,7 @@ machine rewrite_and(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ha: bool = class_has_const(const_has, a);
     let hb: bool = class_has_const(const_has, b);
     transition ha && hb {
@@ -774,9 +752,7 @@ machine rewrite_and_const_side(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, c_class) {
         false -> counts,
         true -> {
@@ -822,9 +798,7 @@ machine rewrite_or(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ha: bool = class_has_const(const_has, a);
     let hb: bool = class_has_const(const_has, b);
     transition ha && hb {
@@ -859,9 +833,7 @@ machine rewrite_xor(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let ha: bool = class_has_const(const_has, a);
     let hb: bool = class_has_const(const_has, b);
     transition ha && hb {
@@ -890,9 +862,7 @@ machine add_shifted_bitwise_rewrites(
     node_next: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition enabled {
         false -> counts,
         true -> {
@@ -916,7 +886,7 @@ machine shifted_bitwise_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -938,9 +908,7 @@ machine rewrite_not(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, a) {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_const(18446744073709551615u64 ^ class_const_val(const_val, a))),
         false -> double_not_loop(class_id, class_head_at(class_head, a), nodes, node_next, out_unions, counts, nodes.length)
@@ -956,7 +924,7 @@ machine double_not_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -978,9 +946,7 @@ machine rewrite_and_mask(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, a) && w >= 1u64 && w <= 63u64 {
         true -> {
             let mask: u64 = |cap|::wrap_sub_u64(|cap|::shl_u64_wrap(1u64, w as u8), 1u64);
@@ -1003,9 +969,7 @@ machine rewrite_zext(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_has_const(const_has, a) && bits >= 1u64 && bits <= 63u64 {
         true -> {
             let mask: u64 = |cap|::wrap_sub_u64(|cap|::shl_u64_wrap(1u64, bits as u8), 1u64);
@@ -1074,9 +1038,7 @@ machine rewrite_vec_add_i16x8(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     let c1: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, a), out_unions, counts, class_id, b);
     let c2: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, b), out_unions, c1, class_id, a);
     transition caps.has_vec_mul_add_i16x8 {
@@ -1126,9 +1088,7 @@ machine rewrite_vec_sub_i16x8(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition a == b && caps.has_vec_zero {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
         false -> {
@@ -1165,7 +1125,7 @@ machine fuse_vec_mla_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -1187,9 +1147,7 @@ machine rewrite_vec_narrow(
     is_vec_zero: @[bool],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_is_vec_zero(is_vec_zero, a) && caps.has_vec_zero {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
         false -> {
@@ -1210,7 +1168,7 @@ machine fuse_sra_narrow_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition nid == |cap|::EMPTY_ID || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
@@ -1301,9 +1259,7 @@ public machine match_widen_pair(
     nodes: @[|cap|::ENode],
     class_head: @[u64],
     node_next: @[u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match_widen_lo_loop(class_head_at(class_head, lo), class_head_at(class_head, hi), nodes, node_next, nodes.length)
 }
 
@@ -1314,7 +1270,7 @@ machine match_widen_lo_loop(
     node_next: @[u64],
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition l_nid == |cap|::EMPTY_ID || fuel == 0u64 || l_nid >= nodes.length || l_nid >= node_next.length {
         true -> |cap|::EMPTY_ID,
@@ -1341,7 +1297,7 @@ machine match_widen_hi_loop(
     node_next: @[u64],
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition h_nid == |cap|::EMPTY_ID || fuel == 0u64 || h_nid >= nodes.length || h_nid >= node_next.length {
         true -> |cap|::EMPTY_ID,
@@ -1368,9 +1324,7 @@ machine rewrite_vec_pack_i32x4_to_i16x8(
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition class_is_vec_zero(is_vec_zero, lo) && class_is_vec_zero(is_vec_zero, hi) && caps.has_vec_zero {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
         false -> {
@@ -1413,7 +1367,7 @@ machine narrow_pack_lo_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition l_nid == |cap|::EMPTY_ID || fuel == 0u64 || l_nid >= nodes.length || l_nid >= node_next.length {
         true -> counts,
@@ -1436,7 +1390,7 @@ machine narrow_pack_hi_loop(
     counts: EmitCounts,
     fuel: u64
 ) -> EmitCounts
-    terminates?
+    terminates by fuel
 {
     transition h_nid == |cap|::EMPTY_ID || fuel == 0u64 || h_nid >= nodes.length || h_nid >= node_next.length {
         true -> counts,
@@ -1457,9 +1411,7 @@ machine narrow_pack_pair(
     node_next: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition l_node.kind != h_node.kind {
         true -> counts,
         false -> {
@@ -1532,9 +1484,7 @@ machine narrow_commutative_binary(
     node_next: @[u64],
     out_equivs: @mutable [|cap|::PendingEquiv],
     counts: EmitCounts
-) -> EmitCounts
-    terminates?
-{
+) -> EmitCounts {
     transition enabled {
         false -> counts,
         true -> {

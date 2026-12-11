@@ -41,6 +41,32 @@ pub(super) struct SlotAnalysis {
     pub(super) structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>>,
 }
 
+fn lookup_block_pos(
+    blocks: &selected_instructions::SelectedBlocks,
+    blocks_sorted: bool,
+    block_id_to_idx: &StampMap<usize>,
+    target: SelectedBlockId,
+) -> Option<usize> {
+    if !blocks_sorted {
+        return block_id_to_idx.get(target.0).copied();
+    }
+    let direct = target.0 as usize;
+    if blocks.get(direct).is_some_and(|block| block.id == target) {
+        return Some(direct);
+    }
+    let mut low = 0usize;
+    let mut high = blocks.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match blocks[mid].id.cmp(&target) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Some(mid),
+        }
+    }
+    None
+}
+
 pub(super) fn analyze_non_escaping_slots(
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -52,9 +78,12 @@ pub(super) fn analyze_non_escaping_slots(
         FlatMap::new();
     let mut structural_edge_written_slots: FlatMap<usize, FlatSet<LocalStorageSlotId>> =
         FlatMap::new();
+    let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
     let mut block_id_to_idx: StampMap<usize> = StampMap::new();
-    for (i, b) in function.blocks.iter().enumerate() {
-        block_id_to_idx.insert(b.id.0, i);
+    if !blocks_sorted {
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            block_id_to_idx.insert(block.id.0, block_index);
+        }
     }
 
     for (&slot, &size) in slot_sizes.iter() {
@@ -138,12 +167,19 @@ pub(super) fn analyze_non_escaping_slots(
             escaped.insert(s);
         }
         for succ in terminator_successors(&block.terminator) {
-            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+            if succ.structural_bindings.is_empty()
+                || matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
+            {
                 // EdgeTransfer blocks have already materialized their structural_bindings
                 // as explicit Load/Store instructions in the block body.
                 continue;
             }
-            let target_idx = block_id_to_idx.get(succ.block.0).copied();
+            let target_idx = lookup_block_pos(
+                &function.blocks,
+                blocks_sorted,
+                &block_id_to_idx,
+                succ.block,
+            );
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
