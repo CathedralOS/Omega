@@ -217,9 +217,10 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
 }
 
 fn at_cast_entry(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Plus)
-        || input.at_punctuation(PunctuationKind::Minus)
-        || input.at_punctuation(PunctuationKind::Equal)
+    matches!(
+        input.first_punctuation(),
+        Some(PunctuationKind::Plus | PunctuationKind::Minus | PunctuationKind::Equal)
+    )
 }
 
 fn at_bracketed_cast_entry(input: Input<'_, '_>) -> bool {
@@ -244,14 +245,12 @@ fn parse_cast_entries<'tokens, 'source>(
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
     let mut first = true;
-    while at_cast_entry(input) {
-        let kind = if input.at_punctuation(PunctuationKind::Plus) {
-            CastEntryKind::Add
-        } else if input.at_punctuation(PunctuationKind::Minus) {
-            CastEntryKind::Remove
-        } else {
-            CastEntryKind::Keep
-        };
+    while let Some(kind) = match input.first_punctuation() {
+        Some(PunctuationKind::Plus) => Some(CastEntryKind::Add),
+        Some(PunctuationKind::Minus) => Some(CastEntryKind::Remove),
+        Some(PunctuationKind::Equal) => Some(CastEntryKind::Keep),
+        _ => None,
+    } {
         let sign = kind.sign();
         if after_carrier && kind != CastEntryKind::Add {
             return Err(input.error_here(format!(

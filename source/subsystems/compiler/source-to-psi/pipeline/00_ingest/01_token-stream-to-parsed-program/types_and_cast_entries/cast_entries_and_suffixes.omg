@@ -1,0 +1,152 @@
+// Stage 01 cast suffix entry classification, domain cast validation, and retired receiver Build methods.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/expressions/postfix.rs.
+
+public const CAST_PUNCTUATION_OTHER: u32 = 0u32;
+public const CAST_PUNCTUATION_PLUS: u32 = 1u32;
+public const CAST_PUNCTUATION_MINUS: u32 = 2u32;
+public const CAST_PUNCTUATION_EQUAL: u32 = 3u32;
+public const CAST_PUNCTUATION_LEFT_BRACKET: u32 = 4u32;
+public const CAST_PUNCTUATION_AT: u32 = 5u32;
+
+public const CAST_ENTRY_NONE: u32 = 0u32;
+public const CAST_ENTRY_ADD: u32 = 1u32;
+public const CAST_ENTRY_REMOVE: u32 = 2u32;
+public const CAST_ENTRY_KEEP: u32 = 3u32;
+
+public const CAST_ENTRY_CHECK_OK: u32 = 0u32;
+public const CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD: u32 = 1u32;
+public const CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH: u32 = 2u32;
+
+public const CAST_SUFFIX_VALUE_TYPE: u32 = 0u32;
+public const CAST_SUFFIX_DOMAIN_ENTRIES: u32 = 1u32;
+public const CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES: u32 = 2u32;
+public const CAST_SUFFIX_RECAST: u32 = 3u32;
+
+public const CAST_TRAILING_OK: u32 = 0u32;
+public const CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST: u32 = 1u32;
+public const CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST: u32 = 2u32;
+
+// Single-lookup classification of cast domain entry operators (`+`, `-`, `=`).
+public machine classify_cast_entry_punctuation(
+    punctuation_kind: u32
+) -> u32 {
+    match punctuation_kind {
+        1u32 -> CAST_ENTRY_ADD,
+        2u32 -> CAST_ENTRY_REMOVE,
+        3u32 -> CAST_ENTRY_KEEP,
+        _ -> CAST_ENTRY_NONE
+    }
+}
+
+// Classify the form of a cast suffix immediately following `as`.
+public machine classify_cast_suffix_head(
+    punctuation_kind: u32,
+    bracket_followed_by_entry: bool
+) -> u32 {
+    match punctuation_kind {
+        1u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
+        2u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
+        3u32 -> CAST_SUFFIX_DOMAIN_ENTRIES,
+        4u32 -> {
+            match bracket_followed_by_entry {
+                true -> CAST_SUFFIX_BRACKETED_DOMAIN_ENTRIES,
+                false -> CAST_SUFFIX_VALUE_TYPE
+            }
+        },
+        5u32 -> CAST_SUFFIX_RECAST,
+        _ -> CAST_SUFFIX_VALUE_TYPE
+    }
+}
+
+// Validate a cast domain entry (`+D`, `-D`, `=D`) after a carrier type or standalone.
+public machine validate_cast_entry(
+    entry_kind: u32,
+    after_carrier: bool,
+    followed_by_path_head: bool
+) -> u32 {
+    transition after_carrier && entry_kind != CAST_ENTRY_ADD {
+        true -> CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD,
+        false -> {
+            transition !followed_by_path_head {
+                true -> CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH,
+                false -> CAST_ENTRY_CHECK_OK
+            }
+        }
+    }
+}
+
+// Validate trailing `in Domain` or `+D` domain entries after a value cast or `@` recast.
+public machine validate_cast_trailing_modifiers(
+    is_recast: bool,
+    has_trailing_in_clause: bool,
+    has_trailing_domain_entries: bool
+) -> u32 {
+    transition has_trailing_in_clause && !is_recast {
+        true -> CAST_TRAILING_RETIRED_IN_ON_VALUE_CAST,
+        false -> {
+            transition has_trailing_domain_entries && is_recast {
+                true -> CAST_TRAILING_DOMAIN_ENTRIES_ON_RECAST,
+                false -> CAST_TRAILING_OK
+            }
+        }
+    }
+}
+
+// Detect retired receiver-style `Build::*` member method names (`builder.select_provider::<...>()`).
+public machine is_retired_receiver_build_member(
+    member_bytes: @[u8]
+) -> bool {
+    transition member_bytes.length == 15u64 {
+        true -> {
+            transition member_bytes[0u64] == 97u8 {
+                true -> {
+                    member_bytes[1u64] == 99u8 && member_bytes[2u64] == 99u8 && member_bytes[3u64] == 101u8 && member_bytes[4u64] == 112u8 && member_bytes[5u64] == 116u8
+                        && member_bytes[6u64] == 95u8 && member_bytes[7u64] == 98u8 && member_bytes[8u64] == 111u8 && member_bytes[9u64] == 117u8
+                        && member_bytes[10u64] == 110u8 && member_bytes[11u64] == 100u8 && member_bytes[12u64] == 97u8 && member_bytes[13u64] == 114u8
+                        && member_bytes[14u64] == 121u8
+                },
+                false -> {
+                    transition member_bytes[0u64] == 115u8 {
+                        true -> {
+                            member_bytes[1u64] == 101u8 && member_bytes[2u64] == 108u8 && member_bytes[3u64] == 101u8 && member_bytes[4u64] == 99u8
+                                && member_bytes[5u64] == 116u8 && member_bytes[6u64] == 95u8 && member_bytes[7u64] == 112u8 && member_bytes[8u64] == 114u8
+                                && member_bytes[9u64] == 111u8 && member_bytes[10u64] == 118u8 && member_bytes[11u64] == 105u8 && member_bytes[12u64] == 100u8
+                                && member_bytes[13u64] == 101u8 && member_bytes[14u64] == 114u8
+                        },
+                        false -> {
+                            member_bytes[0u64] == 101u8 && member_bytes[1u64] == 120u8 && member_bytes[2u64] == 99u8 && member_bytes[3u64] == 108u8
+                                && member_bytes[4u64] == 117u8 && member_bytes[5u64] == 100u8 && member_bytes[6u64] == 101u8 && member_bytes[7u64] == 95u8
+                                && member_bytes[8u64] == 115u8 && member_bytes[9u64] == 101u8 && member_bytes[10u64] == 114u8 && member_bytes[11u64] == 118u8
+                                && member_bytes[12u64] == 105u8 && member_bytes[13u64] == 99u8 && member_bytes[14u64] == 101u8
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition member_bytes.length == 21u64 {
+                true -> {
+                    member_bytes[0u64] == 115u8 && member_bytes[1u64] == 101u8 && member_bytes[2u64] == 108u8 && member_bytes[3u64] == 101u8 && member_bytes[4u64] == 99u8
+                        && member_bytes[5u64] == 116u8 && member_bytes[6u64] == 95u8 && member_bytes[7u64] == 114u8 && member_bytes[8u64] == 101u8
+                        && member_bytes[9u64] == 112u8 && member_bytes[10u64] == 114u8 && member_bytes[11u64] == 101u8 && member_bytes[12u64] == 115u8
+                        && member_bytes[13u64] == 101u8 && member_bytes[14u64] == 110u8 && member_bytes[15u64] == 116u8 && member_bytes[16u64] == 97u8
+                        && member_bytes[17u64] == 116u8 && member_bytes[18u64] == 105u8 && member_bytes[19u64] == 111u8 && member_bytes[20u64] == 110u8
+                },
+                false -> {
+                    transition member_bytes.length == 26u64 {
+                        true -> {
+                            member_bytes[0u64] == 114u8 && member_bytes[1u64] == 101u8 && member_bytes[2u64] == 113u8 && member_bytes[3u64] == 117u8
+                                && member_bytes[4u64] == 105u8 && member_bytes[5u64] == 114u8 && member_bytes[6u64] == 101u8 && member_bytes[7u64] == 95u8
+                                && member_bytes[8u64] == 119u8 && member_bytes[9u64] == 105u8 && member_bytes[10u64] == 114u8 && member_bytes[11u64] == 101u8
+                                && member_bytes[12u64] == 95u8 && member_bytes[13u64] == 99u8 && member_bytes[14u64] == 111u8 && member_bytes[15u64] == 109u8
+                                && member_bytes[16u64] == 112u8 && member_bytes[17u64] == 97u8 && member_bytes[18u64] == 116u8 && member_bytes[19u64] == 105u8
+                                && member_bytes[20u64] == 98u8 && member_bytes[21u64] == 105u8 && member_bytes[22u64] == 108u8 && member_bytes[23u64] == 105u8
+                                && member_bytes[24u64] == 116u8 && member_bytes[25u64] == 121u8
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}

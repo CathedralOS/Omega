@@ -177,36 +177,38 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
             return None;
         }
         let accepted = rest.is_empty()
-            || [
-                PunctuationKind::Arrow,
-                PunctuationKind::EqualEqual,
-                PunctuationKind::ExclamationEqual,
-                PunctuationKind::PipePipe,
-                PunctuationKind::AndAnd,
-                PunctuationKind::Comma,
-                PunctuationKind::Semicolon,
-                PunctuationKind::LeftBrace,
-                PunctuationKind::RightBrace,
-                PunctuationKind::RightParen,
-            ]
-            .into_iter()
-            .any(|punctuation| rest.at_punctuation(punctuation))
-            || [
-                "requires",
-                "ensures",
-                "terminates",
-                "decreases",
-                "reaches",
-                "effects",
-                "invokes",
-                "suspends",
-                "blocks",
-                "crashes",
-                "boundary",
-                "satisfies",
-            ]
-            .into_iter()
-            .any(|keyword| rest.at_contextual(keyword));
+            || matches!(
+                rest.first_punctuation(),
+                Some(
+                    PunctuationKind::Arrow
+                        | PunctuationKind::EqualEqual
+                        | PunctuationKind::ExclamationEqual
+                        | PunctuationKind::PipePipe
+                        | PunctuationKind::AndAnd
+                        | PunctuationKind::Comma
+                        | PunctuationKind::Semicolon
+                        | PunctuationKind::LeftBrace
+                        | PunctuationKind::RightBrace
+                        | PunctuationKind::RightParen
+                )
+            )
+            || matches!(
+                rest.current_word_spelling(),
+                Some(
+                    "requires"
+                        | "ensures"
+                        | "terminates"
+                        | "decreases"
+                        | "reaches"
+                        | "effects"
+                        | "invokes"
+                        | "suspends"
+                        | "blocks"
+                        | "crashes"
+                        | "boundary"
+                        | "satisfies"
+                )
+            );
         (accepted
             && is_equality_operand(rest)
             && (allow_body_delimiter || !rest.at_punctuation(PunctuationKind::LeftBrace)))

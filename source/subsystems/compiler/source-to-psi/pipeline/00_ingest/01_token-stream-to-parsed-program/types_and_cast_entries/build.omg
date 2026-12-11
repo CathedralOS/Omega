@@ -1,0 +1,8 @@
+use types_and_cast_entries_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_types_and_cast_entries" };
+    _ = builder.tests.group::<|types_and_cast_entries_test|::Stage01TypesAndCastEntriesTests::run>();
+}

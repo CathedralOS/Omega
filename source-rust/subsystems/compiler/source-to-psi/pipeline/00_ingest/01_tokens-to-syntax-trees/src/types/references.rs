@@ -333,39 +333,45 @@ fn run_type_parser<'tokens, 'source>(
                     outer_constant,
                 });
 
-                if input.at_punctuation(PunctuationKind::At) {
-                    let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
-                    input = rest;
-                    frames.push(TypeFrame::Borrow { lifetime, access });
-                    step = Step::EnterType { position };
-                    continue;
+                match input.first_punctuation() {
+                    Some(PunctuationKind::At) => {
+                        let ((lifetime, access), rest) = parse_borrow_prefix(input)?;
+                        input = rest;
+                        frames.push(TypeFrame::Borrow { lifetime, access });
+                        step = Step::EnterType { position };
+                        continue;
+                    }
+                    Some(PunctuationKind::LeftParen) => {
+                        let rest = input
+                            .take_punctuation(PunctuationKind::LeftParen, "(")?
+                            .take_punctuation(PunctuationKind::RightParen, ")")?;
+                        input = rest;
+                        step = Step::Unwind(syntax_trees.type_references.insert_unit());
+                        continue;
+                    }
+                    Some(PunctuationKind::LeftBracket) => {
+                        input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
+                        frames.push(TypeFrame::BracketElement { position });
+                        step = Step::EnterType {
+                            position: TypePosition::Ordinary,
+                        };
+                        continue;
+                    }
+                    _ => {}
                 }
-                if input.at_punctuation(PunctuationKind::LeftParen) {
-                    let rest = input
-                        .take_punctuation(PunctuationKind::LeftParen, "(")?
-                        .take_punctuation(PunctuationKind::RightParen, ")")?;
-                    input = rest;
-                    step = Step::Unwind(syntax_trees.type_references.insert_unit());
-                    continue;
-                }
-                if input.at_punctuation(PunctuationKind::LeftBracket) {
-                    input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
-                    frames.push(TypeFrame::BracketElement { position });
-                    step = Step::EnterType {
-                        position: TypePosition::Ordinary,
-                    };
-                    continue;
-                }
-                if input.at_keyword(tokens::KeywordKind::Machine) {
-                    return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
-                }
-                // Runtime trait selectors have no source meaning. Reject before
-                // producing a tree instead of carrying an obsolete selector type
-                // into resolution and eventually failing during elaboration.
-                if input.at_contextual("dyn") {
-                    return Err(input.error_here(
-                        "`dyn` types are retired; use machine values and `some` packages",
-                    ));
+                match input.current_word_spelling() {
+                    Some("machine") => {
+                        return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
+                    }
+                    // Runtime trait selectors have no source meaning. Reject before
+                    // producing a tree instead of carrying an obsolete selector type
+                    // into resolution and eventually failing during elaboration.
+                    Some("dyn") => {
+                        return Err(input.error_here(
+                            "`dyn` types are retired; use machine values and `some` packages",
+                        ));
+                    }
+                    _ => {}
                 }
 
                 let authored = input;
@@ -475,21 +481,29 @@ fn run_type_parser<'tokens, 'source>(
                 break;
             },
             Step::StaticArg => {
-                if input.at_keyword(tokens::KeywordKind::Machine) {
-                    return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
-                }
+                let is_boolean_literal = match input.current_word_spelling() {
+                    Some("machine") => {
+                        return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
+                    }
+                    Some("true" | "false") => true,
+                    _ => false,
+                };
+                let starts_const_punctuation = match input.first_punctuation() {
+                    Some(
+                        PunctuationKind::Minus
+                        | PunctuationKind::Exclamation
+                        | PunctuationKind::Tilde,
+                    ) => true,
+                    Some(PunctuationKind::LeftParen) => input
+                        .take_punctuation(PunctuationKind::LeftParen, "(")
+                        .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::RightParen)),
+                    _ => false,
+                };
 
-                if input.at_integer()
+                if is_boolean_literal
+                    || starts_const_punctuation
+                    || input.at_integer()
                     || input.at_float()
-                    || input.at_punctuation(PunctuationKind::Minus)
-                    || input.at_punctuation(PunctuationKind::Exclamation)
-                    || input.at_punctuation(PunctuationKind::Tilde)
-                    || (input.at_punctuation(PunctuationKind::LeftParen)
-                        && input
-                            .take_punctuation(PunctuationKind::LeftParen, "(")
-                            .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::RightParen)))
-                    || input.at_contextual("true")
-                    || input.at_contextual("false")
                 {
                     let (expression, rest) = parse_static_argument_expression(syntax_trees, input)?
                         .ok_or_else(|| input.error_here("expected static argument expression"))?;
@@ -619,8 +633,7 @@ fn run_type_parser<'tokens, 'source>(
                                 )?;
                             let length = match syntax_trees.expressions.expression(expression) {
                                 ExpressionNode::Integer(value) => {
-                                    let text = value.to_string();
-                                    match text.parse::<usize>() {
+                                    match value.canonical_spelling().as_str().parse::<usize>() {
                                         Ok(value) => FixedArrayLength::Literal(value),
                                         Err(_) => {
                                             let use_type = syntax_trees.type_references.insert(
@@ -637,14 +650,11 @@ fn run_type_parser<'tokens, 'source>(
                                     let members = syntax_trees
                                         .expressions
                                         .identifier_path_members(path.to_owned());
-                                    let name = Identifier::new(
-                                        members
-                                            .iter()
-                                            .map(|name| name.as_str(syntax_trees))
-                                            .collect::<Vec<_>>()
-                                            .join("::"),
-                                        syntax_trees.expressions.source_span(expression),
-                                    );
+                                    let name = if let [single] = members {
+                                        single.clone()
+                                    } else {
+                                        Identifier::from_path(syntax_trees, members)
+                                    };
                                     FixedArrayLength::ConstParameter(name)
                                 }
                                 _ => {
