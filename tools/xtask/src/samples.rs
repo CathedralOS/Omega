@@ -2801,8 +2801,17 @@ if [ "$main" != yes ] || { [ -f "${0%/*}/build.omg" ] && [ "$build" != yes ]; };
   echo 'caller inventory was lost' >&2
   exit 91
 fi
+case "$1:$3" in
+  --target:--build-dir) shift 2;;
+  run:*)
+    [ "$2" = --target ] || exit 94
+    shift 3
+    set -- run "$@"
+    ;;
+esac
 case "$1" in
   packages)
+    [ -f "${0%/*}/build.omg" ] || exit 96
     case "$2" in
       update) exit 0;;
       *) exit 92;;
@@ -3567,6 +3576,14 @@ esac
             format!(
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
+case "$1:$3" in
+  --target:--build-dir) shift 2;;
+  run:*)
+    [ "$2" = --target ] || exit 94
+    shift 3
+    set -- run "$@"
+    ;;
+esac
 case "$1" in
   packages)
     case "$*" in
@@ -3638,6 +3655,7 @@ esac
         let locked_check = directory.join("locked_check");
         fs::create_dir(&locked_check).unwrap();
         fs::write(locked_check.join("main.omg"), "machine main() {}\n").unwrap();
+        fs::write(locked_check.join("build.omg"), "machine build() {}\n").unwrap();
         fs::write(
             locked_check.join("sample.json"),
             r#"{"role":"check-only","cli_args":["--allow","ProgramLaunch","--floor-only","--timings"]}"#,
@@ -3728,7 +3746,9 @@ esac
 
         let recorded = fs::read_to_string(&log).unwrap();
         assert!(
-            recorded.contains("--check") && recorded.contains("--floor-only"),
+            recorded.contains("packages update --project")
+                && recorded.contains("--check")
+                && recorded.contains("--floor-only"),
             "{recorded}"
         );
         fs::remove_dir_all(directory).unwrap();
