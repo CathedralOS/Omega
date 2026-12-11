@@ -3719,7 +3719,7 @@ public machine same_integer_value(
         let da: u64 = |psi|::defining_inst(ir, a, |psi|::MAX_INSTS);
         let db: u64 = |psi|::defining_inst(ir, b, |psi|::MAX_INSTS);
         transition {
-            a == b -> true,
+            a == b || (cs.val_key[a] != 0 && cs.val_key[a] == cs.val_key[b]) -> true,
             da > 0 && da < |psi|::MAX_INSTS && db > 0 && db < |psi|::MAX_INSTS -> same_entry_read(ir, cs, ir.insts[da], ir.insts[db]),
             _ -> false
         }
@@ -5617,6 +5617,9 @@ public machine check_cast_inst(
             && cs.val_known[a0] == 1 && is_addr_offset_val(ir, a0);
         let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
         let hi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
+        let target_minimum: |cint|::SmInt = |cint|::carrier_min_p(prog, ins.type_id);
+        let target_maximum: |cint|::SmInt = |cint|::carrier_max_sm_p(prog, ins.type_id);
+        let direct_fit: bool = |cint|::sm_le(target_minimum, lo) && |cint|::sm_le(hi, target_maximum);
         match br_to_br {
             true -> {
                 cs.val_loan_id[dst] = cs.val_loan_id[a0];
@@ -5631,16 +5634,197 @@ public machine check_cast_inst(
             br_to_addr || addr_to_u64 || off_to_addr ->
                 |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
             to_ph -> |cint|::set_val_bounds(dst, lo, hi, cs),
-            cs.val_known[a0] == 1 && |cint|::sm_le(|cint|::carrier_min_p(prog, ins.type_id), lo) && |cint|::sm_le(hi, |cint|::carrier_max_sm_p(prog, ins.type_id)) -> {
-                let ok: bool = |cint|::set_val_bounds(dst, lo, hi, cs);
-                match ok && !|psi|::is_float_type(src_base) && !|psi|::is_float_type(dst_base) {
-                    true -> |crel|::record_val_alias(dst, a0, cs),
-                    _ -> {
-                    }
-                };
-                ok
+            cs.val_known[a0] == 1 && direct_fit -> commit_cast_bounds(dst, a0, src_base, dst_base, lo, hi, cs),
+            cs.val_known[a0] == 1 && has_int_carrier(src_base) && has_int_carrier(dst_base) -> {
+                let range: IntegerOperandInterval = wrapping_cast_interval(ir, cs, a0, idx, IntegerOperandInterval { lower: lo, upper: hi });
+                match |cint|::sm_le(target_minimum, range.lower) && |cint|::sm_le(range.upper, target_maximum) && |cint|::sm_le(range.lower, range.upper) {
+                    true -> commit_cast_bounds(dst, a0, src_base, dst_base, range.lower, range.upper, cs),
+                    _ -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok)
+                }
             },
             _ -> |cint|::reject(cs, |cst|::CHK_CONST_RANGE, idx, ins.src_tok)
+        }
+    }
+
+    machine commit_cast_bounds(
+        destination: u64,
+        operand: u64,
+        source_type: u16,
+        destination_type: u16,
+        lower: |cint|::SmInt,
+        upper: |cint|::SmInt,
+        state: @mutable |cst|::CheckState
+    ) -> bool
+        requires destination < |psi|::MAX_VALS
+        terminates?
+    {
+        let stored: bool = |cint|::set_val_bounds(destination, lower, upper, state);
+        match stored && !|psi|::is_float_type(source_type) && !|psi|::is_float_type(destination_type) {
+            true -> |crel|::record_val_alias(destination, operand, state),
+            _ -> {
+            }
+        };
+        stored
+    }
+}
+
+data WrappingValuePair [copy] {
+    left: u64;
+    right: u64;
+}
+
+// Guard comparisons can refine independently lowered copies of a wrapping
+// expression. Match their exact operands and policy before intersecting ranges.
+machine wrapping_cast_interval(
+    body: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    value: u64,
+    before: u64,
+    bounds: IntegerOperandInterval
+) -> IntegerOperandInterval
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(body, value, before);
+    let block_start: u64 = |psi|::block_start(body, before, 1);
+    transition block_start > 0 && definition >= block_start && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_STRIP_DOMAIN
+            && body.insts[definition].imm == |arena|::DOM_MASK_WRAPPING {
+        true -> {
+            let wrapped: u64 = body.insts[definition].arg0;
+            let producer: u64 = |psi|::defining_inst(body, wrapped, definition);
+            match producer > block_start && producer < |psi|::MAX_INSTS && wraps_integer(body.insts[producer]) {
+                true -> scan_wrapping_values(body, state, wrapped, producer, block_start, bounds),
+                _ -> bounds
+            }
+        },
+        _ -> bounds
+    }
+
+    machine scan_wrapping_values(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        value: u64,
+        cursor: u64,
+        first_instruction: u64,
+        bounds: IntegerOperandInterval
+    ) -> IntegerOperandInterval
+        terminates?
+    {
+        transition cursor > first_instruction && cursor > 1 && cursor <= |psi|::MAX_INSTS {
+            true -> {
+                let previous: u64 = cursor - 1;
+                let instruction: |psi|::Inst = body.insts[previous];
+                let earlier: u64 = instruction.dst;
+                let tightened: IntegerOperandInterval = match wraps_integer(instruction) && earlier > 0 && earlier < |psi|::MAX_VALS &&
+                state.val_known[earlier] == 1 && same_wrapping_value(body, state, value, earlier) {
+                    true -> IntegerOperandInterval {
+                        lower: |cint|::sm_max(bounds.lower, |cint|::sm_make(state.val_lo_neg[earlier], state.val_lo[earlier])),
+                        upper: |cint|::sm_min(bounds.upper, |cint|::sm_make(state.val_hi_neg[earlier], state.val_hi[earlier]))
+                    }, _ -> bounds
+                }
+                ;
+                scan_wrapping_values(body, state, value, previous, first_instruction, tightened)
+            },
+            _ -> bounds
+        }
+    }
+
+    machine wraps_integer(
+        instruction: |psi|::Inst
+    ) -> bool
+        terminates?
+    {
+        instruction.imm == |psi|::ARITH_WRAP && (instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP || instruction.op == |psi|::OP_MUL_TRAP)
+    }
+
+    machine same_wrapping_value(
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        left: u64,
+        right: u64
+    ) -> bool
+        terminates?
+    {
+        mutable pending: [WrappingValuePair; 8];
+        compare_pair(body, state, WrappingValuePair { left: left, right: right }, @mutable pending, 0, 64)
+
+        machine compare_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            pair: WrappingValuePair,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            terminates?
+        {
+            let left: u64 = pair.left;
+            let right: u64 = pair.right;
+            transition remaining > 0 && left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && body.vals[left].type_id == body.vals[right].type_id
+                    && state.val_known[left] == 1 && state.val_known[right] == 1 {
+                true -> compare_known_pair(body, state, left, right, pending, pending_count, remaining - 1),
+                _ -> false
+            }
+        }
+
+        machine compare_known_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            left: u64,
+            right: u64,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            requires left < |psi|::MAX_VALS, right < |psi|::MAX_VALS
+            terminates?
+        {
+            let left_definition: u64 = |psi|::defining_inst(body, left, |psi|::MAX_INSTS);
+            let right_definition: u64 = |psi|::defining_inst(body, right, |psi|::MAX_INSTS);
+            transition {
+                left == right || (state.val_key[left] != 0 && state.val_key[left] == state.val_key[right]) ->
+                    next_pair(body, state, pending, pending_count, remaining),
+                left_definition > 0 && left_definition < |psi|::MAX_INSTS && right_definition > 0 && right_definition < |psi|::MAX_INSTS -> {
+                    let left_instruction: |psi|::Inst = body.insts[left_definition];
+                    let right_instruction: |psi|::Inst = body.insts[right_definition];
+                    transition {
+                        left_instruction.op != right_instruction.op -> false,
+                        left_instruction.op == |psi|::OP_CONST_INT && left_instruction.arg0 == right_instruction.arg0 && left_instruction.imm == right_instruction.imm ->
+                            next_pair(body, state, pending, pending_count, remaining),
+                        pending_count < 8 && wraps_integer(left_instruction) && wraps_integer(right_instruction) -> {
+                            pending[pending_count] = WrappingValuePair { left: left_instruction.arg1, right: right_instruction.arg1 };
+                            compare_pair(
+                                body,
+                                state,
+                                WrappingValuePair { left: left_instruction.arg0, right: right_instruction.arg0 },
+                                pending,
+                                pending_count + 1,
+                                remaining
+                            )
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine next_pair(
+            body: @|psi|::TerminalMachine,
+            state: @|cst|::CheckState,
+            pending: @mutable [WrappingValuePair; 8],
+            pending_count: u64,
+            remaining: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                pending_count == 0 -> true,
+                pending_count <= 8 -> {
+                    let next: WrappingValuePair = pending[pending_count - 1];
+                    compare_pair(body, state, next, pending, pending_count - 1, remaining)
+                },
+                _ -> false
+            }
         }
     }
 }

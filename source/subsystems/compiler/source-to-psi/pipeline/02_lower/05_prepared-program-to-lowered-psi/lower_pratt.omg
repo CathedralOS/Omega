@@ -1350,8 +1350,35 @@ public machine lower_qualified_atom(
         requires v_i < 4094
         terminates?
     {
-        let did: u64 = |lali|::lookup_data_or_alias_qual(src, prog, cur_fid, a_s, a_l, n_s, n_l);
-        |lcal|::lower_inline_sum_case_by_did(src, prog, mono, prov, ts, did, v_i, pos, base, expected_ty, ir)
+        let natural: |lcal|::NaturalLiteral = match expected_ty == |psi|::TY_NAT && (ir.erased_mode & |psi|::INST_ERASED) != 0 && v_i >= 2 && |lcor|::span_eq(
+                src,
+                n_s,
+                n_l,
+                "Nat"
+            ) {
+            true -> {
+                let import: u64 = |pops|::find_file_import(src, prog, cur_fid, a_s, a_l);
+                match |pops|::is_core_natural_import(src, prog, cur_fid, import) {
+                    true -> |lcal|::read_bare_natural_literal(src, prog, mono.cur_subst.template_decl, ts, v_i - 2, base, expected_ty),
+                    _ -> |lcal|::NaturalLiteral { .. }
+                }
+            },
+            _ -> |lcal|::NaturalLiteral { .. }
+        };
+        transition natural.next_tok > v_i {
+            true -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_NAT, 0, 0, natural.value, pos, ir);
+                |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |psi|::TY_NAT,
+                    next_tok: natural.next_tok
+                }
+            },
+            _ -> {
+                let did: u64 = |lali|::lookup_data_or_alias_qual(src, prog, cur_fid, a_s, a_l, n_s, n_l);
+                |lcal|::lower_inline_sum_case_by_did(src, prog, mono, prov, ts, did, v_i, pos, base, expected_ty, ir)
+            }
+        }
     }
 
     machine match_native_borrow_op(

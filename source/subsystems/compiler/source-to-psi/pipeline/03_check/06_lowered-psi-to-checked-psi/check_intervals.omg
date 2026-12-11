@@ -2193,10 +2193,11 @@ public machine is_non_mutating_for_place(
         || op == |psi|::OP_INDEX_READ || op == |psi|::OP_SLICE_LEN || op == |psi|::OP_SLICE_READ || op == |psi|::OP_MAKE_SLICE || op == |psi|::OP_MAKE_SUBSLICE
         || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD || op == |psi|::OP_BRANCH || op == |psi|::OP_JUMP || op == |psi|::OP_UNREACHABLE
         || op == |psi|::OP_RETURN || op == |psi|::OP_ASSUME || op == |psi|::OP_ASSERT_REQ || op == |psi|::OP_ASSERT_ENS || op == |psi|::OP_BORROW
-        || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_DEREF_READ || (op == |psi|::OP_MOVE && ins.arg0 != pid)
-        || (op == |psi|::OP_STORE && ins.dst != pid) || (op == |psi|::OP_FIELD_WRITE && ins.dst != pid) || (op == |psi|::OP_DEREF_FIELD_WRITE && ins.dst != pid)
-        || (op == |psi|::OP_DEREF_WRITE && ins.dst != pid) || (op == |psi|::OP_INDEX_WRITE && ins.dst != pid) || (op == |psi|::OP_SLICE_WRITE && ins.dst != pid)
-        || (op == |psi|::OP_MAKE_CASE && ins.dst != pid) || (op == |psi|::OP_CALL && imm_val_place)
+        || op == |psi|::OP_ADMIT_DOMAIN || op == |psi|::OP_STRIP_DOMAIN || op == |psi|::OP_DOMAIN_ASSERT || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW
+        || op == |psi|::OP_DEREF_READ || (op == |psi|::OP_MOVE && ins.arg0 != pid) || (op == |psi|::OP_STORE && ins.dst != pid) || (op == |psi|::OP_FIELD_WRITE
+        && ins.dst != pid) || (op == |psi|::OP_DEREF_FIELD_WRITE && ins.dst != pid) || (op == |psi|::OP_DEREF_WRITE && ins.dst != pid) || (op == |psi|::OP_INDEX_WRITE
+        && ins.dst != pid) || (op == |psi|::OP_SLICE_WRITE && ins.dst != pid) || (op == |psi|::OP_MAKE_CASE && ins.dst != pid) || (op == |psi|::OP_CALL
+        && imm_val_place)
 }
 
 public machine is_interval_int_ty(

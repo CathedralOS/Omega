@@ -2072,8 +2072,12 @@ machine bind_contract_arguments(
             _ -> |lcor|::lookup_place(src, ir, ns, nl)
         };
         let has_dot: bool = id_i < 125 && |lcor|::ctok_kind(ts, id_i + 1) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, id_i + 2) == |lex|::TOK_IDENT;
+        let has_index: bool = id_i < 125 && |lcor|::ctok_kind(ts, id_i + 1) == |lex|::TOK_LBRACKET;
         transition {
             pid == 0 || pid >= |psi|::MAX_PLACES -> |lcor|::err_expr_d(ir, 115, pos),
+            has_index && id_i < 125 && bty == |psi|::TY_BORROW && whole_array_binding(ir, av, pid) ->
+                bind_array_element(src, prog, ts, id_i + 2, base, owner, actuals, pid, pos, ir),
+            has_index -> |lcor|::err_expr_d(ir, 115, pos),
             has_dot -> walk_bf(src, prog, ts, id_i + 1, pid, base_rec_ty(prog, ir.places[pid]), 0, 0, bty, base, pos, ir),
             _ -> {
                 let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BORROW, bty, pid, |psi|::FIELD_WHOLE, 0, pos, ir);
@@ -2081,6 +2085,88 @@ machine bind_contract_arguments(
                     true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: id_i + 1 },
                     _ -> |lcor|::err_expr_d(ir, 115, pos)
                 }
+            }
+        }
+        machine whole_array_binding(
+            body: @|psi|::TerminalMachine,
+            value: u64,
+            place: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                value == 0 -> true,
+                value < |psi|::MAX_VALS && place > 0 && place < |psi|::MAX_PLACES -> {
+                    let definition: u64 = body.vals[value].def_inst;
+                    match definition > 0 && definition <= body.inst_count && definition < |psi|::MAX_INSTS {
+                        true -> {
+                            let instruction: |psi|::Inst = body.insts[definition];
+                            let binding_is_stable: bool = !|psi|::can_reassign_binding(body, place);
+                            instruction.arg0 == place && (instruction.op == |psi|::OP_BORROW || (binding_is_stable && (instruction.op == |psi|::OP_READ
+                                || (instruction.op == |psi|::OP_REBORROW && instruction.arg1 == |psi|::FIELD_WHOLE))))
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine bind_array_element(
+            source: @[u8],
+            program: @|pops|::ProgramArena,
+            tokens: @|lex|::SmallTokenStream,
+            index_token: u64,
+            base: u64,
+            owner: u64,
+            arguments: u64,
+            array_place: u64,
+            position: u64,
+            body: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            requires array_place < |psi|::MAX_PLACES
+            terminates?
+        {
+            let array: |psi|::Place = body.places[array_place];
+            let array_type: u16 = |psi|::strip_domains(program, array.type_id);
+            let borrowed: bool = array_type == |psi|::TY_BORROW || array_type == |psi|::TY_BORROW_MUT;
+            let fixed_array: bool = array_type == |psi|::TY_ARRAY || (borrowed && body.borrowed_array_params[array_place]);
+            let element_type: u16 = |psi|::strip_domains(program, array.elem_type);
+            let scalar_element: bool = element_type == |psi|::TY_BOOL || |psi|::int_bit_width(element_type) > 0 || |psi|::is_float_type(element_type);
+            let stride: u64 = |psi|::scalar_byte_size(element_type);
+            let index: |lcor|::ExprResult = match fixed_array && scalar_element && stride <= 65536 {
+                true -> |llfp|::lower_contract_index(source, program, tokens, index_token, base, owner, arguments, position, body),
+                _ -> |lcor|::ExprResult { .. }
+            };
+            let definition: u64 = match index.val_id > 0 && index.val_id < |psi|::MAX_VALS && |lcor|::is_int_type(|psi|::strip_domains(program, index.type_id)) {
+                true -> body.vals[index.val_id].def_inst,
+                _ -> 0
+            };
+            transition definition > 0 && definition < |psi|::MAX_INSTS && index.next_tok < 127 && |lcor|::ctok_kind(tokens, index.next_tok) == |lex|::TOK_RBRACKET
+                    && stride <= 65536 {
+                true -> {
+                    let constant: |psi|::Inst = body.insts[definition];
+                    let operation: u8 = match borrowed {
+                        true -> |psi|::OP_REBORROW,
+                        _ -> |psi|::OP_BORROW_FIELD
+                    };
+                    match constant.op == |psi|::OP_CONST_INT && constant.arg0 == 0 && constant.imm < array.field_count && constant.imm < 16 {
+                        true ->
+                            |lcor|::emit_fixed_array_element_borrow(
+                                index.next_tok + 1,
+                                operation,
+                                |psi|::TY_BORROW,
+                                array.elem_type,
+                                array_place,
+                                constant.imm,
+                                |psi|::ACCESS_SHARED,
+                                stride,
+                                position,
+                                body
+                            ),
+                        _ -> |lcor|::err_expr_d(body, 115, position)
+                    }
+                },
+                _ -> |lcor|::err_expr_d(body, 115, position)
             }
         }
         machine base_rec_ty(
@@ -3299,7 +3385,20 @@ machine lower_predicate_atom(
             true -> relation_identity_type(src, prog, d),
             _ -> |psi|::TY_NONE
         };
+        let comparison: u64 = match extra_ok && rp > 0 && rp < 128 && first_arg > 0 && first_arg < |psi|::MAX_CALL_ARGS - 1 && total_argc == 2
+                && d.param_count == 2 && !is_gen && tf_hash == 0 && ir.call_arg_count == first_arg + 1 {
+            true -> lower_named_integer_comparison(src, prog, d, mdid, first_arg, pos, ir),
+            _ -> 0
+        };
         transition {
+            comparison > 0 && rp < 128 -> {
+                ir.call_arg_count = saved;
+                |lcor|::ExprResult {
+                    val_id: comparison,
+                    type_id: |psi|::TY_BOOL,
+                    next_tok: rp + 1
+                }
+            },
             identity != |psi|::TY_NONE && first_arg < 511 && rp < 128 -> emit_relation_identity(ir, identity, first_arg, saved, rp + 1, pos),
             extra_ok && rp > 0 && rp < 128 && saved < 510 -> {
                 let old_er: u8 = ir.erased_mode;
@@ -3326,6 +3425,93 @@ machine lower_predicate_atom(
                 ir.call_arg_count = saved;
                 |lcor|::err_expr_d(ir, 115, pos)
             }
+        }
+    }
+
+    // Keep the comparison visible to the checker, where assumptions and
+    // assertions about the named proposition can use the same integer facts.
+    machine lower_named_integer_comparison(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        declaration_id: u64,
+        first_argument: u64,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let start: u64 = declaration.body_start;
+        let length: u64 = declaration.body_len;
+        transition length > 0 && start <= source.length && length <= source.length - start {
+            true -> {
+                mutable tokens: |lex|::SmallTokenStream;
+                let lexed: bool = |lex|::lex_slice_small(@source[start..start + length], @mutable tokens);
+                let negated: bool = tokens.count == 6 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_BANG && |lcor|::ctok_kind(@tokens, 2) == |lex|::TOK_LPAREN
+                    && |lcor|::ctok_kind(@tokens, 6) == |lex|::TOK_RPAREN;
+                let left_token: u64 = match negated {
+                    true -> 3,
+                    _ -> 1
+                };
+                let operator: u16 = |lcor|::ctok_kind(@tokens, left_token + 1);
+                let right_token: u64 = left_token + 2;
+                let comparison: bool = operator == |lex|::TOK_LT || operator == |lex|::TOK_LE || operator == |lex|::TOK_GT || operator == |lex|::TOK_GE
+                    || operator == |lex|::TOK_EQ2 || operator == |lex|::TOK_NEQ;
+                transition lexed && (tokens.count == 3 || negated) && comparison && |lcor|::ctok_kind(@tokens, left_token) == |lex|::TOK_IDENT
+                        && |lcor|::ctok_kind(@tokens, right_token) == |lex|::TOK_IDENT {
+                    true -> {
+                        let left: u64 = |lcor|::lookup_callee_param_arg(
+                            source,
+                            program,
+                            body,
+                            declaration_id,
+                            first_argument,
+                            |lcor|::ctok_abs_start(@tokens, left_token, start),
+                            |lcor|::ctok_len(@tokens, left_token)
+                        );
+                        let right: u64 = |lcor|::lookup_callee_param_arg(
+                            source,
+                            program,
+                            body,
+                            declaration_id,
+                            first_argument,
+                            |lcor|::ctok_abs_start(@tokens, right_token, start),
+                            |lcor|::ctok_len(@tokens, right_token)
+                        );
+                        transition left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS {
+                            true -> {
+                                let left_type: u16 = |psi|::strip_domains(program, body.vals[left].type_id);
+                                let right_type: u16 = |psi|::strip_domains(program, body.vals[right].type_id);
+                                transition left_type == right_type && |psi|::int_bit_width(left_type) > 0 {
+                                    true -> {
+                                        let previous_mode: u8 = body.erased_mode;
+                                        body.erased_mode = previous_mode | |psi|::INST_ERASED;
+                                        mutable groups: |lcor|::ContractBooleanGroups;
+                                        let lowered: |lcor|::ExprResult = helper_comparisons(
+                                            source,
+                                            program,
+                                            @tokens,
+                                            1,
+                                            start,
+                                            declaration_id,
+                                            first_argument,
+                                            position,
+                                            @mutable groups,
+                                            body
+                                        );
+                                        body.erased_mode = previous_mode;
+                                        lowered.val_id
+                                    },
+                                    _ -> 0
+                                }
+                            },
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
 
