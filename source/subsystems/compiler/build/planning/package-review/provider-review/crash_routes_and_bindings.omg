@@ -1,0 +1,374 @@
+// Package review provider crash-route matching, semantic binding nominations, and row joining.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/{providers/crash_and_callables.rs, semantic_bindings.rs, provider_rows.rs}` 1:1.
+
+public const CRASH_GUARD_TRUTH: u8 = 0u8;
+public const CRASH_GUARD_PREDICATE: u8 = 1u8;
+
+public const HOST_SERVICE_NAME_OTHER: u8 = 0u8;
+public const HOST_SERVICE_NAME_FILESYSTEM: u8 = 1u8;
+public const HOST_SERVICE_NAME_TIME: u8 = 2u8;
+
+public const HOST_SERVICE_STATUS_OK: u8 = 0u8;
+public const HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE: u8 = 1u8;
+public const HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION: u8 = 2u8;
+public const HOST_SERVICE_STATUS_MISSING_PRODUCT_DECLARATION: u8 = 3u8;
+
+public const ROW_JOIN_OK: u8 = 0u8;
+public const ROW_JOIN_MISSING_OR_MISMATCHED_ROW: u8 = 1u8;
+public const ROW_JOIN_EXTRA_REVIEWED_ROW: u8 = 2u8;
+
+public data CrashRouteEntry [copy] {
+    cause: u8;
+    guard_kind: u8;
+    first_formal_position: u64;
+    second_formal_position: u64;
+    formal_positions_valid: bool;
+}
+
+public data BoundaryTraitCandidate [copy] {
+    name_tag: u8;
+    has_owner: bool;
+    is_referenced_service: bool;
+    service_identity: u64;
+    in_product_scope: bool;
+    declaration_identity: u64;
+}
+
+public data HostServiceSelectionResult [copy] {
+    status: u8;
+    has_filesystem_host: bool;
+    filesystem_declaration: u64;
+    has_time_host: bool;
+    time_declaration: u64;
+}
+
+public data PlanAdapterRowSummary [copy] {
+    is_checked_adapter: bool;
+    plan_name_hash: u64;
+    requirement_hash: u64;
+}
+
+public data ReviewedCandidateRowSummary [copy] {
+    plan_name_hash: u64;
+    requirement_hash: u64;
+}
+
+machine required_has_unconditional_cause(
+    required_routes: @[CrashRouteEntry],
+    required_count: u64,
+    cause: u8,
+    route_index: u64
+) -> bool
+    requires required_count <= required_routes.length
+    requires route_index <= required_count
+    terminates by required_count - route_index
+{
+    match route_index < required_count {
+        true -> {
+            let entry: CrashRouteEntry = required_routes[route_index];
+            match entry.cause == cause && entry.guard_kind == CRASH_GUARD_TRUTH {
+                true -> true,
+                false -> required_has_unconditional_cause(required_routes, required_count, cause, route_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine required_allows_predicate_entry(
+    required_routes: @[CrashRouteEntry],
+    required_count: u64,
+    supplied_entry: CrashRouteEntry,
+    route_index: u64
+) -> bool
+    requires required_count <= required_routes.length
+    requires route_index <= required_count
+    terminates by required_count - route_index
+{
+    match route_index < required_count {
+        true -> {
+            let entry: CrashRouteEntry = required_routes[route_index];
+            let matched: bool = entry.cause == supplied_entry.cause && (entry.guard_kind == CRASH_GUARD_TRUTH || (entry.guard_kind == CRASH_GUARD_PREDICATE
+                && entry.first_formal_position == supplied_entry.first_formal_position && entry.second_formal_position == supplied_entry.second_formal_position));
+            match matched {
+                true -> true,
+                false -> required_allows_predicate_entry(required_routes, required_count, supplied_entry, route_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_supplied_routes_step(
+    supplied_routes: @[CrashRouteEntry],
+    supplied_count: u64,
+    required_routes: @[CrashRouteEntry],
+    required_count: u64,
+    route_index: u64
+) -> bool
+    requires supplied_count <= supplied_routes.length
+    requires route_index <= supplied_count
+    requires required_count <= required_routes.length
+    terminates by supplied_count - route_index
+{
+    match route_index < supplied_count {
+        true -> {
+            let supplied_entry: CrashRouteEntry = supplied_routes[route_index];
+            let allowed: bool = match supplied_entry.guard_kind == CRASH_GUARD_TRUTH {
+                true -> required_has_unconditional_cause(required_routes, required_count, supplied_entry.cause, 0u64),
+                false ->
+                    match supplied_entry.formal_positions_valid {
+                        false -> false,
+                        true -> required_allows_predicate_entry(required_routes, required_count, supplied_entry, 0u64)
+                    }
+            };
+            match allowed {
+                true -> check_supplied_routes_step(supplied_routes, supplied_count, required_routes, required_count, route_index + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public machine crash_routes_within(
+    signatures_match_and_formals_distinct: bool,
+    supplied_routes: @[CrashRouteEntry],
+    supplied_count: u64,
+    required_routes: @[CrashRouteEntry],
+    required_count: u64
+) -> bool
+    requires supplied_count <= supplied_routes.length
+    requires required_count <= required_routes.length
+{
+    match signatures_match_and_formals_distinct {
+        false -> false,
+        true -> check_supplied_routes_step(supplied_routes, supplied_count, required_routes, required_count, 0u64)
+    }
+}
+
+machine scan_host_service_traits_step(
+    candidates: @[BoundaryTraitCandidate],
+    candidate_count: u64,
+    candidate_index: u64,
+    has_fs_ref: bool,
+    fs_service_id: u64,
+    has_fs_product: bool,
+    fs_decl_id: u64,
+    has_time_ref: bool,
+    time_service_id: u64,
+    has_time_product: bool,
+    time_decl_id: u64
+) -> HostServiceSelectionResult
+    requires candidate_count <= candidates.length
+    requires candidate_index <= candidate_count
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        true -> {
+            let item: BoundaryTraitCandidate = candidates[candidate_index];
+            match !item.has_owner || !item.is_referenced_service || item.name_tag == HOST_SERVICE_NAME_OTHER {
+                true ->
+                    scan_host_service_traits_step(
+                        candidates,
+                        candidate_count,
+                        candidate_index + 1u64,
+                        has_fs_ref,
+                        fs_service_id,
+                        has_fs_product,
+                        fs_decl_id,
+                        has_time_ref,
+                        time_service_id,
+                        has_time_product,
+                        time_decl_id
+                    ),
+                false ->
+                    match item.name_tag == HOST_SERVICE_NAME_FILESYSTEM {
+                        true ->
+                            match has_fs_ref && fs_service_id != item.service_identity {
+                                true ->
+                                    HostServiceSelectionResult {
+                                        status: HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE,
+                                        has_filesystem_host: false,
+                                        filesystem_declaration: 0u64,
+                                        has_time_host: false,
+                                        time_declaration: 0u64
+                                    },
+                                false ->
+                                    match item.in_product_scope && has_fs_product {
+                                        true ->
+                                            HostServiceSelectionResult {
+                                                status: HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION,
+                                                has_filesystem_host: false,
+                                                filesystem_declaration: 0u64,
+                                                has_time_host: false,
+                                                time_declaration: 0u64
+                                            },
+                                        false -> {
+                                            let next_has_fs_product: bool = has_fs_product || item.in_product_scope;
+                                            let next_fs_decl: u64 = match item.in_product_scope {
+                                                true -> item.declaration_identity,
+                                                false -> fs_decl_id
+                                            };
+                                            scan_host_service_traits_step(
+                                                candidates,
+                                                candidate_count,
+                                                candidate_index + 1u64,
+                                                true,
+                                                item.service_identity,
+                                                next_has_fs_product,
+                                                next_fs_decl,
+                                                has_time_ref,
+                                                time_service_id,
+                                                has_time_product,
+                                                time_decl_id
+                                            )
+                                        }
+                                    }
+                            },
+                        false ->
+                            match has_time_ref && time_service_id != item.service_identity {
+                                true ->
+                                    HostServiceSelectionResult {
+                                        status: HOST_SERVICE_STATUS_AMBIGUOUS_REFERENCE,
+                                        has_filesystem_host: false,
+                                        filesystem_declaration: 0u64,
+                                        has_time_host: false,
+                                        time_declaration: 0u64
+                                    },
+                                false ->
+                                    match item.in_product_scope && has_time_product {
+                                        true ->
+                                            HostServiceSelectionResult {
+                                                status: HOST_SERVICE_STATUS_DUPLICATE_PRODUCT_DECLARATION,
+                                                has_filesystem_host: false,
+                                                filesystem_declaration: 0u64,
+                                                has_time_host: false,
+                                                time_declaration: 0u64
+                                            },
+                                        false -> {
+                                            let next_has_time_product: bool = has_time_product || item.in_product_scope;
+                                            let next_time_decl: u64 = match item.in_product_scope {
+                                                true -> item.declaration_identity,
+                                                false -> time_decl_id
+                                            };
+                                            scan_host_service_traits_step(
+                                                candidates,
+                                                candidate_count,
+                                                candidate_index + 1u64,
+                                                has_fs_ref,
+                                                fs_service_id,
+                                                has_fs_product,
+                                                fs_decl_id,
+                                                true,
+                                                item.service_identity,
+                                                next_has_time_product,
+                                                next_time_decl
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+            }
+        },
+        false ->
+            match (has_fs_ref && !has_fs_product) || (has_time_ref && !has_time_product) {
+                true ->
+                    HostServiceSelectionResult {
+                        status: HOST_SERVICE_STATUS_MISSING_PRODUCT_DECLARATION,
+                        has_filesystem_host: false,
+                        filesystem_declaration: 0u64,
+                        has_time_host: false,
+                        time_declaration: 0u64
+                    },
+                false ->
+                    HostServiceSelectionResult {
+                        status: HOST_SERVICE_STATUS_OK,
+                        has_filesystem_host: has_fs_ref,
+                        filesystem_declaration: fs_decl_id,
+                        has_time_host: has_time_ref,
+                        time_declaration: time_decl_id
+                    }
+            }
+    }
+}
+
+public machine select_host_service_roles_single_pass(
+    has_any_referenced_service: bool,
+    candidates: @[BoundaryTraitCandidate],
+    candidate_count: u64
+) -> HostServiceSelectionResult
+    requires candidate_count <= candidates.length
+{
+    match has_any_referenced_service {
+        false ->
+            HostServiceSelectionResult {
+                status: HOST_SERVICE_STATUS_OK,
+                has_filesystem_host: false,
+                filesystem_declaration: 0u64,
+                has_time_host: false,
+                time_declaration: 0u64
+            },
+        true -> scan_host_service_traits_step(candidates, candidate_count, 0u64, false, 0u64, false, 0u64, false, 0u64, false, 0u64)
+    }
+}
+
+machine join_provider_rows_step(
+    plan_rows: @[PlanAdapterRowSummary],
+    plan_row_count: u64,
+    plan_row_index: u64,
+    reviewed_rows: @[ReviewedCandidateRowSummary],
+    reviewed_row_count: u64,
+    reviewed_row_index: u64
+) -> u8
+    requires plan_row_count <= plan_rows.length
+    requires plan_row_index <= plan_row_count
+    requires reviewed_row_count <= reviewed_rows.length
+    requires reviewed_row_index <= reviewed_row_count
+    terminates by plan_row_count - plan_row_index
+{
+    match plan_row_index < plan_row_count {
+        true -> {
+            let plan_row: PlanAdapterRowSummary = plan_rows[plan_row_index];
+            match plan_row.is_checked_adapter {
+                false -> join_provider_rows_step(plan_rows, plan_row_count, plan_row_index + 1u64, reviewed_rows, reviewed_row_count, reviewed_row_index),
+                true ->
+                    match reviewed_row_index < reviewed_row_count {
+                        false -> ROW_JOIN_MISSING_OR_MISMATCHED_ROW,
+                        true -> {
+                            let reviewed: ReviewedCandidateRowSummary = reviewed_rows[reviewed_row_index];
+                            match reviewed.plan_name_hash == plan_row.plan_name_hash && reviewed.requirement_hash == plan_row.requirement_hash {
+                                false -> ROW_JOIN_MISSING_OR_MISMATCHED_ROW,
+                                true ->
+                                    join_provider_rows_step(
+                                        plan_rows,
+                                        plan_row_count,
+                                        plan_row_index + 1u64,
+                                        reviewed_rows,
+                                        reviewed_row_count,
+                                        reviewed_row_index + 1u64
+                                    )
+                            }
+                        }
+                    }
+            }
+        },
+        false ->
+            match reviewed_row_index == reviewed_row_count {
+                true -> ROW_JOIN_OK,
+                false -> ROW_JOIN_EXTRA_REVIEWED_ROW
+            }
+    }
+}
+
+public machine join_provider_candidate_rows(
+    plan_rows: @[PlanAdapterRowSummary],
+    plan_row_count: u64,
+    reviewed_rows: @[ReviewedCandidateRowSummary],
+    reviewed_row_count: u64
+) -> u8
+    requires plan_row_count <= plan_rows.length
+    requires reviewed_row_count <= reviewed_rows.length
+{
+    join_provider_rows_step(plan_rows, plan_row_count, 0u64, reviewed_rows, reviewed_row_count, 0u64)
+}

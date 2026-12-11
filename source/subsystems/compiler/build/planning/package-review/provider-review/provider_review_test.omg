@@ -1,0 +1,96 @@
+use crash_routes_and_bindings.omg as provider_review;
+use physical_calling.omg;
+
+public trait BuildPlanningProviderReviewTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_crash_routes_host_services_and_row_join()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    let supplied_eq_01: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
+    let required_eq_01: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
+    let required_eq_02: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 2u64, formal_positions_valid: true }];
+    let required_unconditional: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_TRUTH, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
+    require_true(|provider_review|::crash_routes_within(true, @supplied_eq_01[..], 1u64, @required_eq_01[..], 1u64));
+    require_true(|provider_review|::crash_routes_within(true, @supplied_eq_01[..], 1u64, @required_unconditional[..], 1u64));
+    require_true(!|provider_review|::crash_routes_within(true, @supplied_eq_01[..], 1u64, @required_eq_02[..], 1u64));
+    require_true(!|provider_review|::crash_routes_within(true, @required_unconditional[..], 1u64, @required_eq_01[..], 1u64));
+
+    let traits: [|provider_review|::BoundaryTraitCandidate; 2] = [
+        |provider_review|::BoundaryTraitCandidate {
+            name_tag: |provider_review|::HOST_SERVICE_NAME_FILESYSTEM,
+            has_owner: true,
+            is_referenced_service: true,
+            service_identity: 10u64,
+            in_product_scope: true,
+            declaration_identity: 100u64
+        },
+        |provider_review|::BoundaryTraitCandidate {
+            name_tag: |provider_review|::HOST_SERVICE_NAME_TIME,
+            has_owner: true,
+            is_referenced_service: true,
+            service_identity: 20u64,
+            in_product_scope: true,
+            declaration_identity: 200u64
+        }
+    ];
+    let selected: |provider_review|::HostServiceSelectionResult = |provider_review|::select_host_service_roles_single_pass(true, @traits[..], 2u64);
+    require_true(selected.status == |provider_review|::HOST_SERVICE_STATUS_OK);
+    require_true(selected.has_filesystem_host && selected.filesystem_declaration == 100u64);
+    require_true(selected.has_time_host && selected.time_declaration == 200u64);
+
+    let plan_rows: [|provider_review|::PlanAdapterRowSummary; 3] = [
+        |provider_review|::PlanAdapterRowSummary {
+            is_checked_adapter: true,
+            plan_name_hash: 1u64,
+            requirement_hash: 11u64
+        },
+        |provider_review|::PlanAdapterRowSummary {
+            is_checked_adapter: false,
+            plan_name_hash: 1u64,
+            requirement_hash: 12u64
+        },
+        |provider_review|::PlanAdapterRowSummary {
+            is_checked_adapter: true,
+            plan_name_hash: 2u64,
+            requirement_hash: 21u64
+        }
+    ];
+    let reviewed_rows: [|provider_review|::ReviewedCandidateRowSummary; 2] = [
+        |provider_review|::ReviewedCandidateRowSummary { plan_name_hash: 1u64, requirement_hash: 11u64 },
+        |provider_review|::ReviewedCandidateRowSummary { plan_name_hash: 2u64, requirement_hash: 21u64 }
+    ];
+    require_true(|provider_review|::join_provider_candidate_rows(@plan_rows[..], 3u64, @reviewed_rows[..], 2u64) == |provider_review|::ROW_JOIN_OK);
+    require_true(|provider_review|::join_provider_candidate_rows(@plan_rows[..], 3u64, @reviewed_rows[..], 1u64) == |provider_review|::ROW_JOIN_MISSING_OR_MISMATCHED_ROW);
+}
+
+public machine test_physical_calling_projection()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|physical_calling|::project_machine_state_set_mask(1023u16) == 511u16);
+    require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_VECTOR_128) == |physical_calling|::POLICY_VALUE_CLASS_INTEGER);
+    require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_FLOAT) == |physical_calling|::POLICY_VALUE_CLASS_FLOAT);
+    require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_SYSTEM_V_AGGREGATE) == |physical_calling|::POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE);
+}

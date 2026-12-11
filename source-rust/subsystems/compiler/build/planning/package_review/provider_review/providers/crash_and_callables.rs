@@ -85,6 +85,42 @@ fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> 
     {
         return false;
     }
+    let has_predicate_guard = supplied.routes.iter().any(|route| {
+        route
+            .alternatives
+            .iter()
+            .any(|guard| matches!(guard, CrashRouteGuard::Predicate(_)))
+    });
+    if !has_predicate_guard {
+        let mut scalar_ids: Vec<_> = Vec::with_capacity(supplied.scalars.len());
+        for (source, target) in supplied.scalars.iter().zip(required.scalars) {
+            if source.scalar_type != target.scalar_type {
+                return false;
+            }
+            scalar_ids.push(source.id);
+        }
+        scalar_ids.sort_unstable();
+        if scalar_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return false;
+        }
+        let mut place_ids: Vec<_> = Vec::with_capacity(supplied.structural.len());
+        for (source, target) in supplied.structural.iter().zip(required.structural) {
+            if source.position != target.position
+                || source.structural_type != target.structural_type
+            {
+                return false;
+            }
+            place_ids.push(source.place);
+        }
+        place_ids.sort_unstable();
+        if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return false;
+        }
+        return supplied
+            .routes
+            .iter()
+            .all(|route| route.alternatives.is_empty() || unconditional(route.cause));
+    }
     let mut values = Vec::with_capacity(supplied.scalars.len());
     for (source, target) in supplied.scalars.iter().zip(required.scalars) {
         if source.scalar_type != target.scalar_type {
