@@ -592,6 +592,21 @@ impl<'a> Permissions<'_, 'a> {
         Ok(result)
     }
 
+    fn is_extent_access_view_boundary(
+        &self,
+        boundary_id: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<terminal_psi::StructuralAccess> {
+        let boundary = self.module.boundary_machine(boundary_id)?;
+        let decl = boundary.declaration.as_ref()?;
+        if decl.execution != terminal_psi::CheckedBoundaryExecution::AccessView {
+            return None;
+        }
+        let param0 = boundary.structural_parameters.first()?;
+        let ty = self.analysis.type_index().find(param0.structural_type)?;
+        (self.module.identities.text(ty.declaration_identity) == Some("toolchain::Extent"))
+            .then_some(param0.access)
+    }
+
     fn resolve_callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
@@ -611,6 +626,7 @@ impl<'a> Permissions<'_, 'a> {
                         decl.execution,
                         terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                     ))
+                    || self.is_extent_access_view_boundary(provider.boundary).is_some()
         ) {
             return Ok(SubjectCallers::default());
         }
@@ -1272,6 +1288,34 @@ impl<'a> Permissions<'_, 'a> {
                         &mut requirements,
                     );
                 }
+            } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
+                && let Some(view_access) = self.is_extent_access_view_boundary(provider.boundary)
+                && let Some(boundary) = self.module.boundary_machine(provider.boundary)
+            {
+                if view_access == terminal_psi::StructuralAccess::SharedBorrow
+                    && operation.reads_and_writes().1
+                {
+                    return Err(failure(
+                        subject.machine,
+                        "immutable access view storage cannot be modified",
+                    ));
+                }
+                if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
+                    self.policy_requirements(
+                        subject.machine,
+                        &[],
+                        &result.qualifications,
+                        result.projected_qualifications.iter(),
+                        include_contents,
+                        &mut requirements,
+                    )?;
+                    self.scalar_policy_requirements(
+                        result.structural_type,
+                        &[],
+                        include_contents,
+                        &mut requirements,
+                    );
+                }
             } else if !retained {
                 let query = self.query(subject.machine, &subject.source)?;
                 self.requirements(
@@ -1359,9 +1403,10 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(accesses) =
-                operation.and_then(|op| self.compiler_owned_argument_accesses(op, call))
-            {
+            if let Some(accesses) = operation.and_then(|op| {
+                self.compiler_owned_argument_accesses(op, call)
+                    .or_else(|| self.access_view_accessor_argument_accesses(op, call))
+            }) {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
@@ -2050,6 +2095,9 @@ impl<'a> Permissions<'_, 'a> {
                                             terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                                         )
                                     })
+                                    || self
+                                        .is_extent_access_view_boundary(provider.boundary)
+                                        .is_some()
                             }))
                         .then_some(origins)
                     });

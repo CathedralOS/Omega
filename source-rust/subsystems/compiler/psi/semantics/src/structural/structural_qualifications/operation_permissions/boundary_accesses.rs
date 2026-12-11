@@ -181,6 +181,145 @@ impl Permissions<'_, '_> {
         Some(accesses)
     }
 
+    /// Generated `AccessView` field accessor boundaries (`read`, `write`,
+    /// `swap`, `take`) registered in `module.access.access_view_plans`.
+    /// Each accessor touches only its target view borrow (parameter 0) with the
+    /// exact operation kind matching its `TerminalAccessorKind` (and reads any
+    /// owned value argument at parameter 1), so `memory_query` still enforces
+    /// every access policy rule on both the view and any underlying storage.
+    pub(super) fn access_view_accessor_argument_accesses(
+        &self,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+    ) -> Option<Vec<BoundaryAccess>> {
+        let OperationKind::BoundaryCall {
+            boundary,
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return None;
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id) {
+            return None;
+        }
+        let DescriptorInvocationTarget::Provider {
+            effects,
+            write_effect,
+            ..
+        } = &call.target
+        else {
+            return None;
+        };
+        if !effects.is_empty() {
+            return None;
+        }
+        let mut matching_accessors = self
+            .module
+            .access
+            .access_view_plans
+            .iter()
+            .flat_map(|plan| {
+                plan.fields.iter().flat_map(move |field| {
+                    field
+                        .operations
+                        .iter()
+                        .filter(move |op| op.boundary == *boundary)
+                        .map(|op| op.kind)
+                })
+            });
+        let (Some(kind), None) = (matching_accessors.next(), matching_accessors.next()) else {
+            return None;
+        };
+        let expected_write_effect = match kind {
+            terminal_psi::TerminalAccessorKind::Read => ProviderWriteEffect::None,
+            terminal_psi::TerminalAccessorKind::Write
+            | terminal_psi::TerminalAccessorKind::Swap
+            | terminal_psi::TerminalAccessorKind::Take => ProviderWriteEffect::AccessViewWrite,
+        };
+        if *write_effect != expected_write_effect {
+            return None;
+        }
+        let header = self.module.boundary_machine(*boundary)?;
+        if header.attachment.is_some()
+            || !header.published_service_ceiling.is_empty()
+            || !header.fixed_service_reach.is_empty()
+            || header.service_reach_is_installation_bound
+            || !header.published_synchronous_entries.is_empty()
+            || !header.reference_outputs.is_empty()
+            || header.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+            || structural_arguments.is_empty()
+            || structural_arguments.len() > 2
+        {
+            return None;
+        }
+        let expected_arg0_access = match kind {
+            terminal_psi::TerminalAccessorKind::Read => {
+                terminal_psi::StructuralAccess::SharedBorrow
+            }
+            terminal_psi::TerminalAccessorKind::Write
+            | terminal_psi::TerminalAccessorKind::Swap
+            | terminal_psi::TerminalAccessorKind::Take => {
+                terminal_psi::StructuralAccess::MutableBorrow
+            }
+        };
+        for (index, (formal, actual)) in header
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .enumerate()
+        {
+            if formal.access != actual.access {
+                return None;
+            }
+            if index == 0 && formal.access != expected_arg0_access {
+                return None;
+            }
+            if index == 1 && formal.access != terminal_psi::StructuralAccess::Owned {
+                return None;
+            }
+        }
+        let mut accesses = Vec::with_capacity(structural_arguments.len() + 1);
+        let target_query = call.argument_contents[0].clone()?;
+        match kind {
+            terminal_psi::TerminalAccessorKind::Read => {
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Read,
+                    query: target_query,
+                    bytes: None,
+                });
+            }
+            terminal_psi::TerminalAccessorKind::Write => {
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Write,
+                    query: target_query,
+                    bytes: None,
+                });
+            }
+            terminal_psi::TerminalAccessorKind::Swap | terminal_psi::TerminalAccessorKind::Take => {
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Read,
+                    query: target_query.clone(),
+                    bytes: None,
+                });
+                accesses.push(BoundaryAccess {
+                    operation: AccessOperation::Write,
+                    query: target_query,
+                    bytes: None,
+                });
+            }
+        }
+        if let Some(value_query) = call.argument_contents.get(1) {
+            accesses.push(BoundaryAccess {
+                operation: AccessOperation::Read,
+                query: value_query.clone()?,
+                bytes: None,
+            });
+        }
+        Some(accesses)
+    }
+
     /// A bodyless declaration (such as a generic `boundary machine` or trait
     /// requirement during generic body checking) that has no service reach, no
     /// synchronous entries, no suspension or blocking, only non-address scalar
