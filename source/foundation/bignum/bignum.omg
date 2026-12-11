@@ -123,7 +123,7 @@ machine u64_mul_wide(
     Mul64Pair { lo: lo, hi: hi }
 }
 
-machine clz64(
+public machine clz64(
     x: u64
 ) -> u64
     ensures result <= 64
@@ -518,7 +518,9 @@ public machine bi_abs(
 
 public machine bi_bit_length(
     a: BigInt
-) -> u64 {
+) -> u64
+    ensures result <= 1024
+{
     let n: u64 = a.len as u64;
     transition a.overflow == 0 && n >= 1 && n <= 16 {
         true -> calc(a, n),
@@ -529,6 +531,7 @@ public machine bi_bit_length(
         n: u64
     ) -> u64
         requires n >= 1, n <= 16
+        ensures result <= 1024
     {
         let top: u64 = a.limbs[n - 1];
         let lz: u64 = clz64(top);
@@ -1228,11 +1231,7 @@ public machine bi_shl_bits(
         a: BigInt,
         bits: u64
     ) -> BigInt {
-        let bl0: u64 = bi_bit_length(a);
-        let bl: u64 = match bl0 <= 1024 {
-            true -> bl0,
-            _ -> 1024
-        };
+        let bl: u64 = bi_bit_length(a);
         transition bits > 1024 || bl + bits > 1024 {
             true -> bi_overflow(),
             _ -> do_shl(a, bits)
@@ -1919,6 +1918,46 @@ public machine br_negate(
     }
 }
 
+machine cmp_mul64_pair(
+    a: Mul64Pair,
+    b: Mul64Pair
+) -> u8 {
+    match a.hi < b.hi {
+        true -> CMP_LT,
+        _ ->
+            match a.hi > b.hi {
+                true -> CMP_GT,
+                _ ->
+                    match a.lo < b.lo {
+                        true -> CMP_LT,
+                        _ ->
+                            match a.lo > b.lo {
+                                true -> CMP_GT,
+                                _ -> CMP_EQ
+                            }
+                    }
+            }
+    }
+}
+
+machine apply_sign_cmp(
+    mag_ord: u8,
+    negative: bool
+) -> u8 {
+    match negative {
+        true ->
+            match mag_ord == CMP_LT {
+                true -> CMP_GT,
+                _ ->
+                    match mag_ord == CMP_GT {
+                        true -> CMP_LT,
+                        _ -> mag_ord
+                    }
+            },
+        _ -> mag_ord
+    }
+}
+
 public machine br_cmp(
     a: BigRational,
     b: BigRational
@@ -1941,11 +1980,40 @@ public machine br_cmp(
                                                 true -> CMP_LT,
                                                 _ -> CMP_GT
                                             },
-                                        _ -> {
-                                            let lhs: BigInt = bi_mul(a.num, b.den);
-                                            let rhs: BigInt = bi_mul(b.num, a.den);
-                                            bi_cmp(lhs, rhs)
-                                        }
+                                        _ ->
+                                            match a.num.overflow == 0 && b.den.overflow == 0 && b.num.overflow == 0 && a.den.overflow == 0 {
+                                                true -> {
+                                                    let neg: bool = a.num.neg != 0;
+                                                    match a.num.len == 1 && b.den.len == 1 && b.num.len == 1 && a.den.len == 1 {
+                                                        true -> {
+                                                            let lhs_pair: Mul64Pair = u64_mul_wide(a.num.limbs[0], b.den.limbs[0]);
+                                                            let rhs_pair: Mul64Pair = u64_mul_wide(b.num.limbs[0], a.den.limbs[0]);
+                                                            apply_sign_cmp(cmp_mul64_pair(lhs_pair, rhs_pair), neg)
+                                                        },
+                                                        _ -> {
+                                                            let left_bits: u64 = bi_bit_length(a.num) + bi_bit_length(b.den);
+                                                            let right_bits: u64 = bi_bit_length(b.num) + bi_bit_length(a.den);
+                                                            match left_bits + 1u64 < right_bits {
+                                                                true -> apply_sign_cmp(CMP_LT, neg),
+                                                                _ ->
+                                                                    match right_bits + 1u64 < left_bits {
+                                                                        true -> apply_sign_cmp(CMP_GT, neg),
+                                                                        _ -> {
+                                                                            let lhs: BigInt = bi_mul(a.num, b.den);
+                                                                            let rhs: BigInt = bi_mul(b.num, a.den);
+                                                                            bi_cmp(lhs, rhs)
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let lhs: BigInt = bi_mul(a.num, b.den);
+                                                    let rhs: BigInt = bi_mul(b.num, a.den);
+                                                    bi_cmp(lhs, rhs)
+                                                }
+                                            }
                                     }
                             }
                     }
@@ -2255,20 +2323,8 @@ machine br_floor_log2(
 ) -> i64
     ensures result >= -2048, result <= 2048
 {
-    let nb0: u64 = bi_bit_length(num);
-    let db0: u64 = bi_bit_length(den);
-    let nb: i64 = (
-        match nb0 <= 1024 {
-            true -> nb0,
-            _ -> 1024
-        }
-    ) as i64;
-    let db: i64 = (
-        match db0 <= 1024 {
-            true -> db0,
-            _ -> 1024
-        }
-    ) as i64;
+    let nb: i64 = bi_bit_length(num) as i64;
+    let db: i64 = bi_bit_length(den) as i64;
     let est: i64 = nb - db;
     // Compare num vs den * 2^est
     let lhs: BigInt = match est < 0 {

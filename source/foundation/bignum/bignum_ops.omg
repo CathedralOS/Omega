@@ -592,33 +592,6 @@ public machine bi_pow10(
     }
 }
 
-machine u64_leading_zeros(
-    x: u64
-) -> u64
-    ensures result <= 64
-{
-    count(x, 0u64, 64u64)
-
-    machine count(
-        v: u64,
-        lz: u64,
-        rem: u64
-    ) -> u64
-        requires lz <= 64 && rem <= 64 && lz + rem == 64
-        ensures result <= 64
-        terminates by rem
-    {
-        transition rem == 0u64 {
-            true -> lz,
-            _ ->
-                match (v >> 63) != 0u64 {
-                    true -> lz,
-                    _ -> count(u64_wrap_shl(v, 1u64), lz + 1u64, rem - 1u64)
-                }
-        }
-    }
-}
-
 machine mag_bit_len(
     a: |bn|::BigInt
 ) -> u64
@@ -632,7 +605,7 @@ machine mag_bit_len(
         true -> 0u64,
         _ -> {
             let top: u64 = a.limbs[la - 1u64];
-            let lz: u64 = u64_leading_zeros(top);
+            let lz: u64 = |bn|::clz64(top);
             (la - 1u64) * 64u64 + (64u64 - lz)
         }
     }

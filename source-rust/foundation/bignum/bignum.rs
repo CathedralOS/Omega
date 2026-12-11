@@ -81,26 +81,9 @@ impl BigInt {
         if self.is_zero() || bits == 0 {
             return self.clone();
         }
-        let word_shift = bits / 64;
-        let bit_shift = bits % 64;
-        let mut magnitude =
-            Vec::with_capacity(word_shift + self.magnitude.len() + usize::from(bit_shift != 0));
-        magnitude.resize(word_shift, 0);
-        if bit_shift == 0 {
-            magnitude.extend_from_slice(&self.magnitude);
-        } else {
-            let mut carry = 0u64;
-            for &limb in &self.magnitude {
-                magnitude.push((limb << bit_shift) | carry);
-                carry = limb >> (64 - bit_shift);
-            }
-            if carry != 0 {
-                magnitude.push(carry);
-            }
-        }
         Self {
             negative: self.negative,
-            magnitude,
+            magnitude: shl_magnitude(&self.magnitude, bits),
         }
         .normalized()
     }
@@ -401,12 +384,7 @@ impl BigInt {
     }
 
     fn power_of_two_exponent(&self) -> Option<usize> {
-        let last = *self.magnitude.last()?;
-        (last.is_power_of_two()
-            && self.magnitude[..self.magnitude.len() - 1]
-                .iter()
-                .all(|limb| *limb == 0))
-        .then(|| (self.magnitude.len() - 1) * 64 + last.trailing_zeros() as usize)
+        power_of_two_exponent_limbs(&self.magnitude)
     }
 
     fn trailing_zero_bits(&self) -> usize {
@@ -420,35 +398,7 @@ impl BigInt {
     }
 
     fn div_rem_power_of_two(&self, other: &Self, divisor_exponent: usize) -> (Self, Self) {
-        let whole_limb_shift = divisor_exponent / 64;
-        let intra_limb_shift = divisor_exponent % 64;
-        let quotient = if whole_limb_shift >= self.magnitude.len() {
-            Vec::new()
-        } else if intra_limb_shift == 0 {
-            self.magnitude[whole_limb_shift..].to_vec()
-        } else {
-            let mut quotient = Vec::with_capacity(self.magnitude.len() - whole_limb_shift);
-            for dividend_limb_index in whole_limb_shift..self.magnitude.len() {
-                let lower_limb_bits = self.magnitude[dividend_limb_index] >> intra_limb_shift;
-                let upper_limb_bits = self
-                    .magnitude
-                    .get(dividend_limb_index + 1)
-                    .copied()
-                    .unwrap_or(0)
-                    << (64 - intra_limb_shift);
-                quotient.push(lower_limb_bits | upper_limb_bits);
-            }
-            quotient
-        };
-        let remainder_limb_count = whole_limb_shift.min(self.magnitude.len());
-        let has_partial_remainder_limb =
-            intra_limb_shift != 0 && whole_limb_shift < self.magnitude.len();
-        let mut remainder =
-            Vec::with_capacity(remainder_limb_count + usize::from(has_partial_remainder_limb));
-        remainder.extend_from_slice(&self.magnitude[..remainder_limb_count]);
-        if has_partial_remainder_limb {
-            remainder.push(self.magnitude[whole_limb_shift] & ((1u64 << intra_limb_shift) - 1));
-        }
+        let (quotient, remainder) = div_rem_power_of_two_limbs(&self.magnitude, divisor_exponent);
         (
             Self {
                 negative: self.negative != other.negative,
@@ -1086,10 +1036,42 @@ impl BigRational {
         match (self.numerator.is_negative(), other.numerator.is_negative()) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
-            _ => self
-                .numerator
-                .mul(&other.denominator)
-                .cmp(&other.numerator.mul(&self.denominator)),
+            (negative, _) => {
+                let magnitude_ordering = if let ([left_num], [right_den], [right_num], [left_den]) = (
+                    self.numerator.magnitude.as_slice(),
+                    other.denominator.magnitude.as_slice(),
+                    other.numerator.magnitude.as_slice(),
+                    self.denominator.magnitude.as_slice(),
+                ) {
+                    (u128::from(*left_num) * u128::from(*right_den))
+                        .cmp(&(u128::from(*right_num) * u128::from(*left_den)))
+                } else {
+                    let left_bits = self
+                        .numerator
+                        .bit_length()
+                        .saturating_add(other.denominator.bit_length());
+                    let right_bits = other
+                        .numerator
+                        .bit_length()
+                        .saturating_add(self.denominator.bit_length());
+                    if left_bits.saturating_add(1) < right_bits {
+                        Ordering::Less
+                    } else if right_bits.saturating_add(1) < left_bits {
+                        Ordering::Greater
+                    } else {
+                        let left_product =
+                            mul_magnitudes(&self.numerator.magnitude, &other.denominator.magnitude);
+                        let right_product =
+                            mul_magnitudes(&other.numerator.magnitude, &self.denominator.magnitude);
+                        cmp_magnitudes(&left_product, &right_product)
+                    }
+                };
+                if negative {
+                    magnitude_ordering.reverse()
+                } else {
+                    magnitude_ordering
+                }
+            }
         }
     }
 
@@ -1244,32 +1226,27 @@ impl BigRational {
             return sign;
         }
 
-        let owned_numerator;
-        let numerator = if self.numerator.negative {
-            owned_numerator = self.numerator.abs();
-            &owned_numerator
-        } else {
-            &self.numerator
-        };
-        let denominator = &self.denominator;
+        let numerator_magnitude = &self.numerator.magnitude;
+        let denominator_magnitude = &self.denominator.magnitude;
         let bias = (1i32 << (exponent_bits - 1)) - 1;
         let minimum_exponent = 1 - bias;
         let maximum_exponent = bias;
         let precision = fraction_bits + 1;
 
-        let mut exponent = numerator.bit_length() as i32 - denominator.bit_length() as i32;
+        let mut exponent =
+            self.numerator.bit_length() as i32 - self.denominator.bit_length() as i32;
         if exponent >= 0 {
             if cmp_shifted_magnitudes(
-                &numerator.magnitude,
-                &denominator.magnitude,
+                numerator_magnitude,
+                denominator_magnitude,
                 exponent as usize,
             ) == Ordering::Less
             {
                 exponent -= 1;
             }
         } else if cmp_shifted_magnitudes(
-            &denominator.magnitude,
-            &numerator.magnitude,
+            denominator_magnitude,
+            numerator_magnitude,
             exponent.unsigned_abs() as usize,
         ) == Ordering::Greater
         {
@@ -1279,8 +1256,8 @@ impl BigRational {
         let (mut significand, subnormal) = if exponent < minimum_exponent {
             (
                 rounded_scaled_quotient(
-                    numerator,
-                    denominator,
+                    numerator_magnitude,
+                    denominator_magnitude,
                     (fraction_bits as i32 - minimum_exponent) as isize,
                     self.is_negative(),
                     rounding,
@@ -1290,8 +1267,8 @@ impl BigRational {
         } else {
             (
                 rounded_scaled_quotient(
-                    numerator,
-                    denominator,
+                    numerator_magnitude,
+                    denominator_magnitude,
                     (precision as i32 - 1 - exponent) as isize,
                     self.is_negative(),
                     rounding,
@@ -1639,33 +1616,116 @@ pub(crate) fn pow10(exponent: usize) -> BigInt {
     result
 }
 
+fn shl_magnitude(limbs: &[u64], bits: usize) -> Vec<u64> {
+    if limbs.is_empty() || bits == 0 {
+        return limbs.to_vec();
+    }
+    let word_shift = bits / 64;
+    let bit_shift = bits % 64;
+    let mut shifted = Vec::with_capacity(word_shift + limbs.len() + usize::from(bit_shift != 0));
+    shifted.resize(word_shift, 0);
+    if bit_shift == 0 {
+        shifted.extend_from_slice(limbs);
+    } else {
+        let mut carry = 0u64;
+        for &limb in limbs {
+            shifted.push((limb << bit_shift) | carry);
+            carry = limb >> (64 - bit_shift);
+        }
+        if carry != 0 {
+            shifted.push(carry);
+        }
+    }
+    while shifted.last() == Some(&0) {
+        shifted.pop();
+    }
+    shifted
+}
+
+fn power_of_two_exponent_limbs(limbs: &[u64]) -> Option<usize> {
+    let last = *limbs.last()?;
+    (last.is_power_of_two() && limbs[..limbs.len() - 1].iter().all(|limb| *limb == 0))
+        .then(|| (limbs.len() - 1) * 64 + last.trailing_zeros() as usize)
+}
+
+fn div_rem_power_of_two_limbs(dividend: &[u64], divisor_exponent: usize) -> (Vec<u64>, Vec<u64>) {
+    let whole_limb_shift = divisor_exponent / 64;
+    let intra_limb_shift = divisor_exponent % 64;
+    let mut quotient = if whole_limb_shift >= dividend.len() {
+        Vec::new()
+    } else if intra_limb_shift == 0 {
+        dividend[whole_limb_shift..].to_vec()
+    } else {
+        let mut quotient = Vec::with_capacity(dividend.len() - whole_limb_shift);
+        for dividend_limb_index in whole_limb_shift..dividend.len() {
+            let lower_limb_bits = dividend[dividend_limb_index] >> intra_limb_shift;
+            let upper_limb_bits = dividend.get(dividend_limb_index + 1).copied().unwrap_or(0)
+                << (64 - intra_limb_shift);
+            quotient.push(lower_limb_bits | upper_limb_bits);
+        }
+        quotient
+    };
+    while quotient.last() == Some(&0) {
+        quotient.pop();
+    }
+    let remainder_limb_count = whole_limb_shift.min(dividend.len());
+    let has_partial_remainder_limb = intra_limb_shift != 0 && whole_limb_shift < dividend.len();
+    let mut remainder =
+        Vec::with_capacity(remainder_limb_count + usize::from(has_partial_remainder_limb));
+    remainder.extend_from_slice(&dividend[..remainder_limb_count]);
+    if has_partial_remainder_limb {
+        remainder.push(dividend[whole_limb_shift] & ((1u64 << intra_limb_shift) - 1));
+    }
+    while remainder.last() == Some(&0) {
+        remainder.pop();
+    }
+    (quotient, remainder)
+}
+
 pub(crate) fn rounded_scaled_quotient(
-    numerator: &BigInt,
-    denominator: &BigInt,
+    numerator: &[u64],
+    denominator: &[u64],
     binary_shift: isize,
     negative: bool,
     rounding: IeeeRounding,
 ) -> u64 {
-    // Only the shifted side needs new storage; the other side is borrowed.
+    // Only a nonzero shift needs new storage; the unshifted side (and both sides at shift == 0) is borrowed.
     let shifted;
-    let (scaled_numerator, scaled_denominator) = if binary_shift >= 0 {
-        shifted = numerator.shl_bits(binary_shift as usize);
-        (&shifted, denominator)
-    } else {
-        shifted = denominator.shl_bits(binary_shift.unsigned_abs());
-        (numerator, &shifted)
+    let (scaled_numerator, scaled_denominator) = match binary_shift.cmp(&0) {
+        Ordering::Equal => (numerator, denominator),
+        Ordering::Greater => {
+            shifted = shl_magnitude(numerator, binary_shift as usize);
+            (shifted.as_slice(), denominator)
+        }
+        Ordering::Less => {
+            shifted = shl_magnitude(denominator, binary_shift.unsigned_abs());
+            (numerator, shifted.as_slice())
+        }
     };
-    let (quotient, remainder) = scaled_numerator
-        .div_rem(scaled_denominator)
-        .expect("rational denominator is nonzero");
-    let mut quotient = quotient.to_u64().expect("IEEE significand fits in one u64");
+    if scaled_denominator == [1] {
+        assert!(
+            scaled_numerator.len() <= 1,
+            "IEEE significand fits in one u64"
+        );
+        return scaled_numerator.first().copied().unwrap_or(0);
+    }
+    let (quotient_limbs, remainder_limbs) =
+        if let Some(bits) = power_of_two_exponent_limbs(scaled_denominator) {
+            div_rem_power_of_two_limbs(scaled_numerator, bits)
+        } else {
+            div_rem_magnitudes(scaled_numerator, scaled_denominator)
+        };
+    assert!(
+        quotient_limbs.len() <= 1,
+        "IEEE significand fits in one u64"
+    );
+    let mut quotient = quotient_limbs.first().copied().unwrap_or(0);
     let increment = match rounding {
         IeeeRounding::NearestTiesToEven => {
-            if remainder.is_zero() {
+            if remainder_limbs.is_empty() {
                 false
             } else {
-                match cmp_shifted_magnitudes(&scaled_denominator.magnitude, &remainder.magnitude, 1)
-                {
+                match cmp_shifted_magnitudes(scaled_denominator, &remainder_limbs, 1) {
                     Ordering::Less => true,
                     Ordering::Equal => quotient & 1 == 1,
                     Ordering::Greater => false,
@@ -1673,8 +1733,8 @@ pub(crate) fn rounded_scaled_quotient(
             }
         }
         IeeeRounding::TowardZero => false,
-        IeeeRounding::TowardPositive => !negative && !remainder.is_zero(),
-        IeeeRounding::TowardNegative => negative && !remainder.is_zero(),
+        IeeeRounding::TowardPositive => !negative && !remainder_limbs.is_empty(),
+        IeeeRounding::TowardNegative => negative && !remainder_limbs.is_empty(),
     };
     if increment {
         quotient += 1;

@@ -352,10 +352,36 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     let sum_p: |bn|::BigRational = |bn|::br_add(|bn|::br_new(|bn|::bi_one(), p600), |bn|::br_new(|bn|::bi_one(), p608));
     require_true(sum_p.valid != 0 && |bn|::bi_eq(sum_p.num, |bn|::bi_from_u64(257u64)) && |bn|::bi_eq(sum_p.den, p608));
 
-    // Zero & opposite-sign br_cmp fast paths + single-limb non-negative bi_bitwise fast path.
+    // Zero, opposite-sign, single-limb wide-mul, and multi-limb bit-length br_cmp fast paths.
     require_true(|bn|::br_cmp(|bn|::br_zero(), one_sixth) == |bn|::CMP_LT);
     require_true(|bn|::br_cmp(|bn|::br_zero(), |bn|::br_negate(one_sixth)) == |bn|::CMP_GT);
     require_true(|bn|::br_cmp(one_sixth, |bn|::br_negate(one_tenth)) == |bn|::CMP_GT);
+    require_true(|bn|::clz64(0u64) == 64u64 && |bn|::clz64(1u64) == 63u64 && |bn|::clz64(18446744073709551615u64) == 0u64);
+    let max_m1: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_u64(18446744073709551615u64), |bn|::bi_from_u64(18446744073709551614u64));
+    let m1_m2: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_u64(18446744073709551614u64), |bn|::bi_from_u64(18446744073709551613u64));
+    require_true(|bn|::br_cmp(max_m1, m1_m2) == |bn|::CMP_LT);
+    require_true(|bn|::br_cmp(|bn|::br_negate(max_m1), |bn|::br_negate(m1_m2)) == |bn|::CMP_GT);
+    let big_cmp_a: |bn|::BigRational = |bn|::br_new(
+        |bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 120u64),
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(5u64), 60u64), |bn|::bi_one())
+    );
+    let big_cmp_b: |bn|::BigRational = |bn|::br_new(
+        |bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 125u64),
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(5u64), 60u64), |bn|::bi_from_u64(3u64))
+    );
+    require_true(|bn|::br_cmp(big_cmp_a, big_cmp_b) == |bn|::CMP_LT);
+    require_true(|bn|::br_cmp(|bn|::br_negate(big_cmp_a), |bn|::br_negate(big_cmp_b)) == |bn|::CMP_GT);
+    // Adjacent bit-length boundary (left_bits + 1 == right_bits, yet left > right).
+    let near_l: |bn|::BigRational = |bn|::br_new(
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 70u64), |bn|::bi_one()),
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(2u64), 70u64), |bn|::bi_one())
+    );
+    let near_r: |bn|::BigRational = |bn|::br_new(
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(4u64), 70u64), |bn|::bi_one()),
+        |bn|::bi_add(|bn|::bi_shl_bits(|bn|::bi_from_u64(3u64), 70u64), |bn|::bi_one())
+    );
+    require_true(|bn|::br_cmp(near_l, near_r) == |bn|::CMP_GT);
+    require_true(|bn|::br_cmp(|bn|::br_negate(near_l), |bn|::br_negate(near_r)) == |bn|::CMP_LT);
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 0u8), |bn|::bi_from_u64(8u64)));
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 1u8), |bn|::bi_from_u64(14u64)));
     require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 2u8), |bn|::bi_from_u64(6u64)));
