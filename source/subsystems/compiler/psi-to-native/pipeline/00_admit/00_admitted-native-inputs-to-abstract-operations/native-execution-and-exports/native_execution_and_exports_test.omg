@@ -1,0 +1,222 @@
+use native_execution_and_exports.omg;
+
+public trait AdmitNativeExecutionAndExportsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_direct_external_binding_merge()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    let empty_slot: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 0u64,
+        requirement_identity_hash: 0u64,
+        payload_digest_hash: 0u64
+    };
+    let binding_a: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 100u64,
+        payload_digest_hash: 500u64
+    };
+    let binding_a_competing: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 100u64,
+        payload_digest_hash: 999u64
+    };
+    let binding_b: |native_execution_and_exports|::ExternalBindingSlot = |native_execution_and_exports|::ExternalBindingSlot {
+        target_id: 1u64,
+        requirement_identity_hash: 200u64,
+        payload_digest_hash: 600u64
+    };
+
+    let existing: [|native_execution_and_exports|::ExternalBindingSlot; 12] = [
+        binding_a,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|native_execution_and_exports|::classify_direct_external_binding_merge(binding_a, existing, 1u64) == |native_execution_and_exports|::EXTERNAL_MERGE_IDENTICAL_EXISTING);
+    assert_true(|native_execution_and_exports|::classify_direct_external_binding_merge(binding_b, existing, 1u64) == |native_execution_and_exports|::EXTERNAL_MERGE_INSERT_NEW);
+    assert_true(|native_execution_and_exports|::classify_direct_external_binding_merge(binding_a_competing, existing, 1u64) == |native_execution_and_exports|::EXTERNAL_MERGE_REFUSE_COMPETING);
+
+    let duplicate_existing: [|native_execution_and_exports|::ExternalBindingSlot; 12] = [
+        binding_a,
+        binding_a,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    assert_true(|native_execution_and_exports|::classify_direct_external_binding_merge(binding_a, duplicate_existing, 2u64) == |native_execution_and_exports|::EXTERNAL_MERGE_REFUSE_COMPETING);
+}
+
+machine test_shared_library_export_resolution()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    let empty_machine: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 0u64,
+        exact_name_hash: 0u64,
+        leaf_name_hash: 0u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
+    };
+    let machine_one: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 11u64,
+        exact_name_hash: 1001u64,
+        leaf_name_hash: 500u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
+    };
+    let machine_two: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 22u64,
+        exact_name_hash: 2002u64,
+        leaf_name_hash: 500u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
+    };
+    let machines: [|native_execution_and_exports|::MachineCandidate; 12] = [
+        machine_one,
+        machine_two,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine
+    ];
+
+    let no_data: |native_execution_and_exports|::ExportMatchRecord = |native_execution_and_exports|::ExportMatchRecord {
+        match_state: |native_execution_and_exports|::MATCH_STATE_NONE,
+        matched_id: 0u64
+    };
+    let unique_data: |native_execution_and_exports|::ExportMatchRecord = |native_execution_and_exports|::ExportMatchRecord {
+        match_state: |native_execution_and_exports|::MATCH_STATE_UNIQUE,
+        matched_id: 77u64
+    };
+
+    // Exact machine match wins over ambiguous leaf hashes.
+    let exact_res: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
+        no_data,
+        1001u64,
+        500u64,
+        true,
+        machines,
+        2u64
+    );
+    assert_true(exact_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_FUNCTION);
+    assert_true(exact_res.resolved_id == 11u64);
+
+    // Ambiguous leaf match with no exact match is refused.
+    let ambiguous_res: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
+        no_data,
+        9999u64,
+        500u64,
+        true,
+        machines,
+        2u64
+    );
+    assert_true(ambiguous_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS);
+
+    // Unique data with no matching machine resolves to data.
+    let data_res: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
+        unique_data,
+        9999u64,
+        888u64,
+        true,
+        machines,
+        2u64
+    );
+    assert_true(data_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_DATA);
+    assert_true(data_res.resolved_id == 77u64);
+
+    // Matching both data and machine is refused.
+    let both_res: |native_execution_and_exports|::ExportResolution = |native_execution_and_exports|::resolve_shared_library_export(
+        unique_data,
+        1001u64,
+        500u64,
+        true,
+        machines,
+        2u64
+    );
+    assert_true(both_res.verdict == |native_execution_and_exports|::EXPORT_TARGET_REFUSE_BOTH_DATA_AND_MACHINE);
+}
+
+machine test_data_only_library_anchor_selection()
+    satisfies AdmitNativeExecutionAndExportsTests::run
+    crashes? Trap
+{
+    let empty_machine: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 0u64,
+        exact_name_hash: 0u64,
+        leaf_name_hash: 0u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
+    };
+    let ordinary_first: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 10u64,
+        exact_name_hash: 1u64,
+        leaf_name_hash: 1u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_OTHER
+    };
+    let unit_zero_param: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 20u64,
+        exact_name_hash: 2u64,
+        leaf_name_hash: 2u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_UNIT_ZERO_PARAM
+    };
+    let explicit_anchor: |native_execution_and_exports|::MachineCandidate = |native_execution_and_exports|::MachineCandidate {
+        machine_id: 30u64,
+        exact_name_hash: 3u64,
+        leaf_name_hash: 3u64,
+        anchor_kind: |native_execution_and_exports|::ANCHOR_KIND_EXPLICIT_DATA_ANCHOR
+    };
+
+    let all_three: [|native_execution_and_exports|::MachineCandidate; 12] = [
+        ordinary_first,
+        unit_zero_param,
+        explicit_anchor,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine,
+        empty_machine
+    ];
+    assert_true(|native_execution_and_exports|::select_data_only_library_anchor(all_three, 3u64) == 30u64);
+    assert_true(|native_execution_and_exports|::select_data_only_library_anchor(all_three, 2u64) == 20u64);
+    assert_true(|native_execution_and_exports|::select_data_only_library_anchor(all_three, 1u64) == 10u64);
+    assert_true(|native_execution_and_exports|::select_data_only_library_anchor(all_three, 0u64) == 0u64);
+}

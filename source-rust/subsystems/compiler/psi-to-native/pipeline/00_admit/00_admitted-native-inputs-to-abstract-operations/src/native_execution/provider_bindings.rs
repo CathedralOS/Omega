@@ -13,6 +13,9 @@ fn selected_intrinsic_provenance<'a>(
     static NON_INTRINSIC_EXECUTION: [Option<
         native_intrinsics::CompilerIntrinsicExecutionIdentity,
     >; 1] = [None];
+    if selection.plans().is_empty() {
+        return Ok(Vec::new());
+    }
     let original_plans = proposal.providers().selection.plans();
     let mut original_order = original_plans
         .iter()
@@ -21,12 +24,7 @@ fn selected_intrinsic_provenance<'a>(
         .collect::<Vec<_>>();
     original_order.sort_unstable_by_key(|(name, _)| *name);
     let direct_leaves = &proposal.providers().direct_boundary_leaves;
-    let mut direct_leaf_order = direct_leaves
-        .iter()
-        .enumerate()
-        .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
-        .collect::<Vec<_>>();
-    direct_leaf_order.sort_unstable_by_key(|(name, _)| *name);
+    let mut direct_leaf_order: Option<Vec<(&str, usize)>> = None;
     selection
         .plans()
         .iter()
@@ -56,9 +54,17 @@ fn selected_intrinsic_provenance<'a>(
                     row_executions,
                 });
             }
-            let leaf_first =
-                direct_leaf_order.partition_point(|(name, _)| *name < plan.name.as_str());
-            let leaf = direct_leaf_order[leaf_first..]
+            let leaf_order = direct_leaf_order.get_or_insert_with(|| {
+                let mut order = direct_leaves
+                    .iter()
+                    .enumerate()
+                    .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
+                    .collect::<Vec<_>>();
+                order.sort_unstable_by_key(|(name, _)| *name);
+                order
+            });
+            let leaf_first = leaf_order.partition_point(|(name, _)| *name < plan.name.as_str());
+            let leaf = leaf_order[leaf_first..]
                 .iter()
                 .take_while(|(name, _)| *name == plan.name.as_str())
                 .map(|(_, pos)| &direct_leaves[*pos])
@@ -148,32 +154,39 @@ pub(super) fn bind(
     direct_demands.dedup();
     let mut direct = Vec::new();
     let mut external_bindings = proposal.providers().external_bindings.clone();
-    for (index, leaf) in proposal
-        .providers()
-        .direct_boundary_leaves
-        .iter()
-        .enumerate()
-    {
-        if leaf.matches_any_requirement(&direct_demands) {
-            direct.push(index);
-            if let direct_boundary_bindings::DirectBoundaryExecution::Foreign(binding) =
-                &leaf.execution
-            {
-                let binding = binding.clone()?;
-                let mut prior = external_bindings.iter().filter(|row| {
-                    row.target_name == binding.target_name
-                        && row.requirement_identity == binding.requirement_identity
-                });
-                match (prior.next(), prior.next()) {
-                    (Some(previous), None) if previous == &binding => {}
-                    (None, None) => external_bindings.push(binding),
-                    _ => {
-                        return Err(vec![
-                            Diagnostic::error(
-                                "direct boundary has competing retained external bindings",
-                            )
-                            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
-                        ]);
+    if !direct_demands.is_empty() {
+        for (index, leaf) in proposal
+            .providers()
+            .direct_boundary_leaves
+            .iter()
+            .enumerate()
+        {
+            if leaf.matches_any_requirement(&direct_demands) {
+                direct.push(index);
+                if let direct_boundary_bindings::DirectBoundaryExecution::Foreign(binding) =
+                    &leaf.execution
+                {
+                    let binding = match binding {
+                        Ok(binding) => binding,
+                        Err(diagnostics) => return Err(diagnostics.clone()),
+                    };
+                    let mut prior = external_bindings.iter().filter(|row| {
+                        row.target_name == binding.target_name
+                            && row.requirement_identity == binding.requirement_identity
+                    });
+                    match (prior.next(), prior.next()) {
+                        (Some(previous), None) if previous == binding => {}
+                        (None, None) => external_bindings.push(binding.clone()),
+                        _ => {
+                            return Err(vec![
+                                Diagnostic::error(
+                                    "direct boundary has competing retained external bindings",
+                                )
+                                .with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::TargetSupplyInvalid,
+                                ),
+                            ]);
+                        }
                     }
                 }
             }
@@ -209,14 +222,15 @@ pub(super) fn bind(
         artifact.view(),
         &proposal.providers().direct_boundary_leaves,
     )?;
-    let mut demands: Vec<String> = demands
-        .into_iter()
-        .map(|identity| {
-            selection
-                .selected_requirement_identity(&identity)
-                .to_owned()
-        })
-        .collect();
+    for identity in &mut demands {
+        let replacement = {
+            let selected = selection.selected_requirement_identity(identity);
+            (selected != identity.as_str()).then(|| selected.to_owned())
+        };
+        if let Some(replacement) = replacement {
+            *identity = replacement;
+        }
+    }
     demands.sort_unstable();
     demands.dedup();
     if std::env::var_os("OMEGA_TRACE_NATIVE_BOUNDARY").is_some() {

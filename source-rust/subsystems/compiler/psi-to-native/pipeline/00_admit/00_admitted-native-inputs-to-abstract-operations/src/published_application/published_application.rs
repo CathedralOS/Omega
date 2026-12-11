@@ -76,6 +76,19 @@ fn prepare_published_application<Publisher>(
             }
             Ok(())
         };
+        enum ExportMatch<T> {
+            None,
+            Unique(T),
+            Ambiguous,
+        }
+        impl<T> ExportMatch<T> {
+            fn record(&mut self, value: T) {
+                *self = match std::mem::replace(self, Self::None) {
+                    Self::None => Self::Unique(value),
+                    Self::Unique(_) | Self::Ambiguous => Self::Ambiguous,
+                };
+            }
+        }
         for export in &mut shared.exports {
             let path = export.declaration_path.as_str();
             let lookup_path = path
@@ -83,34 +96,39 @@ fn prepare_published_application<Publisher>(
                 .and_then(|rest| rest.split_once("|::").map(|(_, tail)| tail))
                 .unwrap_or(path);
             let leaf = lookup_path.rsplit("::").next().unwrap_or(lookup_path);
+            let path_is_unqualified = !path.contains("::");
+            let lookup_is_unqualified = !lookup_path.contains("::");
 
-            let matching_data = publication
-                .exported_data()
-                .iter()
-                .filter(|row| {
-                    row.target == target_name
-                        && (row.declaration_path == path
-                            || (!path.contains("::")
-                                && row.declaration_path.rsplit("::").next() == Some(leaf)))
-                })
-                .collect::<Vec<_>>();
+            let mut matching_data = ExportMatch::None;
+            for row in publication.exported_data() {
+                if row.target == target_name
+                    && (row.declaration_path == path
+                        || (path_is_unqualified
+                            && row.declaration_path.rsplit("::").next() == Some(leaf)))
+                {
+                    matching_data.record(row);
+                }
+            }
 
-            let mut exact = Vec::new();
-            let mut by_leaf = Vec::new();
+            let mut exact = ExportMatch::None;
+            let mut by_leaf = ExportMatch::None;
             for machine in &module.machines {
                 let Some(name) = provenance.exact_name(machine.id) else {
                     continue;
                 };
                 if name == path || name == lookup_path {
-                    exact.push(machine.id);
-                } else if !lookup_path.contains("::") && name.rsplit("::").next() == Some(leaf) {
-                    by_leaf.push(machine.id);
+                    exact.record(machine.id);
+                } else if lookup_is_unqualified && name.rsplit("::").next() == Some(leaf) {
+                    by_leaf.record(machine.id);
                 }
             }
-            let matching_machines = if !exact.is_empty() { exact } else { by_leaf };
+            let matching_machine = match exact {
+                ExportMatch::None => by_leaf,
+                other => other,
+            };
 
-            match (matching_data.as_slice(), matching_machines.as_slice()) {
-                ([data], []) => {
+            match (matching_data, matching_machine) {
+                (ExportMatch::Unique(data), ExportMatch::None) => {
                     let mut relocations = Vec::with_capacity(data.relocations.len());
                     for reloc in &data.relocations {
                         register_machine(
@@ -130,13 +148,16 @@ fn prepare_published_application<Publisher>(
                         relocations,
                     };
                 }
-                ([], [machine_id]) => {
+                (ExportMatch::None, ExportMatch::Unique(machine_id)) => {
                     export.target = target::ForeignSharedLibraryExportTarget::Function {
                         machine_id: machine_id.get(),
                     };
-                    register_machine(&mut export_machines, &mut roots, *machine_id, path)?;
+                    register_machine(&mut export_machines, &mut roots, machine_id, path)?;
                 }
-                ([_, ..], [_, ..]) => {
+                (
+                    ExportMatch::Unique(_) | ExportMatch::Ambiguous,
+                    ExportMatch::Unique(_) | ExportMatch::Ambiguous,
+                ) => {
                     return Err(refuse(format!(
                         "shared library export `{path}` matches both a lowered machine and a data object for target `{target_name}`"
                     )));
@@ -149,21 +170,27 @@ fn prepare_published_application<Publisher>(
             }
         }
         if export_machines.is_empty() && !shared.exports.is_empty() {
-            let anchor = module
-                .machines
-                .iter()
-                .find(|machine| {
-                    provenance
+            let mut explicit_anchor = None;
+            let mut unit_zero_param = None;
+            for machine in &module.machines {
+                if explicit_anchor.is_none()
+                    && provenance
                         .exact_name(machine.id)
                         .is_some_and(|name| name == "@foreign-shared-library-data-anchor")
-                })
-                .or_else(|| {
-                    module.machines.iter().find(|machine| {
-                        machine.parameters.is_empty()
-                            && machine.structural_parameters.is_empty()
-                            && machine.result == terminal_psi::TerminalMachineResult::Unit
-                    })
-                })
+                {
+                    explicit_anchor = Some(machine);
+                    break;
+                }
+                if unit_zero_param.is_none()
+                    && machine.parameters.is_empty()
+                    && machine.structural_parameters.is_empty()
+                    && machine.result == terminal_psi::TerminalMachineResult::Unit
+                {
+                    unit_zero_param = Some(machine);
+                }
+            }
+            let anchor = explicit_anchor
+                .or(unit_zero_param)
                 .or_else(|| module.machines.first());
             if let Some(machine) = anchor {
                 register_machine(
