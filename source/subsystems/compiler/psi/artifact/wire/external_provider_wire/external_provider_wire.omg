@@ -1,0 +1,385 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/semantic_module/external_provider_wire.rs
+//
+// Encodes and decodes ExternalBindingIdentity (tags 2..=6, rejecting retired
+// tags 0/1), ExternalRequirementSchema, ExternalProviderOwner headers, and
+// fail-fast ExternalNumeric presence flags.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_INVALID_TAG: u32 = 3u32;
+public const ERR_STRING_TOO_LONG: u32 = 4u32;
+public const ERR_INVALID_EXTERNAL_NUMERIC: u32 = 5u32;
+
+public const MAX_FIELD_NAME_BYTES: u64 = 1048576u64;
+
+public const TAG_BINDING_SYSCALL: u8 = 2u8;
+public const TAG_BINDING_COMPILER_INTRINSIC: u8 = 3u8;
+public const TAG_BINDING_VTABLE_SLOT: u8 = 4u8;
+public const TAG_BINDING_VTABLE_FIELD: u8 = 5u8;
+public const TAG_BINDING_TABLE_FUNCTION: u8 = 6u8;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data ExternalRequirementSchema [copy] {
+    identity: u32;
+    method: u32;
+    owner: u32;
+}
+
+public data DecodeRequirementSchema [copy] {
+    code: u32;
+    offset: u64;
+    value: ExternalRequirementSchema;
+}
+
+public data ExternalBindingRecord [copy] {
+    tag: u8;
+    signed_bits: u64;
+    field_start: u64;
+    field_len: u32;
+}
+
+public data DecodeExternalBinding [copy] {
+    code: u32;
+    offset: u64;
+    value: ExternalBindingRecord;
+}
+
+public machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset >= buf.length {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let r0: WireCursor = write_u32_le(buf, offset, lo);
+    match r0.code == OK {
+        false -> r0,
+        true -> write_u32_le(buf, r0.offset, hi)
+    }
+}
+
+public machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset >= buf.length {
+        true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
+                true -> {
+                    let lo: u64 = r0.value as u64;
+                    let hi: u64 = (r1.value as u64) << 32u64;
+                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_bytes_loop(
+    dst: @mutable [u8],
+    dst_offset: u64,
+    src: @[u8],
+    idx: u64
+) -> WireCursor
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx == src.length {
+        true -> WireCursor { code: OK, offset: dst_offset },
+        false ->
+            match dst_offset >= dst.length {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: dst_offset },
+                false -> {
+                    dst[dst_offset] = src[idx];
+                    copy_bytes_loop(dst, dst_offset + 1u64, src, idx + 1u64)
+                }
+            }
+    }
+}
+
+public machine encode_requirement_schema(
+    buf: @mutable [u8],
+    offset: u64,
+    schema: ExternalRequirementSchema
+) -> WireCursor {
+    let r0: WireCursor = write_u32_le(buf, offset, schema.identity);
+    match r0.code == OK {
+        false -> r0,
+        true -> {
+            let r1: WireCursor = write_u32_le(buf, r0.offset, schema.method);
+            match r1.code == OK {
+                false -> r1,
+                true -> write_u32_le(buf, r1.offset, schema.owner)
+            }
+        }
+    }
+}
+
+public machine decode_requirement_schema(
+    buf: @[u8],
+    offset: u64
+) -> DecodeRequirementSchema {
+    let fallback: ExternalRequirementSchema = ExternalRequirementSchema { identity: 0u32, method: 0u32, owner: 0u32 };
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeRequirementSchema { code: r0.code, offset: offset, value: fallback },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> DecodeRequirementSchema { code: r1.code, offset: offset, value: fallback },
+                true -> {
+                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                    match r2.code == OK {
+                        false -> DecodeRequirementSchema { code: r2.code, offset: offset, value: fallback },
+                        true ->
+                            DecodeRequirementSchema {
+                                code: OK,
+                                offset: r2.offset,
+                                value: ExternalRequirementSchema { identity: r0.value, method: r1.value, owner: r2.value }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_external_binding(
+    buf: @mutable [u8],
+    offset: u64,
+    tag: u8,
+    signed_bits: u64,
+    field_name: @[u8]
+) -> WireCursor {
+    match tag == TAG_BINDING_COMPILER_INTRINSIC {
+        true -> write_u8(buf, offset, TAG_BINDING_COMPILER_INTRINSIC),
+        false ->
+            match tag == TAG_BINDING_SYSCALL || tag == TAG_BINDING_VTABLE_SLOT {
+                true -> {
+                    let r0: WireCursor = write_u8(buf, offset, tag);
+                    match r0.code == OK {
+                        false -> r0,
+                        true -> write_u64_le(buf, r0.offset, signed_bits)
+                    }
+                },
+                false ->
+                    match tag == TAG_BINDING_VTABLE_FIELD || tag == TAG_BINDING_TABLE_FUNCTION {
+                        false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+                        true ->
+                            match field_name.length > MAX_FIELD_NAME_BYTES {
+                                true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
+                                false -> {
+                                    let r0: WireCursor = write_u8(buf, offset, tag);
+                                    match r0.code == OK {
+                                        false -> r0,
+                                        true -> {
+                                            let r1: WireCursor = write_u32_le(buf, r0.offset, field_name.length as u32);
+                                            match r1.code == OK {
+                                                false -> r1,
+                                                true -> copy_bytes_loop(buf, r1.offset, field_name, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decode_external_binding(
+    buf: @[u8],
+    offset: u64
+) -> DecodeExternalBinding {
+    let fallback: ExternalBindingRecord = ExternalBindingRecord {
+        tag: 0u8,
+        signed_bits: 0u64,
+        field_start: 0u64,
+        field_len: 0u32
+    };
+    let r0: ReadU8 = read_u8(buf, offset);
+    match r0.code == OK {
+        false -> DecodeExternalBinding { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match r0.value == TAG_BINDING_COMPILER_INTRINSIC {
+                true ->
+                    DecodeExternalBinding {
+                        code: OK,
+                        offset: r0.offset,
+                        value: ExternalBindingRecord {
+                            tag: TAG_BINDING_COMPILER_INTRINSIC,
+                            signed_bits: 0u64,
+                            field_start: 0u64,
+                            field_len: 0u32
+                        }
+                    },
+                false ->
+                    match r0.value == TAG_BINDING_SYSCALL || r0.value == TAG_BINDING_VTABLE_SLOT {
+                        true -> {
+                            let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                            match r1.code == OK {
+                                false -> DecodeExternalBinding { code: r1.code, offset: offset, value: fallback },
+                                true ->
+                                    DecodeExternalBinding {
+                                        code: OK,
+                                        offset: r1.offset,
+                                        value: ExternalBindingRecord {
+                                            tag: r0.value,
+                                            signed_bits: r1.value,
+                                            field_start: 0u64,
+                                            field_len: 0u32
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            match r0.value == TAG_BINDING_VTABLE_FIELD || r0.value == TAG_BINDING_TABLE_FUNCTION {
+                                false -> DecodeExternalBinding { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                                true -> {
+                                    let r_len: ReadU32 = read_u32_le(buf, r0.offset);
+                                    match r_len.code == OK {
+                                        false -> DecodeExternalBinding { code: r_len.code, offset: offset, value: fallback },
+                                        true -> {
+                                            let flen: u64 = r_len.value as u64;
+                                            let fstart: u64 = r_len.offset;
+                                            match flen > MAX_FIELD_NAME_BYTES {
+                                                true -> DecodeExternalBinding { code: ERR_STRING_TOO_LONG, offset: offset, value: fallback },
+                                                false ->
+                                                    match fstart > buf.length {
+                                                        true -> DecodeExternalBinding { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+                                                        false ->
+                                                            match flen > buf.length - fstart {
+                                                                true -> DecodeExternalBinding { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+                                                                false ->
+                                                                    DecodeExternalBinding {
+                                                                        code: OK,
+                                                                        offset: fstart +% flen,
+                                                                        value: ExternalBindingRecord {
+                                                                            tag: r0.value,
+                                                                            signed_bits: 0u64,
+                                                                            field_start: fstart,
+                                                                            field_len: r_len.value
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Fail-fast zero-write guard mirroring Rust `ExternalNumeric::write`:
+// validates canonical encoding BEFORE emitting the presence boolean byte.
+public machine encode_external_numeric_presence(
+    buf: @mutable [u8],
+    offset: u64,
+    has_meaning: bool,
+    encoding_valid: bool
+) -> WireCursor {
+    match has_meaning {
+        false -> write_u8(buf, offset, 0u8),
+        true ->
+            match encoding_valid {
+                false -> WireCursor { code: ERR_INVALID_EXTERNAL_NUMERIC, offset: offset },
+                true -> write_u8(buf, offset, 1u8)
+            }
+    }
+}

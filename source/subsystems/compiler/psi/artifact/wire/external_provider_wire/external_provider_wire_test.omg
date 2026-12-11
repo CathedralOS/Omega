@@ -1,0 +1,70 @@
+use external_provider_wire.omg as epw;
+
+public trait ExternalProviderWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_external_bindings_and_retired_tags()
+    satisfies ExternalProviderWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    let empty: [u8; 0] = [];
+    let fname: [u8; 4] = [119u8, 114u8, 105u8, 116u8];
+
+    // Syscall (tag 2, 9 bytes), CompilerIntrinsic (tag 3, 1 byte), VtableField (tag 5, 1 + 4 + 4 bytes).
+    let w0: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 0u64, |epw|::TAG_BINDING_SYSCALL, 60u64, @empty[..]);
+    assert_true(w0.code == |epw|::OK && w0.offset == 9u64);
+    let d0: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 0u64);
+    assert_true(d0.code == |epw|::OK && d0.offset == 9u64 && d0.value.tag == 2u8 && d0.value.signed_bits == 60u64);
+
+    let w1: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 9u64, |epw|::TAG_BINDING_COMPILER_INTRINSIC, 0u64, @empty[..]);
+    assert_true(w1.code == |epw|::OK && w1.offset == 10u64);
+    let d1: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 9u64);
+    assert_true(d1.code == |epw|::OK && d1.value.tag == 3u8);
+
+    let w2: |epw|::WireCursor = |epw|::encode_external_binding(@mutable buf[..], 10u64, |epw|::TAG_BINDING_VTABLE_FIELD, 0u64, @fname[..]);
+    assert_true(w2.code == |epw|::OK && w2.offset == 19u64);
+    let d2: |epw|::DecodeExternalBinding = |epw|::decode_external_binding(@buf[..], 10u64);
+    assert_true(d2.code == |epw|::OK && d2.offset == 19u64 && d2.value.tag == 5u8 && d2.value.field_len == 4u32);
+
+    // Retired tags 0, 1 and unknown tag 7 reject on both encode and decode.
+    assert_true(|epw|::encode_external_binding(@mutable buf[..], 20u64, 1u8, 0u64, @empty[..]).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 20u64, 1u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 20u64).code == |epw|::ERR_INVALID_TAG);
+    _ = |epw|::write_u8(@mutable buf[..], 21u64, 7u8);
+    assert_true(|epw|::decode_external_binding(@buf[..], 21u64).code == |epw|::ERR_INVALID_TAG);
+}
+
+public machine test_requirement_schema_and_fail_fast_external_numeric()
+    satisfies ExternalProviderWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 32];
+
+    let s: |epw|::ExternalRequirementSchema = |epw|::ExternalRequirementSchema { identity: 3u32, method: 5u32, owner: 8u32 };
+    let ws: |epw|::WireCursor = |epw|::encode_requirement_schema(@mutable buf[..], 0u64, s);
+    assert_true(ws.code == |epw|::OK && ws.offset == 12u64);
+    let ds: |epw|::DecodeRequirementSchema = |epw|::decode_requirement_schema(@buf[..], 0u64);
+    assert_true(ds.code == |epw|::OK && ds.offset == 12u64 && ds.value.identity == 3u32 && ds.value.method == 5u32 && ds.value.owner == 8u32);
+
+    // Invalid ExternalNumeric fails before writing the presence boolean byte.
+    _ = |epw|::write_u8(@mutable buf[..], 16u64, 44u8);
+    let wn: |epw|::WireCursor = |epw|::encode_external_numeric_presence(@mutable buf[..], 16u64, true, false);
+    assert_true(wn.code == |epw|::ERR_INVALID_EXTERNAL_NUMERIC && wn.offset == 16u64 && buf[16u64] == 44u8);
+}
