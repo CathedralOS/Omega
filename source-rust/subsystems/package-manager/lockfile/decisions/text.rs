@@ -5,12 +5,12 @@ use super::{
     HistoricalPackagePolicyDecisions, HistoricalPackagePolicyError as Error,
     HistoricalPackagePolicyLimits, HistoricalPackagePolicyRecoveryUsage,
 };
+use crate::hex_digest;
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use crate::review::ReviewOnlyRootPolicyDisposition;
-use crate::{Hex, hex_digest};
-use std::fmt::Write;
 
 const HEADER: &str = "omega-policy-decisions 2\n";
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 impl HistoricalPackagePolicyDecisions {
     pub(super) fn canonical_text_length(
@@ -77,36 +77,35 @@ impl HistoricalPackagePolicyDecisions {
         let length = self.canonical_text_length(subject, limits)?;
         let mut text = String::new();
         crate::reserve!(text, length, Error);
-        write!(
-            text,
-            "{HEADER}source {}\nbaseline ",
-            Hex(self.source_subject.as_bytes())
-        )
-        .expect("preallocated text");
+        text.push_str(HEADER);
+        text.push_str("source ");
+        push_hex_digest(&mut text, self.source_subject.as_bytes());
+        text.push_str("\nbaseline ");
         match self.baseline_source_subject {
-            Some(digest) => write!(text, "{}", Hex(&digest)).expect("preallocated text"),
+            Some(digest) => push_hex_digest(&mut text, &digest),
             None => text.push_str("none"),
         }
-        write!(
-            text,
-            "\ncomparison {}\ndecisions {}\n",
-            Hex(&self.comparison),
-            self.decisions.len()
-        )
-        .expect("preallocated text");
+        text.push_str("\ncomparison ");
+        push_hex_digest(&mut text, &self.comparison);
+        text.push_str("\ndecisions ");
+        push_usize(&mut text, self.decisions.len());
+        text.push('\n');
         for decision in &self.decisions {
             text.push_str("decision ");
             match decision.subject {
                 Subject::RootRole => text.push_str("root-role"),
                 Subject::SourceReplacement(digest) => {
-                    write!(text, "source-replacement {}", Hex(&digest)).expect("preallocated text")
+                    text.push_str("source-replacement ");
+                    push_hex_digest(&mut text, &digest);
                 }
                 Subject::Row(digest) => {
-                    write!(text, "row {}", Hex(&digest)).expect("preallocated text")
+                    text.push_str("row ");
+                    push_hex_digest(&mut text, &digest);
                 }
             }
-            writeln!(text, " {}", disposition_token(decision.disposition))
-                .expect("preallocated text");
+            text.push(' ');
+            text.push_str(disposition_token(decision.disposition));
+            text.push('\n');
         }
         text.push_str("end\n");
         debug_assert_eq!(text.len(), length);
@@ -207,8 +206,18 @@ fn validate_order(previous: Option<Subject>, subject: Subject) -> Result<(), Err
 
 fn parse_number(text: &str) -> Result<usize, Error> {
     let bytes = text.as_bytes();
-    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
+    if bytes.is_empty() || bytes.len() > 20 || (bytes.len() > 1 && bytes[0] == b'0') {
         return Err(Error::InvalidFraming);
+    }
+    if usize::BITS >= 64 && bytes.len() <= 19 {
+        let mut value = 0usize;
+        for &byte in bytes {
+            if !byte.is_ascii_digit() {
+                return Err(Error::InvalidFraming);
+            }
+            value = value * 10 + usize::from(byte - b'0');
+        }
+        return Ok(value);
     }
     let mut value = 0usize;
     for &byte in bytes {
@@ -221,6 +230,34 @@ fn parse_number(text: &str) -> Result<usize, Error> {
             .ok_or(Error::InvalidFraming)?;
     }
     Ok(value)
+}
+
+#[inline]
+fn push_hex_digest(output: &mut String, bytes: &[u8; 32]) {
+    let mut buffer = [0u8; 64];
+    for (index, &byte) in bytes.iter().enumerate() {
+        buffer[index * 2] = HEX_LOWER[usize::from(byte >> 4)];
+        buffer[index * 2 + 1] = HEX_LOWER[usize::from(byte & 0x0f)];
+    }
+    let text = std::str::from_utf8(&buffer).expect("ASCII hex digits are valid UTF-8");
+    output.push_str(text);
+}
+
+#[inline]
+fn push_usize(output: &mut String, mut value: usize) {
+    let mut buffer = [0u8; 20];
+    let mut cursor = buffer.len();
+    loop {
+        cursor -= 1;
+        buffer[cursor] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let text =
+        std::str::from_utf8(&buffer[cursor..]).expect("ASCII decimal digits are valid UTF-8");
+    output.push_str(text);
 }
 
 fn parse_digest(text: &str) -> Result<[u8; 32], Error> {
@@ -248,5 +285,45 @@ fn disposition_token(disposition: ReviewOnlyRootPolicyDisposition) -> &'static s
     match disposition {
         ReviewOnlyRootPolicyDisposition::AcceptCandidateChange => "accept",
         ReviewOnlyRootPolicyDisposition::RejectCandidateChange => "reject",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_hex_decimal_helpers_and_number_parser_match_canonical_format() {
+        let mut digest = [0u8; 32];
+        for (index, slot) in digest.iter_mut().enumerate() {
+            *slot = (index as u8).wrapping_mul(7);
+        }
+        let mut formatted = String::new();
+        push_hex_digest(&mut formatted, &digest);
+        assert_eq!(formatted, format!("{}", crate::Hex(&digest)));
+        assert_eq!(parse_digest(&formatted).unwrap(), digest);
+
+        for value in [0usize, 1, 9, 10, 42, 65_536, usize::MAX] {
+            let mut dec = String::new();
+            push_usize(&mut dec, value);
+            assert_eq!(dec, value.to_string());
+            assert_eq!(dec.len(), decimal_digit_count(value));
+            assert_eq!(parse_number(&dec).unwrap(), value);
+        }
+
+        for invalid in [
+            "",
+            "00",
+            "01",
+            "12a",
+            "99999999999999999999",
+            "100000000000000000000",
+        ] {
+            assert_eq!(
+                parse_number(invalid),
+                Err(Error::InvalidFraming),
+                "{invalid}"
+            );
+        }
     }
 }

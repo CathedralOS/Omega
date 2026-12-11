@@ -88,14 +88,13 @@ public machine bounded_policy_limits(
 
 machine digit_count_loop(
     value: u64,
-    digits: u64,
-    rem: u64
+    digits: u64
 ) -> u64
-    terminates by rem
+    terminates by value
 {
-    transition (rem > 0u64 && value >= 10u64 && digits < 20u64) {
+    transition (value >= 10u64 && digits < 20u64) {
         true -> {
-            digit_count_loop(value / 10u64, digits + 1u64, rem - 1u64)
+            digit_count_loop(value / 10u64, digits + 1u64)
         },
         false -> {
             digits
@@ -106,7 +105,93 @@ machine digit_count_loop(
 public machine decimal_digit_count(
     value: u64
 ) -> u64 {
-    digit_count_loop(value, 1u64, 20u64)
+    digit_count_loop(value, 1u64)
+}
+
+machine hex_nibble(
+    n: u8
+) -> u8
+    requires n < 16u8
+{
+    transition (n < 10u8) {
+        true -> {
+            n + 48u8
+        },
+        false -> {
+            (n - 10u8) + 97u8
+        }
+    }
+}
+
+machine write_hex_digest_loop(
+    raw: @[u8; 32],
+    out: @mutable [u8; 64],
+    dst: u64,
+    idx: u64
+) -> u64
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx < 32u64 && dst <= 62u64) {
+        true -> {
+            let b: u8 = raw[idx];
+            let hi: u8 = (b >> 4u8) & 15u8;
+            let lo: u8 = b & 15u8;
+            out[dst] = hex_nibble(hi);
+            out[dst + 1u64] = hex_nibble(lo);
+            write_hex_digest_loop(raw, out, dst + 2u64, idx + 1u64)
+        },
+        false -> {
+            dst
+        }
+    }
+}
+
+// Mirrors Rust `text.rs::push_hex_digest`: direct stack-buffered 64-byte hex
+// encoding for a 32-byte digest without `fmt::Write`.
+public machine format_hex_digest(
+    raw: @[u8; 32],
+    out: @mutable [u8; 64]
+) -> u64 {
+    write_hex_digest_loop(raw, out, 0u64, 0u64)
+}
+
+machine write_decimal_rev(
+    out: @mutable [u8; 20],
+    pos: u64,
+    val: u64
+) -> u64
+    requires pos < 20u64
+    terminates by pos
+{
+    let digit: u8 = ((val % 10u64) as u8) + 48u8;
+    out[pos] = digit;
+    transition (pos > 0u64) {
+        true -> {
+            write_decimal_rev(out, pos - 1u64, val / 10u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+// Mirrors Rust `text.rs::push_usize`: direct canonical ASCII decimal formatting
+// into a 20-byte stack buffer, returning exact byte count.
+public machine format_u64_decimal(
+    value: u64,
+    out: @mutable [u8; 20]
+) -> u64 {
+    let digit_len: u64 = decimal_digit_count(value);
+    transition (digit_len > 0u64 && digit_len <= 20u64) {
+        true -> {
+            _ = write_decimal_rev(out, digit_len - 1u64, value);
+            digit_len
+        },
+        false -> {
+            0u64
+        }
+    }
 }
 
 public machine decision_subject_lt(
@@ -176,13 +261,13 @@ machine measure_decisions_loop(
     decisions: @[PolicyDecisionRow; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     acc_bytes: u64,
     max_bytes: u64
 ) -> LengthCheckOutcome
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
             let order_ok: bool = check_prev_order(decisions, idx, cur);
@@ -191,7 +276,7 @@ machine measure_decisions_loop(
                     let line_len: u64 = decision_line_bytes(cur);
                     transition (acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
                         true -> {
-                            measure_decisions_loop(decisions, idx + 1u64, count, rem - 1u64, acc_bytes + line_len, max_bytes)
+                            measure_decisions_loop(decisions, idx + 1u64, count, acc_bytes + line_len, max_bytes)
                         },
                         false -> {
                             LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: acc_bytes }
@@ -263,11 +348,11 @@ public machine canonical_text_length(
                             transition (has_baseline) {
                                 true -> {
                                     let fixed_len: u64 = POLICY_HEADER_BYTES + 72u64 + 74u64 + 76u64 + 11u64 + digits + 4u64;
-                                    measure_decisions_loop(decisions, 0u64, decision_count, 16u64, fixed_len, bounded.maximum_bytes)
+                                    measure_decisions_loop(decisions, 0u64, decision_count, fixed_len, bounded.maximum_bytes)
                                 },
                                 false -> {
                                     let fixed_len: u64 = POLICY_HEADER_BYTES + 72u64 + 14u64 + 76u64 + 11u64 + digits + 4u64;
-                                    measure_decisions_loop(decisions, 0u64, decision_count, 16u64, fixed_len, bounded.maximum_bytes)
+                                    measure_decisions_loop(decisions, 0u64, decision_count, fixed_len, bounded.maximum_bytes)
                                 }
                             }
                         },
@@ -408,18 +493,18 @@ public machine recovery_usage_for_decisions(
 machine verify_recovered_order_loop(
     decisions: @[PolicyDecisionRow; 16],
     idx: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
             let ok: bool = check_prev_order(decisions, idx, cur);
             transition (ok) {
                 true -> {
-                    verify_recovered_order_loop(decisions, idx + 1u64, count, rem - 1u64)
+                    verify_recovered_order_loop(decisions, idx + 1u64, count)
                 },
                 false -> {
                     ERR_NON_CANONICAL_DECISIONS
@@ -497,7 +582,7 @@ public machine recover_decisions_framing(
                                                     usage
                                                 },
                                                 false -> {
-                                                    let ord: u64 = verify_recovered_order_loop(decisions, 0u64, declared_count, 16u64);
+                                                    let ord: u64 = verify_recovered_order_loop(decisions, 0u64, declared_count);
                                                     transition (ord != DEC_OK) {
                                                         true -> {
                                                             RecoveryOutcome { status: ord, decisions: 0u64, owned_bytes: 0u64 }
@@ -535,12 +620,12 @@ machine parse_decimal_loop(
     bytes: @[u8; 16],
     idx: u64,
     len: u64,
-    rem: u64,
     acc: u64
 ) -> DecimalParseOutcome
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem > 0u64 && idx < len && idx < 16u64) {
+    transition (idx < len && idx < 16u64) {
         true -> {
             let b: u8 = bytes[idx];
             transition (b >= 48u8 && b <= 57u8) {
@@ -549,7 +634,7 @@ machine parse_decimal_loop(
                     transition (acc <= 1000000000u64) {
                         true -> {
                             let next_acc: u64 = (acc * 10u64) + digit;
-                            parse_decimal_loop(bytes, idx + 1u64, len, rem - 1u64, next_acc)
+                            parse_decimal_loop(bytes, idx + 1u64, len, next_acc)
                         },
                         false -> {
                             DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
@@ -582,7 +667,7 @@ public machine parse_canonical_decimal(
                     DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 }
                 },
                 false -> {
-                    parse_decimal_loop(bytes, 0u64, len, 16u64, 0u64)
+                    parse_decimal_loop(bytes, 0u64, len, 0u64)
                 }
             }
         }
