@@ -22,23 +22,22 @@ pub(crate) fn parse_statements<'tokens, 'source>(
                 "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported",
             ));
         }
-        let (parsed, rest) = parse_statement_handles(syntax_trees, input)?;
-        let completes_body =
-            syntax_trees
-                .items
-                .statements(parsed)
-                .last()
-                .is_some_and(|statement| {
-                    matches!(
-                        syntax_trees.statements.statement(*statement),
-                        syntax_trees::statement::StatementNode::Dispatch(_)
-                            | syntax_trees::statement::StatementNode::Transition(_)
-                            | syntax_trees::statement::StatementNode::Expression(_)
-                    )
-                })
-                && crate::declarations::items::starts_machine_declaration(rest);
-        statements.extend_contiguous(parsed);
-        input = rest;
+        let (parsed_statements, remaining_input) = parse_statement_handles(syntax_trees, input)?;
+        let completes_body = syntax_trees
+            .items
+            .statements(parsed_statements)
+            .last()
+            .is_some_and(|statement| {
+                matches!(
+                    syntax_trees.statements.statement(*statement),
+                    syntax_trees::statement::StatementNode::Dispatch(_)
+                        | syntax_trees::statement::StatementNode::Transition(_)
+                        | syntax_trees::statement::StatementNode::Expression(_)
+                )
+            })
+            && crate::declarations::items::starts_machine_declaration(remaining_input);
+        statements.extend_contiguous(parsed_statements);
+        input = remaining_input;
         if completes_body {
             break;
         }
@@ -59,23 +58,23 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ExpressionHandle> {
-    let start = input;
-    let depth = input.depth();
+    let block_start_cursor = input;
+    let block_start_depth = input.depth();
     let mut input = input
         .take_punctuation(PunctuationKind::LeftBrace, "{")?
         .deepen()?;
-    let frontier = syntax_trees.items.statement_handle_frontier();
-    let mut tail = ExpressionHandle::invalid();
+    let statement_handle_frontier = syntax_trees.items.statement_handle_frontier();
+    let mut tail_expression = ExpressionHandle::invalid();
     let mut tail_statement = None;
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let statement_start = input;
-        let (parsed, rest) = parse_statement_handles(syntax_trees, input)?;
-        for &statement in syntax_trees.items.statements(parsed) {
+        let (parsed_statements, remaining_input) = parse_statement_handles(syntax_trees, input)?;
+        for &statement in syntax_trees.items.statements(parsed_statements) {
             match syntax_trees.statements.statement(statement) {
                 // The ordinary grammar reads an expression the `}` closes as
                 // a bare-value transition; inside a block it is the value.
                 StatementNode::Transition(transition)
-                    if rest.at_punctuation(PunctuationKind::RightBrace)
+                    if remaining_input.at_punctuation(PunctuationKind::RightBrace)
                         && transition.patterns.is_empty()
                         && transition.guard == TransitionGuardNode::Always
                         && transition.exit == TransitionExit::Ordinary
@@ -89,7 +88,7 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                     else {
                         unreachable!("the guard matched a value target");
                     };
-                    tail = *value;
+                    tail_expression = *value;
                     tail_statement = Some(statement);
                 }
                 StatementNode::Transition(transition)
@@ -110,14 +109,14 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                 | StatementNode::LocalData(_) => {}
             }
         }
-        input = rest;
+        input = remaining_input;
     }
     let input = input
         .take_punctuation(PunctuationKind::RightBrace, "}")?
-        .with_depth(depth);
+        .with_depth(block_start_depth);
     let statements: Vec<StatementHandle> = syntax_trees
         .items
-        .detach_statement_handles_since(frontier)
+        .detach_statement_handles_since(statement_handle_frontier)
         .into_iter()
         .filter(|statement| Some(*statement) != tail_statement)
         .collect();
@@ -126,10 +125,10 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
         .expressions
         .insert(ExpressionNode::Block(TableBlockExpression {
             statements,
-            tail,
+            tail: tail_expression,
         }));
     syntax_trees
         .expressions
-        .set_source_span(block, start.source_span_until(input));
+        .set_source_span(block, block_start_cursor.source_span_until(input));
     Ok((block, input))
 }

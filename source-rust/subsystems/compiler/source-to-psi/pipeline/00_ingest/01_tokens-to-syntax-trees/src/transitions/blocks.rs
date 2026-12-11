@@ -15,7 +15,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    let start = input;
+    let transition_start_cursor = input;
     let input = input.take_keyword(KeywordKind::Transition, "transition")?;
     let (subjects, after_subjects) = if input.at_punctuation(PunctuationKind::LeftBrace) {
         (Vec::new(), input)
@@ -106,7 +106,7 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
         subjects,
         subjects_span,
         arms: arms.into_boxed_slice(),
-        source_span: start.source_span_until(input),
+        source_span: transition_start_cursor.source_span_until(input),
     });
     let statement = syntax_trees
         .statements

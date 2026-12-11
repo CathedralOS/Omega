@@ -29,13 +29,17 @@ pub(crate) fn parse_const_definition<'tokens, 'source>(
         (TypeReferenceHandle::invalid(), input)
     };
     let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
-    let start = input;
+    let initializer_start_cursor = input;
     let (value, input) = parse_expression_handle(syntax_trees, input.with_constant_position(true))?;
     let input = input.with_constant_position(false);
     let type_reference = if type_reference.is_valid() {
         type_reference
     } else {
-        initializer_shown_type(syntax_trees, value, start.source_span_until(input))?
+        initializer_shown_type(
+            syntax_trees,
+            value,
+            initializer_start_cursor.source_span_until(input),
+        )?
     };
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
     Ok((
