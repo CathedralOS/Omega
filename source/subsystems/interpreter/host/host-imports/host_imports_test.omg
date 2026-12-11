@@ -5,6 +5,7 @@ use clock_and_wasm_host.omg as cwh;
 use program_launch_policy.omg as plp;
 use descriptor_io_and_process.omg as dip;
 use filesystem_and_stdio.omg as fsio;
+use scalar_record_and_network_address.omg as srna;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -655,4 +656,199 @@ public machine test_filesystem_guest_descriptors_and_windows_stdio()
     require_true(w_in.status == |fsio|::WINDOWS_IO_FAIL_INVALID_HANDLE && w_in.last_error == |fsio|::WINDOWS_ERROR_INVALID_HANDLE);
     require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_BROKEN_PIPE) == |fsio|::WINDOWS_ERROR_BROKEN_PIPE);
     require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_OTHER) == |fsio|::WINDOWS_ERROR_ACCESS_DENIED);
+}
+
+public machine test_scalar_record_strtol_and_opaque_network_addresses()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. C 64-bit word-record scalar classification & authored storage checks.
+    require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
+    require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, true) == |srna|::WORD_CLASS_INVALID);
+    require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, false, 64u16, false) == |srna|::WORD_CLASS_INVALID);
+    require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_BINARY64_FLOAT, true, 64u16, false) == |srna|::WORD_CLASS_FLOAT);
+    require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_OTHER_FLOAT, true, 32u16, false) == |srna|::WORD_CLASS_INVALID);
+
+    let storage_none: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
+        storage_form: |srna|::STORAGE_FORM_NONE,
+        byte_offset: 0u64,
+        has_stored_scalar: false,
+        stored_scalar_tag: 0u32
+    };
+    let storage_scalar_ok: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
+        storage_form: |srna|::STORAGE_FORM_SCALAR,
+        byte_offset: 8u64,
+        has_stored_scalar: true,
+        stored_scalar_tag: 64u32
+    };
+    let storage_scalar_wrong_tag: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
+        storage_form: |srna|::STORAGE_FORM_SCALAR,
+        byte_offset: 8u64,
+        has_stored_scalar: true,
+        stored_scalar_tag: 65u32
+    };
+    let storage_direct: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
+        storage_form: |srna|::STORAGE_FORM_DIRECT,
+        byte_offset: 8u64,
+        has_stored_scalar: false,
+        stored_scalar_tag: 0u32
+    };
+    let storage_repeated: |srna|::AuthoredFieldStorageSpec = |srna|::AuthoredFieldStorageSpec {
+        storage_form: |srna|::STORAGE_FORM_REPEATED,
+        byte_offset: 8u64,
+        has_stored_scalar: false,
+        stored_scalar_tag: 0u32
+    };
+    require_true(|srna|::has_c_scalar_storage(storage_none, 8u64, 64u32));
+    require_true(|srna|::has_c_scalar_storage(storage_scalar_ok, 8u64, 64u32));
+    require_true(!|srna|::has_c_scalar_storage(storage_scalar_wrong_tag, 8u64, 64u32));
+    require_true(!|srna|::has_c_scalar_storage(storage_scalar_ok, 0u64, 64u32));
+    require_true(|srna|::has_c_scalar_storage(storage_direct, 8u64, 64u32));
+    require_true(!|srna|::has_c_scalar_storage(storage_repeated, 8u64, 64u32));
+
+    let valid_fields: [|srna|::NativeWordFieldGeometry; 2] = [
+        |srna|::NativeWordFieldGeometry {
+            byte_offset: 0u64,
+            leaf_class: |srna|::WORD_CLASS_INTEGER,
+            leaf_byte_size: 8u16,
+            leaf_alignment: 8u16,
+            expected_class: |srna|::WORD_CLASS_INTEGER
+        },
+        |srna|::NativeWordFieldGeometry {
+            byte_offset: 8u64,
+            leaf_class: |srna|::WORD_CLASS_FLOAT,
+            leaf_byte_size: 8u16,
+            leaf_alignment: 8u16,
+            expected_class: |srna|::WORD_CLASS_FLOAT
+        }
+    ];
+    require_true(|srna|::validate_c_word_record_geometry(@valid_fields[..], 16u64, 8u16));
+    require_true(!|srna|::validate_c_word_record_geometry(@valid_fields[..], 24u64, 8u16));
+    require_true(!|srna|::validate_c_word_record_geometry(@valid_fields[..], 16u64, 4u16));
+
+    // 2. strtol reference-output contract admission.
+    require_true(|srna|::validate_strtol_reference_output(
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        8u16,
+        false
+    ));
+    require_true(!|srna|::validate_strtol_reference_output(
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        8u16,
+        false
+    ));
+    require_true(|srna|::validate_strtol_reference_output(
+        |srna|::ACCESS_MUTABLE_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        8u16,
+        false
+    ));
+    require_true(!|srna|::validate_strtol_reference_output(
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_SHARED_BORROW,
+        0u64,
+        true,
+        8u16,
+        false
+    ));
+    require_true(!|srna|::validate_strtol_reference_output(
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        |srna|::ACCESS_SHARED_BORROW,
+        |srna|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        16u16,
+        false
+    ));
+
+    // 3. Non-recycling opaque network address occurrence store (Affine consume vs Unrestricted copy).
+    mutable address_slots: [|srna|::AddressOccurrenceSlot; 3] = [
+        |srna|::AddressOccurrenceSlot {
+            is_occupied: false,
+            application_commitment: 0u64,
+            multiplicity: 0u8,
+            host_number: 0u32
+        },
+        |srna|::AddressOccurrenceSlot {
+            is_occupied: false,
+            application_commitment: 0u64,
+            multiplicity: 0u8,
+            host_number: 0u32
+        },
+        |srna|::AddressOccurrenceSlot {
+            is_occupied: false,
+            application_commitment: 0u64,
+            multiplicity: 0u8,
+            host_number: 0u32
+        }
+    ];
+    let m0: |srna|::MintOccurrenceResult = |srna|::mint_opaque_address_occurrence(
+        @mutable address_slots[..],
+        0u64,
+        700u64,
+        |srna|::MULTIPLICITY_AFFINE,
+        66051u32
+    );
+    require_true(m0.succeeded && m0.next_length == 1u64);
+    // Mismatched commitment or multiplicity must NOT consume the affine slot!
+    require_true(!|srna|::resolve_opaque_address_occurrence(@mutable address_slots[..], m0.next_length, m0.opaque_identity, 701u64, |srna|::MULTIPLICITY_AFFINE).succeeded);
+    require_true(!|srna|::resolve_opaque_address_occurrence(@mutable address_slots[..], m0.next_length, m0.opaque_identity, 700u64, |srna|::MULTIPLICITY_LINEAR).succeeded);
+    // Matching call succeeds and consumes slot 0.
+    let first_consume: |srna|::AddressLookupResult = |srna|::resolve_opaque_address_occurrence(
+        @mutable address_slots[..],
+        m0.next_length,
+        m0.opaque_identity,
+        700u64,
+        |srna|::MULTIPLICITY_AFFINE
+    );
+    require_true(first_consume.succeeded && first_consume.host_number == 66051u32);
+    // Second use of consumed affine token fails even after minting a new slot!
+    let m1: |srna|::MintOccurrenceResult = |srna|::mint_opaque_address_occurrence(
+        @mutable address_slots[..],
+        m0.next_length,
+        700u64,
+        |srna|::MULTIPLICITY_UNRESTRICTED,
+        1027u32
+    );
+    require_true(m1.succeeded && m1.next_length == 2u64);
+    require_true(!|srna|::resolve_opaque_address_occurrence(@mutable address_slots[..], m1.next_length, m0.opaque_identity, 700u64, |srna|::MULTIPLICITY_AFFINE).succeeded);
+    // Unrestricted occurrence can be read repeatedly.
+    let u1: |srna|::AddressLookupResult = |srna|::resolve_opaque_address_occurrence(
+        @mutable address_slots[..],
+        m1.next_length,
+        m1.opaque_identity,
+        700u64,
+        |srna|::MULTIPLICITY_UNRESTRICTED
+    );
+    let u2: |srna|::AddressLookupResult = |srna|::resolve_opaque_address_occurrence(
+        @mutable address_slots[..],
+        m1.next_length,
+        m1.opaque_identity,
+        700u64,
+        |srna|::MULTIPLICITY_UNRESTRICTED
+    );
+    require_true(u1.succeeded && u1.host_number == 1027u32 && u2.succeeded && u2.host_number == 1027u32);
 }
