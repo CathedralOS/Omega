@@ -1,0 +1,214 @@
+// Stage 05 receiving-type rejection classification and open-parameter
+// mismatch peeling (mirroring read/bodies/rejections.rs).
+
+public const REJ_UNSERVED: u64 = 0u64;
+public const REJ_SCALAR_IN_REF: u64 = 1u64;
+public const REJ_ARRAY_LEN: u64 = 2u64;
+public const REJ_ARRAY_CARRIER: u64 = 3u64;
+public const REJ_OPEN_PARAM: u64 = 4u64;
+public const REJ_SCALAR_CARRIER: u64 = 5u64;
+public const REJ_QUALIFICATION: u64 = 6u64;
+public const REJ_SLICE_VS_NOMINAL: u64 = 7u64;
+public const REJ_NOMINAL_IDENTITY: u64 = 8u64;
+public const REJ_WIDENED_ACCESS: u64 = 9u64;
+public const REJ_LOCAL_LIFETIME: u64 = 10u64;
+public const REJ_UNRELATED_REGION: u64 = 11u64;
+
+public const LEAF_OTHER: u64 = 0u64;
+public const LEAF_PARAM: u64 = 1u64;
+public const LEAF_CONCRETE: u64 = 2u64;
+public const LEAF_REF: u64 = 3u64;
+
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const REG_LOCAL: u64 = 1u64;
+public const REG_INPUT: u64 = 2u64;
+public const REG_VAR: u64 = 3u64;
+
+public data TypeShapeDesc [copy] {
+    is_scalar: bool;
+    scalar_carrier: u64;
+    is_reference: bool;
+    ref_access: u64;
+    is_borrowed_view: bool;
+    is_fixed_array: bool;
+    array_len: u64;
+    array_elem_scalar: u64;
+    is_nominal: bool;
+    nominal_id: u64;
+    erased_id: u64;
+    qual_mask: u64;
+}
+
+public data RegionTag [copy] {
+    kind: u64;
+    id: u64;
+}
+
+public data OpenLeaf [copy] {
+    kind: u64;
+    id_or_referent: u64;
+    access: u64;
+}
+
+public data OpenParamResult [copy] {
+    matched: bool;
+    parameter_expected: bool;
+    param_id: u64;
+}
+
+machine peel_open_param_loop(
+    leaves: @[OpenLeaf],
+    exp_idx: u64,
+    found_idx: u64,
+    unconstrained: bool,
+    has_rem_excluded: bool,
+    rem_pos: u64,
+    fuel: u64
+) -> OpenParamResult
+    terminates?
+{
+    match fuel == 0u64 || exp_idx >= leaves.length || found_idx >= leaves.length {
+        true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+        false -> {
+            let el: OpenLeaf = leaves[exp_idx];
+            let fl: OpenLeaf = leaves[found_idx];
+            match el.kind == LEAF_REF && fl.kind == LEAF_REF && el.access == fl.access {
+                true -> peel_open_param_loop(leaves, el.id_or_referent, fl.id_or_referent, unconstrained, has_rem_excluded, rem_pos, fuel - 1u64),
+                false ->
+                    match el.kind == LEAF_PARAM && fl.kind == LEAF_CONCRETE {
+                        true ->
+                            match unconstrained || (has_rem_excluded && rem_pos == el.id_or_referent) {
+                                true -> OpenParamResult {
+                                        matched: true,
+                                        parameter_expected: true,
+                                        param_id: el.id_or_referent
+                                    },
+                                false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                            },
+                        false ->
+                            match el.kind == LEAF_CONCRETE && fl.kind == LEAF_PARAM {
+                                true ->
+                                    match unconstrained || (has_rem_excluded && rem_pos == fl.id_or_referent) {
+                                        true -> OpenParamResult {
+                                                matched: true,
+                                                parameter_expected: false,
+                                                param_id: fl.id_or_referent
+                                            },
+                                        false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                                    },
+                                false ->
+                                    match el.kind == LEAF_PARAM && fl.kind == LEAF_PARAM && el.id_or_referent != fl.id_or_referent && unconstrained {
+                                        true -> OpenParamResult {
+                                                matched: true,
+                                                parameter_expected: true,
+                                                param_id: el.id_or_referent
+                                            },
+                                        false -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors rejections.rs::open_parameter_mismatch with fast-path when non-rigid and no alternative.
+public machine peel_open_parameter_mismatch(
+    is_rigid: bool,
+    has_alternative: bool,
+    unconstrained: bool,
+    has_rem_excluded: bool,
+    rem_pos: u64,
+    leaves: @[OpenLeaf],
+    exp_idx: u64,
+    found_idx: u64
+) -> OpenParamResult
+    terminates?
+{
+    match !is_rigid && !has_alternative {
+        true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
+        false -> peel_open_param_loop(leaves, exp_idx, found_idx, unconstrained, has_rem_excluded, rem_pos, 32u64)
+    }
+}
+
+machine scan_region_rejection(
+    expected_regs: @[RegionTag],
+    found_regs: @[RegionTag],
+    idx: u64
+) -> u64
+    requires expected_regs.length == found_regs.length
+    requires idx <= expected_regs.length
+    terminates?
+{
+    match idx < expected_regs.length {
+        false -> REJ_UNSERVED,
+        true -> {
+            let er: RegionTag = expected_regs[idx];
+            let fr: RegionTag = found_regs[idx];
+            match er.kind == REG_INPUT && fr.kind == REG_LOCAL {
+                true -> REJ_LOCAL_LIFETIME,
+                false ->
+                    match er.kind == REG_INPUT && (fr.kind == REG_VAR || (fr.kind == REG_INPUT && er.id != fr.id)) {
+                        true -> REJ_UNRELATED_REGION,
+                        false -> scan_region_rejection(expected_regs, found_regs, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors rejections.rs::mistyped with unified erased-equality region checks.
+public machine classify_mistyped(
+    expected: TypeShapeDesc,
+    found: TypeShapeDesc,
+    has_open_param_mismatch: bool,
+    expected_regs: @[RegionTag],
+    found_regs: @[RegionTag]
+) -> u64
+    terminates?
+{
+    match found.is_scalar && expected.is_reference {
+        true -> REJ_SCALAR_IN_REF,
+        false ->
+            match expected.is_fixed_array && found.is_fixed_array && expected.array_len != found.array_len {
+                true -> REJ_ARRAY_LEN,
+                false ->
+                    match expected.is_fixed_array && found.is_fixed_array && expected.array_elem_scalar != found.array_elem_scalar {
+                        true -> REJ_ARRAY_CARRIER,
+                        false ->
+                            match has_open_param_mismatch {
+                                true -> REJ_OPEN_PARAM,
+                                false ->
+                                    match expected.is_scalar && found.is_scalar && expected.scalar_carrier != found.scalar_carrier {
+                                        true -> REJ_SCALAR_CARRIER,
+                                        false ->
+                                            match expected.qual_mask != found.qual_mask && expected.erased_id == found.erased_id {
+                                                true -> REJ_QUALIFICATION,
+                                                false ->
+                                                    match expected.is_borrowed_view && found.is_nominal {
+                                                        true -> REJ_SLICE_VS_NOMINAL,
+                                                        false ->
+                                                            match expected.is_nominal && found.is_nominal && expected.nominal_id != found.nominal_id {
+                                                                true -> REJ_NOMINAL_IDENTITY,
+                                                                false ->
+                                                                    match found.is_reference && expected.is_reference && found.ref_access == ACCESS_SHARED
+                                                                            && (expected.ref_access == ACCESS_MUTABLE || expected.ref_access == ACCESS_WRITE_ONLY) {
+                                                                        true -> REJ_WIDENED_ACCESS,
+                                                                        false ->
+                                                                            match expected.erased_id == found.erased_id && expected_regs.length == found_regs.length {
+                                                                                true -> scan_region_rejection(expected_regs, found_regs, 0u64),
+                                                                                false -> REJ_UNSERVED
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

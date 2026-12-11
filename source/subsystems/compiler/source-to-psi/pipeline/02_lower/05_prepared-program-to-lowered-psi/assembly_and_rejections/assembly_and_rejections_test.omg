@@ -1,0 +1,202 @@
+use assembly.omg as asm;
+use rejections.omg as rej;
+
+public trait Stage05AssemblyAndRejectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_assembly_service_authority_and_ceiling()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let traits: [|asm|::TraitServiceEntry; 2] = [
+        |asm|::TraitServiceEntry {
+            symbol: 10u64,
+            vocabulary: |asm|::VOCAB_PORT_IO,
+            has_scope: true,
+            dep_scope: 1u64,
+            service_reach_id: 100u64
+        },
+        |asm|::TraitServiceEntry {
+            symbol: 20u64,
+            vocabulary: |asm|::VOCAB_MACHINE_CONTROL,
+            has_scope: true,
+            dep_scope: 1u64,
+            service_reach_id: 200u64
+        }
+    ];
+    let ceiling_ok: [u64; 1] = [100u64];
+    let ceiling_other: [u64; 1] = [999u64];
+
+    let none_res: |asm|::ServiceResolveResult = |asm|::resolve_service_authority(|asm|::AUTH_NONE, @traits[..], true, 1u64, false, @ceiling_ok[..]);
+    assert_true(none_res.status == |asm|::ASM_OK && !none_res.has_service);
+
+    let port_ok: |asm|::ServiceResolveResult = |asm|::resolve_service_authority(|asm|::AUTH_PORT_IO, @traits[..], true, 1u64, true, @ceiling_ok[..]);
+    assert_true(port_ok.status == |asm|::ASM_OK && port_ok.has_service && port_ok.service_reach_id == 100u64);
+
+    let port_outside: |asm|::ServiceResolveResult = |asm|::resolve_service_authority(|asm|::AUTH_PORT_IO, @traits[..], true, 1u64, true, @ceiling_other[..]);
+    assert_true(port_outside.status == |asm|::ASM_REJECT);
+
+    let idt_unserved: |asm|::ServiceResolveResult = |asm|::resolve_service_authority(|asm|::AUTH_IDT_CONTROL, @traits[..], true, 1u64, false, @ceiling_ok[..]);
+    assert_true(idt_unserved.status == |asm|::ASM_UNSERVED);
+}
+
+public machine test_assembly_register_op_and_msr_entry_stub()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let exp_bits: [u64; 2] = [32u64, 64u64];
+    let act_ok: [u64; 2] = [32u64, 64u64];
+    let act_bad: [u64; 2] = [32u64, 32u64];
+
+    assert_true(|asm|::validate_register_operation(true, true, @act_ok[..], @exp_bits[..], true, true) == |asm|::ASM_OK);
+    assert_true(|asm|::validate_register_operation(true, true, @act_bad[..], @exp_bits[..], true, true) == |asm|::ASM_REJECT);
+    assert_true(|asm|::validate_register_operation(true, true, @act_ok[..], @exp_bits[..], false, true) == |asm|::ASM_FOREIGN);
+    assert_true(|asm|::validate_register_operation(false, true, @act_ok[..], @exp_bits[..], true, true) == |asm|::ASM_FOREIGN);
+
+    assert_true(|asm|::classify_msr_entry_stub(true, true, |asm|::SYM_MACHINE_OR_STATE, false, true) == |asm|::ASM_OK);
+    assert_true(|asm|::classify_msr_entry_stub(true, true, |asm|::SYM_MACHINE_OR_STATE, true, true) == |asm|::ASM_REJECT);
+    assert_true(|asm|::classify_msr_entry_stub(true, true, |asm|::SYM_DATA_OR_PROOF, false, false) == |asm|::ASM_REJECT);
+    assert_true(|asm|::classify_msr_entry_stub(false, true, |asm|::SYM_OTHER, false, false) == |asm|::ASM_NOT_STUB);
+}
+
+public machine test_mistyped_scalar_array_domain_and_access_rejections()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_regs: [|rej|::RegionTag; 0] = [];
+    let scalar_u32: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
+        is_scalar: true,
+        scalar_carrier: 1u64,
+        is_reference: false,
+        ref_access: 0u64,
+        is_borrowed_view: false,
+        is_fixed_array: false,
+        array_len: 0u64,
+        array_elem_scalar: 0u64,
+        is_nominal: false,
+        nominal_id: 0u64,
+        erased_id: 10u64,
+        qual_mask: 0u64
+    };
+    let scalar_u32_dom: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
+        is_scalar: true,
+        scalar_carrier: 1u64,
+        is_reference: false,
+        ref_access: 0u64,
+        is_borrowed_view: false,
+        is_fixed_array: false,
+        array_len: 0u64,
+        array_elem_scalar: 0u64,
+        is_nominal: false,
+        nominal_id: 0u64,
+        erased_id: 10u64,
+        qual_mask: 1u64
+    };
+    let ref_shared: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
+        is_scalar: false,
+        scalar_carrier: 0u64,
+        is_reference: true,
+        ref_access: |rej|::ACCESS_SHARED,
+        is_borrowed_view: false,
+        is_fixed_array: false,
+        array_len: 0u64,
+        array_elem_scalar: 0u64,
+        is_nominal: false,
+        nominal_id: 0u64,
+        erased_id: 20u64,
+        qual_mask: 0u64
+    };
+    let ref_mut: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
+        is_scalar: false,
+        scalar_carrier: 0u64,
+        is_reference: true,
+        ref_access: |rej|::ACCESS_MUTABLE,
+        is_borrowed_view: false,
+        is_fixed_array: false,
+        array_len: 0u64,
+        array_elem_scalar: 0u64,
+        is_nominal: false,
+        nominal_id: 0u64,
+        erased_id: 21u64,
+        qual_mask: 0u64
+    };
+
+    assert_true(|rej|::classify_mistyped(ref_shared, scalar_u32, false, @empty_regs[..], @empty_regs[..]) == |rej|::REJ_SCALAR_IN_REF);
+    assert_true(|rej|::classify_mistyped(scalar_u32_dom, scalar_u32, false, @empty_regs[..], @empty_regs[..]) == |rej|::REJ_QUALIFICATION);
+    assert_true(|rej|::classify_mistyped(ref_mut, ref_shared, false, @empty_regs[..], @empty_regs[..]) == |rej|::REJ_WIDENED_ACCESS);
+}
+
+public machine test_open_parameter_mismatch_and_region_rejections()
+    satisfies Stage05AssemblyAndRejectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Leaves: 0=Param(0), 1=Concrete, 2=Ref(Shared -> 0), 3=Ref(Shared -> 1).
+    let leaves: [|rej|::OpenLeaf; 4] = [
+        |rej|::OpenLeaf { kind: |rej|::LEAF_PARAM, id_or_referent: 0u64, access: 0u64 },
+        |rej|::OpenLeaf {
+            kind: |rej|::LEAF_CONCRETE,
+            id_or_referent: 0u64,
+            access: 0u64
+        },
+        |rej|::OpenLeaf {
+            kind: |rej|::LEAF_REF,
+            id_or_referent: 0u64,
+            access: |rej|::ACCESS_SHARED
+        },
+        |rej|::OpenLeaf {
+            kind: |rej|::LEAF_REF,
+            id_or_referent: 1u64,
+            access: |rej|::ACCESS_SHARED
+        }
+    ];
+
+    // Fast path when non-rigid and no alternative returns unmatched immediately.
+    let fast: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch(false, false, false, false, 0u64, @leaves[..], 2u64, 3u64);
+    assert_true(!fast.matched);
+
+    // Unconstrained rigid body peels matching shared refs to Param(0) vs Concrete.
+    let hit: |rej|::OpenParamResult = |rej|::peel_open_parameter_mismatch(true, false, true, false, 0u64, @leaves[..], 2u64, 3u64);
+    assert_true(hit.matched && hit.parameter_expected && hit.param_id == 0u64);
+
+    // Unified erased-equality region checks detect local lifetime and unrelated input region.
+    let view_ty: |rej|::TypeShapeDesc = |rej|::TypeShapeDesc {
+        is_scalar: false,
+        scalar_carrier: 0u64,
+        is_reference: false,
+        ref_access: 0u64,
+        is_borrowed_view: true,
+        is_fixed_array: false,
+        array_len: 0u64,
+        array_elem_scalar: 0u64,
+        is_nominal: false,
+        nominal_id: 0u64,
+        erased_id: 30u64,
+        qual_mask: 0u64
+    };
+    let exp_regs: [|rej|::RegionTag; 1] = [|rej|::RegionTag { kind: |rej|::REG_INPUT, id: 1u64 }];
+    let loc_regs: [|rej|::RegionTag; 1] = [|rej|::RegionTag { kind: |rej|::REG_LOCAL, id: 0u64 }];
+    let other_regs: [|rej|::RegionTag; 1] = [|rej|::RegionTag { kind: |rej|::REG_INPUT, id: 2u64 }];
+    assert_true(|rej|::classify_mistyped(view_ty, view_ty, false, @exp_regs[..], @loc_regs[..]) == |rej|::REJ_LOCAL_LIFETIME);
+    assert_true(|rej|::classify_mistyped(view_ty, view_ty, false, @exp_regs[..], @other_regs[..]) == |rej|::REJ_UNRELATED_REGION);
+}
