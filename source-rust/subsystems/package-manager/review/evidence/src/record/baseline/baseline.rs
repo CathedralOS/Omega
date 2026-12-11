@@ -48,27 +48,32 @@ impl PackagePolicyBaseline {
 
     pub fn apply_service_audit_policy(&mut self, services: &[PackageReviewServiceIdentity]) {
         use crate::record::PackageReviewDangerousAuthorityClass;
-        self.service_audits = services.to_vec();
-        self.service_audits.sort();
-        self.service_audits.dedup();
+        self.service_audits.clear();
+        self.service_audits.extend_from_slice(services);
+        sort_and_dedup(&mut self.service_audits);
         self.dangerous_capabilities.retain(|authority| {
             authority.class != PackageReviewDangerousAuthorityClass::ConsumerAudit
         });
         self.slack_uses
             .retain(|slack| slack.class != PackageReviewDangerousAuthorityClass::ConsumerAudit);
-        for service in &self.service_audits {
-            apply_service_class_rows(
-                &self.callables.callables,
-                &mut self.dangerous_capabilities,
-                &mut self.slack_uses,
-                service,
-                PackageReviewDangerousAuthorityClass::ConsumerAudit,
-            );
+        if !self.service_audits.is_empty() && !self.callables.callables.is_empty() {
+            let service_index =
+                ServiceAuditIndex::build(&self.callables.callables, self.service_audits.len());
+            // All prior `ConsumerAudit` rows were removed above and `self.service_audits`
+            // is strictly deduplicated, so no `(ConsumerAudit, service)` can already exist.
+            for service in &self.service_audits {
+                record_service_class_rows(
+                    &self.callables.callables,
+                    service_index.as_ref(),
+                    &mut self.dangerous_capabilities,
+                    &mut self.slack_uses,
+                    service,
+                    PackageReviewDangerousAuthorityClass::ConsumerAudit,
+                );
+            }
         }
-        self.dangerous_capabilities.sort();
-        self.dangerous_capabilities.dedup();
-        self.slack_uses.sort();
-        self.slack_uses.dedup();
+        sort_and_dedup(&mut self.dangerous_capabilities);
+        sort_and_dedup(&mut self.slack_uses);
     }
 
     /// Derive findings and ceiling slack from the stored callable facts and exact classified identities.
@@ -79,57 +84,163 @@ impl PackagePolicyBaseline {
             crate::record::PackageReviewDangerousAuthorityClass,
         )],
     ) {
-        for (service, class) in classes {
-            apply_service_class_rows(
-                &self.callables.callables,
-                &mut self.dangerous_capabilities,
-                &mut self.slack_uses,
-                service,
-                *class,
-            );
+        if !classes.is_empty() && !self.callables.callables.is_empty() {
+            let service_index = ServiceAuditIndex::build(&self.callables.callables, classes.len());
+            let sorted_prefix = if self
+                .dangerous_capabilities
+                .windows(2)
+                .all(|pair| pair[0] <= pair[1])
+            {
+                self.dangerous_capabilities.len()
+            } else {
+                0
+            };
+            for (service, class) in classes {
+                if has_dangerous_capability(
+                    &self.dangerous_capabilities,
+                    sorted_prefix,
+                    *class,
+                    service,
+                ) {
+                    continue;
+                }
+                record_service_class_rows(
+                    &self.callables.callables,
+                    service_index.as_ref(),
+                    &mut self.dangerous_capabilities,
+                    &mut self.slack_uses,
+                    service,
+                    *class,
+                );
+            }
         }
-        self.dangerous_capabilities.sort();
-        self.dangerous_capabilities.dedup();
-        self.slack_uses.sort();
-        self.slack_uses.dedup();
+        sort_and_dedup(&mut self.dangerous_capabilities);
+        sort_and_dedup(&mut self.slack_uses);
     }
 }
 
-fn apply_service_class_rows(
+fn sort_and_dedup<T: Ord>(values: &mut Vec<T>) {
+    if values.len() <= 1 || values.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    values.sort_unstable();
+    values.dedup();
+}
+
+struct ServiceAuditIndex<'a> {
+    exposed_services: Vec<&'a PackageReviewServiceIdentity>,
+    slack_callables: Vec<&'a crate::record::PackagePolicyCallable>,
+}
+
+impl<'a> ServiceAuditIndex<'a> {
+    fn build(
+        callables: &'a [crate::record::PackagePolicyCallable],
+        query_count: usize,
+    ) -> Option<Self> {
+        if query_count <= 2 || callables.len() <= 4 {
+            return None;
+        }
+        let mut exposed_services: Vec<&PackageReviewServiceIdentity> = callables
+            .iter()
+            .flat_map(crate::record::PackagePolicyCallable::exposed_services)
+            .collect();
+        sort_and_dedup(&mut exposed_services);
+        let slack_callables = callables
+            .iter()
+            .filter(|callable| {
+                callable.declared_service_reach().is_some()
+                    && callable.checked_service_reach().realized().is_some()
+            })
+            .collect();
+        Some(Self {
+            exposed_services,
+            slack_callables,
+        })
+    }
+
+    fn exposes(&self, service: &PackageReviewServiceIdentity) -> bool {
+        self.exposed_services.binary_search(&service).is_ok()
+    }
+}
+
+fn has_dangerous_capability(
+    dangerous_capabilities: &[PackageReviewDangerousAuthority],
+    sorted_prefix: usize,
+    class: crate::record::PackageReviewDangerousAuthorityClass,
+    service: &PackageReviewServiceIdentity,
+) -> bool {
+    let in_prefix = if sorted_prefix > 0 {
+        dangerous_capabilities[..sorted_prefix]
+            .binary_search_by(|authority| {
+                authority
+                    .class
+                    .cmp(&class)
+                    .then_with(|| authority.service.cmp(service))
+            })
+            .is_ok()
+    } else {
+        false
+    };
+    in_prefix
+        || dangerous_capabilities[sorted_prefix..]
+            .iter()
+            .any(|authority| authority.class == class && authority.service == *service)
+}
+
+fn record_service_class_rows(
     callables: &[crate::record::PackagePolicyCallable],
+    service_index: Option<&ServiceAuditIndex<'_>>,
     dangerous_capabilities: &mut Vec<PackageReviewDangerousAuthority>,
     slack_uses: &mut Vec<PackageReviewDangerousAuthoritySlack>,
     service: &PackageReviewServiceIdentity,
     class: crate::record::PackageReviewDangerousAuthorityClass,
 ) {
-    if dangerous_capabilities
-        .iter()
-        .any(|authority| authority.class == class && authority.service == *service)
-        || !callables
+    let is_exposed = match service_index {
+        Some(index) => index.exposes(service),
+        None => callables
             .iter()
-            .any(|callable| validation::exposes(callable, service))
-    {
+            .any(|callable| validation::exposes(callable, service)),
+    };
+    if !is_exposed {
         return;
     }
     dangerous_capabilities.push(PackageReviewDangerousAuthority {
         class,
         service: service.clone(),
     });
-    for callable in callables {
-        if callable
-            .declared_service_reach()
-            .is_some_and(|ceiling| ceiling.binary_search(service).is_ok())
-            && callable
-                .checked_service_reach()
-                .realized()
-                .is_some_and(|realized| realized.binary_search(service).is_err())
-        {
-            slack_uses.push(PackageReviewDangerousAuthoritySlack {
-                class,
-                callable: callable.identity().clone(),
-                service: service.clone(),
-            });
+    match service_index {
+        Some(index) => {
+            for &callable in &index.slack_callables {
+                push_slack_if_unused(callable, slack_uses, service, class);
+            }
         }
+        None => {
+            for callable in callables {
+                push_slack_if_unused(callable, slack_uses, service, class);
+            }
+        }
+    }
+}
+
+fn push_slack_if_unused(
+    callable: &crate::record::PackagePolicyCallable,
+    slack_uses: &mut Vec<PackageReviewDangerousAuthoritySlack>,
+    service: &PackageReviewServiceIdentity,
+    class: crate::record::PackageReviewDangerousAuthorityClass,
+) {
+    if callable
+        .declared_service_reach()
+        .is_some_and(|ceiling| ceiling.binary_search(service).is_ok())
+        && callable
+            .checked_service_reach()
+            .realized()
+            .is_some_and(|realized| realized.binary_search(service).is_err())
+    {
+        slack_uses.push(PackageReviewDangerousAuthoritySlack {
+            class,
+            callable: callable.identity().clone(),
+            service: service.clone(),
+        });
     }
 }
 
@@ -341,5 +452,229 @@ impl PackagePolicyNativeBinding {
             return Err("native argument is only omitted for table dispatch");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::*;
+
+    fn test_package() -> PackageKeyIdentity {
+        PackageKeyIdentity::from_digest([0x33; 32]).expect("non-zero package digest")
+    }
+
+    fn test_identity(path: &str) -> PackageReviewNominalIdentity {
+        PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(test_package()),
+            path: path.into(),
+        }
+    }
+
+    fn test_service(path: &str) -> PackageReviewServiceIdentity {
+        PackageReviewServiceIdentity {
+            declaration: test_identity(path),
+            application: None,
+        }
+    }
+
+    fn test_callable(
+        path: &str,
+        mut declared: Vec<PackageReviewServiceIdentity>,
+        mut realized: Vec<PackageReviewServiceIdentity>,
+    ) -> PackagePolicyCallable {
+        declared.sort();
+        declared.dedup();
+        realized.sort();
+        realized.dedup();
+        PackagePolicyCallable {
+            target_context: PackagePolicyTargetContext::TargetIndependent,
+            role: PackagePolicyCallableRole::Public,
+            identity: test_identity(path),
+            supply: PackageReviewCallableSupply::CheckedBody,
+            spelling: None,
+            lifetime_parameter_count: 0,
+            type_parameters: vec![],
+            conformance_bounds: vec![],
+            parameters: vec![],
+            native_callback_parameters: vec![],
+            return_type: None,
+            conformances: vec![],
+            operator_realizations: vec![],
+            requirement_realizations: vec![],
+            contracts: vec![],
+            declared_service_reach: Some(declared.clone()),
+            service_reach_dependency: PackagePolicyServiceReachDependency {
+                concrete: declared,
+                parameters: vec![],
+                members: vec![],
+            },
+            checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
+                realized: realized.clone(),
+                concrete: realized,
+            },
+            unresolved_installation_reaches: vec![],
+            declared_synchronous_invocations: Some(vec![]),
+            realized_synchronous_invocations: vec![],
+            capability_flows: vec![],
+            reachable_capability_flows: vec![],
+            checked_may_suspend: false,
+            checked_may_block: false,
+            declared_may_suspend: Some(false),
+            declared_may_block: Some(false),
+            declared_termination: Some(PackagePolicyTermination::NoGuarantee),
+            checked_termination: PackagePolicyTermination::NoGuarantee,
+            checked_crash: PackagePolicyCrash {
+                interface: PackageReviewCrashInterface::PublishedCeiling,
+                published: vec![],
+                structural_runtime_requirements: None,
+                inferred: PackagePolicyInferredCrash::Complete { causes: vec![] },
+            },
+            mutation: PackagePolicyMutation {
+                completeness: PackageReviewWriteFrameCompleteness::Complete,
+                paths: vec![],
+            },
+        }
+    }
+
+    fn empty_baseline(callables: Vec<PackagePolicyCallable>) -> PackagePolicyBaseline {
+        let package = test_package();
+        let target = TargetProfile::LinuxX64;
+        PackagePolicyBaseline {
+            schema_version: crate::encoding::PACKAGE_POLICY_BASELINE_VERSION,
+            package,
+            target,
+            public_api: PackagePolicyPublicApi {
+                traits: vec![],
+                conformances: vec![],
+                propositions: vec![],
+                consts: vec![],
+                data: vec![],
+                type_aliases: Some(vec![]),
+                mathematical_definitions: vec![],
+                domains: vec![],
+                operators: vec![],
+            },
+            callables: PackagePolicyCallables {
+                package,
+                target,
+                callables,
+            },
+            selected_providers: PackagePolicySelectedProviders {
+                package,
+                target,
+                plans: vec![],
+                families: vec![],
+            },
+            terminal_permissions: PackagePolicyTerminalPermissions {
+                package,
+                target,
+                services: vec![],
+            },
+            representation: PackagePolicyRepresentation {
+                package,
+                target: PackageReviewRepresentationTarget {
+                    profile: PackageReviewRepresentationTargetProfile::LinuxX64,
+                    architecture: PackageReviewRepresentationArchitecture::X86_64,
+                    object_format: PackageReviewRepresentationObjectFormat::Elf,
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                },
+                declarations: vec![],
+                producer_availability: vec![],
+                selected_availability: vec![],
+                demands: vec![],
+            },
+            native_bindings: vec![],
+            external_supplies: vec![],
+            dangerous_capabilities: vec![],
+            slack_uses: vec![],
+            semantic_dependencies: vec![],
+            boundary_applications: PackagePolicyBoundaryApplications {
+                demands: vec![],
+                realizations: vec![],
+            },
+            service_audits: vec![],
+            restricted_build_requests: vec![],
+            component_assumptions: vec![],
+        }
+    }
+
+    #[test]
+    fn service_audit_policy_and_classes_index_fast_path_matches_semantics() {
+        let svc_a = test_service("sys::A");
+        let svc_b = test_service("sys::B");
+        let svc_c = test_service("sys::C");
+        let svc_unused = test_service("sys::Unused");
+
+        // 5 callables (> 4) and 4 services (> 2) exercise `ServiceAuditIndex`.
+        let mut baseline = empty_baseline(vec![
+            test_callable("m::c0", vec![svc_a.clone()], vec![svc_a.clone()]),
+            test_callable("m::c1", vec![svc_b.clone()], vec![]), // slack on svc_b
+            test_callable("m::c2", vec![svc_c.clone()], vec![svc_c.clone()]),
+            test_callable("m::c3", vec![], vec![]),
+            test_callable(
+                "m::c4",
+                vec![svc_a.clone(), svc_b.clone()],
+                vec![svc_a.clone()],
+            ), // slack on svc_b
+        ]);
+
+        // Pre-populate a non-ConsumerAudit capability that must survive audit policy updates.
+        baseline.apply_service_classes(&[
+            (
+                svc_c.clone(),
+                PackageReviewDangerousAuthorityClass::NativeImageLoad,
+            ),
+            (
+                svc_c.clone(),
+                PackageReviewDangerousAuthorityClass::NativeImageLoad,
+            ),
+            (
+                svc_b.clone(),
+                PackageReviewDangerousAuthorityClass::ForeignCodeExecution,
+            ),
+            (
+                svc_unused.clone(),
+                PackageReviewDangerousAuthorityClass::NativeImageLoad,
+            ),
+        ]);
+        assert_eq!(baseline.dangerous_capabilities.len(), 2);
+        assert_eq!(baseline.slack_uses.len(), 2);
+
+        // Unsorted + duplicate audit services including one unexposed service.
+        baseline.apply_service_audit_policy(&[
+            svc_c.clone(),
+            svc_unused.clone(),
+            svc_a.clone(),
+            svc_b.clone(),
+            svc_a.clone(),
+        ]);
+        assert_eq!(
+            baseline.service_audits,
+            vec![
+                svc_a.clone(),
+                svc_b.clone(),
+                svc_c.clone(),
+                svc_unused.clone()
+            ]
+        );
+        // 2 prior classes + 3 exposed ConsumerAudit findings (svc_unused excluded).
+        assert_eq!(baseline.dangerous_capabilities.len(), 5);
+        // 2 ForeignCodeExecution slack rows + 2 ConsumerAudit slack rows on svc_b.
+        assert_eq!(baseline.slack_uses.len(), 4);
+        assert!(
+            baseline
+                .dangerous_capabilities
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        );
+        assert!(baseline.slack_uses.windows(2).all(|pair| pair[0] < pair[1]));
+
+        // Replacing audit policy with a smaller list drops old ConsumerAudit findings & slack.
+        baseline.apply_service_audit_policy(std::slice::from_ref(&svc_a));
+        assert_eq!(baseline.service_audits, vec![svc_a]);
+        assert_eq!(baseline.dangerous_capabilities.len(), 3);
+        assert_eq!(baseline.slack_uses.len(), 2);
     }
 }

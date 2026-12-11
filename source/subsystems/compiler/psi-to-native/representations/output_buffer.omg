@@ -87,9 +87,7 @@ public data OutputBuffer {
 
 public machine reset_output(
     out: @mutable OutputBuffer
-)
-    terminates?
-{
+) {
     let lim: u64 = out.dirty_decl_max;
     out.len = 0;
     out.tracked_code_end = 0;
@@ -108,7 +106,8 @@ public machine reset_output(
         i: u64,
         lim: u64
     )
-        terminates?
+        requires i <= |arena|::MAX_DECLS
+        terminates by 2 * (|arena|::MAX_DECLS - i) + 1
     {
         transition lim > 0 && i <= lim && i < |arena|::MAX_DECLS {
             true -> do_c(out, i, lim),
@@ -122,7 +121,7 @@ public machine reset_output(
         lim: u64
     )
         requires i < |arena|::MAX_DECLS
-        terminates?
+        terminates by 2 * (|arena|::MAX_DECLS - i)
     {
         out.decl_offsets[i] = 0;
         out.decl_code_lengths[i] = 0;
