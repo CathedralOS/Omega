@@ -1,0 +1,217 @@
+// Tests for Stage 05 (`05_prepared-program-to-lowered-psi`) typing_types:
+// anonymous literal tree classification, landing rules, and static type truth.
+use literals.omg as lit;
+use type_truth.omg as tt;
+
+public data Trap {}
+
+public trait Stage05TypingTypesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wholly_anonymous_root_fast_path_and_tree_walk()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    // 0: anon int, 1: anon float, 2: exact binary(0, 1), 3: policy binary(0, 1),
+    // 4: landed int, 5: exact binary(2, 4), 6: exact binary(2, 0)
+    let nodes: [|lit|::ExprNodeRow; 7] = [
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_INT, left: 0u64, right: 0u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_FLOAT, left: 0u64, right: 0u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 0u64, right: 1u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_POLICY_BINARY, left: 0u64, right: 1u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_LANDED_INT, left: 0u64, right: 0u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 2u64, right: 4u64 },
+        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 2u64, right: 0u64 }
+    ];
+    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Leaf anon int -> true with 0 stack pushes (root fast path!).
+    let r0: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 0u64, @mutable stack[..], 32u64);
+    expect_true(r0.is_anonymous && r0.stack_pushes == 0u64);
+
+    // Policy binary -> false with 0 stack pushes (root fast path!).
+    let r3: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 3u64, @mutable stack[..], 32u64);
+    expect_true(!r3.is_anonymous && r3.stack_pushes == 0u64);
+
+    // Exact binary over landed leaf -> false.
+    let r5: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 5u64, @mutable stack[..], 32u64);
+    expect_true(!r5.is_anonymous);
+
+    // Nested exact binary over anonymous leaves -> true.
+    let r6: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 6u64, @mutable stack[..], 32u64);
+    expect_true(r6.is_anonymous && r6.stack_pushes > 0u64);
+}
+
+public machine test_anonymous_landing_parametric_carrier_and_literal_carrier()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    // Fractional intermediate fails on implicit landing, succeeds on explicit `as`.
+    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_IMPLICIT) == |lit|::LAND_FRACTIONAL_INTERMEDIATE_IMPLICIT,);
+    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_EXPLICIT_AS) == |lit|::LAND_OK);
+    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_BOOLEAN, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_NON_NUMERIC_DEST);
+    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, false, true, |lit|::LANDING_EXPLICIT_AS) == |lit|::LAND_FRACTIONAL_FINAL);
+
+    expect_true(|lit|::choose_parametric_carrier_width(true, true, true, true, true) == 0u64);
+    expect_true(|lit|::choose_parametric_carrier_width(true, false, true, true, true) == 64u64);
+    expect_true(|lit|::choose_parametric_carrier_width(false, true, false, true, true) == 128u64);
+    expect_true(|lit|::choose_parametric_carrier_width(false, false, false, false, true) == |lit|::MAX_FIXED_INTEGER_WIDTH);
+
+    expect_true(|lit|::resolve_literal_carrier(true, |lit|::SCALAR_INTEGER, 5u64, true, |lit|::SCALAR_INTEGER, 5u64) == |lit|::LAND_OK);
+    expect_true(|lit|::resolve_literal_carrier(true, |lit|::SCALAR_INTEGER, 5u64, true, |lit|::SCALAR_INTEGER, 6u64) == |lit|::LAND_CARRIER_MISMATCH);
+    expect_true(|lit|::resolve_literal_carrier(false, 0u8, 0u64, false, 0u8, 0u64) == |lit|::LAND_NO_EXPECTED_TYPE);
+}
+
+public machine test_closed_scalar_equality_and_static_truth_bindings()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    let u32_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+        id: 1u64,
+        is_integer: true,
+        is_unsigned: true,
+        carrier_id: 10u64,
+        is_parametric_width: false
+    };
+    let u64_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+        id: 2u64,
+        is_integer: true,
+        is_unsigned: true,
+        carrier_id: 10u64,
+        is_parametric_width: false
+    };
+    let u_n: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
+        id: 3u64,
+        is_integer: true,
+        is_unsigned: true,
+        carrier_id: 10u64,
+        is_parametric_width: true
+    };
+    expect_true(|tt|::compare_closed_scalars(u32_t, u32_t) == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(|tt|::compare_closed_scalars(u32_t, u64_t) == |tt|::TRUTH_KNOWN_FALSE);
+    // Distinct parametric width stays open (TRUTH_NONE).
+    expect_true(|tt|::compare_closed_scalars(u32_t, u_n) == |tt|::TRUTH_NONE);
+
+    // Innermost binding shadows outer binding for same symbol_id.
+    let bindings: [|tt|::StaticTruthBinding; 2] = [
+        |tt|::StaticTruthBinding { symbol_id: 7u64, truth: false },
+        |tt|::StaticTruthBinding { symbol_id: 7u64, truth: true }
+    ];
+    expect_true(|tt|::lookup_static_truth(@bindings[..], 2u64, 7u64) == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(|tt|::lookup_static_truth(@bindings[..], 0u64, 7u64) == |tt|::TRUTH_NONE);
+}
+
+public machine test_type_truth_dag_kleene_logic_and_guarded_false()
+    satisfies Stage05TypingTypesTests::run
+    crashes? Trap
+{
+    // DAG:
+    // 0: TypeEq(KnownFalse)   (e.g. T == u8 when T=u16)
+    // 1: Other (non-static, e.g. result == 7u8) -> TRUTH_NONE
+    // 2: And(0, 1) -> clause_truth = TRUTH_NONE (right is non-static),
+    //                 but guarded_false(2) = true because left is KnownFalse!
+    // 3: TypeEq(Open)
+    // 4: Bool(false)
+    // 5: Eq(3, 4) -> Open == false -> TRUTH_OPEN
+    // 6: Not(0) -> TRUTH_KNOWN_TRUE
+    // 7: Or(6, 3) -> true || Open -> TRUTH_KNOWN_TRUE
+    let nodes: [|tt|::TypeTruthNode; 8] = [
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_TYPE_EQ,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 0u64,
+            eq_truth: |tt|::TRUTH_KNOWN_FALSE
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_OTHER,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 0u64,
+            eq_truth: 0u8
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_AND,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 1u64,
+            eq_truth: 0u8
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_TYPE_EQ,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 0u64,
+            eq_truth: |tt|::TRUTH_OPEN
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_BOOL,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 0u64,
+            eq_truth: 0u8
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_EQ,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 3u64,
+            right: 4u64,
+            eq_truth: 0u8
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_NOT,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 0u64,
+            right: 0u64,
+            eq_truth: 0u8
+        },
+        |tt|::TypeTruthNode {
+            kind: |tt|::TT_EXPR_OR,
+            bool_val: false,
+            symbol_id: 0u64,
+            left: 6u64,
+            right: 3u64,
+            eq_truth: 0u8
+        }
+    ];
+    let empty_bindings: [|tt|::StaticTruthBinding; 1] = [|tt|::StaticTruthBinding { symbol_id: 0u64, truth: false }];
+    mutable results: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |tt|::eval_type_truth_dag(@nodes[..], 8u64, |tt|::READING_CLAUSE, @empty_bindings[..], 0u64, @mutable results[..]);
+    expect_true(results[0u64] == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(results[1u64] == |tt|::TRUTH_NONE);
+    expect_true(results[2u64] == |tt|::TRUTH_NONE);
+    expect_true(results[5u64] == |tt|::TRUTH_OPEN);
+    expect_true(results[6u64] == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(results[7u64] == |tt|::TRUTH_KNOWN_TRUE);
+
+    mutable guarded: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    |tt|::compute_guarded_false_dag(@nodes[..], @results[..], 8u64, @mutable guarded[..]);
+    expect_true(guarded[0u64] == 1u8);
+    expect_true(guarded[1u64] == 0u8);
+    expect_true(guarded[2u64] == 1u8);
+    expect_true(guarded[7u64] == 0u8);
+}
