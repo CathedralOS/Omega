@@ -177,7 +177,7 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 &mut Default::default(),
             )?;
         }
-        let native_headers = module
+        let mut matching_headers = module
             .interfaces
             .boundary_machines
             .iter()
@@ -185,11 +185,12 @@ pub(crate) fn publish(elaboration: &mut Elaboration) -> Checked<()> {
                 boundary.declaration.as_ref().is_some_and(|declaration| {
                     declaration.source.machine == candidate.conformance.realization.machine
                 })
-            })
-            .collect::<Vec<_>>();
-        match (candidate.native_boundary, native_headers.as_slice()) {
-            (None, []) => {}
-            (Some(id), [boundary]) if id == boundary.id => {
+            });
+        let first_header = matching_headers.next();
+        let second_header = matching_headers.next();
+        match (candidate.native_boundary, first_header, second_header) {
+            (None, None, _) => {}
+            (Some(id), Some(boundary), None) if id == boundary.id => {
                 let actual = boundary
                     .declaration
                     .as_ref()

@@ -107,16 +107,18 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             }
             .validate(elaboration, &type_index)?;
         }
-        let tails = super::call_contracts::TailCallSites::new(caller);
+        let mut tails = None;
         for formation in &caller.call_formations {
             let (CallSite::Edge(edge), Some(callee)) = (formation.site, formation.tail_callee)
             else {
                 continue;
             };
+            let tails =
+                tails.get_or_insert_with(|| super::call_contracts::TailCallSites::new(caller));
             let call = super::call_contracts::tail_call(
                 module,
                 &elaboration.nominal_calls,
-                &tails,
+                tails,
                 callee,
                 edge,
             )?;

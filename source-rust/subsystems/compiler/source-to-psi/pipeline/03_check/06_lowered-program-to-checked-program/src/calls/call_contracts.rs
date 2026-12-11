@@ -257,8 +257,12 @@ impl<'a> TailCallSites<'a> {
                 jumps.push((*edge, block));
             }
         }
-        blocks.sort_unstable_by_key(|block| block.id);
-        jumps.sort_unstable_by_key(|(edge, _)| *edge);
+        if !blocks.is_sorted_by_key(|block| block.id) {
+            blocks.sort_unstable_by_key(|block| block.id);
+        }
+        if !jumps.is_sorted_by_key(|(edge, _)| *edge) {
+            jumps.sort_unstable_by_key(|(edge, _)| *edge);
+        }
         Self {
             caller,
             blocks,
@@ -464,14 +468,6 @@ pub(crate) struct MachineCalls<'a> {
 
 impl<'a> MachineCalls<'a> {
     pub(crate) fn new(caller: &'a TerminalMachine, tables: &MachineTables) -> Checked<Self> {
-        let mut lowered = lowered_calls(caller).collect::<Vec<_>>();
-        lowered.sort_unstable_by_key(|(site, _)| *site);
-        let mut rows = tables
-            .invocations
-            .iter()
-            .map(|(id, row)| (row.site, id))
-            .collect::<Vec<_>>();
-        rows.sort_unstable();
         let foreign = |detail| {
             crate::refusal(
                 RefusalReason::ForeignIdentity,
@@ -480,19 +476,42 @@ impl<'a> MachineCalls<'a> {
                 detail,
             )
         };
-        if lowered.windows(2).any(|p| p[0].0 == p[1].0) {
+        let mut lowered_iter = lowered_calls(caller);
+        let Some(first_lowered) = lowered_iter.next() else {
+            if tables.invocations.is_empty() {
+                return Ok(Self { sites: Vec::new() });
+            }
+            return Err(foreign("a call does not have exactly one invocation row"));
+        };
+        let mut rows = Vec::with_capacity(tables.invocations.len());
+        rows.extend(tables.invocations.iter().map(|(id, row)| (row.site, id)));
+        let placeholder_id = rows
+            .first()
+            .map(|&(_, id)| id)
+            .ok_or_else(|| foreign("a call does not have exactly one invocation row"))?;
+        let mut sites = Vec::with_capacity(rows.len());
+        sites.push((first_lowered.0, placeholder_id, first_lowered.1));
+        sites.extend(lowered_iter.map(|(site, inputs)| (site, placeholder_id, inputs)));
+        if !sites.is_sorted_by_key(|(site, _, _)| *site) {
+            sites.sort_unstable_by_key(|(site, _, _)| *site);
+        }
+        if sites.windows(2).any(|p| p[0].0 == p[1].0) {
             return Err(foreign(
                 "internal compiler error: call site has multiple call targets",
             ));
         }
-        if lowered.iter().map(|r| r.0).ne(rows.iter().map(|r| r.0)) {
+        if !rows.is_sorted() {
+            rows.sort_unstable();
+        }
+        if sites.len() != rows.len() {
             return Err(foreign("a call does not have exactly one invocation row"));
         }
-        let sites = lowered
-            .into_iter()
-            .zip(rows)
-            .map(|((site, inputs), (_, id))| (site, id, inputs))
-            .collect();
+        for (slot, (row_site, id)) in sites.iter_mut().zip(rows) {
+            if slot.0 != row_site {
+                return Err(foreign("a call does not have exactly one invocation row"));
+            }
+            slot.1 = id;
+        }
         Ok(Self { sites })
     }
 
