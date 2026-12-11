@@ -160,8 +160,11 @@ machine hosted_entry_register_extent_value(
     value.locations[1] = |abi|::ValueLocation::Register { register: second, value_byte_offset: 8, byte_size: 8 };
     value
 }
+<<<<<<< Updated upstream
 
 machine hosted_entry_aarch64_platform_clobbers(
 ) -> |abi|::RegisterSet {
     |clobbers|::hosted_entry_aarch64_platform_clobbers()
 }
+=======
+>>>>>>> Stashed changes

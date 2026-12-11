@@ -10,62 +10,84 @@ use {omega}/language/core/memory/extent.omg as storage;
 // separate provider binding.
 // See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait MacosArm64PhysicalEntry {
-    machine enter(argc: i32, argv: address, envp: address, apple: address) -> i32 reaches none crashes? Trap crashes? Abort;
+    machine enter(
+        argc: i32,
+        argv: address,
+        envp: address,
+        apple: address
+    ) -> i32
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 }
 
 MacosArm64CallingPolicy satisfies |abi|::CallingPolicy {
-    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
         macos_arm64_entry_plan(signature)
     }
 }
 
-machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult
-    satisfies |abi|::CallingPolicy::plan
-{
+machine macos_arm64_entry_plan(
+    signature: |abi|::BoundarySignature
+) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition signature.parameter_count {
         4 -> physical(signature),
         2 -> semantic(signature),
         _ -> reject()
     }
 
-    machine physical(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    machine physical(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
         transition signature.has_result {
-            true -> physical_indices(signature, signature.parameters[0],
-                signature.parameters[1], signature.parameters[2],
-                signature.parameters[3], signature.result),
+            true ->
+                physical_indices(
+                    signature,
+                    signature.parameters[0],
+                    signature.parameters[1],
+                    signature.parameters[2],
+                    signature.parameters[3],
+                    signature.result
+                ),
             _ -> reject()
         }
     }
 
-    machine physical_indices(signature: |abi|::BoundarySignature, argc: u64,
-        argv: u64, envp: u64, apple: u64, result: u64) -> |abi|::BoundaryPlanResult
-    {
-        transition argc < 256 && argv < 256 && envp < 256 && apple < 256
-            && result < 256 && argc < signature.shape_count
-            && argv < signature.shape_count && envp < signature.shape_count
-            && apple < signature.shape_count && result < signature.shape_count
-        {
-            true -> physical_shapes(signature.shapes[argc], signature.shapes[argv],
-                signature.shapes[envp], signature.shapes[apple], signature.shapes[result]),
+    machine physical_indices(
+        signature: |abi|::BoundarySignature,
+        argc: u64,
+        argv: u64,
+        envp: u64,
+        apple: u64,
+        result: u64
+    ) -> |abi|::BoundaryPlanResult {
+        transition argc < 256 && argv < 256 && envp < 256 && apple < 256 && result < 256 && argc < signature.shape_count && argv < signature.shape_count
+                && envp < signature.shape_count && apple < signature.shape_count && result < signature.shape_count {
+            true -> physical_shapes(signature.shapes[argc], signature.shapes[argv], signature.shapes[envp], signature.shapes[apple], signature.shapes[result]),
             _ -> reject()
         }
     }
 
-    machine physical_shapes(argc: |abi|::ValueShape, argv: |abi|::ValueShape, envp: |abi|::ValueShape,
-        apple: |abi|::ValueShape, result: |abi|::ValueShape) -> |abi|::BoundaryPlanResult
-    {
-        transition |shapes|::hosted_entry_integer_shape(@argc, 4)
-            && |shapes|::hosted_entry_integer_shape(@argv, 8)
-            && |shapes|::hosted_entry_integer_shape(@envp, 8)
-            && |shapes|::hosted_entry_integer_shape(@apple, 8)
-            && |shapes|::hosted_entry_integer_shape(@result, 4)
-        {
+    machine physical_shapes(
+        argc: |abi|::ValueShape,
+        argv: |abi|::ValueShape,
+        envp: |abi|::ValueShape,
+        apple: |abi|::ValueShape,
+        result: |abi|::ValueShape
+    ) -> |abi|::BoundaryPlanResult {
+        transition |shapes|::hosted_entry_integer_shape(@argc, 4) && |shapes|::hosted_entry_integer_shape(@argv, 8) && |shapes|::hosted_entry_integer_shape(
+                @envp,
+                8
+            ) && |shapes|::hosted_entry_integer_shape(@apple, 8) && |shapes|::hosted_entry_integer_shape(@result, 4) {
             true -> build_physical(),
             _ -> reject()
         }
     }
 
-    machine build_physical() -> |abi|::BoundaryPlanResult {
+    machine build_physical(
+    ) -> |abi|::BoundaryPlanResult {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 4;
         // X-register identity plus a four-byte fragment denotes W0.
@@ -75,50 +97,63 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
         output.call.parameters[3] = macos_arm64_entry_word(8, 3);
         output.call.has_result = true;
         output.call.result = macos_arm64_entry_word(4, 0);
-        transition { _ -> finish(output) }
+        transition {
+            _ -> finish(output)
+        }
     }
 
-    machine semantic(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    machine semantic(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
         transition signature.has_result {
             false -> semantic_indices(signature, signature.parameters[0], signature.parameters[1]),
             _ -> reject()
         }
     }
 
-    machine semantic_indices(signature: |abi|::BoundarySignature, image: u64,
-        storage: u64) -> |abi|::BoundaryPlanResult
-    {
-        transition image < 256 && storage < 256
-            && image < signature.shape_count && storage < signature.shape_count
-        {
+    machine semantic_indices(
+        signature: |abi|::BoundarySignature,
+        image: u64,
+        storage: u64
+    ) -> |abi|::BoundaryPlanResult {
+        transition image < 256 && storage < 256 && image < signature.shape_count && storage < signature.shape_count {
             true -> semantic_shapes(signature.shapes[image], signature.shapes[storage], signature),
             _ -> reject()
         }
     }
 
-    machine semantic_shapes(image: |abi|::ValueShape, storage: |abi|::ValueShape, signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    machine semantic_shapes(
+        image: |abi|::ValueShape,
+        storage: |abi|::ValueShape,
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
         transition |shapes|::hosted_entry_extent_shape(image, @signature) && |shapes|::hosted_entry_extent_shape(storage, @signature) {
             true -> build_semantic(),
             _ -> reject()
         }
     }
 
-    machine build_semantic() -> |abi|::BoundaryPlanResult {
+    machine build_semantic(
+    ) -> |abi|::BoundaryPlanResult {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
         output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
         output.call.parameters[0].shape.class = |abi|::AbiValueClass::IntegerAggregate;
         output.call.parameters[1] = |shapes|::hosted_entry_arm_extent_value(2, 3);
         output.call.parameters[1].shape.class = |abi|::AbiValueClass::IntegerAggregate;
-        transition { _ -> finish(output) }
+        transition {
+            _ -> finish(output)
+        }
     }
 
-    machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
+    machine finish(
+        output: |abi|::BoundaryEntryPlan
+    ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = output;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         // Standard AAPCS64 volatile banks; x18 is platform-reserved.
-        plan.call.ordinary_clobbers = |shapes|::hosted_entry_aarch64_platform_clobbers();
+        plan.call.ordinary_clobbers = |abi|::hosted_entry_aarch64_platform_clobbers();
         plan.state.initial_regime = |abi|::MachineRegime::Aarch64A64 { exception_level: 0 };
         plan.state.permitted_transitive_use.general_registers = true;
         plan.state.permitted_transitive_use.vector_registers = true;
@@ -133,16 +168,20 @@ machine macos_arm64_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::Bo
         |abi|::BoundaryPlanResult::Accepted { plan: plan }
     }
 
-    machine reject() -> |abi|::BoundaryPlanResult {
+    machine reject(
+    ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "MacosApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8,
-            },
+                reason: "MacosApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+            }
         }
     }
 }
 
-machine macos_arm64_entry_word(bytes: u64, register: u64) -> |abi|::ValuePlacement {
+machine macos_arm64_entry_word(
+    bytes: u64,
+    register: u64
+) -> |abi|::ValuePlacement {
     mutable value: |abi|::ValuePlacement;
     value.shape.class = |abi|::AbiValueClass::Integer;
     value.shape.byte_size = bytes;
@@ -150,7 +189,8 @@ machine macos_arm64_entry_word(bytes: u64, register: u64) -> |abi|::ValuePlaceme
     value.location_count = 1;
     value.locations[0] = |abi|::ValueLocation::Register {
         register: |abi|::MachineRegister::Aarch64X { index: register },
-        value_byte_offset: 0, byte_size: bytes,
+        value_byte_offset: 0,
+        byte_size: bytes
     };
     value
 }
