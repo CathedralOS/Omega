@@ -8,46 +8,57 @@ use std::io::{Read, Seek};
 use std::path::Path;
 
 impl RecordFileRoot {
-    pub fn publish_output(&self, relative: &Path, bytes: &[u8]) -> Result<(), RecordFileError> {
-        let name = single_file_name(relative)?;
-        let path = self.display_path.join(name);
+    pub fn publish_output(
+        &self,
+        relative_output_path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), RecordFileError> {
+        let output_file_name = single_file_name(relative_output_path)?;
+        let path = self.display_path.join(output_file_name);
         let limits = RecordFileLimits {
             maximum_bytes: bytes.len(),
         };
-        let Some(mut existing) = self.open_regular_optional(name, &path)? else {
-            return self.write_new(relative, bytes, limits);
+        let Some(mut previous_file) = self.open_regular_optional(output_file_name, &path)? else {
+            return self.write_new(relative_output_path, bytes, limits);
         };
 
         // A replacement may be much smaller than its predecessor. Retain
         // just the previous digest while the new output is being staged.
-        let metadata = io_at(existing.metadata(), &path)?;
-        let digest = file_digest(&mut existing, metadata.len(), &path)?;
-        let staged = stage::prepare(self, bytes, limits, Some(metadata.permissions()))?;
-        if file_digest(&mut existing, metadata.len(), &path)? != digest {
+        let previous_metadata = io_at(previous_file.metadata(), &path)?;
+        let previous_digest =
+            digest_file_contents(&mut previous_file, previous_metadata.len(), &path)?;
+        let staged_output =
+            stage::prepare(self, bytes, limits, Some(previous_metadata.permissions()))?;
+        if digest_file_contents(&mut previous_file, previous_metadata.len(), &path)?
+            != previous_digest
+        {
             return Err(RecordFileError::ContentsChanged { path });
         }
-        self.verify_regular(name, &existing)?;
-        stage::replace(self, staged, name, &path, bytes, limits)
+        self.verify_regular(output_file_name, &previous_file)?;
+        stage::replace(self, staged_output, output_file_name, &path, bytes, limits)
     }
 }
 
-fn file_digest(
+fn digest_file_contents(
     file: &mut CapabilityFile,
-    length: u64,
+    expected_byte_count: u64,
     path: &Path,
 ) -> Result<[u8; 32], RecordFileError> {
     io_at(file.rewind(), path)?;
-    let mut hash = wire::crypto::blake3::Hasher::new();
-    let count = io_at(
-        std::io::copy(&mut file.take(length.saturating_add(1)), &mut hash),
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    let digested_byte_count = io_at(
+        std::io::copy(
+            &mut file.take(expected_byte_count.saturating_add(1)),
+            &mut hasher,
+        ),
         path,
     )?;
-    if count != length {
+    if digested_byte_count != expected_byte_count {
         return Err(RecordFileError::ContentsChanged {
             path: path.to_owned(),
         });
     }
-    Ok(hash.finalize().into())
+    Ok(hasher.finalize().into())
 }
 
 #[cfg(test)]
@@ -57,18 +68,19 @@ mod tests {
 
     #[test]
     fn a_smaller_output_can_replace_a_large_existing_file() {
-        let tmp = TemporaryDirectory::create("psi-replace-large-output", false).unwrap();
-        let name = Path::new("game.psi");
-        let path = tmp.path().join(name);
-        let root = RecordFileRoot::open_directory(tmp.path()).unwrap();
-        root.publish_output(name, b"previous").unwrap();
+        let output_directory =
+            TemporaryDirectory::create("psi-replace-large-output", false).unwrap();
+        let output_file_name = Path::new("game.psi");
+        let path = output_directory.path().join(output_file_name);
+        let root = RecordFileRoot::open_directory(output_directory.path()).unwrap();
+        root.publish_output(output_file_name, b"previous").unwrap();
         std::fs::OpenOptions::new()
             .write(true)
             .open(&path)
             .unwrap()
             .set_len(64 * 1024 * 1024 + 1)
             .unwrap();
-        root.publish_output(name, b"new").unwrap();
+        root.publish_output(output_file_name, b"new").unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"new");
     }
 }
