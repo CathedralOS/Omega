@@ -162,7 +162,12 @@ fn execute_git_blob_batch(
 }
 
 fn git_batch_request_bytes(entries: &[GitTreeEntry]) -> Vec<u8> {
-    let mut bytes = Vec::new();
+    let capacity: usize = entries
+        .iter()
+        .filter(|entry| entry.kind.carries_blob())
+        .map(|entry| entry.oid.len() + 1)
+        .sum();
+    let mut bytes = Vec::with_capacity(capacity);
     for entry in entries.iter().filter(|entry| entry.kind.carries_blob()) {
         bytes.extend_from_slice(entry.oid.as_bytes());
         bytes.push(b'\n');
