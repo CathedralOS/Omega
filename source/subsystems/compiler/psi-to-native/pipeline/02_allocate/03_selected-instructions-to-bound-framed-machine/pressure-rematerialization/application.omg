@@ -1,0 +1,279 @@
+// Native Stage 03 pressure rematerialization application: operand rewriting,
+// boundary-settlement shifting, and MaterializeI64 insertion before first use
+// (or before the terminator).
+//
+// 1:1 port of source-rust/.../03_selected-instructions-to-bound-framed-machine/
+// src/allocation/recovery/pressure_rematerialization_recovery/compute/application.rs.
+
+use candidate_and_structure.omg as cs;
+
+public const APPLY_OK: u64 = 0u64;
+public const APPLY_ERR_DECISION_MISMATCH: u64 = 1u64;
+public const APPLY_ERR_CAPACITY: u64 = 2u64;
+
+public data BlockInstructionRow [copy] {
+    instruction_id: u64;
+    is_materialize_i64: bool;
+    imm_value: u64;
+    operand_slot: u64;
+    operand_vreg: u64;
+    is_use: bool;
+    has_fixed_view: bool;
+}
+
+public data BoundarySettlementRow [copy] {
+    block_id: u64;
+    instruction_index: u64;
+}
+
+public data ApplyResult [copy] {
+    status: u64;
+    new_body_len: u64;
+    inserted_at: u64;
+    rewritten_terminator: bool;
+}
+
+machine find_body_instr_step(
+    body: @[BlockInstructionRow],
+    body_len: u64,
+    instr_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < body_len && idx < body.length {
+        false -> body_len,
+        true ->
+            match body[idx].instruction_id == instr_id {
+                true -> idx,
+                false -> find_body_instr_step(body, body_len, instr_id, idx + 1u64)
+            }
+    }
+}
+
+machine rewrite_one_use(
+    body: @mutable [BlockInstructionRow],
+    body_len: u64,
+    terminator: @mutable [BlockInstructionRow],
+    victim_vreg: u64,
+    fresh_vreg: u64,
+    target_instr_id: u64,
+    target_operand_slot: u64
+) -> bool
+    terminates?
+{
+    let pos: u64 = find_body_instr_step(body, body_len, target_instr_id, 0u64);
+    match pos < body_len && pos < body.length {
+        true -> {
+            let row: BlockInstructionRow = body[pos];
+            match row.operand_slot == target_operand_slot && row.operand_vreg == victim_vreg && row.is_use && !row.has_fixed_view {
+                false -> false,
+                true -> {
+                    body[pos] = BlockInstructionRow {
+                        instruction_id: row.instruction_id,
+                        is_materialize_i64: row.is_materialize_i64,
+                        imm_value: row.imm_value,
+                        operand_slot: row.operand_slot,
+                        operand_vreg: fresh_vreg,
+                        is_use: row.is_use,
+                        has_fixed_view: row.has_fixed_view
+                    };
+                    true
+                }
+            }
+        },
+        false ->
+            match terminator.length > 0u64 {
+                false -> false,
+                true -> {
+                    let t: BlockInstructionRow = terminator[0u64];
+                    match t.instruction_id == target_instr_id && t.operand_slot == target_operand_slot && t.operand_vreg == victim_vreg && t.is_use
+                            && !t.has_fixed_view {
+                        false -> false,
+                        true -> {
+                            terminator[0u64] = BlockInstructionRow {
+                                instruction_id: t.instruction_id,
+                                is_materialize_i64: t.is_materialize_i64,
+                                imm_value: t.imm_value,
+                                operand_slot: t.operand_slot,
+                                operand_vreg: fresh_vreg,
+                                is_use: t.is_use,
+                                has_fixed_view: t.has_fixed_view
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine rewrite_all_uses_step(
+    body: @mutable [BlockInstructionRow],
+    body_len: u64,
+    terminator: @mutable [BlockInstructionRow],
+    future_uses: @[|cs|::FutureUseRow],
+    off: u64,
+    len: u64,
+    step: u64,
+    victim_vreg: u64,
+    fresh_vreg: u64
+) -> bool
+    terminates?
+{
+    match step < len && off <= future_uses.length && step < future_uses.length - off {
+        false -> true,
+        true -> {
+            let fu: |cs|::FutureUseRow = future_uses[off + step];
+            let ok: bool = rewrite_one_use(body, body_len, terminator, victim_vreg, fresh_vreg, fu.instruction_id, fu.operand_slot);
+            match ok {
+                false -> false,
+                true -> rewrite_all_uses_step(body, body_len, terminator, future_uses, off, len, step + 1u64, victim_vreg, fresh_vreg)
+            }
+        }
+    }
+}
+
+machine shift_settlements_step(
+    settlements: @mutable [BoundarySettlementRow],
+    block_id: u64,
+    insertion_index: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < settlements.length {
+        true -> {
+            let s: BoundarySettlementRow = settlements[idx];
+            match s.block_id == block_id && s.instruction_index >= insertion_index {
+                true -> {
+                    settlements[idx] = BoundarySettlementRow {
+                        block_id: s.block_id,
+                        instruction_index: |cs|::sat_add_u64(s.instruction_index, 1u64)
+                    };
+                },
+                false -> {
+                }
+            };
+            shift_settlements_step(settlements, block_id, insertion_index, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine shift_body_right_step(
+    body: @mutable [BlockInstructionRow],
+    insert_at: u64,
+    cur: u64
+)
+    terminates?
+{
+    match cur > insert_at && cur < body.length {
+        true -> {
+            body[cur] = body[cur - 1u64];
+            shift_body_right_step(body, insert_at, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Applies a derived pressure rematerialization action to a single block.
+public machine apply_rematerialization_action(
+    action: |cs|::DerivedAction,
+    future_uses: @[|cs|::FutureUseRow],
+    body: @mutable [BlockInstructionRow],
+    body_len: u64,
+    terminator: @mutable [BlockInstructionRow],
+    settlements: @mutable [BoundarySettlementRow]
+) -> ApplyResult
+    terminates?
+{
+    match action.outcome != |cs|::OUTCOME_ACTION || action.rewrites_len == 0u64 || action.rewrites_off >= future_uses.length {
+        true -> ApplyResult {
+                status: APPLY_ERR_DECISION_MISMATCH,
+                new_body_len: body_len,
+                inserted_at: 0u64,
+                rewritten_terminator: false
+            },
+        false ->
+            match body_len >= body.length {
+                true -> ApplyResult {
+                        status: APPLY_ERR_CAPACITY,
+                        new_body_len: body_len,
+                        inserted_at: 0u64,
+                        rewritten_terminator: false
+                    },
+                false -> {
+                    let rewrites_ok: bool = rewrite_all_uses_step(
+                        body,
+                        body_len,
+                        terminator,
+                        future_uses,
+                        action.rewrites_off,
+                        action.rewrites_len,
+                        0u64,
+                        action.victim_vreg,
+                        action.fresh_vreg_id
+                    );
+                    match !rewrites_ok {
+                        true -> ApplyResult {
+                                status: APPLY_ERR_DECISION_MISMATCH,
+                                new_body_len: body_len,
+                                inserted_at: 0u64,
+                                rewritten_terminator: false
+                            },
+                        false -> {
+                            let first: |cs|::FutureUseRow = future_uses[action.rewrites_off];
+                            let first_pos: u64 = find_body_instr_step(body, body_len, first.instruction_id, 0u64);
+                            let at_term: bool = first_pos == body_len;
+                            let term_ok: bool = match at_term {
+                                false -> true,
+                                true -> terminator.length > 0u64 && terminator[0u64].instruction_id == first.instruction_id
+                            };
+                            match !term_ok {
+                                true ->
+                                    ApplyResult {
+                                        status: APPLY_ERR_DECISION_MISMATCH,
+                                        new_body_len: body_len,
+                                        inserted_at: 0u64,
+                                        rewritten_terminator: false
+                                    },
+                                false -> {
+                                    shift_settlements_step(settlements, action.block_id, first_pos, 0u64);
+                                    shift_body_right_step(body, first_pos, body_len);
+                                    match first_pos < body.length {
+                                        true -> {
+                                            body[first_pos] = BlockInstructionRow {
+                                                instruction_id: action.fresh_instr_id,
+                                                is_materialize_i64: true,
+                                                imm_value: action.imm_value,
+                                                operand_slot: 0u64,
+                                                operand_vreg: action.fresh_vreg_id,
+                                                is_use: false,
+                                                has_fixed_view: false
+                                            };
+                                            ApplyResult {
+                                                status: APPLY_OK,
+                                                new_body_len: body_len + 1u64,
+                                                inserted_at: first_pos,
+                                                rewritten_terminator: at_term
+                                            }
+                                        },
+                                        false ->
+                                            ApplyResult {
+                                                status: APPLY_ERR_CAPACITY,
+                                                new_body_len: body_len,
+                                                inserted_at: 0u64,
+                                                rewritten_terminator: false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

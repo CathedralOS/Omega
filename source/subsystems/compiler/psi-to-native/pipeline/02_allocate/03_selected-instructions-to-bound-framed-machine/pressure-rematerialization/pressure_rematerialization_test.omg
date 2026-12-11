@@ -1,0 +1,297 @@
+// Verification suite for Native Stage 03 pressure rematerialization recovery.
+
+use candidate_and_structure.omg as cs;
+use application.omg as ap;
+
+public trait Stage03PressureRematerializationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: O(N) bitset dense instruction-ID validation accepts permutations and rejects duplicates/gaps/overflow.
+public machine test_dense_instruction_id_bitset_validation()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable seen: [u64; 2] = [0u64, 0u64];
+    let perm_ok: [u64; 5] = [3u64, 0u64, 4u64, 1u64, 2u64];
+    assert_true(|cs|::validate_dense_instruction_ids(@perm_ok[..], 5u64, @mutable seen[..]));
+
+    // Duplicate ID (1 repeated, 2 missing).
+    let dup_bad: [u64; 5] = [3u64, 0u64, 4u64, 1u64, 1u64];
+    assert_true(!|cs|::validate_dense_instruction_ids(@dup_bad[..], 5u64, @mutable seen[..]));
+
+    // Out-of-range ID (5 >= expected_count 5).
+    let oob_bad: [u64; 5] = [3u64, 0u64, 5u64, 1u64, 2u64];
+    assert_true(!|cs|::validate_dense_instruction_ids(@oob_bad[..], 5u64, @mutable seen[..]));
+
+    // Missing tail element (only 4 IDs for expected_count 5).
+    assert_true(!|cs|::validate_dense_instruction_ids(@perm_ok[0u64..4u64], 5u64, @mutable seen[..]));
+}
+
+// Test 2: Candidate action derivation enforces policy arity, ordering, prior def, and unique flexible use.
+public machine test_candidate_action_policy_arity_and_validation()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+    terminates?
+{
+    let future_uses: [|cs|::FutureUseRow; 2] = [
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 12u64,
+            instruction_id: 4u64,
+            operand_slot: 1u64
+        },
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 18u64,
+            instruction_id: 6u64,
+            operand_slot: 0u64
+        }
+    ];
+    let operands: [|cs|::OperandRow; 2] = [
+        |cs|::OperandRow {
+            instruction_id: 4u64,
+            operand_slot: 1u64,
+            vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false,
+            reg_class: 1u64
+        },
+        |cs|::OperandRow {
+            instruction_id: 6u64,
+            operand_slot: 0u64,
+            vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false,
+            reg_class: 1u64
+        }
+    ];
+    let defs: [|cs|::DefOccurrenceRow; 1] = [|cs|::DefOccurrenceRow { vreg: 7u64, instruction_id: 1u64, is_def: true, point: 3u64 }];
+    let cand: |cs|::CandidateInput = |cs|::CandidateInput {
+        is_active_resident: true,
+        is_imm_u64: true,
+        block_id: 2u64,
+        pressure_point: 10u64,
+        victim_vreg: 7u64,
+        victim_class: 1u64,
+        victim_has_entry_fixed_view: false,
+        defining_instr: 1u64,
+        orig_is_materialize_i64: true,
+        orig_matches_value_and_constraint: true,
+        row_operand_class: 1u64,
+        imm_value: 42u64,
+        future_uses_off: 0u64,
+        future_uses_len: 2u64
+    };
+
+    // Single-use policy skips a 2-use candidate cleanly.
+    let skipped: |cs|::DerivedAction = |cs|::derive_candidate_action(
+        cand,
+        |cs|::POLICY_SINGLE_FUTURE_USE,
+        @future_uses[..],
+        @operands[..],
+        @defs[..],
+        8u64,
+        10u64
+    );
+    assert_true(skipped.outcome == |cs|::OUTCOME_SKIP);
+
+    // Multi-use policy derives action with fresh_instr_id=8, fresh_vreg_id=10.
+    let ok: |cs|::DerivedAction = |cs|::derive_candidate_action(cand, |cs|::POLICY_MULTI_FUTURE_USES, @future_uses[..], @operands[..], @defs[..], 8u64, 10u64);
+    assert_true(ok.outcome == |cs|::OUTCOME_ACTION && ok.fresh_instr_id == 8u64 && ok.fresh_vreg_id == 10u64);
+
+    // Duplicate operand slot on instruction 4 fails closed with OUTCOME_ERR_FUTURE_USE_MISMATCH.
+    let dup_ops: [|cs|::OperandRow; 3] = [operands[0u64], operands[0u64], operands[1u64]];
+    let bad: |cs|::DerivedAction = |cs|::derive_candidate_action(cand, |cs|::POLICY_MULTI_FUTURE_USES, @future_uses[..], @dup_ops[..], @defs[..], 8u64, 10u64);
+    assert_true(bad.outcome == |cs|::OUTCOME_ERR_FUTURE_USE_MISMATCH);
+}
+
+// Test 3: Application rewrites targeted uses, shifts boundary settlements >= insertion_index, and inserts MaterializeI64.
+public machine test_apply_rewrites_shifts_settlements_and_inserts()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+    terminates?
+{
+    let future_uses: [|cs|::FutureUseRow; 2] = [
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 12u64,
+            instruction_id: 4u64,
+            operand_slot: 1u64
+        },
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 18u64,
+            instruction_id: 6u64,
+            operand_slot: 0u64
+        }
+    ];
+    let action: |cs|::DerivedAction = |cs|::DerivedAction {
+        outcome: |cs|::OUTCOME_ACTION,
+        block_id: 2u64,
+        victim_vreg: 7u64,
+        imm_value: 99u64,
+        fresh_instr_id: 8u64,
+        fresh_vreg_id: 10u64,
+        rewrites_off: 0u64,
+        rewrites_len: 2u64
+    };
+    let empty_row: |ap|::BlockInstructionRow = |ap|::BlockInstructionRow {
+        instruction_id: 0u64,
+        is_materialize_i64: false,
+        imm_value: 0u64,
+        operand_slot: 0u64,
+        operand_vreg: 0u64,
+        is_use: false,
+        has_fixed_view: false
+    };
+    mutable body: [|ap|::BlockInstructionRow; 4] = [
+        |ap|::BlockInstructionRow {
+            instruction_id: 1u64,
+            is_materialize_i64: true,
+            imm_value: 99u64,
+            operand_slot: 0u64,
+            operand_vreg: 7u64,
+            is_use: false,
+            has_fixed_view: false
+        },
+        |ap|::BlockInstructionRow {
+            instruction_id: 4u64,
+            is_materialize_i64: false,
+            imm_value: 0u64,
+            operand_slot: 1u64,
+            operand_vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false
+        },
+        |ap|::BlockInstructionRow {
+            instruction_id: 6u64,
+            is_materialize_i64: false,
+            imm_value: 0u64,
+            operand_slot: 0u64,
+            operand_vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false
+        },
+        empty_row
+    ];
+    mutable term: [|ap|::BlockInstructionRow; 1] = [|ap|::BlockInstructionRow { instruction_id: 7u64, is_materialize_i64: false, imm_value: 0u64, operand_slot: 0u64, operand_vreg: 0u64, is_use: true, has_fixed_view: false }];
+    mutable settlements: [|ap|::BoundarySettlementRow; 3] = [
+        |ap|::BoundarySettlementRow { block_id: 2u64, instruction_index: 0u64 },
+        |ap|::BoundarySettlementRow { block_id: 2u64, instruction_index: 1u64 },
+        |ap|::BoundarySettlementRow { block_id: 5u64, instruction_index: 1u64 }
+    ];
+
+    let res: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        action,
+        @future_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(res.status == |ap|::APPLY_OK && res.new_body_len == 4u64 && res.inserted_at == 1u64 && !res.rewritten_terminator);
+    // Inserted MaterializeI64 sits at index 1; rewritten uses sit at indices 2 and 3 with vreg 10!
+    assert_true(body[1u64].instruction_id == 8u64 && body[1u64].is_materialize_i64 && body[1u64].operand_vreg == 10u64);
+    assert_true(body[2u64].instruction_id == 4u64 && body[2u64].operand_vreg == 10u64);
+    assert_true(body[3u64].instruction_id == 6u64 && body[3u64].operand_vreg == 10u64);
+    // Settlement in block 2 at index 0 untouched; index 1 shifted to 2; block 5 untouched!
+    assert_true(settlements[0u64].instruction_index == 0u64);
+    assert_true(settlements[1u64].instruction_index == 2u64);
+    assert_true(settlements[2u64].instruction_index == 1u64);
+}
+
+// Test 4: Terminator-targeted rematerialization appends before terminator + work budget admission.
+public machine test_terminator_apply_and_work_budget()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+    terminates?
+{
+    let future_uses: [|cs|::FutureUseRow; 1] = [|cs|::FutureUseRow { block_id: 1u64, point: 20u64, instruction_id: 9u64, operand_slot: 0u64 }];
+    let action: |cs|::DerivedAction = |cs|::DerivedAction {
+        outcome: |cs|::OUTCOME_ACTION,
+        block_id: 1u64,
+        victim_vreg: 3u64,
+        imm_value: 7u64,
+        fresh_instr_id: 10u64,
+        fresh_vreg_id: 5u64,
+        rewrites_off: 0u64,
+        rewrites_len: 1u64
+    };
+    let empty_row: |ap|::BlockInstructionRow = |ap|::BlockInstructionRow {
+        instruction_id: 0u64,
+        is_materialize_i64: false,
+        imm_value: 0u64,
+        operand_slot: 0u64,
+        operand_vreg: 0u64,
+        is_use: false,
+        has_fixed_view: false
+    };
+    mutable body: [|ap|::BlockInstructionRow; 2] = [
+        |ap|::BlockInstructionRow {
+            instruction_id: 1u64,
+            is_materialize_i64: true,
+            imm_value: 7u64,
+            operand_slot: 0u64,
+            operand_vreg: 3u64,
+            is_use: false,
+            has_fixed_view: false
+        },
+        empty_row
+    ];
+    mutable term: [|ap|::BlockInstructionRow; 1] = [|ap|::BlockInstructionRow { instruction_id: 9u64, is_materialize_i64: false, imm_value: 0u64, operand_slot: 0u64, operand_vreg: 3u64, is_use: true, has_fixed_view: false }];
+    mutable settlements: [|ap|::BoundarySettlementRow; 1] = [|ap|::BoundarySettlementRow { block_id: 1u64, instruction_index: 1u64 }];
+    let res: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        action,
+        @future_uses[..],
+        @mutable body[..],
+        1u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(res.status == |ap|::APPLY_OK && res.new_body_len == 2u64 && res.inserted_at == 1u64 && res.rewritten_terminator);
+    assert_true(term[0u64].operand_vreg == 5u64 && body[1u64].instruction_id == 10u64 && settlements[0u64].instruction_index == 2u64);
+
+    // Work accounting & budget check.
+    let stats: [|cs|::FunctionWorkStats; 2] = [
+        |cs|::FunctionWorkStats {
+            vreg_count: 10u64,
+            block_count: 2u64,
+            body_instruction_count: 8u64,
+            has_action: true,
+            rewritten_uses: 2u64
+        },
+        |cs|::FunctionWorkStats {
+            vreg_count: 4u64,
+            block_count: 1u64,
+            body_instruction_count: 3u64,
+            has_action: false,
+            rewritten_uses: 0u64
+        }
+    ];
+    // validation_steps = (10 + 8 + 2) + (4 + 3 + 1) + 2 = 30; commits = 1.
+    let ok_work: |cs|::WorkUsage = |cs|::compute_work_usage_and_admit(@stats[..], 30u64, 2u64);
+    assert_true(ok_work.status == |cs|::OUTCOME_ACTION && ok_work.validation_steps == 30u64 && ok_work.commits == 1u64);
+    let over_budget: |cs|::WorkUsage = |cs|::compute_work_usage_and_admit(@stats[..], 29u64, 2u64);
+    assert_true(over_budget.status == |cs|::OUTCOME_ERR_BUDGET_EXCEEDED);
+    let no_act: |cs|::WorkUsage = |cs|::compute_work_usage_and_admit(@stats[1u64..2u64], 100u64, 10u64);
+    assert_true(no_act.status == |cs|::OUTCOME_ERR_NO_ACTION);
+}
