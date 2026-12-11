@@ -55,23 +55,20 @@ impl TerminalExecution<'_> {
         let explicit_results = explicit.map(|request| request.results).unwrap_or(&[]);
         let mut results = Vec::with_capacity(explicit_results.len() + checks.results().len());
         results.extend_from_slice(explicit_results);
-        let mut requested_carriers = std::collections::BTreeMap::new();
+        let mut requested_carriers = crate::SortedIdMap::new();
         for &(result, scalar_type) in explicit_results {
-            requested_carriers.entry(result).or_insert(scalar_type);
+            requested_carriers.or_insert(result, scalar_type);
         }
         for &(result, scalar_type) in checks.results() {
-            match requested_carriers.entry(result) {
-                std::collections::btree_map::Entry::Occupied(entry) => {
-                    if *entry.get() != scalar_type {
-                        return Err(failure(
-                            "scalar entry check and explicit observation disagree on the result carrier",
-                        ));
-                    }
+            if let Some(&existing) = requested_carriers.get(&result) {
+                if existing != scalar_type {
+                    return Err(failure(
+                        "scalar entry check and explicit observation disagree on the result carrier",
+                    ));
                 }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(scalar_type);
-                    results.push((result, scalar_type));
-                }
+            } else {
+                requested_carriers.insert(result, scalar_type);
+                results.push((result, scalar_type));
             }
         }
         self.request_entry_results(TerminalEntryResultRequest {

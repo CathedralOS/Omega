@@ -10,13 +10,12 @@ use crate::storage::provider_storage::{
 use crate::storage::structural_storage::{StorageKey, cells};
 use arena::{Handle, HandleSet};
 use build_model::contracts::{EvaluationAccountingError, EvaluationResource};
-use std::collections::HashSet;
 use std::marker::PhantomData;
 
 pub(crate) struct ResultCustody<'storage> {
     cells: u64,
     payload_bytes: u64,
-    byte_backing_identities: HashSet<usize>,
+    byte_backing_identities: crate::SortedIdSet<usize>,
     allocations: HandleSet<ProviderStorageSlot>,
     residents: HandleSet<ResidentStorageSlot>,
     _storage_lifetime: PhantomData<&'storage ByteSequenceView>,
@@ -33,7 +32,7 @@ impl<'storage> ResultCustody<'storage> {
         Self {
             cells: 1,
             payload_bytes: 0,
-            byte_backing_identities: HashSet::new(),
+            byte_backing_identities: crate::SortedIdSet::new(),
             allocations: HandleSet::new(),
             residents: HandleSet::new(),
             _storage_lifetime: PhantomData,

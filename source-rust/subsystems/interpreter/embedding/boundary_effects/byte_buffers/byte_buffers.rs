@@ -46,8 +46,7 @@ impl BoundaryArguments {
     pub(crate) fn take_component_byte_views(
         &mut self,
         original_identity_cursor: Option<u64>,
-    ) -> Result<std::collections::BTreeMap<usize, ByteSequenceBinding>, TerminalInterpretError>
-    {
+    ) -> Result<crate::SortedIdMap<usize, ByteSequenceBinding>, TerminalInterpretError> {
         if self.local_identity_cursor != original_identity_cursor
             || self.aggregate_backings.iter().any(Option::is_some)
             || self.bytes.iter().any(Option::is_some)
@@ -61,7 +60,7 @@ impl BoundaryArguments {
                 "component argument transport cannot discard storage or loan companions",
             ));
         }
-        let mut views = std::collections::BTreeMap::new();
+        let mut views = crate::SortedIdMap::new();
         for (index, binding) in self.byte_sequences.iter_mut().enumerate() {
             match binding.take() {
                 None => {}

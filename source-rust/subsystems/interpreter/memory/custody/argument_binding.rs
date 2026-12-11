@@ -404,7 +404,7 @@ pub(crate) fn bind_structural_primitive_values(
             )
             .then_some((argument_index as u32, parameter))
         })
-        .collect::<BTreeMap<_, _>>();
+        .collect::<crate::SortedIdMap<_, _>>();
     let expected = primitive_parameters
         .keys()
         .filter(|position| !zero_initialized_arguments.contains(position))
