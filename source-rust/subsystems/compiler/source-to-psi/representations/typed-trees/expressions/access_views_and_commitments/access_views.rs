@@ -64,6 +64,9 @@ pub(crate) mod lifecycle_execution {
             program: &TypedTrees,
             symbol: symbols::SymbolHandle,
         ) -> Result<Option<Self>, Diagnostic> {
+            if !symbol.is_valid() {
+                return Ok(None);
+            }
             let Some(machine) = program
                 .machine(symbol)
                 .or_else(|| program.machine_holding_state(symbol))
@@ -76,12 +79,12 @@ pub(crate) mod lifecycle_execution {
             use language_core::sealed_intrinsics::{
                 PlacementContent, PlacementOperation, SealedIntrinsic,
             };
-            let Some(template) = program.machine(declaration) else {
-                return Ok(None);
-            };
             let Some(SealedIntrinsic::PlacementLifecycle { operation, content }) =
                 program.symbols.sealed_intrinsic(declaration)
             else {
+                return Ok(None);
+            };
+            let Some(template) = program.machine(declaration) else {
                 return Ok(None);
             };
             // Ordinary source borrows use their retained Source/View
@@ -467,6 +470,9 @@ pub(crate) mod sealed_accessors {
             typed: &crate::source_state::TypedTrees,
             symbol: SymbolHandle,
         ) -> Result<Option<Self>, Diagnostic> {
+            if !symbol.is_valid() || typed.access_view_plans.is_empty() {
+                return Ok(None);
+            }
             let mut matches = typed.access_view_plans.iter().flat_map(|view| {
                 view.fields.iter().flat_map(move |field| {
                     field.accessor_targets.iter().filter_map(move |target| {

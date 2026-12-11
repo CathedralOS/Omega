@@ -1,0 +1,173 @@
+public data TypeNodeKind [copy] {
+    case Constrained;
+    case Slice;
+    case FixedArray;
+    case Reference;
+    case Callable;
+    case Unit;
+    case Named;
+    case Generic;
+    case ConstExpression;
+}
+
+public data Multiplicity [copy] {
+    case Unrestricted;
+    case Affine;
+}
+
+public data SymbolFlavor [copy] {
+    case Unknown;
+    case BuiltinScalar;
+    case BuiltinSlice;
+    case Data;
+    case Machine;
+    case TypeParam;
+}
+
+public data QueryTypeNode [copy] {
+    kind: TypeNodeKind;
+    valid: bool;
+    inner: u32;
+    is_shared_ref: bool;
+    flavor: SymbolFlavor;
+    decl_multiplicity: Multiplicity;
+}
+
+machine symbol_descriptor_words(
+    flavor: SymbolFlavor
+) -> u64 {
+    match flavor {
+        SymbolFlavor::BuiltinScalar -> 1u64,
+        SymbolFlavor::Data -> 1u64,
+        SymbolFlavor::Machine -> 1u64,
+        SymbolFlavor::BuiltinSlice -> 0u64,
+        SymbolFlavor::TypeParam -> 0u64,
+        SymbolFlavor::Unknown -> 0u64
+    }
+}
+
+machine descriptor_words_loop(
+    nodes: @[QueryTypeNode],
+    referee: u32,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = referee as u64;
+            match slot < nodes.length {
+                false -> 0u64,
+                true -> {
+                    let node: QueryTypeNode = nodes[slot];
+                    match node.valid {
+                        false -> 0u64,
+                        true -> {
+                            let k: TypeNodeKind = node.kind;
+                            match k {
+                                TypeNodeKind::Constrained -> descriptor_words_loop(nodes, node.inner, remaining - 1u64),
+                                TypeNodeKind::Slice -> 2u64,
+                                TypeNodeKind::FixedArray -> 1u64,
+                                TypeNodeKind::Reference -> 1u64,
+                                TypeNodeKind::Callable -> 1u64,
+                                TypeNodeKind::Unit -> 1u64,
+                                TypeNodeKind::Named -> symbol_descriptor_words(node.flavor),
+                                TypeNodeKind::Generic -> symbol_descriptor_words(node.flavor),
+                                TypeNodeKind::ConstExpression -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_descriptor_word_count(
+    nodes: @[QueryTypeNode],
+    referee: u32
+) -> u64 {
+    descriptor_words_loop(nodes, referee, nodes.length)
+}
+
+machine multiplicity_loop(
+    nodes: @[QueryTypeNode],
+    reference: u32,
+    stored_mode: bool,
+    remaining: u64
+) -> Multiplicity
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> Multiplicity::Affine,
+        false -> {
+            let slot: u64 = reference as u64;
+            match slot < nodes.length {
+                false -> Multiplicity::Affine,
+                true -> {
+                    let node: QueryTypeNode = nodes[slot];
+                    match node.valid {
+                        false -> Multiplicity::Affine,
+                        true -> {
+                            let k: TypeNodeKind = node.kind;
+                            match k {
+                                TypeNodeKind::Constrained -> multiplicity_loop(nodes, node.inner, stored_mode, remaining - 1u64),
+                                TypeNodeKind::Reference ->
+                                    match stored_mode {
+                                        false -> Multiplicity::Unrestricted,
+                                        true ->
+                                            match node.is_shared_ref {
+                                                true -> Multiplicity::Unrestricted,
+                                                false -> Multiplicity::Affine
+                                            }
+                                    },
+                                TypeNodeKind::FixedArray -> multiplicity_loop(nodes, node.inner, true, remaining - 1u64),
+                                TypeNodeKind::ConstExpression -> Multiplicity::Unrestricted,
+                                TypeNodeKind::Unit -> Multiplicity::Unrestricted,
+                                TypeNodeKind::Callable -> Multiplicity::Unrestricted,
+                                TypeNodeKind::Slice -> Multiplicity::Affine,
+                                TypeNodeKind::Named -> {
+                                    let fl: SymbolFlavor = node.flavor;
+                                    match fl {
+                                        SymbolFlavor::BuiltinScalar -> Multiplicity::Unrestricted,
+                                        SymbolFlavor::TypeParam -> node.decl_multiplicity,
+                                        SymbolFlavor::Data -> node.decl_multiplicity,
+                                        SymbolFlavor::BuiltinSlice -> Multiplicity::Affine,
+                                        SymbolFlavor::Machine -> Multiplicity::Affine,
+                                        SymbolFlavor::Unknown -> Multiplicity::Affine
+                                    }
+                                },
+                                TypeNodeKind::Generic -> {
+                                    let fl: SymbolFlavor = node.flavor;
+                                    match fl {
+                                        SymbolFlavor::Data -> node.decl_multiplicity,
+                                        SymbolFlavor::BuiltinScalar -> Multiplicity::Affine,
+                                        SymbolFlavor::BuiltinSlice -> Multiplicity::Affine,
+                                        SymbolFlavor::Machine -> Multiplicity::Affine,
+                                        SymbolFlavor::TypeParam -> Multiplicity::Affine,
+                                        SymbolFlavor::Unknown -> Multiplicity::Affine
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine type_multiplicity(
+    nodes: @[QueryTypeNode],
+    reference: u32
+) -> Multiplicity {
+    multiplicity_loop(nodes, reference, false, nodes.length)
+}
+
+public machine stored_value_multiplicity(
+    nodes: @[QueryTypeNode],
+    reference: u32
+) -> Multiplicity {
+    multiplicity_loop(nodes, reference, true, nodes.length)
+}

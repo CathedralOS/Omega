@@ -12,16 +12,24 @@ pub(crate) mod reference_descriptors {
             &self,
             mut referee: TypeReferenceHandle,
         ) -> Option<u64> {
+            let mut first_visited = None;
             let mut visited = Vec::new();
             loop {
-                if !self.type_reference_table.contains_type_reference(referee)
-                    || visited.contains(&referee)
-                {
+                if !self.type_reference_table.contains_type_reference(referee) {
                     return None;
                 }
-                visited.push(referee);
                 match self.type_reference_table.type_reference(referee) {
-                    TypeReferenceNode::Constrained { base_type, .. } => referee = *base_type,
+                    TypeReferenceNode::Constrained { base_type, .. } => {
+                        if let Some(first) = first_visited {
+                            if first == referee || visited.contains(&referee) {
+                                return None;
+                            }
+                            visited.push(referee);
+                        } else {
+                            first_visited = Some(referee);
+                        }
+                        referee = *base_type;
+                    }
                     TypeReferenceNode::Slice { .. } => return Some(2),
                     TypeReferenceNode::FixedArray { .. }
                     | TypeReferenceNode::Reference { .. }
@@ -547,6 +555,9 @@ impl TypedTrees {
         &self,
         type_reference: types::TypeReferenceHandle,
     ) -> Option<&AccessViewPlan> {
+        if self.access_view_plans.is_empty() {
+            return None;
+        }
         let view_symbol = self.type_reference_table.type_symbol(type_reference);
         if !view_symbol.is_valid() {
             return None;
@@ -575,87 +586,92 @@ impl TypedTrees {
 
     pub fn type_multiplicity(
         &self,
-        type_reference: types::TypeReferenceHandle,
+        mut type_reference: types::TypeReferenceHandle,
     ) -> language_core::Multiplicity {
         use language_core::Multiplicity;
         use types::TypeReferenceNode;
 
-        if !type_reference.is_valid() {
-            return Multiplicity::Affine;
-        }
-        if let Some(storage) = self.layout_storage_arguments(type_reference) {
-            return self.type_multiplicity(storage.semantic_type);
-        }
-        match self.type_reference_table.type_reference(type_reference) {
-            TypeReferenceNode::Reference { .. }
-            | TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Unit => Multiplicity::Unrestricted,
-            TypeReferenceNode::Constrained { base_type, .. } => self.type_multiplicity(*base_type),
-            TypeReferenceNode::FixedArray { element_type, .. } => {
-                self.stored_value_multiplicity(*element_type)
+        loop {
+            if !type_reference.is_valid() {
+                return Multiplicity::Affine;
             }
-            TypeReferenceNode::Named { symbol, name } => {
-                let parameter = if symbol.is_valid() {
-                    self.first_data_type_parameter_by_symbol(*symbol)
-                } else {
-                    self.data_type_parameters.iter().find_map(|(_, parameter)| {
-                        (parameter.symbol == *symbol).then_some(parameter)
-                    })
-                };
-                if let Some(parameter) = parameter {
-                    return parameter.bounds.multiplicity;
+            if let Some(storage) = self.layout_storage_arguments(type_reference) {
+                type_reference = storage.semantic_type;
+                continue;
+            }
+            match self.type_reference_table.type_reference(type_reference) {
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Unit => return Multiplicity::Unrestricted,
+                TypeReferenceNode::Constrained { base_type, .. } => {
+                    type_reference = *base_type;
                 }
-                if self.symbols.primitive_type(*symbol).is_some() {
-                    return Multiplicity::Unrestricted;
+                TypeReferenceNode::FixedArray { element_type, .. } => {
+                    return self.stored_value_multiplicity(*element_type);
                 }
-                let data_definitions = self.data_definitions();
-                data_definitions
-                    .iter()
-                    .find(|definition| symbol.is_valid() && definition.symbol == *symbol)
-                    .or_else(|| {
-                        data_definitions
-                            .iter()
-                            .find(|definition| definition.name.as_str() == name.as_str())
-                    })
-                    .map(|definition| definition.properties.multiplicity)
-                    .unwrap_or(Multiplicity::Affine)
+                TypeReferenceNode::Named { symbol, name } => {
+                    let parameter = if symbol.is_valid() {
+                        self.first_data_type_parameter_by_symbol(*symbol)
+                    } else {
+                        self.data_type_parameters.iter().find_map(|(_, parameter)| {
+                            (parameter.symbol == *symbol).then_some(parameter)
+                        })
+                    };
+                    if let Some(parameter) = parameter {
+                        return parameter.bounds.multiplicity;
+                    }
+                    if self.symbols.primitive_type(*symbol).is_some() {
+                        return Multiplicity::Unrestricted;
+                    }
+                    let definition = self.data_definition_by_symbol(*symbol).or_else(|| {
+                        let position = self
+                            .tables
+                            .data_definitions
+                            .first_position_for_name(self.roots.data_definitions, name.as_str())?;
+                        self.data_definitions().get(position)
+                    });
+                    return definition
+                        .map(|definition| definition.properties.multiplicity)
+                        .unwrap_or(Multiplicity::Affine);
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    base_name,
+                    ..
+                } => {
+                    let definition = self.data_definition_by_symbol(*base_symbol).or_else(|| {
+                        let position = self.tables.data_definitions.first_position_for_name(
+                            self.roots.data_definitions,
+                            base_name.as_str(),
+                        )?;
+                        self.data_definitions().get(position)
+                    });
+                    return definition
+                        .map(|definition| definition.properties.multiplicity)
+                        .unwrap_or(Multiplicity::Affine);
+                }
+                TypeReferenceNode::Callable { .. } => return Multiplicity::Unrestricted,
+                TypeReferenceNode::Slice { .. } => return Multiplicity::Affine,
             }
-            TypeReferenceNode::Generic {
-                base_symbol,
-                base_name,
-                ..
-            } => {
-                let data_definitions = self.data_definitions();
-                data_definitions
-                    .iter()
-                    .find(|definition| base_symbol.is_valid() && definition.symbol == *base_symbol)
-                    .or_else(|| {
-                        data_definitions
-                            .iter()
-                            .find(|definition| definition.name.as_str() == base_name.as_str())
-                    })
-                    .map(|definition| definition.properties.multiplicity)
-                    .unwrap_or(Multiplicity::Affine)
-            }
-            TypeReferenceNode::Callable { .. } => Multiplicity::Unrestricted,
-            TypeReferenceNode::Slice { .. } => Multiplicity::Affine,
         }
     }
 
     pub fn stored_value_multiplicity(
         &self,
-        type_reference: types::TypeReferenceHandle,
+        mut type_reference: types::TypeReferenceHandle,
     ) -> language_core::Multiplicity {
-        match self.type_reference_table.type_reference(type_reference) {
-            types::TypeReferenceNode::Reference { access, .. }
-                if *access != language_core::ReferenceAccess::Shared =>
-            {
-                language_core::Multiplicity::Affine
+        loop {
+            match self.type_reference_table.type_reference(type_reference) {
+                types::TypeReferenceNode::Reference { access, .. }
+                    if *access != language_core::ReferenceAccess::Shared =>
+                {
+                    return language_core::Multiplicity::Affine;
+                }
+                types::TypeReferenceNode::Constrained { base_type, .. } => {
+                    type_reference = *base_type;
+                }
+                _ => return self.type_multiplicity(type_reference),
             }
-            types::TypeReferenceNode::Constrained { base_type, .. } => {
-                self.stored_value_multiplicity(*base_type)
-            }
-            _ => self.type_multiplicity(type_reference),
         }
     }
 
