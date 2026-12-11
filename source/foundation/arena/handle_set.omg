@@ -24,8 +24,9 @@ public data HandleInsertResult [copy] {
 public machine hset_clear(
     set: @mutable HandleSet
 ) {
+    let had_items: bool = set.len > 0u64;
     set.len = 0u64;
-    match set.spilled {
+    match set.spilled && had_items {
         true -> zero_buckets(set, 0u64),
         _ -> {
         }
@@ -253,8 +254,31 @@ public machine hset_eq(
     b: @HandleSet
 ) -> bool {
     match a.len == b.len && a.len <= HSET_MAX_ITEMS {
-        true -> check_all(a, b, 0u64, a.len),
+        true ->
+            match check_same_order(a, b, 0u64, a.len) {
+                true -> true,
+                _ -> check_all(a, b, 0u64, a.len)
+            },
         _ -> false
+    }
+
+    machine check_same_order(
+        left: @HandleSet,
+        right: @HandleSet,
+        item_index: u64,
+        item_count: u64
+    ) -> bool
+        requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true ->
+                match |h|::handle_eq(left.items[item_index], right.items[item_index]) {
+                    true -> check_same_order(left, right, item_index + 1u64, item_count),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine check_all(
@@ -273,6 +297,92 @@ public machine hset_eq(
                     _ -> false
                 },
             _ -> true
+        }
+    }
+}
+
+// Writes handles present in `left` and absent from `right` into `out` in insertion order.
+// Mirrors `HandleSet::difference`.
+public machine hset_difference(
+    left: @HandleSet,
+    right: @HandleSet,
+    out: @mutable [|h|::Handle]
+) -> u64 {
+    let left_count: u64 = match left.len <= HSET_MAX_ITEMS {
+        true -> left.len,
+        _ -> HSET_MAX_ITEMS
+    };
+    scan(left, right, out, 0u64, left_count, 0u64)
+
+    machine scan(
+        left: @HandleSet,
+        right: @HandleSet,
+        out: @mutable [|h|::Handle],
+        item_index: u64,
+        item_count: u64,
+        written: u64
+    ) -> u64
+        requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
+        terminates by item_count - item_index
+    {
+        transition item_index < item_count {
+            true -> {
+                let candidate: |h|::Handle = left.items[item_index];
+                match !hset_contains(right, candidate) && written < out.length {
+                    true -> {
+                        out[written] = candidate;
+                        scan(left, right, out, item_index + 1u64, item_count, written + 1u64)
+                    },
+                    _ -> scan(left, right, out, item_index + 1u64, item_count, written)
+                }
+            },
+            _ -> written
+        }
+    }
+}
+
+// Compacts `set` in place keeping only handles with `arena_index <= max_arena_index`,
+// skipping bucket rebuild when no handles were removed. Mirrors `HandleSet::retain`.
+public machine hset_retain_max_index(
+    set: @mutable HandleSet,
+    max_arena_index: u32
+) -> u64 {
+    let original_count: u64 = match set.len <= HSET_MAX_ITEMS {
+        true -> set.len,
+        _ -> HSET_MAX_ITEMS
+    };
+    let kept: u64 = compact(set, max_arena_index, 0u64, original_count, 0u64);
+    set.len = kept;
+    match set.spilled && kept != original_count {
+        true -> spill_set(set),
+        _ -> {
+        }
+    };
+    kept
+
+    machine compact(
+        set: @mutable HandleSet,
+        limit: u32,
+        read_idx: u64,
+        count: u64,
+        write_idx: u64
+    ) -> u64
+        requires read_idx <= count && write_idx <= read_idx && count <= HSET_MAX_ITEMS
+        ensures result <= count
+        terminates by count - read_idx
+    {
+        transition read_idx < count {
+            true -> {
+                let item: |h|::Handle = set.items[read_idx];
+                match item.arena_index <= limit {
+                    true -> {
+                        set.items[write_idx] = item;
+                        compact(set, limit, read_idx + 1u64, count, write_idx + 1u64)
+                    },
+                    _ -> compact(set, limit, read_idx + 1u64, count, write_idx)
+                }
+            },
+            _ -> write_idx
         }
     }
 }
