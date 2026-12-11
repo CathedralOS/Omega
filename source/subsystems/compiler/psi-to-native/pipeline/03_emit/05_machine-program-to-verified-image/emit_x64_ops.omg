@@ -3149,7 +3149,7 @@ public machine emit_m16_op(
     }
 }
 
-// --- M17 Native x86-64 Emitters (suspension frames, LIFO stack claims, O(1) Run math, real DMA barriers) ---
+// --- M17 Native x86-64 Emitters (suspension frames, frame-backed claims, O(1) Run math, real DMA barriers) ---
 
 public machine emit_m17_op(
     out: @mutable |obuf|::OutputBuffer,
@@ -3167,8 +3167,8 @@ public machine emit_m17_op(
             let sub_tag: u64 = (ins.imm >> 8) & 255;
             sub_tag != |fir|::ACT_OP_UNASSIGNED && sub_tag <= 5 && emit_m17_imm(out, plan, vb, ins.dst, sub_tag)
         }, // OP_ACT_OP
-        125 -> emit_act_claim_x64(out, ins.imm), // OP_ACT_CLAIM: sub rsp, align16(bound)
-        126 -> emit_act_rel_x64(out, ins.imm), // OP_ACT_RELEASE: add rsp, align16(bound)
+        125 -> true, // OP_ACT_CLAIM: backing and committed view are already in the frame.
+        126 -> true, // OP_ACT_RELEASE: the checked lifetime ends without moving the frame.
         127 -> true, // OP_RUN_INIT (O(1) descriptor)
         128 -> emit_m17_imm(out, plan, vb, ins.dst, 0), // OP_RUN_EXTRACT (O(1) descriptor)
         129 -> true, // OP_RUN_SPLIT (O(1) descriptor math)
@@ -3198,32 +3198,6 @@ public machine emit_m17_op(
                 (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm) && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
             _ -> false
         }
-    }
-    machine emit_act_claim_x64(
-        out: @mutable |obuf|::OutputBuffer,
-        bound: u64
-    ) -> bool
-        terminates?
-    {
-        let aligned: u64 = match bound <= 33554432 {
-            true -> (((bound + 15) / 16) * 16),
-            _ -> 16
-        };
-        // 48 81 EC <imm32> => sub rsp, aligned
-        push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, aligned as u32)
-    }
-    machine emit_act_rel_x64(
-        out: @mutable |obuf|::OutputBuffer,
-        bound: u64
-    ) -> bool
-        terminates?
-    {
-        let aligned: u64 = match bound <= 33554432 {
-            true -> (((bound + 15) / 16) * 16),
-            _ -> 16
-        };
-        // 48 81 C4 <imm32> => add rsp, aligned
-        push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 196) && push_u32_le(out, aligned as u32)
     }
     machine emit_dma_barrier_x64(
         out: @mutable |obuf|::OutputBuffer,

@@ -1512,6 +1512,7 @@ public machine type_byte_size_m(
                 _ -> 0
             }
         },
+        rty == |fir|::TY_SLICE -> 16,
         is_agg_ir_type_id(rty) -> 0,
         _ -> |fir|::scalar_byte_size(rty)
     }

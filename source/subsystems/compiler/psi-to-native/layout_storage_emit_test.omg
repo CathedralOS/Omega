@@ -308,3 +308,38 @@ machine linux_entry_scoped_calls(
     require_true(emitted && untracked_refused && reachable_refused && unreachable_linked && relink_refused && out.bytes[0] == 195 && out.bytes[1] == 15
         && out.bytes[2] == 11 && out.fixups[0].kind == |obuf|::FIXUP_INACTIVE_CALL);
 }
+
+machine frame_backed_claim_preserves_x64_stack(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |obuf|::reset_output(out);
+    mutable plan: |ra|::RegAllocPlan;
+    let claim: |fir|::Inst = |fir|::Inst {
+        op: |fir|::OP_ACT_CLAIM,
+        type_id: |fir|::TY_U64,
+        dst: 1,
+        arg0: 1,
+        arg1: 0,
+        imm: 8,
+        src_tok: 0
+    };
+    let release: |fir|::Inst = |fir|::Inst {
+        op: |fir|::OP_ACT_RELEASE,
+        type_id: |fir|::TY_UNIT,
+        dst: 0,
+        arg0: 1,
+        arg1: 0,
+        imm: 0,
+        src_tok: 0
+    };
+    let claimed: bool = |xops|::emit_m17_op(out, @plan, 0, claim) && out.len == 0;
+    let released: bool = |xops|::emit_m17_op(out, @plan, 0, release) && out.len == 0;
+    require_true(claimed && released);
+}

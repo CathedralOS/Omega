@@ -718,3 +718,83 @@ machine g6_foreign_address_record(
         && opaque.host_calls == 2 && |pw_cod|::get_val_agg_size(st, 0, address) == 0;
     require_true(appended && record_ok && widths_ok && invalid_shape_rejected && opaque_ok);
 }
+
+machine view_array_place(
+    ir: @mutable |fir|::FlatIR,
+    elem: u16,
+    length: u64,
+    size: u64
+) -> u64
+    terminates?
+{
+    |fir|::push_place_sized(
+        ir,
+        |fir|::Place {
+            kind: |fir|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |fir|::TY_ARRAY,
+            elem_type: elem,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: length
+        },
+        size,
+        8,
+        0
+    )
+}
+
+machine store_one_byte_view(
+    ir: @mutable |fir|::FlatIR,
+    windows: u64,
+    hdr: u64,
+    index: u64,
+    byte: u64
+)
+    terminates?
+{
+    let backing: u64 = view_array_place(ir, |fir|::TY_U8, 1, 1);
+    let val: u64 = add_c(ir, |fir|::TY_U8, byte);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U8, dst: backing, arg0: val, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let view: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_SLICE, type_id: |fir|::TY_SLICE, dst: view, arg0: backing, arg1: hdr, imm: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_SLICE, dst: windows, arg0: index, arg1: view, imm: 0, src_tok: 0 }, 0);
+}
+
+machine g7_index_stored_view(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(prog, ir, cs, m, 1, |fir|::TY_U8);
+    let windows: u64 = view_array_place(ir, |fir|::TY_SLICE, 2, 32);
+    let hdr: u64 = view_array_place(ir, |fir|::TY_U8, 16, 16);
+    let local: u64 = view_array_place(ir, |fir|::TY_U8, 16, 16);
+    let zero: u64 = add_c(ir, |fir|::TY_U64, 0);
+    let one: u64 = add_c(ir, |fir|::TY_U64, 1);
+    store_one_byte_view(ir, windows, hdr, zero, 11);
+    store_one_byte_view(ir, windows, hdr, one, 29);
+    let selected: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_READ, type_id: |fir|::TY_SLICE, dst: selected, arg0: windows, arg1: one, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_SLICE, dst: local, arg0: selected, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    // A claim place may have the same numeric ID as a live value.
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_U64, dst: zero, arg0: one, arg1: 0, imm: 8, src_tok: 0 }, 0);
+    let observed: u64 = add_v(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U8);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_READ, type_id: |fir|::TY_U8, dst: observed, arg0: local, arg1: zero, imm: 0, src_tok: 0 }, 0);
+    let ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: observed, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
+    m.entry_machine_id = 1;
+    let appended: bool = |psi|::append_checked_ir_to_psi(prog, ir, cs, m);
+    let run: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, 1000, st);
+    require_true(appended && run.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && run.exit_code == 29);
+}
