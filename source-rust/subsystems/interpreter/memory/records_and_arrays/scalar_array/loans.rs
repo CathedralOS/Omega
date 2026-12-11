@@ -163,14 +163,9 @@ impl TerminalExecution<'_> {
             if projected.view_tip.is_some() {
                 return Ok(None);
             }
-            // A fixed-array window of a byte view is backed by the
-            // view's bytes, which no structural home can name, so the
-            // callee borrows that window itself.
-            if let Some(window) = projected
-                .array_loan
-                .as_ref()
-                .filter(|loan| loan.is_representation())
-            {
+            // Keep the established loan's backing and coordinates when
+            // presenting the selected array to a new borrower.
+            if let Some(window) = &projected.array_loan {
                 let referent = &projected.value;
                 if referent.structural_type != collection_type
                     || !preserves_membership_carrier(

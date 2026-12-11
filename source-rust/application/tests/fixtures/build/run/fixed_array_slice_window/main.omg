@@ -56,4 +56,28 @@ machine simd_loop() satisfies Checks::windows crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 
-machine main() {}
+machine set_first(window: @mutable [u16; 2]) {
+    window[0] = 99u16;
+}
+
+machine edit_window(slice: @mutable [u16]) requires slice.length >= 4 {
+    let window: @mutable [u16; 2] = @mutable slice[1..3] as @mutable [u16; 2];
+    set_first(window);
+}
+
+machine mutable_window() satisfies Checks::windows crashes? Trap {
+    mutable values: [u16; 4] = [11u16, 22u16, 33u16, 44u16];
+    edit_window(@mutable values[..]);
+    transition values[0] == 11u16 && values[1] == 99u16 && values[2] == 33u16 && values[3] == 44u16 {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
+machine main() crashes? Trap {
+    offset_windows();
+    simd_loop();
+    mutable_window();
+}

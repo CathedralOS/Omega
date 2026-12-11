@@ -189,11 +189,17 @@ impl ElementView {
         >,
         path: &[StructuralPathSegment],
     ) -> Result<Option<ElementViewHome>, TerminalInterpretError> {
+        if path.is_empty() {
+            // A window's indices can name storage even when the whole
+            // window has no structural array home.
+            return Ok(self
+                .whole_structural_backing(types)?
+                .and_then(|_| self.home.as_deref().cloned()));
+        }
         if let ElementViewBacking::Representation(_) = &self.backing {
             // A representation window lives in byte storage, not in a
             // structural home; only its bounds are checked here.
             return match path {
-                [] => Ok(None),
                 [StructuralPathSegment::FixedIndex(index)]
                     if usize::try_from(*index).is_ok_and(|index| index < self.len()) =>
                 {
@@ -201,10 +207,6 @@ impl ElementView {
                 }
                 _ => Err(malformed()),
             };
-        }
-        if path.is_empty() {
-            self.structural_projection(types, path, self.access != StructuralAccess::SharedBorrow)?;
-            return Ok(self.home.as_deref().cloned());
         }
         let Some((StructuralPathSegment::FixedIndex(element_index), suffix)) = path.split_first()
         else {
@@ -335,6 +337,24 @@ impl ElementView {
         Ok((position, suffix))
     }
 
+    fn whole_structural_backing(
+        &self,
+        types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    ) -> Result<Option<&TerminalStructuralValue>, TerminalInterpretError> {
+        let ElementViewBacking::Structural { collection } = &self.backing else {
+            return Ok(None);
+        };
+        let descriptor = self.descriptor_home.as_ref().ok_or(malformed())?;
+        if descriptor.structural_type != collection.structural_type {
+            return Ok(None);
+        }
+        let (_, length) = literal_fixed_array(types, collection.structural_type)?;
+        Ok(
+            (self.window.start == 0 && u64::try_from(self.window.end).ok() == Some(length))
+                .then_some(collection),
+        )
+    }
+
     pub(crate) fn structural_projection(
         &self,
         types: &crate::embedding::program::ProgramDeclarations<
@@ -381,15 +401,10 @@ impl ElementView {
             return Err(malformed());
         }
         if path.is_empty() {
-            let home = self.descriptor_home.as_ref().ok_or(malformed())?;
-            let (_, length) = literal_fixed_array(types, collection.structural_type)?;
-            if home.structural_type != collection.structural_type
-                || self.window.start != 0
-                || u64::try_from(self.window.end).ok() != Some(length)
-            {
-                return Err(malformed());
-            }
-            return Ok((collection.clone(), Vec::new()));
+            return self
+                .whole_structural_backing(types)?
+                .map(|backing| (backing.clone(), Vec::new()))
+                .ok_or(malformed());
         }
         let (selected, suffix) = self.indexed_path(path)?;
         let mut path = Vec::with_capacity(path.len());
