@@ -850,14 +850,21 @@ impl Denotation {
             self.id_elim(int, adj_rem_t, r_t, adj_eq, base, body)
         };
         let step_to_add_r = self.transitivity(int, wrap_t, add_adj_t, add_r_t, step_wrap, step_adj);
-        let res = lo.add(&r);
-        if !closed_predicates::PredicateBudget::admits_literal_bits(res.bit_length()) {
+        let wrapped_value = lo.add(&r);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(wrapped_value.bit_length()) {
             return Ok(None);
         }
-        let res_t = self.math_literal(res.clone())?;
+        let wrapped_term = self.math_literal(wrapped_value.clone())?;
         let final_add_eq = self.rem_eval_add_big(lo, &r)?;
-        let evidence = self.transitivity(int, wrap_t, add_r_t, res_t, step_to_add_r, final_add_eq);
-        Ok(Some((res, res_t, evidence)))
+        let evidence = self.transitivity(
+            int,
+            wrap_t,
+            add_r_t,
+            wrapped_term,
+            step_to_add_r,
+            final_add_eq,
+        );
+        Ok(Some((wrapped_value, wrapped_term, evidence)))
     }
 
     /// Derive `L <= wrap_op(a, b)` or `wrap_op(a, b) <= U` for
