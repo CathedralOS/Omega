@@ -204,14 +204,15 @@ fn reviewed_import(
                 classes,
             });
         }
+        imports.sort_unstable_by_key(|row| row.locator.as_bytes());
         imports
     });
-    Some(
-        imports
-            .iter()
-            .find(|row| row.locator == foreign.locator_identity())?
-            .classes,
-    )
+    let index = imports
+        .binary_search_by_key(&foreign.locator_identity().as_bytes(), |row| {
+            row.locator.as_bytes()
+        })
+        .ok()?;
+    Some(imports[index].classes)
 }
 
 pub(crate) fn mechanism_row(

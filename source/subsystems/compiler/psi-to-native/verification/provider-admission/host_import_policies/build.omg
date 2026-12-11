@@ -1,0 +1,8 @@
+use host_import_policies_test.omg as hiptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_host_import_policies" };
+    _ = builder.tests.group::<|hiptest|::HostImportPoliciesTests::run>();
+}
