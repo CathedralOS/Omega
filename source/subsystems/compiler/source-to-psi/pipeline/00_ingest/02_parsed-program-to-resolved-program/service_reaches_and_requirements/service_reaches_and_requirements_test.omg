@@ -1,0 +1,327 @@
+use service_reaches.omg;
+use signature_free_requirements.omg;
+
+public trait Stage02ServiceReachesAndRequirementsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_single_pass_service_reach_validation_and_closure()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Service 0: Base (non-generic); Service 1: Child -> parent Service 0; Service 2: Generic Sensor<Id>.
+    mutable services: [|service_reaches|::BoundaryServiceDescriptor; 3];
+    services[0u64] = |service_reaches|::BoundaryServiceDescriptor {
+        service_id: 0u32,
+        has_type_or_lifetime_parameters: false,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    services[1u64] = |service_reaches|::BoundaryServiceDescriptor {
+        service_id: 1u32,
+        has_type_or_lifetime_parameters: false,
+        parent_edge_start: 0u32,
+        parent_edge_count: 1u32
+    };
+    services[2u64] = |service_reaches|::BoundaryServiceDescriptor {
+        service_id: 2u32,
+        has_type_or_lifetime_parameters: true,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    mutable parent_edges: [u32; 1];
+    parent_edges[0u64] = 0u32;
+
+    mutable authored: [|service_reaches|::AuthoredReachReference; 1];
+    authored[0u64] = |service_reaches|::AuthoredReachReference {
+        resolved_service_id: 1u32,
+        has_arguments: false,
+        has_lifetime_arguments: false
+    };
+    mutable visited_bitmap: [u64; 1];
+    mutable work_queue: [u32; 4];
+    mutable closure_out: [u32; 4];
+
+    let ok_outcome: |service_reaches|::ServiceReachResolutionOutcome = |service_reaches|::resolve_authored_service_reaches_single_pass(
+        false,
+        true,
+        @authored[..],
+        @services[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_queue[..],
+        @mutable closure_out[..]
+    );
+    assert_equal_u32(ok_outcome.status, |service_reaches|::REACH_OK);
+    assert_equal_u64(ok_outcome.closure_member_count, 2u64);
+    assert_equal_u32(closure_out[0u64], 1u32);
+    assert_equal_u32(closure_out[1u64], 0u32);
+
+    // Bare generic boundary service must be rejected.
+    authored[0u64] = |service_reaches|::AuthoredReachReference {
+        resolved_service_id: 2u32,
+        has_arguments: false,
+        has_lifetime_arguments: false
+    };
+    visited_bitmap[0u64] = 0u64;
+    let bare_generic: |service_reaches|::ServiceReachResolutionOutcome = |service_reaches|::resolve_authored_service_reaches_single_pass(
+        false,
+        true,
+        @authored[..],
+        @services[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_queue[..],
+        @mutable closure_out[..]
+    );
+    assert_equal_u32(bare_generic.status, |service_reaches|::REACH_ERR_BARE_GENERIC_SERVICE);
+
+    // External realization leaf cannot repeat an authored `reaches` clause.
+    visited_bitmap[0u64] = 0u64;
+    let external_repeat: |service_reaches|::ServiceReachResolutionOutcome = |service_reaches|::resolve_authored_service_reaches_single_pass(
+        true,
+        true,
+        @authored[..],
+        @services[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_queue[..],
+        @mutable closure_out[..]
+    );
+    assert_equal_u32(external_repeat.status, |service_reaches|::REACH_ERR_EXTERNAL_LEAF_REPEATS_REACHES);
+}
+
+public machine test_invocation_reference_binding()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable param_hashes: [u64; 1];
+    param_hashes[0u64] = 1001u64;
+
+    mutable services: [|service_reaches|::BoundaryServiceDescriptor; 1];
+    services[0u64] = |service_reaches|::BoundaryServiceDescriptor {
+        service_id: 0u32,
+        has_type_or_lifetime_parameters: true,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+
+    // Parameter name stays unbound even if a same-named boundary service exists.
+    let param_invoke: |service_reaches|::InvocationReferenceInput = |service_reaches|::InvocationReferenceInput {
+        name_hash: 1001u64,
+        resolved_service_id: 0u32,
+        has_arguments: false,
+        has_lifetime_arguments: false
+    };
+    let param_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
+        @param_hashes[..],
+        @services[..],
+        param_invoke
+    );
+    assert_equal_u32(param_result.status, |service_reaches|::REACH_OK);
+    assert_equal_u32(param_result.binding_kind, |service_reaches|::INVOCATION_RESULT_PARAMETER_OR_UNBOUND);
+
+    // Parameter invocation with arguments must refuse.
+    mutable applied_param: |service_reaches|::InvocationReferenceInput = param_invoke;
+    applied_param.has_arguments = true;
+    let applied_param_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
+        @param_hashes[..],
+        @services[..],
+        applied_param
+    );
+    assert_equal_u32(applied_param_result.status, |service_reaches|::REACH_ERR_APPLIED_NON_SERVICE_INVOCATION);
+
+    // Applied generic boundary service binds cleanly.
+    let service_invoke: |service_reaches|::InvocationReferenceInput = |service_reaches|::InvocationReferenceInput {
+        name_hash: 2002u64,
+        resolved_service_id: 0u32,
+        has_arguments: true,
+        has_lifetime_arguments: false
+    };
+    let service_result: |service_reaches|::InvocationBindingOutcome = |service_reaches|::resolve_invocation_reference(
+        @param_hashes[..],
+        @services[..],
+        service_invoke
+    );
+    assert_equal_u32(service_result.status, |service_reaches|::REACH_OK);
+    assert_equal_u32(service_result.binding_kind, |service_reaches|::INVOCATION_RESULT_BOUND_SERVICE);
+    assert_equal_u32(service_result.bound_service_id, 0u32);
+}
+
+public machine test_evidence_forwarding_owner_binding()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable machines: [|service_reaches|::MachineRootSummary; 1];
+    machines[0u64] = |service_reaches|::MachineRootSummary {
+        machine_symbol: 50u32,
+        state_start: 0u32,
+        state_count: 1u32,
+        requires_binding_start: 0u32,
+        requires_binding_count: 1u32
+    };
+    mutable machine_states: [|service_reaches|::MachineStateSummary; 1];
+    machine_states[0u64] = |service_reaches|::MachineStateSummary { state_name_hash: 700u64, state_symbol: 51u32 };
+    mutable requires_hashes: [u64; 1];
+    requires_hashes[0u64] = 800u64;
+
+    mutable aliases: [|service_reaches|::NamedConformanceAliasRow; 2];
+    aliases[0u64] = |service_reaches|::NamedConformanceAliasRow { alias_hash: 900u64, conformance_symbol: 77u32 };
+    aliases[1u64] = |service_reaches|::NamedConformanceAliasRow { alias_hash: 950u64, conformance_symbol: 88u32 };
+
+    mutable forwardings: [|service_reaches|::EvidenceForwardingRow; 2];
+    // Forwarding 0: incoming `requires` binding (hash 800) preserves original source_conformance_symbol.
+    forwardings[0u64] = |service_reaches|::EvidenceForwardingRow {
+        machine_root_index: 0u32,
+        state_name_hash: 700u64,
+        source_name_hash: 800u64,
+        machine_symbol: |service_reaches|::STAGE02_ABSENT,
+        state_symbol: |service_reaches|::STAGE02_ABSENT,
+        source_conformance_symbol: 12u32
+    };
+    // Forwarding 1: named conformance alias (hash 950) resolves to conformance 88 via binary search.
+    forwardings[1u64] = |service_reaches|::EvidenceForwardingRow {
+        machine_root_index: 0u32,
+        state_name_hash: 700u64,
+        source_name_hash: 950u64,
+        machine_symbol: |service_reaches|::STAGE02_ABSENT,
+        state_symbol: |service_reaches|::STAGE02_ABSENT,
+        source_conformance_symbol: |service_reaches|::STAGE02_ABSENT
+    };
+
+    |service_reaches|::bind_evidence_forwarding_owners(@machines[..], @machine_states[..], @requires_hashes[..], @aliases[..], @mutable forwardings[..], 0u64);
+
+    assert_equal_u32(forwardings[0u64].machine_symbol, 50u32);
+    assert_equal_u32(forwardings[0u64].state_symbol, 51u32);
+    assert_equal_u32(forwardings[0u64].source_conformance_symbol, 12u32);
+
+    assert_equal_u32(forwardings[1u64].machine_symbol, 50u32);
+    assert_equal_u32(forwardings[1u64].state_symbol, 51u32);
+    assert_equal_u32(forwardings[1u64].source_conformance_symbol, 88u32);
+}
+
+public machine test_signature_free_diamond_inheritance_and_overload_refusal()
+    satisfies Stage02ServiceReachesAndRequirementsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond: Trait 0 (Child) -> Trait 1 (Left) & Trait 2 (Right); both -> Trait 3 (Root declaring `read`).
+    mutable traits: [|signature_free_requirements|::TraitNodeRow; 4];
+    traits[0u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 100u32,
+        requirement_start: 0u32,
+        requirement_count: 0u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 2u32
+    };
+    traits[1u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 101u32,
+        requirement_start: 0u32,
+        requirement_count: 0u32,
+        parent_edge_start: 2u32,
+        parent_edge_count: 1u32
+    };
+    traits[2u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 102u32,
+        requirement_start: 1u32,
+        requirement_count: 0u32,
+        parent_edge_start: 3u32,
+        parent_edge_count: 1u32
+    };
+    traits[3u64] = |signature_free_requirements|::TraitNodeRow {
+        trait_symbol: 103u32,
+        requirement_start: 0u32,
+        requirement_count: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    mutable parent_edges: [u32; 4];
+    parent_edges[0u64] = 1u32;
+    parent_edges[1u64] = 2u32;
+    parent_edges[2u64] = 3u32;
+    parent_edges[3u64] = 3u32;
+
+    mutable requirements: [|signature_free_requirements|::TraitRequirementRow; 2];
+    requirements[0u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 500u32,
+        name_hash: 4242u64,
+        is_visible_from_use: true
+    };
+    requirements[1u64] = |signature_free_requirements|::TraitRequirementRow {
+        requirement_symbol: 501u32,
+        name_hash: 4242u64,
+        is_visible_from_use: true
+    };
+
+    mutable visited_bitmap: [u64; 1];
+    mutable work_stack: [u32; 8];
+
+    // Reaching Root::read via both Left and Right still resolves uniquely to Root (symbol 103, req 500).
+    let diamond_ok: |signature_free_requirements|::SignatureFreeResolutionOutcome = |signature_free_requirements|::resolve_signature_free_requirement(
+        2u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_UNIQUE,
+        0u32,
+        4242u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(diamond_ok.status, |signature_free_requirements|::SIGFREE_OK);
+    assert_equal_u32(diamond_ok.declaring_trait_symbol, 103u32);
+    assert_equal_u32(diamond_ok.requirement_symbol, 500u32);
+
+    // Adding a second `read` declaration on Right (Trait 2) makes Child::read ambiguous, attributed to Child (100).
+    traits[2u64].requirement_count = 1u32;
+    visited_bitmap[0u64] = 0u64;
+    let ambiguous_inherited: |signature_free_requirements|::SignatureFreeResolutionOutcome = |signature_free_requirements|::resolve_signature_free_requirement(
+        2u32,
+        |signature_free_requirements|::TRAIT_LOOKUP_UNIQUE,
+        0u32,
+        4242u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited_bitmap[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(ambiguous_inherited.status, |signature_free_requirements|::SIGFREE_ERR_REQUIREMENT_NOT_UNIQUE);
+    assert_equal_u32(ambiguous_inherited.candidate_count, 2u32);
+    assert_equal_u32(ambiguous_inherited.overload_owner_trait_symbol, 100u32);
+}
