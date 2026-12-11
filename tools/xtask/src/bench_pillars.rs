@@ -844,20 +844,20 @@ fn ensure_prism_fixtures(ffmpeg: &Path, cache_dir: &Path) -> Result<PathBuf, Str
         ])?;
     }
     if !rgba_batch.is_file() {
-        let one = fs::read(&rgba).map_err(|e| format!("read rgba: {e}"))?;
-        let mut buf = Vec::with_capacity(one.len() * 10);
+        let rgba_frame_bytes = fs::read(&rgba).map_err(|e| format!("read rgba: {e}"))?;
+        let mut rgba_batch_bytes = Vec::with_capacity(rgba_frame_bytes.len() * 10);
         for _ in 0..10 {
-            buf.extend_from_slice(&one);
+            rgba_batch_bytes.extend_from_slice(&rgba_frame_bytes);
         }
-        fs::write(&rgba_batch, &buf).map_err(|e| format!("write rgba_batch: {e}"))?;
+        fs::write(&rgba_batch, &rgba_batch_bytes).map_err(|e| format!("write rgba_batch: {e}"))?;
     }
     if !pcm_batch.is_file() {
-        let one = fs::read(&pcm).map_err(|e| format!("read pcm: {e}"))?;
-        let mut buf = Vec::with_capacity(one.len() * 5);
+        let pcm_clip_bytes = fs::read(&pcm).map_err(|e| format!("read pcm: {e}"))?;
+        let mut pcm_batch_bytes = Vec::with_capacity(pcm_clip_bytes.len() * 5);
         for _ in 0..5 {
-            buf.extend_from_slice(&one);
+            pcm_batch_bytes.extend_from_slice(&pcm_clip_bytes);
         }
-        fs::write(&pcm_batch, &buf).map_err(|e| format!("write pcm_batch: {e}"))?;
+        fs::write(&pcm_batch, &pcm_batch_bytes).map_err(|e| format!("write pcm_batch: {e}"))?;
     }
 
     Ok(fdir)
@@ -1585,16 +1585,21 @@ fn run_pillar_proofs(
 
     // Pass 1: stage every shimmed proof file first so cross-file `use` imports resolve.
     let mut staged = Vec::with_capacity(files.len());
-    for (rel, src_path) in &files {
-        let raw = fs::read_to_string(src_path)
-            .map_err(|e| format!("read {}: {e}", src_path.display()))?;
-        let shimmed = shim_proof_source(&raw);
-        let dst = stage.join(rel);
-        if let Some(parent) = dst.parent() {
+    for (proof_relative_path, original_proof_path) in &files {
+        let original_proof_source = fs::read_to_string(original_proof_path)
+            .map_err(|e| format!("read {}: {e}", original_proof_path.display()))?;
+        let shimmed_proof_source = shim_proof_source(&original_proof_source);
+        let staged_proof_path = stage.join(proof_relative_path);
+        if let Some(parent) = staged_proof_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
         }
-        fs::write(&dst, &shimmed).map_err(|e| format!("write {}: {e}", dst.display()))?;
-        staged.push((rel.as_str(), dst, shimmed.len() as u64));
+        fs::write(&staged_proof_path, &shimmed_proof_source)
+            .map_err(|e| format!("write {}: {e}", staged_proof_path.display()))?;
+        staged.push((
+            proof_relative_path.as_str(),
+            staged_proof_path,
+            shimmed_proof_source.len() as u64,
+        ));
     }
 
     // Pass 2: check every proof file via `omega --check` and aggregate per family.
@@ -1608,28 +1613,28 @@ fn run_pillar_proofs(
     let mut total_files = 0u64;
     let mut total_wall_ns = 0u64;
 
-    for (rel, dst, byte_len) in &staged {
-        let (fam_id, fam_label) = proof_family(rel);
-        fam_labels.insert(fam_id, fam_label);
-        *fam_total.entry(fam_id).or_default() += 1;
+    for (proof_relative_path, staged_proof_path, byte_len) in &staged {
+        let (family_id, family_label) = proof_family(proof_relative_path);
+        fam_labels.insert(family_id, family_label);
+        *fam_total.entry(family_id).or_default() += 1;
         total_files += 1;
 
-        let t0 = Instant::now();
-        let out = Command::new(omega)
+        let proof_check_started_at = Instant::now();
+        let proof_check_output = Command::new(omega)
             .current_dir(root)
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .stdin(Stdio::null())
             .args(["--check"])
-            .arg(dst)
+            .arg(staged_proof_path)
             .output()
-            .map_err(|e| format!("spawn omega --check {}: {e}", dst.display()))?;
-        let ns = t0.elapsed().as_nanos() as u64;
-        if out.status.success() {
+            .map_err(|e| format!("spawn omega --check {}: {e}", staged_proof_path.display()))?;
+        let proof_check_nanoseconds = proof_check_started_at.elapsed().as_nanos() as u64;
+        if proof_check_output.status.success() {
             total_proved += 1;
-            total_wall_ns += ns;
-            *fam_proved.entry(fam_id).or_default() += 1;
-            *fam_bytes.entry(fam_id).or_default() += *byte_len;
-            *fam_ns.entry(fam_id).or_default() += ns;
+            total_wall_ns += proof_check_nanoseconds;
+            *fam_proved.entry(family_id).or_default() += 1;
+            *fam_bytes.entry(family_id).or_default() += *byte_len;
+            *fam_ns.entry(family_id).or_default() += proof_check_nanoseconds;
         }
     }
 

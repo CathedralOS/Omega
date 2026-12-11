@@ -711,30 +711,36 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
                 .arg(&build_dir)
                 .arg(&manifest);
             run_status(&mut build_cmd, &format!("omega build runtime/{kernel}"))?;
-            let src_bin = build_dir.join(&exe_name);
-            let dst_bin = bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
-            fs::copy(&src_bin, &dst_bin)
-                .map_err(|e| format!("copy {} -> {}: {e}", src_bin.display(), dst_bin.display()))?;
+            let built_kernel_binary = build_dir.join(&exe_name);
+            let staged_kernel_binary =
+                bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
+            fs::copy(&built_kernel_binary, &staged_kernel_binary).map_err(|e| {
+                format!(
+                    "copy {} -> {}: {e}",
+                    built_kernel_binary.display(),
+                    staged_kernel_binary.display()
+                )
+            })?;
         }
     }
 
     let staged_rust_lexer = if args.skip_rust_lexer {
         None
-    } else if let Some(found) =
+    } else if let Some(rust_lexer_binary) =
         ensure_rust_lexer(root, args.rust_lexer.as_deref(), args.build_rust_lexer)?
     {
-        let dst = bins_abs.join(format!("rust_lexer{}", exe_suffix()));
-        fs::copy(&found, &dst).map_err(|e| {
+        let staged_lexer_path = bins_abs.join(format!("rust_lexer{}", exe_suffix()));
+        fs::copy(&rust_lexer_binary, &staged_lexer_path).map_err(|e| {
             format!(
                 "copy rust_lexer {} -> {}: {e}",
-                found.display(),
-                dst.display()
+                rust_lexer_binary.display(),
+                staged_lexer_path.display()
             )
         })?;
-        Some(dst)
+        Some(staged_lexer_path)
     } else {
         eprintln!(
-            "xtask bench runtime: note: Rust Psi 00 comparator (`lexing_lexer_timing`) not found; pass `--build-rust-lexer` or `--rust-lexer <path>` for head-to-head parity"
+            "xtask bench runtime: note: Rust Psi 00 comparator (`lexing_lexer_timing`) not rust_lexer_binary; pass `--build-rust-lexer` or `--rust-lexer <path>` for head-to-head parity"
         );
         None
     };
