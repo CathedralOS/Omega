@@ -1,0 +1,288 @@
+// Stage 02 constant carrier geometry, single-pass canonical encoding classification,
+// and numeric landing boundary preservation.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/constants/{carrier.rs,selections.rs}.
+
+public const CARRIER_ABSENT: u32 = 4294967295u32;
+
+public const RESOLVED_TYPE_NAMED: u32 = 0u32;
+public const RESOLVED_TYPE_FIXED_ARRAY: u32 = 1u32;
+public const RESOLVED_TYPE_CONSTRAINED: u32 = 2u32;
+public const RESOLVED_TYPE_OTHER: u32 = 3u32;
+
+public const DECODED_VALUE_SCALAR: u32 = 0u32;
+public const DECODED_VALUE_ARRAY: u32 = 1u32;
+public const DECODED_VALUE_RECORD: u32 = 2u32;
+public const DECODED_VALUE_VARIANT: u32 = 3u32;
+
+public const LITERAL_KIND_INTEGER: u32 = 0u32;
+public const LITERAL_KIND_FLOAT: u32 = 1u32;
+public const LITERAL_KIND_OTHER: u32 = 2u32;
+
+public const LANDING_NONE: u32 = 0u32;
+public const LANDING_INTEGER_U32: u32 = 1u32;
+public const LANDING_INTEGER_U64: u32 = 2u32;
+public const LANDING_FLOAT_F32: u32 = 3u32;
+public const LANDING_FLOAT_F64: u32 = 4u32;
+
+public data ResolvedTypeNode [copy] {
+    node_kind: u32;
+    symbol_handle: u32;
+    symbol_is_data: bool;
+    array_length: u64;
+    inner_type_node: u32;
+}
+
+public data DecodedConstValueNode [copy] {
+    value_kind: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data EncodingClassification [copy] {
+    has_nominal_carrier: bool;
+    is_structured: bool;
+}
+
+public data ScalarLandingResult [copy] {
+    is_valid: bool;
+    resulting_literal_kind: u32;
+    resulting_landing: u32;
+}
+
+// Peel fixed-array and constrained wrappers to check whether the leaf carrier is a `Data` symbol.
+public machine has_nominal_carrier(
+    type_nodes: @[ResolvedTypeNode],
+    root_type_node: u32,
+    remaining_steps: u32
+) -> bool
+    terminates?
+{
+    transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
+        true -> false,
+        false -> {
+            let node: ResolvedTypeNode = type_nodes[root_type_node as u64];
+            match node.node_kind {
+                0u32 -> node.symbol_handle != CARRIER_ABSENT && node.symbol_is_data,
+                1u32 -> has_nominal_carrier(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                2u32 -> has_nominal_carrier(type_nodes, node.inner_type_node, remaining_steps - 1u32),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Reconstruct resolved carrier equality from symbol handles and array geometry.
+public machine same_resolved_carrier(
+    type_nodes: @[ResolvedTypeNode],
+    left_type_node: u32,
+    right_type_node: u32,
+    remaining_steps: u32
+) -> bool
+    terminates?
+{
+    transition remaining_steps == 0u32 || (left_type_node as u64) >= type_nodes.length || (right_type_node as u64) >= type_nodes.length {
+        true -> false,
+        false -> {
+            let left_node: ResolvedTypeNode = type_nodes[left_type_node as u64];
+            let right_node: ResolvedTypeNode = type_nodes[right_type_node as u64];
+            match left_node.node_kind == right_node.node_kind {
+                false -> false,
+                true ->
+                    match left_node.node_kind {
+                        0u32 -> left_node.symbol_handle != CARRIER_ABSENT && left_node.symbol_handle == right_node.symbol_handle,
+                        1u32 ->
+                            match left_node.array_length == right_node.array_length {
+                                false -> false,
+                                true -> same_resolved_carrier(type_nodes, left_node.inner_type_node, right_node.inner_type_node, remaining_steps - 1u32)
+                            },
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass classification of a decoded canonical constant value, returning both
+// `has_nominal_carrier` and `is_structured` without decoding twice.
+public machine classify_canonical_encoding(
+    nodes: @[DecodedConstValueNode],
+    child_indices: @[u32],
+    root_value_node: u32,
+    work_stack: @mutable [u32]
+) -> EncodingClassification
+    terminates?
+{
+    transition (root_value_node as u64) >= nodes.length || work_stack.length == 0u64 {
+        true -> EncodingClassification { has_nominal_carrier: false, is_structured: false },
+        false -> {
+            let root_node: DecodedConstValueNode = nodes[root_value_node as u64];
+            let structured: bool = root_node.value_kind == DECODED_VALUE_ARRAY || root_node.value_kind == DECODED_VALUE_RECORD || root_node.value_kind == DECODED_VALUE_VARIANT;
+            work_stack[0u64] = root_value_node;
+            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64);
+            EncodingClassification { has_nominal_carrier: nominal, is_structured: structured }
+        }
+    }
+
+    machine push_array_children(
+        child_indices: @[u32],
+        child_offset: u64,
+        child_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = child_indices[child_offset];
+                push_array_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine scan_for_nominal_carrier(
+        nodes: @[DecodedConstValueNode],
+        child_indices: @[u32],
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> bool
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> false,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> false,
+                    false -> {
+                        let value_index: u32 = work_stack[popped_depth];
+                        transition (value_index as u64) >= nodes.length {
+                            true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth),
+                            false -> {
+                                let node: DecodedConstValueNode = nodes[value_index as u64];
+                                match node.value_kind {
+                                    2u32 -> true,
+                                    3u32 -> true,
+                                    1u32 -> {
+                                        let next_depth: u64 = push_array_children(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        scan_for_nominal_carrier(nodes, child_indices, work_stack, next_depth)
+                                    },
+                                    _ -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_integer_landing(
+    landing: u32
+) -> bool {
+    landing == LANDING_INTEGER_U32 || landing == LANDING_INTEGER_U64
+}
+
+machine is_float_landing(
+    landing: u32
+) -> bool {
+    landing == LANDING_FLOAT_F32 || landing == LANDING_FLOAT_F64
+}
+
+// Retain or promote a scalar numeric literal's landing boundary against its declared carrier.
+public machine retain_scalar_numeric_landing(
+    literal_kind: u32,
+    existing_landing: u32,
+    declared_landing: u32
+) -> ScalarLandingResult {
+    match literal_kind {
+        0u32 ->
+            match is_integer_landing(declared_landing) {
+                true ->
+                    match existing_landing != LANDING_NONE && existing_landing != declared_landing {
+                        true -> ScalarLandingResult {
+                                is_valid: false,
+                                resulting_literal_kind: literal_kind,
+                                resulting_landing: existing_landing
+                            },
+                        false -> ScalarLandingResult {
+                                is_valid: true,
+                                resulting_literal_kind: LITERAL_KIND_INTEGER,
+                                resulting_landing: declared_landing
+                            }
+                    },
+                false ->
+                    match is_float_landing(declared_landing) {
+                        true ->
+                            match existing_landing != LANDING_NONE {
+                                true -> ScalarLandingResult {
+                                        is_valid: false,
+                                        resulting_literal_kind: literal_kind,
+                                        resulting_landing: existing_landing
+                                    },
+                                false -> ScalarLandingResult {
+                                        is_valid: true,
+                                        resulting_literal_kind: LITERAL_KIND_FLOAT,
+                                        resulting_landing: declared_landing
+                                    }
+                            },
+                        false -> ScalarLandingResult {
+                                is_valid: true,
+                                resulting_literal_kind: literal_kind,
+                                resulting_landing: existing_landing
+                            }
+                    }
+            },
+        1u32 ->
+            match is_integer_landing(declared_landing) {
+                true -> ScalarLandingResult {
+                        is_valid: false,
+                        resulting_literal_kind: literal_kind,
+                        resulting_landing: existing_landing
+                    },
+                false ->
+                    match is_float_landing(declared_landing) {
+                        true ->
+                            match existing_landing != LANDING_NONE && existing_landing != declared_landing {
+                                true -> ScalarLandingResult {
+                                        is_valid: false,
+                                        resulting_literal_kind: literal_kind,
+                                        resulting_landing: existing_landing
+                                    },
+                                false -> ScalarLandingResult {
+                                        is_valid: true,
+                                        resulting_literal_kind: LITERAL_KIND_FLOAT,
+                                        resulting_landing: declared_landing
+                                    }
+                            },
+                        false -> ScalarLandingResult {
+                                is_valid: true,
+                                resulting_literal_kind: literal_kind,
+                                resulting_landing: existing_landing
+                            }
+                    }
+            },
+        _ -> ScalarLandingResult {
+                is_valid: true,
+                resulting_literal_kind: literal_kind,
+                resulting_landing: existing_landing
+            }
+    }
+}
+
+// Module type-scoped constants require an accessible data carrier in their declaring source.
+public machine module_type_scoped_carrier_accessible(
+    carrier_exists: bool,
+    carrier_is_public: bool,
+    same_source_package: bool
+) -> bool {
+    carrier_exists && (carrier_is_public || same_source_package)
+}

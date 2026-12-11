@@ -21,28 +21,41 @@ pub(crate) fn bind_constant_uses(
             .iter()
             .map(|declaration| declaration.symbol)
             .collect::<Vec<_>>();
-        for (ordinal, symbol) in declarations.iter().enumerate() {
-            if declarations[..ordinal].iter().any(|other| {
-                program.symbols.name(*other) == program.symbols.name(*symbol)
-                    && program.symbols.same_symbol_source_package(*other, *symbol)
-                    && !program.symbols.source_scopes_separate(*other, *symbol)
-            }) {
+        let mut sorted_declarations = declarations
+            .iter()
+            .enumerate()
+            .map(|(ordinal, &symbol)| (program.symbols.name(symbol), ordinal, symbol))
+            .collect::<Vec<_>>();
+        sorted_declarations.sort_unstable_by_key(|&(name, ordinal, _)| (name, ordinal));
+        let mut sorted_namespace_targets: Option<Vec<(&str, symbols::SymbolHandle)>> = None;
+        for (ordinal, &symbol) in declarations.iter().enumerate() {
+            let symbol_name = program.symbols.name(symbol);
+            let run_start = sorted_declarations.partition_point(|&(name, _, _)| name < symbol_name);
+            let has_earlier_duplicate = sorted_declarations[run_start..]
+                .iter()
+                .take_while(|&&(name, _, _)| name == symbol_name)
+                .any(|&(_, other_ordinal, other)| {
+                    other_ordinal < ordinal
+                        && program.symbols.same_symbol_source_package(other, symbol)
+                        && !program.symbols.source_scopes_separate(other, symbol)
+                });
+            if has_earlier_duplicate {
                 return Err(Diagnostic::error(format!(
                     "duplicate const `{}`",
-                    program.symbols.display_path(*symbol, "::")
+                    program.symbols.display_path(symbol, "::")
                 ))
                 .with_source_span(
                     program
                         .symbols
-                        .symbol_source_span(*symbol)
+                        .symbol_source_span(symbol)
                         .unwrap_or_default(),
                 )
                 .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
             }
-            if let Some((carrier, case)) = program.symbols.name(*symbol).rsplit_once("::") {
+            if let Some((carrier, case)) = symbol_name.rsplit_once("::") {
                 let reference = program
                     .symbols
-                    .symbol_source_span(*symbol)
+                    .symbol_source_span(symbol)
                     .unwrap_or_default();
                 if let Some(data) = program
                     .symbols
@@ -58,33 +71,51 @@ pub(crate) fn bind_constant_uses(
                 {
                     return Err(Diagnostic::error(format!(
                         "const `{}` collides with the case `{case}`",
-                        program.symbols.display_path(*symbol, "::")
+                        program.symbols.display_path(symbol, "::")
                     ))
                     .with_source_span(reference)
                     .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
                 }
-            } else if program
-                .data_definitions
-                .iter()
-                .map(|declaration| declaration.symbol)
-                .chain(program.machines.iter().map(|machine| machine.symbol))
-                .any(|other| {
-                    program.symbols.name(other) == program.symbols.name(*symbol)
-                        && program.symbols.same_symbol_source_package(other, *symbol)
-                        && !program.symbols.source_scopes_separate(other, *symbol)
-                })
-            {
-                return Err(Diagnostic::error(format!(
-                    "free-floating const `{}` collides with a declaration in the same namespace",
-                    program.symbols.display_path(*symbol, "::")
-                ))
-                .with_source_span(
-                    program
-                        .symbols
-                        .symbol_source_span(*symbol)
-                        .unwrap_or_default(),
-                )
-                .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
+            } else {
+                let namespace_targets = sorted_namespace_targets.get_or_insert_with(|| {
+                    let mut targets =
+                        Vec::with_capacity(program.data_definitions.len() + program.machines.len());
+                    targets.extend(
+                        program
+                            .data_definitions
+                            .iter()
+                            .map(|declaration| {
+                                (program.symbols.name(declaration.symbol), declaration.symbol)
+                            })
+                            .chain(program.machines.iter().map(|machine| {
+                                (program.symbols.name(machine.symbol), machine.symbol)
+                            })),
+                    );
+                    targets.sort_unstable_by_key(|&(name, _)| name);
+                    targets
+                });
+                let target_start =
+                    namespace_targets.partition_point(|&(name, _)| name < symbol_name);
+                if namespace_targets[target_start..]
+                    .iter()
+                    .take_while(|&&(name, _)| name == symbol_name)
+                    .any(|&(_, other)| {
+                        program.symbols.same_symbol_source_package(other, symbol)
+                            && !program.symbols.source_scopes_separate(other, symbol)
+                    })
+                {
+                    return Err(Diagnostic::error(format!(
+                        "free-floating const `{}` collides with a declaration in the same namespace",
+                        program.symbols.display_path(symbol, "::")
+                    ))
+                    .with_source_span(
+                        program
+                            .symbols
+                            .symbol_source_span(symbol)
+                            .unwrap_or_default(),
+                    )
+                    .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
+                }
             }
         }
     }

@@ -119,17 +119,20 @@ pub(super) fn retain_scalar_carrier(
 
 /* Nominal leaves require identity custody beyond their encoded value labels. */
 pub(super) fn has_nominal_carrier(program: &SymbolResolvedTrees, carrier: &TypeReference) -> bool {
-    match carrier {
-        TypeReference::Named { symbol, .. } => {
-            program.symbols.get(*symbol).kind == symbols::SymbolKind::Data
+    let mut current = carrier;
+    loop {
+        match current {
+            TypeReference::Named { symbol, .. } => {
+                return program.symbols.get(*symbol).kind == symbols::SymbolKind::Data;
+            }
+            TypeReference::FixedArray(array) => {
+                current = program.child_type_reference(array.element_type);
+            }
+            TypeReference::Constrained(constrained) => {
+                current = program.child_type_reference(constrained.base_type);
+            }
+            _ => return false,
         }
-        TypeReference::FixedArray(array) => {
-            has_nominal_carrier(program, program.child_type_reference(array.element_type))
-        }
-        TypeReference::Constrained(carrier) => {
-            has_nominal_carrier(program, program.child_type_reference(carrier.base_type))
-        }
-        _ => false,
     }
 }
 
@@ -142,33 +145,52 @@ pub(super) fn same_resolved_carrier(
     left: &TypeReference,
     right: &TypeReference,
 ) -> bool {
-    match (left, right) {
-        (TypeReference::Named { symbol: left, .. }, TypeReference::Named { symbol: right, .. }) => {
-            left.is_valid() && left == right
+    let mut current_left = left;
+    let mut current_right = right;
+    loop {
+        match (current_left, current_right) {
+            (
+                TypeReference::Named { symbol: left, .. },
+                TypeReference::Named { symbol: right, .. },
+            ) => return left.is_valid() && left == right,
+            (TypeReference::FixedArray(left_array), TypeReference::FixedArray(right_array)) => {
+                if left_array.length != right_array.length {
+                    return false;
+                }
+                current_left = program.child_type_reference(left_array.element_type);
+                current_right = program.child_type_reference(right_array.element_type);
+            }
+            _ => return false,
         }
-        (TypeReference::FixedArray(left), TypeReference::FixedArray(right)) => {
-            left.length == right.length
-                && same_resolved_carrier(
-                    program,
-                    program.child_type_reference(left.element_type),
-                    program.child_type_reference(right.element_type),
-                )
-        }
-        _ => false,
     }
 }
 
-pub(super) fn encoding_has_nominal_carrier(encoding: &str) -> bool {
+/// Decode a canonical constant encoding once, returning `(has_nominal_carrier, is_structured)`.
+pub(super) fn classify_encoding(encoding: &str) -> (bool, bool) {
     use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
-    fn contains(value: &DecodedCanonicalConstValue) -> bool {
+    let Some(decoded) = CanonicalConstValue::new("", encoding, "").decode_encoding() else {
+        return (false, false);
+    };
+    let is_structured = matches!(
+        decoded,
+        DecodedCanonicalConstValue::Array { .. }
+            | DecodedCanonicalConstValue::Record { .. }
+            | DecodedCanonicalConstValue::Variant { .. }
+    );
+    let mut pending = vec![&decoded];
+    let mut has_nominal = false;
+    while let Some(value) = pending.pop() {
         match value {
             DecodedCanonicalConstValue::Record { .. }
-            | DecodedCanonicalConstValue::Variant { .. } => true,
-            DecodedCanonicalConstValue::Array { values, .. } => values.iter().any(contains),
-            _ => false,
+            | DecodedCanonicalConstValue::Variant { .. } => {
+                has_nominal = true;
+                break;
+            }
+            DecodedCanonicalConstValue::Array { values, .. } => {
+                pending.extend(values.iter());
+            }
+            _ => {}
         }
     }
-    CanonicalConstValue::new("", encoding, "")
-        .decode_encoding()
-        .is_some_and(|value| contains(&value))
+    (has_nominal, is_structured)
 }

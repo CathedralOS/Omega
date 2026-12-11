@@ -1,0 +1,8 @@
+use constants_uses_and_selections_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_constants_uses_and_selections" };
+    _ = builder.tests.group::<|constants_uses_and_selections_test|::Stage02ConstantsUsesAndSelectionsTests::run>();
+}
