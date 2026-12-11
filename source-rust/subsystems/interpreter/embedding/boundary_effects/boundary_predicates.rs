@@ -15,10 +15,10 @@ use terminal_semantics::substitution::substitute_proposition_values_with;
 pub(crate) fn scalar_literals(
     arguments: &[TerminalScalarValue],
 ) -> Result<Vec<ScalarTerm>, TerminalInterpretError> {
-    arguments.iter().cloned().map(scalar_literal).collect()
+    arguments.iter().map(scalar_literal).collect()
 }
 
-fn scalar_literal(argument: TerminalScalarValue) -> Result<ScalarTerm, TerminalInterpretError> {
+fn scalar_literal(argument: &TerminalScalarValue) -> Result<ScalarTerm, TerminalInterpretError> {
     argument
         .literal()
         .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
@@ -32,9 +32,9 @@ enum BoundScalar {
 }
 
 impl BoundScalar {
-    fn new(value: TerminalScalarValue) -> Result<Self, TerminalInterpretError> {
+    fn new(value: &TerminalScalarValue) -> Result<Self, TerminalInterpretError> {
         if let TerminalScalarValue::UndeterminedNaN(format) = value {
-            return Ok(Self::UndeterminedNaN(format));
+            return Ok(Self::UndeterminedNaN(*format));
         }
         let literal = scalar_literal(value)?;
         literal.validate().map_err(|_| malformed())?;
@@ -75,7 +75,6 @@ fn scalar_bindings(
     }
     let arguments = arguments
         .iter()
-        .cloned()
         .map(BoundScalar::new)
         .collect::<Result<_, _>>()?;
     Ok((parameters, arguments))
@@ -181,7 +180,7 @@ pub(crate) fn validate_output_guarantees(
             return Err(malformed());
         }
         parameters.push(result);
-        arguments.push(BoundScalar::new(value.clone())?);
+        arguments.push(BoundScalar::new(value)?);
     }
     closed_predicates::check_predicate_evaluation_size(boundary.scalar_ensures.iter()).map_err(
         |_| {
@@ -469,7 +468,7 @@ impl ArgumentObservations<'_, '_, '_> {
             _ => None,
         };
         if let Some(value) = observed {
-            *term = scalar_literal(value)?;
+            *term = scalar_literal(&value)?;
         }
         Ok(())
     }
