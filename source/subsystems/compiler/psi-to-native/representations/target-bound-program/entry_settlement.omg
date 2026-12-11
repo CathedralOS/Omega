@@ -118,7 +118,7 @@ machine find_method_iter(
     first_idx: u64
 ) -> MethodSelectOutcome
     requires idx <= methods.length
-    terminates?
+    terminates by methods.length - idx
 {
     transition (idx >= methods.length) {
         true -> {
@@ -147,9 +147,7 @@ public machine select_entry_method(
     methods: @[ServiceMethodRecord],
     owner_id: u32,
     name_id: u32
-) -> MethodSelectOutcome
-    terminates?
-{
+) -> MethodSelectOutcome {
     find_method_iter(methods, owner_id, name_id, 0u64, 0u64, 0u64)
 }
 
@@ -160,7 +158,7 @@ machine count_machine_id_iter(
     acc: u64
 ) -> u64
     requires idx <= machine_ids.length && acc <= idx
-    terminates?
+    terminates by machine_ids.length - idx
 {
     transition (idx >= machine_ids.length) {
         true -> acc,
@@ -195,9 +193,7 @@ public machine validate_native_program_entry_settlement(
     inp: EntrySettlementInput,
     module_machine_ids: @[u32],
     slot_owner_profile: u32
-) -> ValidateSettlementOutcome
-    terminates?
-{
+) -> ValidateSettlementOutcome {
     transition (inp.slot_owner_target != inp.expected_target) {
         true -> ValidateSettlementOutcome {
                 status: SETTLE_ERR_TARGET_DRIFT,
@@ -366,7 +362,7 @@ machine find_entry_row_for_req_iter(
     plan_digest: u64
 ) -> MatchEntryRowOutcome
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx >= rows.length) {
         true -> MatchEntryRowOutcome {
@@ -403,7 +399,7 @@ machine scan_entry_occurrences_iter(
     sel_plan_digest: u64
 ) -> BindEntryCallOutcome
     requires idx <= occurrences.length
-    terminates?
+    terminates by occurrences.length - idx
 {
     transition (idx >= occurrences.length) {
         true -> {
@@ -469,9 +465,7 @@ public machine bind_selected_program_entry_call(
     uefi_profile_id: u32,
     rows: @[EntryIntrinsicRow],
     occurrences: @[ModuleBoundaryOccurrence]
-) -> BindEntryCallOutcome
-    terminates?
-{
+) -> BindEntryCallOutcome {
     let scanned: BindEntryCallOutcome = scan_entry_occurrences_iter(rows, occurrences, 0u64, false, 0u64, 0u64);
     transition (scanned.status != SETTLE_OK || !scanned.has_call) {
         true -> scanned,

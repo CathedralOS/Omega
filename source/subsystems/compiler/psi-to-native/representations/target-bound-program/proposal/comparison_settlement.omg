@@ -95,7 +95,7 @@ machine check_strictly_increasing_loop(
     idx: u64
 ) -> bool
     requires len <= ids.length && idx >= 1u64 && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -115,7 +115,7 @@ machine contains_u64_loop(
     idx: u64
 ) -> bool
     requires len <= ids.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -136,7 +136,7 @@ machine check_all_in_module_loop(
     idx: u64
 ) -> bool
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length && idx <= scope_len
-    terminates?
+    terminates by scope_len - idx
 {
     transition (idx >= scope_len) {
         true -> true,
@@ -156,7 +156,6 @@ public machine validate_comparison_scope(
     scope_len: u64
 ) -> bool
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length
-    terminates?
 {
     let ordered: bool = match scope_len <= 1u64 {
         true -> true,
@@ -175,7 +174,7 @@ machine find_realization_for_op(
     idx: u64
 ) -> u64
     requires row_count <= rows.length && idx <= row_count
-    terminates?
+    terminates by row_count - idx
 {
     transition (idx >= row_count) {
         true -> row_count,
@@ -197,7 +196,7 @@ machine find_unique_plan_digest(
     found_idx: u64
 ) -> u64
     requires plan_count <= digests.length && idx <= plan_count && found_count <= idx && found_idx <= plan_count
-    terminates?
+    terminates by plan_count - idx
 {
     transition (idx >= plan_count) {
         true -> {
@@ -224,7 +223,7 @@ machine count_scoped_float_ops_loop(
     acc: u64
 ) -> u64
     requires op_count <= ops.length && scope_len <= scope_machines.length && idx <= op_count && acc <= idx
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> acc,
@@ -248,7 +247,7 @@ machine has_earlier_float_dup_loop(
     scan: u64
 ) -> bool
     requires idx < occs.length && scan <= idx
-    terminates?
+    terminates by idx - scan
 {
     transition (scan >= idx) {
         true -> false,
@@ -269,7 +268,7 @@ machine has_earlier_int_dup_loop(
     scan: u64
 ) -> bool
     requires idx < occs.length && scan <= idx
-    terminates?
+    terminates by idx - scan
 {
     transition (scan >= idx) {
         true -> false,
@@ -292,7 +291,7 @@ machine find_unique_op_loop(
     found_idx: u64
 ) -> u64
     requires op_count <= ops.length && idx <= op_count && found_count <= idx && found_idx <= op_count
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> {
@@ -322,7 +321,7 @@ machine validate_float_roster_loop(
     idx: u64
 ) -> u32
     requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && idx <= occ_len
-    terminates?
+    terminates by occ_len - idx
 {
     transition (idx >= occ_len) {
         true -> CMP_OK,
@@ -396,7 +395,6 @@ public machine validate_ieee_float_comparison_roster(
         && plan_count <= plan_digests.length
         && occ_len <= occs.length
         && scope_len <= scope_machines.length
-    terminates?
 {
     transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
         true -> CMP_ERR_INVALID_SCOPE,
@@ -459,7 +457,7 @@ machine validate_int_roster_loop(
     idx: u64
 ) -> u32
     requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && idx <= occ_len
-    terminates?
+    terminates by occ_len - idx
 {
     transition (idx >= occ_len) {
         true -> CMP_OK,
@@ -539,7 +537,6 @@ public machine validate_integer_comparison_roster(
         && plan_count <= plan_digests.length
         && occ_len <= occs.length
         && scope_len <= scope_machines.length
-    terminates?
 {
     transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
         true -> CMP_ERR_INVALID_SCOPE,
@@ -660,7 +657,7 @@ machine settle_comparisons_loop(
         && idx <= op_count
         && float_len <= float_occs.length
         && int_len <= int_occs.length
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> {
@@ -838,7 +835,6 @@ public machine settle_comparison_occurrences(
         && plan_count <= plan_digests.length
         && real_count <= realizations.length
         && scope_len <= scope_machines.length
-    terminates?
 {
     settle_comparisons_loop(
         module_machines,

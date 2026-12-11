@@ -32,7 +32,6 @@ machine sort_u64(
     n: u64
 )
     requires n <= 128u64
-    terminates?
 {
     match n > 1u64 {
         true -> step(arr, n, 1u64),
@@ -46,7 +45,7 @@ machine sort_u64(
         i: u64
     )
         requires i <= n && n <= 128u64
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -65,7 +64,7 @@ machine sort_u64(
         key: u64
     )
         requires j < 128u64
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && arr[j - 1u64] > key {
             true -> {
@@ -85,20 +84,20 @@ machine binary_search_u64(
     target: u64
 ) -> bool
     requires n <= 128u64
-    terminates?
 {
-    search(arr, 0u64, n, target)
+    search(arr, 0u64, n, target, n)
 
     machine search(
         arr: @[u64; 128],
         lo: u64,
         hi: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> bool
         requires lo <= hi && hi <= 128u64
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 let v: u64 = arr[mid];
@@ -106,8 +105,8 @@ machine binary_search_u64(
                     true -> true,
                     _ ->
                         match v < target {
-                            true -> search(arr, mid + 1u64, hi, target),
-                            _ -> search(arr, lo, mid, target)
+                            true -> search(arr, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(arr, lo, mid, target, remaining - 1u64)
                         }
                 }
             },
@@ -121,9 +120,7 @@ public machine reach_build(
     machines: @[u64],
     boundaries: @[u64],
     callbacks: @[ReachedCallback]
-) -> bool
-    terminates?
-{
+) -> bool {
     reach_init(r);
     match machines.length <= REACH_MAX_MACHINES && boundaries.length <= REACH_MAX_BOUNDARIES && callbacks.length <= REACH_MAX_CALLBACKS {
         true -> {
@@ -146,7 +143,7 @@ public machine reach_build(
         i: u64
     )
         requires i <= src.length && src.length <= 128u64
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -164,7 +161,7 @@ public machine reach_build(
         i: u64
     )
         requires i <= src.length && src.length <= 64u64
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -180,9 +177,7 @@ public machine reach_build(
 public machine reach_contains_machine(
     r: @ExecutionReach,
     machine_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match r.machine_count <= REACH_MAX_MACHINES {
         true -> binary_search_u64(@r.machines, r.machine_count, machine_id),
         _ -> false
@@ -192,9 +187,7 @@ public machine reach_contains_machine(
 public machine reach_contains_boundary(
     r: @ExecutionReach,
     boundary_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match r.boundary_count <= REACH_MAX_BOUNDARIES {
         true -> binary_search_u64(@r.boundaries, r.boundary_count, boundary_id),
         _ -> false
