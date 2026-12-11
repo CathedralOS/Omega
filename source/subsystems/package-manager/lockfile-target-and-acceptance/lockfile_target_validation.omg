@@ -1,0 +1,822 @@
+// 1:1 Omega port of `lockfile/lockfile.rs`:
+// - `validate_lock_target`: single-pass catalog check (preserving WorkspaceRootInput > MultipleBuildEntries
+//   precedence), roster coverage check, lazy digest-sorted source-identity index built at most once on demand
+//   with O(log P) binary search per semantic binding, hoisted execution profile & target check.
+// - `validate_package_lock`: strict target identity ordering, skipping self `same_source_graph` on index 0,
+//   single-computation `per_target_requests` reused across targets sharing the verified source graph.
+// - `lookup_lock_target`: O(log T) binary search by target identity.
+
+use occurrence_and_acceptance.omg as oa;
+
+public data CatalogInputRow [copy] {
+    has_member: u64;
+    has_preparation: u64;
+}
+
+public data RosterSlot [copy] {
+    package_identity: u64;
+    purpose: u64;
+}
+
+public data LockTargetValidationResult [copy] {
+    status: u64;
+    identity_index_builds: u64;
+    binding_binary_searches: u64;
+}
+
+public data LockTargetSummary [copy] {
+    target_identity: u64;
+    source_graph_hash: u64;
+    pkg_count: u64;
+    dep_request_count: u64;
+    authored_request_sum: u64;
+    decision_count: u64;
+    target_valid: u64;
+}
+
+public data PackageLockLimits [copy] {
+    maximum_targets: u64;
+    maximum_packages: u64;
+    maximum_dependency_requests: u64;
+    maximum_decisions: u64;
+}
+
+public data PackageLockValidationResult [copy] {
+    status: u64;
+    same_graph_checks: u64;
+    projection_lookups: u64;
+    total_packages: u64;
+    total_requests: u64;
+    total_decisions: u64;
+}
+
+// Single-pass catalog check: returns WorkspaceRootInput immediately if any entry lacks member,
+// otherwise defers MultipleBuildEntries until end of scan (preserving exact Rust error precedence).
+machine check_catalog_inputs_loop(
+    inputs: @[CatalogInputRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    has_prep: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let row: CatalogInputRow = inputs[idx];
+            transition (row.has_member == 0u64) {
+                true -> {
+                    |oa|::ERR_WORKSPACE_ROOT_INPUT
+                },
+                false -> {
+                    let next_prep: u64 = has_prep | row.has_preparation;
+                    check_catalog_inputs_loop(inputs, idx + 1u64, count, rem - 1u64, next_prep)
+                }
+            }
+        },
+        false -> {
+            transition (has_prep != 0u64) {
+                true -> {
+                    |oa|::ERR_MULTIPLE_BUILD_ENTRIES
+                },
+                false -> {
+                    |oa|::LOCK_OK
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_inner(
+    arr: @mutable [u64; 16],
+    j: u64,
+    key: u64
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let pv: u64 = arr[prev];
+            transition (pv > key) {
+                true -> {
+                    arr[j] = pv;
+                    sort_u64_inner(arr, prev, key)
+                },
+                false -> {
+                    arr[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    arr[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    arr: @mutable [u64; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: u64 = arr[i];
+            let _: u64 = sort_u64_inner(arr, i, key);
+            sort_u64_loop(arr, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine copy_u64_loop(
+    src: @[u64; 16],
+    dst: @mutable [u64; 16],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_loop(src, dst, idx + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine binary_search_u64(
+    sorted: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let val: u64 = sorted[mid];
+            transition (val == needle) {
+                true -> {
+                    1u64
+                },
+                false -> {
+                    transition (val < needle) {
+                        true -> {
+                            binary_search_u64(sorted, mid + 1u64, hi, needle, rem - 1u64)
+                        },
+                        false -> {
+                            binary_search_u64(sorted, lo, mid, needle, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+data BindingCheckOutcome [copy] {
+    status: u64;
+    searches: u64;
+}
+
+machine check_semantic_bindings_loop(
+    bindings: @[u64; 16],
+    offset: u64,
+    idx: u64,
+    count: u64,
+    rem: u64,
+    sorted_pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    searches: u64
+) -> BindingCheckOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && offset <= 16u64 && idx < 16u64 && searches < 256u64) {
+        true -> {
+            let slot: u64 = offset + idx;
+            transition (slot < 16u64) {
+                true -> {
+                    let needle: u64 = bindings[slot];
+                    let found: u64 = binary_search_u64(sorted_pkg_ids, 0u64, pkg_count, needle, 6u64);
+                    transition (found == 0u64) {
+                        true -> {
+                            BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches + 1u64 }
+                        },
+                        false -> {
+                            check_semantic_bindings_loop(bindings, offset, idx + 1u64, count, rem - 1u64, sorted_pkg_ids, pkg_count, searches + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: searches }
+                }
+            }
+        },
+        false -> {
+            BindingCheckOutcome { status: |oa|::LOCK_OK, searches: searches }
+        }
+    }
+}
+
+machine validate_occurrences_loop(
+    roster: @[RosterSlot; 16],
+    occurrences: @[|oa|::PolicyOccurrenceInfo; 16],
+    native_bindings: @[|oa|::NativeBindingRow; 16],
+    semantic_bindings: @[u64; 16],
+    source_pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    sorted_pkg_ids: @mutable [u64; 16],
+    index_built: u64,
+    idx: u64,
+    occ_count: u64,
+    rem: u64,
+    expected_has_exec: u64,
+    expected_exec_id: u64,
+    target_profile_id: u64,
+    total_searches: u64
+) -> LockTargetValidationResult
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < occ_count && idx < 16u64) {
+        true -> {
+            let slot: RosterSlot = roster[idx];
+            let occ: |oa|::PolicyOccurrenceInfo = occurrences[idx];
+            transition (occ.acceptance_package_id != slot.package_identity || occ.context_purpose != slot.purpose) {
+                true -> {
+                    LockTargetValidationResult {
+                        status: |oa|::ERR_OCCURRENCE_COVERAGE,
+                        identity_index_builds: index_built,
+                        binding_binary_searches: total_searches
+                    }
+                },
+                false -> {
+                    let occ_status: u64 = |oa|::validate_policy_occurrence(occ, native_bindings);
+                    transition (occ_status != |oa|::LOCK_OK) {
+                        true -> {
+                            LockTargetValidationResult {
+                                status: occ_status,
+                                identity_index_builds: index_built,
+                                binding_binary_searches: total_searches
+                            }
+                        },
+                        false -> {
+                            let sb_count: u64 = occ.semantic_binding_count;
+                            transition (sb_count > 0u64) {
+                                true -> {
+                                    let built_now: u64 = ensure_sorted_identities(source_pkg_ids, sorted_pkg_ids, pkg_count, index_built);
+                                    let b_out: BindingCheckOutcome = check_semantic_bindings_loop(
+                                        semantic_bindings,
+                                        occ.semantic_binding_offset,
+                                        0u64,
+                                        sb_count,
+                                        16u64,
+                                        sorted_pkg_ids,
+                                        pkg_count,
+                                        0u64
+                                    );
+                                    let next_searches: u64 = bounded_add_u64(total_searches, b_out.searches);
+                                    transition (b_out.status != |oa|::LOCK_OK) {
+                                        true -> {
+                                            LockTargetValidationResult {
+                                                status: b_out.status,
+                                                identity_index_builds: built_now,
+                                                binding_binary_searches: next_searches
+                                            }
+                                        },
+                                        false -> {
+                                            check_occ_profiles_and_continue(
+                                                roster,
+                                                occurrences,
+                                                native_bindings,
+                                                semantic_bindings,
+                                                source_pkg_ids,
+                                                pkg_count,
+                                                sorted_pkg_ids,
+                                                built_now,
+                                                idx,
+                                                occ_count,
+                                                rem,
+                                                occ,
+                                                slot.purpose,
+                                                expected_has_exec,
+                                                expected_exec_id,
+                                                target_profile_id,
+                                                next_searches
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    check_occ_profiles_and_continue(
+                                        roster,
+                                        occurrences,
+                                        native_bindings,
+                                        semantic_bindings,
+                                        source_pkg_ids,
+                                        pkg_count,
+                                        sorted_pkg_ids,
+                                        index_built,
+                                        idx,
+                                        occ_count,
+                                        rem,
+                                        occ,
+                                        slot.purpose,
+                                        expected_has_exec,
+                                        expected_exec_id,
+                                        target_profile_id,
+                                        total_searches
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            LockTargetValidationResult {
+                status: |oa|::LOCK_OK,
+                identity_index_builds: index_built,
+                binding_binary_searches: total_searches
+            }
+        }
+    }
+}
+
+machine bounded_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= 1000000u64 && b <= 1000000u64) {
+        true -> {
+            a + b
+        },
+        false -> {
+            1000000u64
+        }
+    }
+}
+
+machine ensure_sorted_identities(
+    source_pkg_ids: @[u64; 16],
+    sorted_pkg_ids: @mutable [u64; 16],
+    pkg_count: u64,
+    index_built: u64
+) -> u64 {
+    transition (index_built == 0u64) {
+        true -> {
+            _ = copy_u64_loop(source_pkg_ids, sorted_pkg_ids, 0u64, pkg_count, 16u64);
+            transition (pkg_count > 1u64) {
+                true -> {
+                    _ = sort_u64_loop(sorted_pkg_ids, 1u64, pkg_count, 16u64);
+                    1u64
+                },
+                false -> {
+                    1u64
+                }
+            }
+        },
+        false -> {
+            index_built
+        }
+    }
+}
+
+machine check_occ_profiles_and_continue(
+    roster: @[RosterSlot; 16],
+    occurrences: @[|oa|::PolicyOccurrenceInfo; 16],
+    native_bindings: @[|oa|::NativeBindingRow; 16],
+    semantic_bindings: @[u64; 16],
+    source_pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    sorted_pkg_ids: @mutable [u64; 16],
+    index_built: u64,
+    idx: u64,
+    occ_count: u64,
+    rem: u64,
+    occ: |oa|::PolicyOccurrenceInfo,
+    slot_purpose: u64,
+    expected_has_exec: u64,
+    expected_exec_id: u64,
+    target_profile_id: u64,
+    total_searches: u64
+) -> LockTargetValidationResult
+    terminates by rem
+{
+    let exec_mismatch: bool = occ.has_build_exec_profile != expected_has_exec || (occ.has_build_exec_profile == 1u64 && occ.build_exec_profile_id != expected_exec_id);
+    transition (exec_mismatch) {
+        true -> {
+            LockTargetValidationResult {
+                status: |oa|::ERR_EXECUTION_PROFILE_MISMATCH,
+                identity_index_builds: index_built,
+                binding_binary_searches: total_searches
+            }
+        },
+        false -> {
+            transition (slot_purpose == |oa|::PURPOSE_PRODUCT && occ.context_target_id != target_profile_id) {
+                true -> {
+                    LockTargetValidationResult {
+                        status: |oa|::ERR_TARGET_MISMATCH,
+                        identity_index_builds: index_built,
+                        binding_binary_searches: total_searches
+                    }
+                },
+                false -> {
+                    transition (rem > 0u64 && idx < 16u64) {
+                        true -> {
+                            validate_occurrences_loop(
+                                roster,
+                                occurrences,
+                                native_bindings,
+                                semantic_bindings,
+                                source_pkg_ids,
+                                pkg_count,
+                                sorted_pkg_ids,
+                                index_built,
+                                idx + 1u64,
+                                occ_count,
+                                rem - 1u64,
+                                expected_has_exec,
+                                expected_exec_id,
+                                target_profile_id,
+                                total_searches
+                            )
+                        },
+                        false -> {
+                            LockTargetValidationResult {
+                                status: |oa|::LOCK_OK,
+                                identity_index_builds: index_built,
+                                binding_binary_searches: total_searches
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_lock_target(
+    catalog_inputs: @[CatalogInputRow; 16],
+    catalog_count: u64,
+    roster: @[RosterSlot; 16],
+    roster_count: u64,
+    occurrences: @[|oa|::PolicyOccurrenceInfo; 16],
+    occ_count: u64,
+    native_bindings: @[|oa|::NativeBindingRow; 16],
+    semantic_bindings: @[u64; 16],
+    source_pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    target_profile_id: u64,
+    source_fingerprint: u64,
+    decision_source_subject: u64
+) -> LockTargetValidationResult {
+    let cat_status: u64 = check_catalog_inputs_loop(catalog_inputs, 0u64, catalog_count, 16u64, 0u64);
+    transition (cat_status != |oa|::LOCK_OK) {
+        true -> {
+            LockTargetValidationResult {
+                status: cat_status,
+                identity_index_builds: 0u64,
+                binding_binary_searches: 0u64
+            }
+        },
+        false -> {
+            transition (occ_count != roster_count || occ_count > 16u64 || pkg_count > 16u64) {
+                true -> {
+                    LockTargetValidationResult {
+                        status: |oa|::ERR_OCCURRENCE_COVERAGE,
+                        identity_index_builds: 0u64,
+                        binding_binary_searches: 0u64
+                    }
+                },
+                false -> {
+                    let first_occ: |oa|::PolicyOccurrenceInfo = occurrences[0];
+                    let expected_has_exec: u64 = select_u64(occ_count > 0u64, first_occ.has_build_exec_profile, 0u64);
+                    let expected_exec_id: u64 = select_u64(occ_count > 0u64, first_occ.build_exec_profile_id, 0u64);
+                    mutable sorted_pkg_ids: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let loop_res: LockTargetValidationResult = validate_occurrences_loop(
+                        roster,
+                        occurrences,
+                        native_bindings,
+                        semantic_bindings,
+                        source_pkg_ids,
+                        pkg_count,
+                        @mutable sorted_pkg_ids,
+                        0u64,
+                        0u64,
+                        occ_count,
+                        16u64,
+                        expected_has_exec,
+                        expected_exec_id,
+                        target_profile_id,
+                        0u64
+                    );
+                    transition (loop_res.status != |oa|::LOCK_OK) {
+                        true -> {
+                            loop_res
+                        },
+                        false -> {
+                            transition (decision_source_subject != source_fingerprint) {
+                                true -> {
+                                    LockTargetValidationResult {
+                                        status: |oa|::ERR_DECISION_SOURCE_MISMATCH,
+                                        identity_index_builds: loop_res.identity_index_builds,
+                                        binding_binary_searches: loop_res.binding_binary_searches
+                                    }
+                                },
+                                false -> {
+                                    loop_res
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+machine check_target_order_loop(
+    targets: @[LockTargetSummary; 16],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64 && idx > 0u64) {
+        true -> {
+            let prev_idx: u64 = idx - 1u64;
+            let prev_t: LockTargetSummary = targets[prev_idx];
+            let cur_t: LockTargetSummary = targets[idx];
+            transition (prev_t.target_identity >= cur_t.target_identity) {
+                true -> {
+                    |oa|::ERR_TARGET_ORDER
+                },
+                false -> {
+                    check_target_order_loop(targets, idx + 1u64, count, rem - 1u64)
+                }
+            }
+        },
+        false -> {
+            |oa|::LOCK_OK
+        }
+    }
+}
+
+machine validate_targets_loop(
+    targets: @[LockTargetSummary; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    first_graph_hash: u64,
+    per_target_reqs: u64,
+    same_checks: u64,
+    proj_lookups: u64,
+    acc_pkgs: u64,
+    acc_reqs: u64,
+    acc_decs: u64,
+    limits: PackageLockLimits
+) -> PackageLockValidationResult
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let t: LockTargetSummary = targets[idx];
+            transition (t.target_valid == 0u64) {
+                true -> {
+                    PackageLockValidationResult {
+                        status: |oa|::ERR_OCCURRENCE_COVERAGE,
+                        same_graph_checks: same_checks,
+                        projection_lookups: proj_lookups,
+                        total_packages: acc_pkgs,
+                        total_requests: acc_reqs,
+                        total_decisions: acc_decs
+                    }
+                },
+                false -> {
+                    transition (idx > 0u64 && t.source_graph_hash != first_graph_hash) {
+                        true -> {
+                            PackageLockValidationResult {
+                                status: |oa|::ERR_SOURCE_GRAPH_MISMATCH,
+                                same_graph_checks: bounded_add_u64(same_checks, 1u64),
+                                projection_lookups: proj_lookups,
+                                total_packages: acc_pkgs,
+                                total_requests: acc_reqs,
+                                total_decisions: acc_decs
+                            }
+                        },
+                        false -> {
+                            let next_checks: u64 = select_u64(idx > 0u64, bounded_add_u64(same_checks, 1u64), same_checks);
+                            let next_lookups: u64 = select_u64(idx == 0u64, t.pkg_count, proj_lookups);
+                            let t_reqs: u64 = select_u64(idx == 0u64, bounded_add_u64(t.dep_request_count, t.authored_request_sum), per_target_reqs);
+                            let max_p: u64 = limits.maximum_packages;
+                            let max_r: u64 = limits.maximum_dependency_requests;
+                            let max_d: u64 = limits.maximum_decisions;
+                            transition (max_p <= 1000000u64 && max_r <= 1000000u64 && max_d <= 1000000u64 && acc_pkgs <= max_p && t.pkg_count <= max_p - acc_pkgs
+                                    && acc_reqs <= max_r && t_reqs <= max_r - acc_reqs && acc_decs <= max_d && t.decision_count <= max_d - acc_decs) {
+                                true -> {
+                                    validate_targets_loop(
+                                        targets,
+                                        idx + 1u64,
+                                        count,
+                                        rem - 1u64,
+                                        first_graph_hash,
+                                        t_reqs,
+                                        next_checks,
+                                        next_lookups,
+                                        acc_pkgs + t.pkg_count,
+                                        acc_reqs + t_reqs,
+                                        acc_decs + t.decision_count,
+                                        limits
+                                    )
+                                },
+                                false -> {
+                                    PackageLockValidationResult {
+                                        status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
+                                        same_graph_checks: next_checks,
+                                        projection_lookups: next_lookups,
+                                        total_packages: acc_pkgs,
+                                        total_requests: acc_reqs,
+                                        total_decisions: acc_decs
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            PackageLockValidationResult {
+                status: |oa|::LOCK_OK,
+                same_graph_checks: same_checks,
+                projection_lookups: proj_lookups,
+                total_packages: acc_pkgs,
+                total_requests: acc_reqs,
+                total_decisions: acc_decs
+            }
+        }
+    }
+}
+
+public machine validate_package_lock(
+    targets: @[LockTargetSummary; 16],
+    target_count: u64,
+    limits: PackageLockLimits
+) -> PackageLockValidationResult {
+    transition (target_count == 0u64) {
+        true -> {
+            PackageLockValidationResult {
+                status: |oa|::ERR_EMPTY_TARGETS,
+                same_graph_checks: 0u64,
+                projection_lookups: 0u64,
+                total_packages: 0u64,
+                total_requests: 0u64,
+                total_decisions: 0u64
+            }
+        },
+        false -> {
+            transition (target_count > limits.maximum_targets || target_count > 16u64) {
+                true -> {
+                    PackageLockValidationResult {
+                        status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
+                        same_graph_checks: 0u64,
+                        projection_lookups: 0u64,
+                        total_packages: 0u64,
+                        total_requests: 0u64,
+                        total_decisions: 0u64
+                    }
+                },
+                false -> {
+                    let ord_status: u64 = check_target_order_loop(targets, 1u64, target_count, 16u64);
+                    transition (ord_status != |oa|::LOCK_OK) {
+                        true -> {
+                            PackageLockValidationResult {
+                                status: ord_status,
+                                same_graph_checks: 0u64,
+                                projection_lookups: 0u64,
+                                total_packages: 0u64,
+                                total_requests: 0u64,
+                                total_decisions: 0u64
+                            }
+                        },
+                        false -> {
+                            let first: LockTargetSummary = targets[0];
+                            validate_targets_loop(targets, 0u64, target_count, 16u64, first.source_graph_hash, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, limits)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_target_bsearch(
+    targets: @[LockTargetSummary; 16],
+    lo: u64,
+    hi: u64,
+    needle_identity: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let t: LockTargetSummary = targets[mid];
+            transition (t.target_identity == needle_identity) {
+                true -> {
+                    mid
+                },
+                false -> {
+                    transition (t.target_identity < needle_identity) {
+                        true -> {
+                            lookup_target_bsearch(targets, mid + 1u64, hi, needle_identity, rem - 1u64)
+                        },
+                        false -> {
+                            lookup_target_bsearch(targets, lo, mid, needle_identity, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            16u64
+        }
+    }
+}
+
+// Returns matching index (0..target_count-1) or 16 if absent.
+public machine lookup_lock_target(
+    targets: @[LockTargetSummary; 16],
+    target_count: u64,
+    needle_identity: u64
+) -> u64 {
+    transition (target_count <= 16u64) {
+        true -> {
+            lookup_target_bsearch(targets, 0u64, target_count, needle_identity, 6u64)
+        },
+        false -> {
+            16u64
+        }
+    }
+}
