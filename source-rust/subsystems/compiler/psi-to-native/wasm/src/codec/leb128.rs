@@ -28,7 +28,12 @@ impl fmt::Display for CodecError {
 
 impl std::error::Error for CodecError {}
 
+#[inline]
 pub fn encode_u32(out: &mut Vec<u8>, mut value: u32) {
+    if value < 0x80 {
+        out.push(value as u8);
+        return;
+    }
     loop {
         let mut byte = (value & 0x7F) as u8;
         value >>= 7;
@@ -42,7 +47,12 @@ pub fn encode_u32(out: &mut Vec<u8>, mut value: u32) {
     }
 }
 
+#[inline]
 pub fn encode_u64(out: &mut Vec<u8>, mut value: u64) {
+    if value < 0x80 {
+        out.push(value as u8);
+        return;
+    }
     loop {
         let mut byte = (value & 0x7F) as u8;
         value >>= 7;
@@ -102,10 +112,16 @@ pub fn encode_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
     out.extend_from_slice(payload);
 }
 
+#[inline]
 pub fn decode_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, CodecError> {
-    let mut result: u32 = 0;
-    let mut shift = 0u32;
-    for byte_idx in 0..5u32 {
+    let first_byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
+    *pos += 1;
+    if (first_byte & 0x80) == 0 {
+        return Ok(u32::from(first_byte));
+    }
+    let mut result: u32 = u32::from(first_byte & 0x7F);
+    let mut shift = 7u32;
+    for byte_idx in 1..5u32 {
         let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
         *pos += 1;
         if byte_idx == 4 && (byte & 0x80) != 0 {
@@ -123,10 +139,16 @@ pub fn decode_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, CodecError> {
     Err(CodecError::OverlongLeb128)
 }
 
+#[inline]
 pub fn decode_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, CodecError> {
-    let mut result: u64 = 0;
-    let mut shift = 0u32;
-    for byte_idx in 0..10u32 {
+    let first_byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
+    *pos += 1;
+    if (first_byte & 0x80) == 0 {
+        return Ok(u64::from(first_byte));
+    }
+    let mut result: u64 = u64::from(first_byte & 0x7F);
+    let mut shift = 7u32;
+    for byte_idx in 1..10u32 {
         let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
         *pos += 1;
         if byte_idx == 9 && (byte & 0x80) != 0 {
@@ -234,4 +256,68 @@ pub fn decode_name<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a str, Code
     let slice = bytes.get(*pos..end).ok_or(CodecError::UnexpectedEof)?;
     *pos = end;
     core::str::from_utf8(slice).map_err(|_| CodecError::InvalidUtf8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leb128_fast_path_and_boundary_roundtrips() {
+        let mut buf = Vec::new();
+        for value in [0u32, 1, 42, 127, 128, 16_384, u32::MAX] {
+            buf.clear();
+            encode_u32(&mut buf, value);
+            let mut pos = 0;
+            assert_eq!(decode_u32(&buf, &mut pos), Ok(value));
+            assert_eq!(pos, buf.len());
+        }
+        for value in [0u64, 1, 127, 128, u64::from(u32::MAX), u64::MAX] {
+            buf.clear();
+            encode_u64(&mut buf, value);
+            let mut pos = 0;
+            assert_eq!(decode_u64(&buf, &mut pos), Ok(value));
+            assert_eq!(pos, buf.len());
+        }
+        for value in [i32::MIN, -65, -64, -1, 0, 63, 64, i32::MAX] {
+            buf.clear();
+            encode_i32(&mut buf, value);
+            let mut pos = 0;
+            assert_eq!(decode_i32(&buf, &mut pos), Ok(value));
+            assert_eq!(pos, buf.len());
+        }
+        for value in [i64::MIN, -1, 0, 1, i64::MAX] {
+            buf.clear();
+            encode_i64(&mut buf, value);
+            let mut pos = 0;
+            assert_eq!(decode_i64(&buf, &mut pos), Ok(value));
+            assert_eq!(pos, buf.len());
+        }
+    }
+
+    #[test]
+    fn leb128_rejects_malformed_and_invalid_utf8_inputs() {
+        let mut pos = 0;
+        assert_eq!(decode_u32(&[], &mut pos), Err(CodecError::UnexpectedEof));
+        let mut pos = 0;
+        assert_eq!(
+            decode_u32(&[0x80, 0x80, 0x80, 0x80, 0x80], &mut pos),
+            Err(CodecError::OverlongLeb128)
+        );
+        let mut pos = 0;
+        assert_eq!(
+            decode_u32(&[0x80, 0x80, 0x80, 0x80, 0x10], &mut pos),
+            Err(CodecError::Leb128Overflow)
+        );
+        let mut pos = 0;
+        assert_eq!(
+            decode_i32(&[0x80, 0x80, 0x80, 0x80, 0x10], &mut pos),
+            Err(CodecError::NonCanonicalLeb128)
+        );
+        let mut pos = 0;
+        assert_eq!(
+            decode_name(&[2, 0xC0, 0xAF], &mut pos),
+            Err(CodecError::InvalidUtf8)
+        );
+    }
 }

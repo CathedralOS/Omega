@@ -1,5 +1,6 @@
 use atomics_and_memory64.omg as am;
 use cabi_realloc.omg as cr;
+use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
 use wit_and_wasi_p2.omg as wwp;
 
@@ -7,6 +8,7 @@ public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
     topo_order: [u64; 8];
     ops: [|am|::WasmOp; 128];
+    bytes_buf: [u8; 64];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -371,4 +373,78 @@ public machine test_wasm_cabi_realloc_synthesis(
     // Fail-closed when output buffer is shorter than CABI_REALLOC_OP_COUNT.
     let short_res: |am|::EmitStreamResult = |cr|::build_cabi_realloc_body(@mutable bufs.ops[0..64]);
     require_ok(!short_res.ok && short_res.count == 0u64);
+}
+
+public machine test_wasm_leb128_canonical_roundtrip_and_rejections(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // u32 single-byte fast path + multi-byte max roundtrip.
+    let eu32_fast: |leb|::EncodeResult = |leb|::encode_u32(@mutable bufs.bytes_buf[..], 0u64, 42u32);
+    require_ok(eu32_fast.status == |leb|::CODEC_OK && eu32_fast.next_cursor == 1u64);
+    let du32_fast: |leb|::DecodeU32Result = |leb|::decode_u32(@bufs.bytes_buf[0..1], 0u64);
+    require_ok(du32_fast.status == |leb|::CODEC_OK && du32_fast.value == 42u32 && du32_fast.next_cursor == 1u64);
+
+    let eu32_max: |leb|::EncodeResult = |leb|::encode_u32(@mutable bufs.bytes_buf[..], 0u64, 0xFFFFFFFFu32);
+    require_ok(eu32_max.status == |leb|::CODEC_OK && eu32_max.next_cursor == 5u64);
+    let du32_max: |leb|::DecodeU32Result = |leb|::decode_u32(@bufs.bytes_buf[0..5], 0u64);
+    require_ok(du32_max.status == |leb|::CODEC_OK && du32_max.value == 0xFFFFFFFFu32 && du32_max.next_cursor == 5u64);
+
+    // u64 single-byte + u64::MAX roundtrip.
+    let eu64_max: |leb|::EncodeResult = |leb|::encode_u64(@mutable bufs.bytes_buf[..], 0u64, 0xFFFFFFFFFFFFFFFFu64);
+    require_ok(eu64_max.status == |leb|::CODEC_OK && eu64_max.next_cursor == 10u64);
+    let du64_max: |leb|::DecodeU64Result = |leb|::decode_u64(@bufs.bytes_buf[0..10], 0u64);
+    require_ok(du64_max.status == |leb|::CODEC_OK && du64_max.value == 0xFFFFFFFFFFFFFFFFu64 && du64_max.next_cursor == 10u64);
+
+    // i32 negative (-1, -65, i32::MIN) + positive (64) SLEB128 roundtrip.
+    let ei32_neg1: |leb|::EncodeResult = |leb|::encode_i32_bits(@mutable bufs.bytes_buf[..], 0u64, 0xFFFFFFFFu32);
+    require_ok(ei32_neg1.status == |leb|::CODEC_OK && ei32_neg1.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x7Fu8);
+    let di32_neg1: |leb|::DecodeU32Result = |leb|::decode_i32_bits(@bufs.bytes_buf[0..1], 0u64);
+    require_ok(di32_neg1.status == |leb|::CODEC_OK && di32_neg1.value == 0xFFFFFFFFu32);
+
+    let ei32_min: |leb|::EncodeResult = |leb|::encode_i32_bits(@mutable bufs.bytes_buf[..], 0u64, 0x80000000u32);
+    require_ok(ei32_min.status == |leb|::CODEC_OK && ei32_min.next_cursor == 5u64);
+    let di32_min: |leb|::DecodeU32Result = |leb|::decode_i32_bits(@bufs.bytes_buf[0..5], 0u64);
+    require_ok(di32_min.status == |leb|::CODEC_OK && di32_min.value == 0x80000000u32);
+
+    // i64::MIN and i33 negative block type index roundtrip.
+    let ei64_min: |leb|::EncodeResult = |leb|::encode_i64_bits(@mutable bufs.bytes_buf[..], 0u64, 0x8000000000000000u64);
+    require_ok(ei64_min.status == |leb|::CODEC_OK && ei64_min.next_cursor == 10u64);
+    let di64_min: |leb|::DecodeU64Result = |leb|::decode_i64_bits(@bufs.bytes_buf[0..10], 0u64);
+    require_ok(di64_min.status == |leb|::CODEC_OK && di64_min.value == 0x8000000000000000u64);
+
+    let ei33_val: |leb|::EncodeResult = |leb|::encode_i33_bits(@mutable bufs.bytes_buf[..], 0u64, 300u64);
+    require_ok(ei33_val.status == |leb|::CODEC_OK && ei33_val.next_cursor == 2u64);
+    let di33_val: |leb|::DecodeU64Result = |leb|::decode_i33_bits(@bufs.bytes_buf[0..2], 0u64);
+    require_ok(di33_val.status == |leb|::CODEC_OK && di33_val.value == 300u64);
+
+    // Overlong, overflow, non-canonical trailing bits, and unexpected EOF rejections.
+    bufs.bytes_buf[0u64] = 0x80u8;
+    bufs.bytes_buf[1u64] = 0x80u8;
+    bufs.bytes_buf[2u64] = 0x80u8;
+    bufs.bytes_buf[3u64] = 0x80u8;
+    bufs.bytes_buf[4u64] = 0x80u8;
+    require_ok(|leb|::decode_u32(@bufs.bytes_buf[0..5], 0u64).status == |leb|::CODEC_ERR_OVERLONG_LEB128);
+
+    bufs.bytes_buf[4u64] = 0x10u8;
+    require_ok(|leb|::decode_u32(@bufs.bytes_buf[0..5], 0u64).status == |leb|::CODEC_ERR_LEB128_OVERFLOW);
+    require_ok(|leb|::decode_i32_bits(@bufs.bytes_buf[0..5], 0u64).status == |leb|::CODEC_ERR_NON_CANONICAL_LEB128);
+    require_ok(|leb|::decode_u32(@bufs.bytes_buf[0..1], 0u64).status == |leb|::CODEC_ERR_UNEXPECTED_EOF);
+
+    // UTF-8 name encoding/decoding and invalid UTF-8 rejection + section framing.
+    let valid_name: [u8; 4] = [0x6Du8, 0x61u8, 0x69u8, 0x6Eu8];
+    let en_res: |leb|::EncodeResult = |leb|::encode_name_bytes(@mutable bufs.bytes_buf[..], 0u64, @valid_name[..]);
+    require_ok(en_res.status == |leb|::CODEC_OK && en_res.next_cursor == 5u64);
+    let dn_res: |leb|::DecodeNameSpanResult = |leb|::decode_name_span(@bufs.bytes_buf[0..5], 0u64);
+    require_ok(dn_res.status == |leb|::CODEC_OK && dn_res.start_offset == 1u64 && dn_res.byte_length == 4u64 && dn_res.next_cursor == 5u64);
+
+    bufs.bytes_buf[0u64] = 2u8;
+    bufs.bytes_buf[1u64] = 0xC0u8;
+    bufs.bytes_buf[2u64] = 0xAFu8;
+    require_ok(|leb|::decode_name_span(@bufs.bytes_buf[0..3], 0u64).status == |leb|::CODEC_ERR_INVALID_UTF8);
+
+    let sec_res: |leb|::EncodeResult = |leb|::encode_section(@mutable bufs.bytes_buf[..], 0u64, 7u8, @valid_name[..]);
+    require_ok(sec_res.status == |leb|::CODEC_OK && sec_res.next_cursor == 6u64 && bufs.bytes_buf[0u64] == 7u8 && bufs.bytes_buf[1u64] == 4u8);
 }
