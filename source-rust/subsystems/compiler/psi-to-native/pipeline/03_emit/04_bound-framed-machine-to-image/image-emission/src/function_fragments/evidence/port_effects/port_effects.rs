@@ -13,14 +13,54 @@ pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortE
         .map_err(|reason| Error::Mismatch(reason))?;
     let mut effects = Vec::with_capacity(origins.len());
     let mut spans = Vec::new();
+    if origins.is_empty() {
+        for placed in &container.text_section().functions {
+            let fragment = source::fragments(container)
+                .function(placed.machine)
+                .ok_or(Error::Mismatch(
+                    "port event lost its current function fragment",
+                ))?;
+            let publication = source::publication_function(container, placed.machine)?;
+            if fragment.machine != publication.machine {
+                return Err(Error::Mismatch("port event has another function owner"));
+            }
+            if fragment
+                .instructions()
+                .any(|span| span.alternative.family == MachineAlternativeFamily::PortWrite)
+            {
+                append_function_effects_with_spans(
+                    std::iter::empty(),
+                    fragment,
+                    publication,
+                    placed.section_offset,
+                    &mut spans,
+                    &mut effects,
+                )?;
+            }
+        }
+        return Ok(effects);
+    }
+    let mut origin_order: Vec<(semantic_vocabulary::MachineId, usize)> = origins
+        .iter()
+        .enumerate()
+        .map(|(origin_index, row)| (row.machine, origin_index))
+        .collect();
+    if !origin_order.is_sorted() {
+        origin_order.sort_unstable();
+    }
     for placed in &container.text_section().functions {
         let fragment = source::fragments(container)
             .function(placed.machine)
             .ok_or(Error::Mismatch(
                 "port event lost its current function fragment",
             ))?;
+        let first = origin_order.partition_point(|&(machine, _)| machine < placed.machine);
+        let count =
+            origin_order[first..].partition_point(|&(machine, _)| machine == placed.machine);
         append_function_effects_with_spans(
-            origins.iter().filter(|row| row.machine == placed.machine),
+            origin_order[first..first + count]
+                .iter()
+                .map(|&(_, origin_index)| &origins[origin_index]),
             fragment,
             source::publication_function(container, placed.machine)?,
             placed.section_offset,
