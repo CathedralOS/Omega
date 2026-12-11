@@ -1,0 +1,122 @@
+// 1:1 port of `lock_order/analyzer.rs`:
+// MaskState lattice, ObservedSpinState formal target tracking, RPO loop-header
+// and later-wait write-guarantee rules, prepared-worker finalization, and
+// interrupt-wait subject eligibility.
+
+public const MASK_MASKED: u64 = 0u64;
+public const MASK_MAY_UNMASKED: u64 = 1u64;
+
+public data ObservedMaskState [copy] {
+    known: bool;
+    mask: u64;
+}
+
+public data InterruptWaitSummary [copy] {
+    admitted: bool;
+    subject_mask: u64;
+}
+
+// 1:1 with `MaskState::join`.
+public machine join_mask_state(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left == MASK_MASKED && right == MASK_MASKED {
+        true -> MASK_MASKED,
+        false -> MASK_MAY_UNMASKED
+    }
+}
+
+// 1:1 with `ObservedSpinState::record_targets` over bounded formal subject bitmask.
+public machine record_observed_targets(
+    state: ObservedMaskState,
+    all_targets_formal: bool,
+    target_formal_mask: u64
+) -> ObservedMaskState {
+    transition !state.known {
+        true -> state,
+        false -> {
+            transition all_targets_formal {
+                true -> ObservedMaskState { known: true, mask: state.mask | target_formal_mask },
+                false -> ObservedMaskState { known: false, mask: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 with RPO backedge loop-header detection (`visit_order[target] <= visit_order[source]`).
+public machine is_rpo_backedge(
+    source_rpo: u64,
+    target_rpo: u64
+) -> bool {
+    target_rpo <= source_rpo
+}
+
+// 1:1 with `all_protocol_events` write-signal guarantee refinement in `compute_machine`.
+public machine write_signal_stays_guaranteed(
+    initial_guaranteed: bool,
+    block_must_execute: bool,
+    preceded_by_later_rpo_wait: bool
+) -> bool {
+    initial_guaranteed && block_must_execute && !preceded_by_later_rpo_wait
+}
+
+// 1:1 with `may_diverge` computation in `compute_machine`.
+public machine summary_may_diverge(
+    contract_terminates: bool,
+    has_control_cycle: bool,
+    callee_may_diverge: bool,
+    has_unknown_call: bool,
+    has_nonformal_wait: bool
+) -> bool {
+    !contract_terminates && (has_control_cycle || callee_may_diverge || has_unknown_call || has_nonformal_wait)
+}
+
+// 1:1 with `prepared_workers` guarantee & initial-store clearing in `compute_machine`.
+public machine worker_keeps_initial_stores(
+    worker_guaranteed: bool,
+    block_reachable: bool,
+    block_must_execute_before_wait: bool
+) -> bool {
+    worker_guaranteed && block_reachable && block_must_execute_before_wait
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `interrupt_wait_subjects` eligibility & union in `compute_machine`.
+public machine compute_interrupt_wait_subjects(
+    non_interrupt_unresolved: bool,
+    has_unresolved_or_cycle_wait: bool,
+    own_cycle_wait: bool,
+    has_unmasked_cycle: bool,
+    own_observed: ObservedMaskState,
+    has_callee_interrupt_wait: bool,
+    callee_waits: ObservedMaskState
+) -> InterruptWaitSummary {
+    let eligible: bool = !non_interrupt_unresolved && has_unresolved_or_cycle_wait && (!own_cycle_wait || has_unmasked_cycle);
+    transition !eligible {
+        true -> InterruptWaitSummary { admitted: false, subject_mask: 0u64 },
+        false -> {
+            let own_fail: bool = own_cycle_wait && (!own_observed.known || own_observed.mask == 0u64);
+            let callee_fail: bool = has_callee_interrupt_wait && (!callee_waits.known || callee_waits.mask == 0u64);
+            transition own_fail || callee_fail {
+                true -> InterruptWaitSummary { admitted: false, subject_mask: 0u64 },
+                false -> {
+                    let own_bits: u64 = select_u64(own_cycle_wait, own_observed.mask, 0u64);
+                    let callee_bits: u64 = select_u64(has_callee_interrupt_wait, callee_waits.mask, 0u64);
+                    let combined: u64 = own_bits | callee_bits;
+                    InterruptWaitSummary { admitted: combined != 0u64, subject_mask: combined }
+                }
+            }
+        }
+    }
+}
