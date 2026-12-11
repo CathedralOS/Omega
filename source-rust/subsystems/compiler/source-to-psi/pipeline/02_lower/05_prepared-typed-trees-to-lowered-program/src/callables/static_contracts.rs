@@ -43,13 +43,22 @@ impl StaticSourceEnvelope {
                 StaticServiceCeiling::Closed(services.row(context, row)?)
             }
         };
-        let mut invocations = self
-            .invocations
-            .iter()
-            .map(|invocation| invocation.try_map_service(|id| services.service(context, *id)))
-            .collect::<Checked<Vec<_>>>()?;
-        invocations.sort();
-        invocations.dedup();
+        let invocations = if self.invocations.is_empty() {
+            Vec::new()
+        } else {
+            let mut invocations = self
+                .invocations
+                .iter()
+                .map(|invocation| invocation.try_map_service(|id| services.service(context, *id)))
+                .collect::<Checked<Vec<_>>>()?;
+            if invocations.len() > 1 {
+                if !invocations.is_sorted() {
+                    invocations.sort();
+                }
+                invocations.dedup();
+            }
+            invocations
+        };
         Ok(StaticCallableEnvelope {
             service_reach,
             invocations,
@@ -345,6 +354,7 @@ impl StaticContracts {
             })
             .collect::<Checked<Vec<_>>>()?;
         let mut conformances = Vec::with_capacity(self.conformances.len());
+        let mut native_index: Option<Vec<((u32, u32), usize)>> = None;
         for source in &self.conformances {
             // A conformance signature has no published machine contract.
             // Keep its proof tied to this local context.
@@ -380,12 +390,31 @@ impl StaticContracts {
                     StaticImplementation::Requirement(requirement)
                 }
                 SourceImplementation::Native(source) => {
-                    let candidate = native
-                        .iter()
-                        .position(|candidate| candidate.source == source)
-                        .ok_or_else(|| {
-                            foreign(context, "conformance lost its exact selected native header")
-                        })?;
+                    let candidate = if native.len() <= 8 {
+                        native
+                            .iter()
+                            .position(|candidate| candidate.source == source)
+                    } else {
+                        let index = native_index.get_or_insert_with(|| {
+                            let mut entries: Vec<((u32, u32), usize)> = native
+                                .iter()
+                                .enumerate()
+                                .map(|(position, candidate)| {
+                                    (symbol_key(candidate.source), position)
+                                })
+                                .collect();
+                            entries.sort_unstable();
+                            entries.dedup_by_key(|(key, _)| *key);
+                            entries
+                        });
+                        index
+                            .binary_search_by_key(&symbol_key(source), |(key, _)| *key)
+                            .ok()
+                            .map(|pos| index[pos].1)
+                    }
+                    .ok_or_else(|| {
+                        foreign(context, "conformance lost its exact selected native header")
+                    })?;
                     StaticImplementation::Native { source, candidate }
                 }
             };

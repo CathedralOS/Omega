@@ -21,7 +21,11 @@ pub fn check_bound_callable_shapes(
     typed: &TypedTrees,
     bindings: &[BoundCallableShape],
 ) -> Result<Vec<CallableFormationFailure>, CallableFormationDefect> {
+    if bindings.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut failures = Vec::new();
+    let mut types = TypeResolution::new(typed);
     for binding in bindings {
         let defect = |detail: &str| CallableFormationDefect {
             slot: binding.slot.clone(),
@@ -109,7 +113,6 @@ pub fn check_bound_callable_shapes(
             })
             .cloned()
             .collect();
-        let mut types = TypeResolution::new(typed);
         for parameter in projected.iter().chain(&visible) {
             types.resolve(parameter.type_reference).map_err(defect)?;
         }
@@ -179,13 +182,40 @@ pub fn check_bound_callable_shapes(
     Ok(failures)
 }
 
+#[derive(Default)]
+struct VisitedBitset {
+    inline: [u64; 4],
+    overflow: Vec<u64>,
+}
+
+impl VisitedBitset {
+    fn mark_if_unvisited(&mut self, slot: usize) -> bool {
+        let word_idx = slot >> 6;
+        let mask = 1u64 << (slot & 63);
+        let word = if word_idx < self.inline.len() {
+            &mut self.inline[word_idx]
+        } else {
+            let overflow_idx = word_idx - self.inline.len();
+            if self.overflow.len() <= overflow_idx {
+                self.overflow.resize(overflow_idx + 1, 0);
+            }
+            &mut self.overflow[overflow_idx]
+        };
+        if (*word & mask) != 0 {
+            return false;
+        }
+        *word |= mask;
+        true
+    }
+}
+
 // The type table owns one arena for this immutable binding check. Validate
 // each handle's generation before indexing its dense slot, so a foreign handle
 // cannot reuse another type's visit mark. Shared children are resolved once
 // across parameters, the result, and the later identity comparisons.
 struct TypeResolution<'a> {
     typed: &'a TypedTrees,
-    visited: Vec<bool>,
+    visited: VisitedBitset,
     error: Option<&'static str>,
 }
 impl Extend<SymbolHandle> for TypeResolution<'_> {
@@ -245,14 +275,12 @@ impl TypedReferences for TypeResolution<'_> {
             self.error = Some("callable type has a foreign reference");
             return false;
         }
-        let slot = reference.arena_index() as usize;
-        if self.visited.len() <= slot {
-            self.visited.resize(slot + 1, false);
-        }
-        if self.visited[slot] {
+        if !self
+            .visited
+            .mark_if_unvisited(reference.arena_index() as usize)
+        {
             return false;
         }
-        self.visited[slot] = true;
         let node = self.typed.type_reference_table.type_reference(reference);
         match node {
             TypeReferenceNode::Callable { contract } => {
@@ -394,5 +422,26 @@ impl<'a> TypeResolution<'a> {
         self.resolve(required)?;
         Ok(self.typed.normalized_type_identity(actual)
             == self.typed.normalized_type_identity(required))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VisitedBitset;
+
+    #[test]
+    fn visited_bitset_tracks_inline_and_overflow_slots() {
+        let mut visited = VisitedBitset::default();
+        for slot in [0usize, 63, 64, 255] {
+            assert!(visited.mark_if_unvisited(slot));
+            assert!(!visited.mark_if_unvisited(slot));
+        }
+        assert!(visited.overflow.is_empty());
+
+        for slot in [256usize, 319, 320, 513] {
+            assert!(visited.mark_if_unvisited(slot));
+            assert!(!visited.mark_if_unvisited(slot));
+        }
+        assert!(!visited.overflow.is_empty());
     }
 }
