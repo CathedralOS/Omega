@@ -182,9 +182,7 @@ pub fn conventional_sum_layout_reports_match_for_replay(
     current: &ConventionalSumLayoutReport,
     retained: &ConventionalSumLayoutReport,
 ) -> bool {
-    if !conventional_sum_member_identities_are_unambiguous(current)
-        || !conventional_sum_member_identities_are_unambiguous(retained)
-        || current.schema_report_fingerprint != retained.schema_report_fingerprint
+    if current.schema_report_fingerprint != retained.schema_report_fingerprint
         || current.tag_offset != retained.tag_offset
         || current.tag_size != retained.tag_size
         || current.tag_align != retained.tag_align
@@ -192,6 +190,8 @@ pub fn conventional_sum_layout_reports_match_for_replay(
         || current.align != retained.align
         || current.cases.len() != retained.cases.len()
         || current.common_fields.len() != retained.common_fields.len()
+        || !conventional_sum_member_identities_are_unambiguous(current)
+        || !conventional_sum_member_identities_are_unambiguous(retained)
     {
         return false;
     }
@@ -254,10 +254,11 @@ fn has_repeated_member<Member>(
         (identity, identity.is_none().then_some(name.as_str()))
     };
     if members.len() <= 16 {
-        return members
-            .iter()
-            .enumerate()
-            .any(|(index, item)| members[..index].iter().any(|prior| key(prior) == key(item)));
+        return members.iter().enumerate().any(|(member_index, item)| {
+            members[..member_index]
+                .iter()
+                .any(|prior| key(prior) == key(item))
+        });
     }
     let mut keys: Vec<_> = members.iter().map(key).collect();
     keys.sort_unstable();
@@ -303,6 +304,51 @@ fn sorted_entries(layout: &LayoutPlanReport) -> Vec<&LayoutFieldEntryReport> {
     entries
 }
 
+fn compare_callback_demands<SlotApplication>(
+    left: &PrivateCallbackLayoutDemandReport<SlotApplication>,
+    right: &PrivateCallbackLayoutDemandReport<SlotApplication>,
+) -> std::cmp::Ordering {
+    left.slot_identity.cmp(&right.slot_identity).then_with(|| {
+        left.callback_requirement_identity
+            .cmp(&right.callback_requirement_identity)
+    })
+}
+
+fn hash_callback_demand<SlotApplication>(
+    hash: &mut wire::fnv1a::Fnv1a,
+    demand: &PrivateCallbackLayoutDemandReport<SlotApplication>,
+    sorted_placements_scratch: &mut Vec<LayoutPlacementReport>,
+) {
+    for identity in [
+        demand.slot_identity.as_bytes(),
+        demand.layout_subject_identity.as_bytes(),
+        demand.callback_requirement_identity.as_bytes(),
+    ] {
+        hash.u64(identity.len() as u64);
+        hash.bytes(identity);
+    }
+    let placements: &[LayoutPlacementReport] = if demand.placements.len() <= 1
+        || demand
+            .placements
+            .is_sorted_by_key(layout_placement_sort_key)
+    {
+        &demand.placements
+    } else {
+        sorted_placements_scratch.clear();
+        sorted_placements_scratch.extend(demand.placements.iter().copied());
+        sorted_placements_scratch.sort_unstable_by_key(layout_placement_sort_key);
+        sorted_placements_scratch.as_slice()
+    };
+    hash.u64(placements.len() as u64);
+    for placement in placements {
+        let (tag, first, second, third, fourth, fifth) = layout_placement_sort_key(placement);
+        hash.u64(u64::from(tag));
+        for value in [first, second, third, fourth, fifth] {
+            hash.u64(value);
+        }
+    }
+}
+
 pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
     layout: &NativeLayoutPlanReport<SlotApplication>,
 ) -> u64 {
@@ -313,37 +359,20 @@ pub fn normalized_native_layout_plan_report_fingerprint<SlotApplication>(
     if layout.private_callback_demands.is_empty() {
         return hash.finish().max(1);
     }
-    let mut demands = layout.private_callback_demands.iter().collect::<Vec<_>>();
-    if demands.len() > 1 {
-        demands.sort_unstable_by(|left, right| {
-            left.slot_identity.cmp(&right.slot_identity).then_with(|| {
-                left.callback_requirement_identity
-                    .cmp(&right.callback_requirement_identity)
-            })
+    let mut sorted_placements_scratch = Vec::new();
+    let demands_already_sorted = layout.private_callback_demands.len() <= 1
+        || layout.private_callback_demands.windows(2).all(|pair| {
+            compare_callback_demands(&pair[0], &pair[1]) != std::cmp::Ordering::Greater
         });
-    }
-    let mut placements = Vec::new();
-    for demand in demands {
-        for identity in [
-            demand.slot_identity.as_bytes(),
-            demand.layout_subject_identity.as_bytes(),
-            demand.callback_requirement_identity.as_bytes(),
-        ] {
-            hash.u64(identity.len() as u64);
-            hash.bytes(identity);
+    if demands_already_sorted {
+        for demand in &layout.private_callback_demands {
+            hash_callback_demand(&mut hash, demand, &mut sorted_placements_scratch);
         }
-        placements.clear();
-        placements.extend(demand.placements.iter().copied());
-        if placements.len() > 1 {
-            placements.sort_unstable_by_key(layout_placement_sort_key);
-        }
-        hash.u64(placements.len() as u64);
-        for placement in &placements {
-            let (tag, first, second, third, fourth, fifth) = layout_placement_sort_key(placement);
-            hash.u64(u64::from(tag));
-            for value in [first, second, third, fourth, fifth] {
-                hash.u64(value);
-            }
+    } else {
+        let mut demands = layout.private_callback_demands.iter().collect::<Vec<_>>();
+        demands.sort_unstable_by(|left, right| compare_callback_demands(left, right));
+        for demand in demands {
+            hash_callback_demand(&mut hash, demand, &mut sorted_placements_scratch);
         }
     }
     hash.finish().max(1)
@@ -353,13 +382,13 @@ pub fn layout_plan_reports_match_for_replay(
     current: &LayoutPlanReport,
     retained: &LayoutPlanReport,
 ) -> bool {
-    if validate_materialization_field_identities(current).is_err()
-        || validate_materialization_field_identities(retained).is_err()
-        || current.schema_report_fingerprint != retained.schema_report_fingerprint
-        || current.offsets != retained.offsets
+    if current.schema_report_fingerprint != retained.schema_report_fingerprint
         || current.size != retained.size
         || current.align != retained.align
         || current.entries.len() != retained.entries.len()
+        || current.offsets != retained.offsets
+        || validate_materialization_field_identities(current).is_err()
+        || validate_materialization_field_identities(retained).is_err()
     {
         return false;
     }
