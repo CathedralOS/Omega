@@ -1,0 +1,8 @@
+use machine_signatures_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_machine_signatures" };
+    _ = builder.tests.group::<|tests|::Stage05MachineSignaturesTests::run>();
+}
