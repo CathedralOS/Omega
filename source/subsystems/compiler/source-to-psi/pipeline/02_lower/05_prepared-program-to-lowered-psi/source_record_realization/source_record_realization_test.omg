@@ -1,0 +1,336 @@
+use source_records.omg as sr;
+use realization.omg as rl;
+
+public data Trap {}
+
+public trait Stage05SourceRecordRealizationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_semantic_reference_and_record_operations()
+    satisfies Stage05SourceRecordRealizationTests::run
+    crashes? Trap
+{
+    let no_storage: |sr|::StorageLayoutArgs = |sr|::StorageLayoutArgs {
+        present: false,
+        semantic_type: 0u64,
+        semantic_identity: 0u64,
+        application_identity: 0u64
+    };
+    let no_plan: |sr|::PlanLayoutInfo = |sr|::PlanLayoutInfo {
+        present: false,
+        semantic_type: 0u64,
+        semantic_identity: 0u64,
+        application_identity: 0u64
+    };
+    let storage: |sr|::StorageLayoutArgs = |sr|::StorageLayoutArgs {
+        present: true,
+        semantic_type: 10u64,
+        semantic_identity: 100u64,
+        application_identity: 200u64
+    };
+    let matching_plan: |sr|::PlanLayoutInfo = |sr|::PlanLayoutInfo {
+        present: true,
+        semantic_type: 11u64,
+        semantic_identity: 100u64,
+        application_identity: 200u64
+    };
+    let wrong_plan: |sr|::PlanLayoutInfo = |sr|::PlanLayoutInfo {
+        present: true,
+        semantic_type: 11u64,
+        semantic_identity: 999u64,
+        application_identity: 200u64
+    };
+
+    let r0: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, no_storage, no_plan);
+    assert_true(r0.status == |sr|::SR_OK && r0.reference == 5u64);
+    let r1: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, matching_plan);
+    assert_true(r1.status == |sr|::SR_OK && r1.reference == 11u64);
+    let r2: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, no_plan);
+    assert_true(r2.status == |sr|::SR_OK && r2.reference == 10u64);
+    let r3: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, storage, wrong_plan);
+    assert_true(r3.status == |sr|::SR_MALFORMED);
+    let r4: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(true, 5u64, no_storage, matching_plan);
+    assert_true(r4.status == |sr|::SR_MALFORMED);
+    let r5: |sr|::SemanticRefResult = |sr|::semantic_reference_with_plan(false, 5u64, no_storage, no_plan);
+    assert_true(r5.status == |sr|::SR_MALFORMED);
+
+    // Record operations: Named type-param admission + Generic parameterless schema fast path.
+    let op_named_ok: |sr|::RecordOpArg = |sr|::RecordOpArg {
+        kind: |sr|::OP_ARG_NAMED,
+        symbol_valid: true,
+        symbol_kind: |sr|::SYM_TYPE_PARAM,
+        schema_ok: true,
+        scope_admits: true,
+        conformance_found: false,
+        conformance_param_count: 0u64,
+        conformance_lifetime_count: 0u64,
+        supplied_arg_count: 0u64,
+        supplied_lifetime_count: 0u64,
+        has_applied_schema: false,
+        schema_has_parameters: false,
+        invocation_ok: false,
+        same_application: false
+    };
+    assert_true(|sr|::check_record_operations(op_named_ok) == |sr|::SR_OK);
+
+    let op_named_unserved: |sr|::RecordOpArg = |sr|::RecordOpArg {
+        kind: |sr|::OP_ARG_NAMED,
+        symbol_valid: true,
+        symbol_kind: |sr|::SYM_TYPE_PARAM,
+        schema_ok: true,
+        scope_admits: false,
+        conformance_found: false,
+        conformance_param_count: 0u64,
+        conformance_lifetime_count: 0u64,
+        supplied_arg_count: 0u64,
+        supplied_lifetime_count: 0u64,
+        has_applied_schema: false,
+        schema_has_parameters: false,
+        invocation_ok: false,
+        same_application: false
+    };
+    assert_true(|sr|::check_record_operations(op_named_unserved) == |sr|::SR_UNSERVED);
+
+    let op_gen_ok: |sr|::RecordOpArg = |sr|::RecordOpArg {
+        kind: |sr|::OP_ARG_GENERIC,
+        symbol_valid: true,
+        symbol_kind: |sr|::SYM_CONFORMANCE,
+        schema_ok: true,
+        scope_admits: true,
+        conformance_found: true,
+        conformance_param_count: 1u64,
+        conformance_lifetime_count: 0u64,
+        supplied_arg_count: 1u64,
+        supplied_lifetime_count: 0u64,
+        has_applied_schema: true,
+        schema_has_parameters: false,
+        invocation_ok: false,
+        same_application: true
+    };
+    assert_true(|sr|::check_record_operations(op_gen_ok) == |sr|::SR_OK);
+
+    let op_gen_mismatch: |sr|::RecordOpArg = |sr|::RecordOpArg {
+        kind: |sr|::OP_ARG_GENERIC,
+        symbol_valid: true,
+        symbol_kind: |sr|::SYM_CONFORMANCE,
+        schema_ok: true,
+        scope_admits: true,
+        conformance_found: true,
+        conformance_param_count: 2u64,
+        conformance_lifetime_count: 0u64,
+        supplied_arg_count: 1u64,
+        supplied_lifetime_count: 0u64,
+        has_applied_schema: true,
+        schema_has_parameters: true,
+        invocation_ok: true,
+        same_application: true
+    };
+    assert_true(|sr|::check_record_operations(op_gen_mismatch) == |sr|::SR_REJECTED);
+}
+
+public machine test_selected_sampler_matching_and_contracts()
+    satisfies Stage05SourceRecordRealizationTests::run
+    crashes? Trap
+{
+    let f0: |sr|::FormalTypeRef = |sr|::FormalTypeRef { valid: true, handle: 1u64, identity: 10u64 };
+    let f1_same_handle: |sr|::FormalTypeRef = |sr|::FormalTypeRef { valid: true, handle: 1u64, identity: 999u64 };
+    let f1_same_id: |sr|::FormalTypeRef = |sr|::FormalTypeRef { valid: true, handle: 2u64, identity: 10u64 };
+    let f_bad: |sr|::FormalTypeRef = |sr|::FormalTypeRef { valid: true, handle: 3u64, identity: 20u64 };
+
+    let supplied_fast: [|sr|::FormalTypeRef; 1] = [f1_same_handle];
+    let supplied_id: [|sr|::FormalTypeRef; 1] = [f1_same_id];
+    let supplied_bad: [|sr|::FormalTypeRef; 1] = [f_bad];
+    let declared: [|sr|::FormalTypeRef; 1] = [f0];
+
+    let ok_machine: |sr|::SamplerOperand = |sr|::SamplerOperand {
+        operand_ok: true,
+        is_const_literal: false,
+        symbol_valid: true,
+        symbol_id: 42u64,
+        has_type_ref: false,
+        has_application: false,
+        has_evidence_projection: false,
+        symbol_kind: |sr|::SYM_MACHINE,
+        param_found: false,
+        param_is_machine: false,
+        param_is_structural: false,
+        machine_found: true,
+        machine_symbol: 42u64,
+        machine_has_type_params: false,
+        entry_found: true,
+        entry_symbol: 43u64,
+        contracts_complete: true,
+        machine_contract_count: 0u64,
+        entry_contract_count: 0u64,
+        has_requires_premise: false,
+        return_ref: f0
+    };
+    let res_fast: |sr|::SamplerResult = |sr|::selected_sampler(ok_machine, @supplied_fast[..], @declared[..], f0);
+    assert_true(res_fast.status == |sr|::SR_OK && res_fast.symbol_id == 42u64);
+
+    let res_id: |sr|::SamplerResult = |sr|::selected_sampler(ok_machine, @supplied_id[..], @declared[..], f0);
+    assert_true(res_id.status == |sr|::SR_OK && res_id.symbol_id == 42u64);
+
+    let res_bad: |sr|::SamplerResult = |sr|::selected_sampler(ok_machine, @supplied_bad[..], @declared[..], f0);
+    assert_true(res_bad.status == |sr|::SR_REJECTED);
+
+    let premise_machine: |sr|::SamplerOperand = |sr|::SamplerOperand {
+        operand_ok: true,
+        is_const_literal: false,
+        symbol_valid: true,
+        symbol_id: 42u64,
+        has_type_ref: false,
+        has_application: false,
+        has_evidence_projection: false,
+        symbol_kind: |sr|::SYM_MACHINE,
+        param_found: false,
+        param_is_machine: false,
+        param_is_structural: false,
+        machine_found: true,
+        machine_symbol: 42u64,
+        machine_has_type_params: false,
+        entry_found: true,
+        entry_symbol: 43u64,
+        contracts_complete: true,
+        machine_contract_count: 1u64,
+        entry_contract_count: 0u64,
+        has_requires_premise: true,
+        return_ref: f0
+    };
+    let res_prem: |sr|::SamplerResult = |sr|::selected_sampler(premise_machine, @supplied_id[..], @declared[..], f0);
+    assert_true(res_prem.status == |sr|::SR_UNSERVED);
+}
+
+public machine test_field_coordinates_sorting_and_duplicates()
+    satisfies Stage05SourceRecordRealizationTests::run
+    crashes? Trap
+{
+    let zero_coord: |rl|::FieldCoord = |rl|::FieldCoord { symbol: 0u64, field_id: 0u64 };
+    mutable coords: [|rl|::FieldCoord; 4] = [zero_coord, zero_coord, zero_coord, zero_coord];
+
+    // Already sorted fast path.
+    let sorted_syms: [u64; 3] = [10u64, 20u64, 30u64];
+    let sorted_ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let b1: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@sorted_syms[..], @sorted_ids[..], @mutable coords[..]);
+    assert_true(b1.status == |rl|::RL_OK && b1.count == 3u64);
+    let l1: |rl|::CoordLookupResult = |rl|::lookup_field_coordinate(@coords[..], b1.count, 20u64);
+    assert_true(l1.status == |rl|::RL_OK && l1.field_id == 2u64);
+
+    // Unsorted roster sorted via insertion sort + lookup.
+    let unsorted_syms: [u64; 3] = [30u64, 10u64, 20u64];
+    let unsorted_ids: [u64; 3] = [3u64, 1u64, 2u64];
+    let b2: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@unsorted_syms[..], @unsorted_ids[..], @mutable coords[..]);
+    assert_true(b2.status == |rl|::RL_OK && b2.count == 3u64);
+    let l2: |rl|::CoordLookupResult = |rl|::lookup_field_coordinate(@coords[..], b2.count, 10u64);
+    assert_true(l2.status == |rl|::RL_OK && l2.field_id == 1u64);
+    let l_miss: |rl|::CoordLookupResult = |rl|::lookup_field_coordinate(@coords[..], b2.count, 99u64);
+    assert_true(l_miss.status == |rl|::RL_MALFORMED);
+
+    // Duplicate symbol rejected.
+    let dup_syms: [u64; 3] = [20u64, 10u64, 20u64];
+    let b3: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@dup_syms[..], @unsorted_ids[..], @mutable coords[..]);
+    assert_true(b3.status == |rl|::RL_MALFORMED);
+
+    // Single-element fast path.
+    let one_sym: [u64; 1] = [77u64];
+    let one_id: [u64; 1] = [9u64];
+    let b4: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@one_sym[..], @one_id[..], @mutable coords[..]);
+    assert_true(b4.status == |rl|::RL_OK && b4.count == 1u64);
+}
+
+public machine test_record_overlay_and_sum_field_publication()
+    satisfies Stage05SourceRecordRealizationTests::run
+    crashes? Trap
+{
+    let zero_coord: |rl|::FieldCoord = |rl|::FieldCoord { symbol: 0u64, field_id: 0u64 };
+    mutable field_coords: [|rl|::FieldCoord; 2] = [zero_coord, zero_coord];
+    mutable schema_coords: [|rl|::FieldCoord; 2] = [zero_coord, zero_coord];
+    let rec_syms: [u64; 2] = [10u64, 20u64];
+    let rec_ids: [u64; 2] = [1u64, 2u64];
+    let sch_syms: [u64; 2] = [100u64, 200u64];
+    let sch_ids: [u64; 2] = [5u64, 6u64];
+
+    let bc1: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@rec_syms[..], @rec_ids[..], @mutable field_coords[..]);
+    let bc2: |rl|::CoordBuildResult = |rl|::build_field_coordinates(@sch_syms[..], @sch_ids[..], @mutable schema_coords[..]);
+    assert_true(bc1.status == |rl|::RL_OK && bc2.status == |rl|::RL_OK);
+
+    let source: [|rl|::SchemaFieldInput; 2] = [
+        |rl|::SchemaFieldInput {
+            schema_field: 100u64,
+            declaration_position: 0u64,
+            key: 11u64,
+            has_identity: true,
+            identity: 1u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            storage_offset: 0u64,
+            storage_ok: true
+        },
+        |rl|::SchemaFieldInput {
+            schema_field: 200u64,
+            declaration_position: 1u64,
+            key: 22u64,
+            has_identity: true,
+            identity: 2u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            storage_offset: 8u64,
+            storage_ok: true
+        }
+    ];
+    let empty_arg: |rl|::PublishedSchemaField = |rl|::PublishedSchemaField {
+        record_field: 0u64,
+        schema_field: 0u64,
+        key: 0u64,
+        identity: 0u64,
+        byte_size: 0u64,
+        byte_alignment: 0u64
+    };
+    let empty_pl: |rl|::FieldPlacement = |rl|::FieldPlacement { field_id: 0u64, byte_offset: 0u64 };
+    mutable out_args: [|rl|::PublishedSchemaField; 2] = [empty_arg, empty_arg];
+    mutable out_placements: [|rl|::FieldPlacement; 4] = [empty_pl, empty_pl, empty_pl, empty_pl];
+
+    let pub_res: |rl|::PublishResult = |rl|::publish_record_fields(
+        @source[..],
+        @rec_syms[..],
+        @sch_syms[..],
+        @field_coords[..],
+        bc1.count,
+        @schema_coords[..],
+        bc2.count,
+        @mutable out_args[..],
+        @mutable out_placements[..],
+        0u64
+    );
+    assert_true(pub_res.status == |rl|::RL_OK && pub_res.arg_count == 2u64 && pub_res.placement_count == 2u64);
+    assert_true(out_args[0u64].record_field == 1u64 && out_args[1u64].schema_field == 6u64);
+    assert_true(out_placements[1u64].byte_offset == 8u64);
+
+    // Overlay member collection.
+    let specs: [|rl|::OverlaySpec; 1] = [|rl|::OverlaySpec { key: 22u64, group: 7u64 }];
+    mutable overlay_out: [|rl|::OverlayMember; 1] = [|rl|::OverlayMember { field_id: 0u64, group: 0u64 }];
+    let ov_res: |rl|::CoordBuildResult = |rl|::collect_overlay_members_loop(@specs[..], @out_args[..], pub_res.arg_count, @mutable overlay_out[..], 0u64);
+    assert_true(ov_res.status == |rl|::RL_OK && overlay_out[0u64].field_id == 2u64 && overlay_out[0u64].group == 7u64);
+
+    // Realization header checks: missing extent -> RL_MALFORMED; record with cases -> RL_MALFORMED; valid tagged -> RL_OK.
+    assert_true(|rl|::realize_layout_header(true, true, true, false, |rl|::PLAN_RECORD, 0u64, 0u64, 0u64, 0u64) == |rl|::RL_MALFORMED);
+    assert_true(|rl|::realize_layout_header(true, true, true, true, |rl|::PLAN_RECORD, 1u64, 1u64, 0u64, 0u64) == |rl|::RL_MALFORMED);
+    assert_true(|rl|::realize_layout_header(true, true, true, true, |rl|::PLAN_TAGGED, 2u64, 2u64, 2u64, 2u64) == |rl|::RL_OK);
+}
