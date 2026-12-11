@@ -1,0 +1,407 @@
+// 1:1 port of `private_cells/activation.rs` and `private_cells/activation/scalar_access.rs`:
+// Binding formal scalar/structural parameters, resolving scalar/view accesses,
+// frame stepping rules (subslice, case membership, leaf copy, async-shared tracking),
+// and block arrival visit-bound and formal-overwrite planning.
+
+public const MAX_CERTAIN_BLOCK_REVISITS: u64 = 256u64;
+public const MAX_FRAME_BLOCK_VISITS: u64 = 4u64;
+
+public const STRUCTURAL_ACCESS_SHARED: u64 = 0u64;
+public const STRUCTURAL_ACCESS_MUTABLE: u64 = 1u64;
+public const STRUCTURAL_ACCESS_OWNED: u64 = 2u64;
+
+public const DEST_NO_RETURN: u64 = 0u64;
+public const DEST_UNIT: u64 = 1u64;
+public const DEST_SCALAR: u64 = 2u64;
+public const DEST_STRUCTURAL: u64 = 3u64;
+public const DEST_STEP: u64 = 4u64;
+
+public const OP_RESULT_UNIT: u64 = 0u64;
+public const OP_RESULT_SCALAR: u64 = 1u64;
+public const OP_RESULT_STRUCTURAL: u64 = 2u64;
+
+public const SCALAR_OP_OTHER: u64 = 0u64;
+public const SCALAR_OP_PRIMITIVE_READ: u64 = 1u64;
+public const SCALAR_OP_WRITE_ONLY_STORE: u64 = 2u64;
+public const SCALAR_OP_STRUCTURAL_SCALAR_STORE: u64 = 3u64;
+public const SCALAR_OP_BYTE_SEQ_READ: u64 = 4u64;
+public const SCALAR_OP_BYTE_SEQ_WRITE: u64 = 5u64;
+public const SCALAR_OP_ELEM_VIEW_READ: u64 = 6u64;
+public const SCALAR_OP_ELEM_VIEW_WRITE: u64 = 7u64;
+public const SCALAR_OP_STRUCTURAL_BYTE_FIELD_READ: u64 = 8u64;
+public const SCALAR_OP_STRUCTURAL_BYTE_FIELD_STORE: u64 = 9u64;
+public const SCALAR_OP_BYTE_SEQ_LEN: u64 = 10u64;
+public const SCALAR_OP_ELEM_VIEW_LEN: u64 = 11u64;
+public const SCALAR_OP_STRUCTURAL_BYTE_FIELD_LEN: u64 = 12u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_READ: u64 = 1u64;
+public const ACCESS_WRITE: u64 = 2u64;
+public const ACCESS_LENGTH: u64 = 3u64;
+
+public const MEMBERSHIP_UNKNOWN: u64 = 0u64;
+public const MEMBERSHIP_FALSE: u64 = 1u64;
+public const MEMBERSHIP_TRUE: u64 = 2u64;
+
+public const APPLY_ERR: u64 = 0u64;
+public const APPLY_NOOP: u64 = 1u64;
+public const APPLY_WRITE: u64 = 2u64;
+public const APPLY_BIND_SCALAR: u64 = 3u64;
+public const APPLY_BIND_LENGTH: u64 = 4u64;
+
+public data ResolvedScalarAccess [copy] {
+    kind: u64;
+    uses_field: bool;
+    uses_element: bool;
+}
+
+public data ArgumentPlan [copy] {
+    valid: bool;
+    allocated_owned: u64;
+    bound_scalars: u64;
+    bound_places: u64;
+}
+
+public data ArrivalPlan [copy] {
+    accepted: bool;
+    next_visits: u64;
+    clear_prior_ops: bool;
+    removed_scalar_formals: u64;
+    removed_place_formals: u64;
+}
+
+machine inc_u64(
+    v: u64
+) -> u64 {
+    transition v < 1000000u64 {
+        true -> {
+            v + 1u64
+        },
+        false -> v
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `Destination::of(op)`.
+public machine destination_of_result(
+    result_kind: u64
+) -> u64 {
+    transition result_kind == OP_RESULT_UNIT {
+        true -> DEST_UNIT,
+        false -> {
+            transition result_kind == OP_RESULT_SCALAR {
+                true -> DEST_SCALAR,
+                false -> {
+                    transition result_kind == OP_RESULT_STRUCTURAL {
+                        true -> DEST_STRUCTURAL,
+                        false -> DEST_NO_RETURN
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `scalar_access::resolve`.
+public machine resolve_scalar_access(
+    op_kind: u64
+) -> ResolvedScalarAccess {
+    transition op_kind == SCALAR_OP_PRIMITIVE_READ {
+        true -> ResolvedScalarAccess { kind: ACCESS_READ, uses_field: false, uses_element: false },
+        false -> {
+            transition op_kind == SCALAR_OP_WRITE_ONLY_STORE {
+                true -> ResolvedScalarAccess { kind: ACCESS_WRITE, uses_field: false, uses_element: false },
+                false -> {
+                    transition op_kind == SCALAR_OP_STRUCTURAL_SCALAR_STORE {
+                        true -> ResolvedScalarAccess { kind: ACCESS_WRITE, uses_field: true, uses_element: false },
+                        false -> {
+                            transition op_kind == SCALAR_OP_BYTE_SEQ_READ || op_kind == SCALAR_OP_ELEM_VIEW_READ {
+                                true -> ResolvedScalarAccess { kind: ACCESS_READ, uses_field: false, uses_element: true },
+                                false -> {
+                                    transition op_kind == SCALAR_OP_BYTE_SEQ_WRITE || op_kind == SCALAR_OP_ELEM_VIEW_WRITE {
+                                        true -> ResolvedScalarAccess { kind: ACCESS_WRITE, uses_field: false, uses_element: true },
+                                        false -> {
+                                            transition op_kind == SCALAR_OP_STRUCTURAL_BYTE_FIELD_READ {
+                                                true -> ResolvedScalarAccess { kind: ACCESS_READ, uses_field: true, uses_element: true },
+                                                false -> {
+                                                    transition op_kind == SCALAR_OP_STRUCTURAL_BYTE_FIELD_STORE {
+                                                        true -> ResolvedScalarAccess { kind: ACCESS_WRITE, uses_field: true, uses_element: true },
+                                                        false -> {
+                                                            transition op_kind == SCALAR_OP_BYTE_SEQ_LEN || op_kind == SCALAR_OP_ELEM_VIEW_LEN {
+                                                                true -> ResolvedScalarAccess { kind: ACCESS_LENGTH, uses_field: false, uses_element: false },
+                                                                false -> {
+                                                                    transition op_kind == SCALAR_OP_STRUCTURAL_BYTE_FIELD_LEN {
+                                                                        true ->
+                                                                            ResolvedScalarAccess { kind: ACCESS_LENGTH, uses_field: true, uses_element: false },
+                                                                        false ->
+                                                                            ResolvedScalarAccess { kind: ACCESS_NONE, uses_field: false, uses_element: false }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `scalar_access::Access::apply`.
+public machine apply_scalar_access(
+    access_kind: u64,
+    has_location: bool,
+    location_includes_shared: bool,
+    has_scalar_result: bool,
+    has_scalar_snapshot: bool,
+    location_is_view: bool,
+    has_unsigned_extent: bool
+) -> u64 {
+    transition access_kind == ACCESS_WRITE {
+        true -> select_u64(has_location, APPLY_WRITE, APPLY_ERR),
+        false -> {
+            transition access_kind == ACCESS_READ {
+                true -> {
+                    transition has_scalar_result {
+                        false -> APPLY_ERR,
+                        true -> {
+                            transition has_location && !location_includes_shared && has_scalar_snapshot {
+                                true -> APPLY_BIND_SCALAR,
+                                false -> APPLY_NOOP
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition access_kind == ACCESS_LENGTH {
+                        true -> {
+                            transition has_scalar_result {
+                                false -> APPLY_ERR,
+                                true -> {
+                                    transition has_location && location_is_view {
+                                        true -> select_u64(has_unsigned_extent, APPLY_BIND_LENGTH, APPLY_ERR),
+                                        false -> APPLY_NOOP
+                                    }
+                                }
+                            }
+                        },
+                        false -> APPLY_ERR
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `StructuralCaseMembership` evaluation in `Frame::step`.
+machine contains_tag_loop(
+    tags: [u64; 8],
+    count: u64,
+    target: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> false,
+        false -> {
+            transition tags[idx] == target {
+                true -> true,
+                false -> contains_tag_loop(tags, count, target, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine eval_case_membership(
+    has_target: bool,
+    tags: [u64; 8],
+    tag_count: u64,
+    query_case: u64
+) -> u64 {
+    transition !has_target || tag_count == 0u64 {
+        true -> MEMBERSHIP_UNKNOWN,
+        false -> {
+            transition tag_count == 1u64 {
+                true -> select_u64(tags[0u64] == query_case, MEMBERSHIP_TRUE, MEMBERSHIP_FALSE),
+                false -> {
+                    transition contains_tag_loop(tags, tag_count, query_case, 0u64, 8u64) {
+                        true -> MEMBERSHIP_UNKNOWN,
+                        false -> MEMBERSHIP_FALSE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `Bindings::arguments` pre-validation and owned-place allocation count.
+machine check_access_match_loop(
+    formal_access: [u64; 8],
+    actual_access: [u64; 8],
+    count: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> true,
+        false -> {
+            transition formal_access[idx] != actual_access[idx] {
+                true -> false,
+                false -> check_access_match_loop(formal_access, actual_access, count, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine count_true_loop(
+    flags: [bool; 8],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let add: u64 = select_u64(flags[idx], 1u64, 0u64) & 1u64;
+            let next_acc: u64 = (acc & 15u64) + add;
+            count_true_loop(flags, count, idx + 1u64, next_acc, rem - 1u64)
+        }
+    }
+}
+
+machine count_owned_located_loop(
+    actual_access: [u64; 8],
+    located: [bool; 8],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let is_owned_loc: bool = located[idx] && actual_access[idx] == STRUCTURAL_ACCESS_OWNED;
+            let add: u64 = select_u64(is_owned_loc, 1u64, 0u64) & 1u64;
+            let next_acc: u64 = (acc & 15u64) + add;
+            count_owned_located_loop(actual_access, located, count, idx + 1u64, next_acc, rem - 1u64)
+        }
+    }
+}
+
+public machine plan_bindings_arguments(
+    formal_scalar_count: u64,
+    actual_scalar_count: u64,
+    scalar_present: [bool; 8],
+    formal_place_count: u64,
+    actual_place_count: u64,
+    formal_access: [u64; 8],
+    actual_access: [u64; 8],
+    actual_located: [bool; 8]
+) -> ArgumentPlan {
+    let counts_ok: bool = formal_place_count == actual_place_count && formal_scalar_count == actual_scalar_count;
+    let access_ok: bool = counts_ok && check_access_match_loop(formal_access, actual_access, formal_place_count, 0u64, 8u64);
+    transition !access_ok {
+        true -> ArgumentPlan {
+                valid: false,
+                allocated_owned: 0u64,
+                bound_scalars: 0u64,
+                bound_places: 0u64
+            },
+        false ->
+            ArgumentPlan {
+                valid: true,
+                allocated_owned: count_owned_located_loop(actual_access, actual_located, actual_place_count, 0u64, 0u64, 8u64),
+                bound_scalars: count_true_loop(scalar_present, formal_scalar_count, 0u64, 0u64, 8u64),
+                bound_places: count_true_loop(actual_located, formal_place_count, 0u64, 0u64, 8u64)
+            }
+    }
+}
+
+// 1:1 with `Frame::forget_storage` async-shared guard: returns number of newly
+// recorded async-shared places without scanning when `async_shared_count == 0`.
+machine count_false_loop(
+    flags: [bool; 8],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let add: u64 = select_u64(!flags[idx], 1u64, 0u64) & 1u64;
+            let next_acc: u64 = (acc & 15u64) + add;
+            count_false_loop(flags, count, idx + 1u64, next_acc, rem - 1u64)
+        }
+    }
+}
+
+public machine forget_storage_retained_async_places(
+    async_shared_alloc_count: u64,
+    place_count: u64,
+    place_is_async_shared: [bool; 8]
+) -> u64 {
+    transition async_shared_alloc_count == 0u64 {
+        true -> 0u64,
+        false -> count_true_loop(place_is_async_shared, place_count, 0u64, 0u64, 8u64)
+    }
+}
+
+// 1:1 with `Frame::arrive` visit-bound check and selective formal removal.
+public machine plan_frame_arrival(
+    has_arrival: bool,
+    prior_visits: u64,
+    certain: bool,
+    machine_terminates: bool,
+    scalar_formal_count: u64,
+    incoming_scalar_bound: [bool; 8],
+    place_formal_count: u64,
+    incoming_place_bound: [bool; 8]
+) -> ArrivalPlan {
+    let max_visits: u64 = select_u64(certain || machine_terminates, MAX_CERTAIN_BLOCK_REVISITS, MAX_FRAME_BLOCK_VISITS);
+    transition !has_arrival || prior_visits >= max_visits {
+        true -> ArrivalPlan {
+                accepted: false,
+                next_visits: prior_visits,
+                clear_prior_ops: false,
+                removed_scalar_formals: 0u64,
+                removed_place_formals: 0u64
+            },
+        false ->
+            ArrivalPlan {
+                accepted: true,
+                next_visits: inc_u64(prior_visits),
+                clear_prior_ops: prior_visits > 0u64,
+                removed_scalar_formals: count_false_loop(incoming_scalar_bound, scalar_formal_count, 0u64, 0u64, 8u64),
+                removed_place_formals: count_false_loop(incoming_place_bound, place_formal_count, 0u64, 0u64, 8u64)
+            }
+    }
+}

@@ -98,23 +98,33 @@ impl<'m> Bindings<'m> {
             ScalarArguments::Values(values) => values.len(),
             ScalarArguments::Payload(fields) => fields.len(),
         };
-        if places.len() != actuals.len() || formals.len() != count {
+        if places.len() != actuals.len()
+            || formals.len() != count
+            || places
+                .iter()
+                .zip(actuals)
+                .any(|(formal, actual)| formal.access != actual.access)
+        {
             return None;
         }
         let mut bindings = Self::new(self.module, self.machine);
-        for (index, formal) in formals.iter().enumerate() {
-            let value = match &arguments {
-                ScalarArguments::Values(values) => self.values.get(&values[index]).cloned(),
-                ScalarArguments::Payload(fields) => fields[index].clone(),
-            };
-            if let Some(value) = value {
-                bindings.values.insert(formal.id, value);
+        match arguments {
+            ScalarArguments::Values(values) => {
+                for (formal, value_id) in formals.iter().zip(values) {
+                    if let Some(value) = self.values.get(value_id) {
+                        bindings.values.insert(formal.id, value.clone());
+                    }
+                }
+            }
+            ScalarArguments::Payload(fields) => {
+                for (formal, value) in formals.iter().zip(fields) {
+                    if let Some(value) = value {
+                        bindings.values.insert(formal.id, value);
+                    }
+                }
             }
         }
         for (formal, actual) in places.iter().zip(actuals) {
-            if formal.access != actual.access {
-                return None;
-            }
             if let Some(loc) = memory.locate(self, actual.place, &actual.path) {
                 let loc = if actual.access == StructuralAccess::Owned {
                     memory.allocate(memory.get(&loc))
@@ -224,11 +234,13 @@ impl<'m> Frame<'m> {
         })
     }
     pub(super) fn forget_storage(&mut self, async_shared_allocations: &[usize]) {
-        for (place, loc) in self.bindings.places.entries() {
-            if loc.is_async_shared(async_shared_allocations)
-                && !self.async_shared_places.contains(place)
-            {
-                self.async_shared_places.push(*place);
+        if !async_shared_allocations.is_empty() {
+            for (place, loc) in self.bindings.places.entries() {
+                if loc.is_async_shared(async_shared_allocations)
+                    && !self.async_shared_places.contains(place)
+                {
+                    self.async_shared_places.push(*place);
+                }
             }
         }
         self.bindings.places = BranchFacts::default();
@@ -279,11 +291,9 @@ impl<'m> Frame<'m> {
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
             } => {
+                let len = u64::try_from(bytes.len()).ok()?;
                 let backing = memory.allocate(Stored::LiteralBytes(Rc::from(bytes.as_slice())));
-                let view = memory.allocate(Stored::View(Views::new(
-                    backing,
-                    0..u64::try_from(bytes.len()).ok()?,
-                )));
+                let view = memory.allocate(Stored::View(Views::new(backing, 0..len)));
                 bindings.places.insert(*destination, view);
             }
             terminal_psi::element_view_establish_pair_pattern!(
@@ -306,12 +316,12 @@ impl<'m> Frame<'m> {
             | OperationKind::ElementViewSubslice {
                 source, start, end, ..
             } => {
+                let start = bindings.fact(start)?.index()?;
+                let end = bindings.fact(end)?.index()?;
                 let location = memory.locate(bindings, source.place, &source.path)?;
                 let Stored::View(views) = memory.get(&location) else {
                     return None;
                 };
-                let start = bindings.fact(start)?.index()?;
-                let end = bindings.fact(end)?.index()?;
                 let view = memory.allocate(Stored::View(views.subslice(start..end)?));
                 bindings.places.insert(op.result.structural()?.place, view);
             }
@@ -342,34 +352,38 @@ impl<'m> Frame<'m> {
                 bindings.places.insert(result.place, value);
             }
             OperationKind::StructuralCaseMembership { source, path, case } => {
-                let target = memory.locate(bindings, *source, path);
-                let contents = target.as_ref().map_or(Stored::Unknown, |v| memory.get(v));
-                let tags = contents.tags();
-                let membership = match tags {
-                    [_] => Some(tags[0] == *case),
-                    [] => None,
-                    tags if !tags.contains(case) => Some(false),
-                    _ => None,
-                };
-                if let Some(answer) = membership {
-                    bindings.bind_fact(
-                        op.result.scalar()?.id,
-                        ScalarFact::Literal(Scalar::Boolean(answer)),
-                    );
+                if let Some(target) = memory.locate(bindings, *source, path) {
+                    let contents = memory.get(&target);
+                    let tags = contents.tags();
+                    let membership = match tags {
+                        [tag] => Some(*tag == *case),
+                        [] => None,
+                        tags if !tags.contains(case) => Some(false),
+                        _ => None,
+                    };
+                    if let Some(answer) = membership {
+                        bindings.bind_fact(
+                            op.result.scalar()?.id,
+                            ScalarFact::Literal(Scalar::Boolean(answer)),
+                        );
+                    }
                 }
             }
             OperationKind::StructuralLeafCopy { source, path } => {
                 // Copying an input of unknown value still creates the checked
                 // result. Its possible cases can be visited independently.
                 let location = memory.locate(bindings, *source, path);
-                let value = location.as_ref().map_or(Stored::Unknown, |v| memory.get(v));
                 match &op.result {
                     terminal_psi::OperationResult::Structural(result) => {
-                        let location = memory.allocate(value.clone());
+                        let value = location.as_ref().map_or(Stored::Unknown, |v| memory.get(v));
+                        let location = memory.allocate(value);
                         bindings.places.insert(result.place, location);
                     }
                     terminal_psi::OperationResult::Scalar(result) => {
-                        if let Some(value) = value.scalar_snapshot(result.scalar_type) {
+                        if let Some(location) = location
+                            && let Some(value) =
+                                memory.get(&location).scalar_snapshot(result.scalar_type)
+                        {
                             bindings.values.insert(result.id, value);
                         }
                     }
@@ -572,19 +586,26 @@ impl<'m> Frame<'m> {
         self.visited.insert(block.id, visits + 1);
         if visits > 0 {
             for op in &block.operations {
-                if let Some(res) = op.result.scalar() {
-                    self.bindings.values.remove(&res.id);
-                }
-                if let Some(res) = op.result.as_structural() {
-                    self.bindings.places.remove(&res.place);
+                match &op.result {
+                    terminal_psi::OperationResult::Scalar(res) => {
+                        self.bindings.values.remove(&res.id);
+                    }
+                    terminal_psi::OperationResult::Structural(res) => {
+                        self.bindings.places.remove(&res.place);
+                    }
+                    terminal_psi::OperationResult::Unit => {}
                 }
             }
         }
         for formal in &block.parameters {
-            self.bindings.values.remove(&formal.id);
+            if binding.values.get(&formal.id).is_none() {
+                self.bindings.values.remove(&formal.id);
+            }
         }
         for formal in &block.structural_parameters {
-            self.bindings.places.remove(&formal.place);
+            if binding.places.get(&formal.place).is_none() {
+                self.bindings.places.remove(&formal.place);
+            }
         }
         self.bindings.values.extend(binding.values);
         self.bindings.places.extend(binding.places);
