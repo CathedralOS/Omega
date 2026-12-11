@@ -412,7 +412,7 @@ pub fn decode_rows<T>(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let mut pending: Vec<(u32, T)> = Vec::new();
+    let mut pending: Vec<(u32, T)> = Vec::with_capacity(count.min(32));
     for row in 0..count {
         let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(label))?;
         let mut children = TableChildren {
@@ -432,8 +432,8 @@ pub fn decode_term_table<E: TermEncoding>(reader: &mut Reader<'_>) -> Result<E::
     if count == 0 {
         return Err(CodecError::NonCanonicalTermTable(E::LABEL));
     }
-    let mut pending: Vec<(u32, E::Term)> = Vec::new();
     if count == 1 {
+        let mut pending: Vec<(u32, E::Term)> = Vec::new();
         let mut children = TableChildren {
             pending: &mut pending,
             row: 0,
@@ -441,6 +441,7 @@ pub fn decode_term_table<E: TermEncoding>(reader: &mut Reader<'_>) -> Result<E::
         };
         return E::read_row(reader, &mut children);
     }
+    let mut pending: Vec<(u32, E::Term)> = Vec::with_capacity(count.min(32));
     for row in 0..count {
         let row = u32::try_from(row).map_err(|_| CodecError::CollectionTooLong(E::LABEL))?;
         let mut children = TableChildren {

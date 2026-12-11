@@ -3,6 +3,7 @@ use declaration_encoding_test.omg as detest;
 use integer_types_crash_routes_test.omg as ictest;
 use places_results_test.omg as prtest;
 use invocations_test.omg as invtest;
+use final_codecs_test.omg as fctest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -13,4 +14,5 @@ machine build(
     _ = builder.tests.group::<|ictest|::IntCrashTests::run, |ictest|::with_int_crash_bufs>();
     _ = builder.tests.group::<|prtest|::PlacesResultsTests::run, |prtest|::with_places_results_bufs>();
     _ = builder.tests.group::<|invtest|::InvocationsTests::run, |invtest|::with_invocations_bufs>();
+    _ = builder.tests.group::<|fctest|::FinalCodecsTests::run, |fctest|::with_final_codecs_bufs>();
 }
