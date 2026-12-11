@@ -150,7 +150,9 @@ mod private_callback_placements {
             sources.push((source_lsb, source_end));
             destinations.push((destination_start, destination_end));
         }
-        sources.sort_unstable();
+        if !sources.is_sorted() {
+            sources.sort_unstable();
+        }
         let mut covered = 0;
         for (start, end) in sources {
             if start != covered {
@@ -165,7 +167,9 @@ mod private_callback_placements {
                 "private callback fragments do not cover the complete target pointer".into(),
             );
         }
-        destinations.sort_unstable();
+        if !destinations.is_sorted() {
+            destinations.sort_unstable();
+        }
         if destinations.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err("private callback fragments overlap in destination storage".into());
         }
