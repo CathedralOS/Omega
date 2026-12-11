@@ -1,0 +1,81 @@
+use structural_storage_and_activation.omg as ss;
+
+public trait StructuralStorageAndActivationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_activation_claim_establish_and_division()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    // 20-byte layout align 4 + 128-byte bound -> backing @ 24, payload @ 32, total 160, align 8.
+    let est: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 128u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
+    assert_true(est.valid);
+    assert_true(est.backing_offset == 24u64);
+    assert_true(est.payload_offset == 32u64);
+    assert_true(est.total_bytes == 160u64);
+    assert_true(est.alignment == 8u64);
+    assert_true(est.descriptor_len_offset == 16u64);
+
+    // Non-u64 committed value rejected.
+    let est_bad: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 128u64, 2u64, 0u64, 1u64, 1u64, 0u64, false, 8u64);
+    assert_true(!est_bad.valid);
+
+    // Split populates all fields of case 0 (e.g. 2 fields = 4 stores); Merge populates 1 field (2 stores).
+    let split_plan: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(true, 4u64, true, 2u64, 2u64);
+    assert_true(split_plan.valid && split_plan.fields_populated == 2u64 && split_plan.stores_emitted == 4u64);
+
+    let merge_plan: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(false, 4u64, true, 2u64, 2u64);
+    assert_true(merge_plan.valid && merge_plan.fields_populated == 1u64 && merge_plan.stores_emitted == 2u64);
+
+    let div_bad: |ss|::ActivationDivisionPlan = |ss|::plan_activation_division(true, 8u64, true, 2u64, 2u64);
+    assert_true(!div_bad.valid);
+}
+
+public machine test_local_storage_native_layout_and_structural_local()
+    satisfies StructuralStorageAndActivationTests::run
+    crashes? Trap
+{
+    mutable ops: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n1: u64 = |ss|::reserve_boundary_scratch(@mutable ops[..], 0u64, 10u64, 32u64);
+    assert_true(n1 == 1u64 && ops[0u64] == 10u64);
+    // Duplicate operation ID rejected (returns 0); empty byte_size rejected (returns 0).
+    assert_true(|ss|::reserve_boundary_scratch(@mutable ops[..], n1, 10u64, 32u64) == 0u64);
+    assert_true(|ss|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 0u64) == 0u64);
+    let n2: u64 = |ss|::reserve_boundary_scratch(@mutable ops[..], n1, 11u64, 16u64);
+    assert_true(n2 == 2u64);
+
+    let p16: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(16u64);
+    assert_true(p16.kind == |ss|::PRESENT_WORDS && !p16.needs_local_slot);
+    let p8: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(8u64);
+    assert_true(p8.kind == |ss|::PRESENT_ADDRESS && p8.needs_local_slot && p8.slot_byte_size == 8u64);
+    let p4: |ss|::FixedArrayPresentation = |ss|::plan_fixed_array_presentation(4u64);
+    assert_true(p4.kind == |ss|::PRESENT_INVALID);
+
+    let bf: |ss|::ByteFieldPresentation = |ss|::plan_byte_field_presentation(24u64);
+    assert_true(bf.valid && bf.length_offset == 24u64 && bf.data_offset == 32u64);
+
+    let ncl_ok: |ss|::NativeCodeLayoutPlan = |ss|::plan_native_code_layout_establish(true, false);
+    assert_true(ncl_ok.valid && ncl_ok.slot_bytes == 24u64 && ncl_ok.word_copy_count == 3u64);
+    let ncl_bad: |ss|::NativeCodeLayoutPlan = |ss|::plan_native_code_layout_establish(true, true);
+    assert_true(!ncl_bad.valid);
+
+    assert_true(|ss|::plan_structural_local_establish(true, true) == |ss|::LOCAL_INIT_DEFERRED);
+    assert_true(|ss|::plan_structural_local_establish(false, true) == |ss|::LOCAL_INIT_COVERED);
+    assert_true(|ss|::plan_structural_local_establish(false, false) == |ss|::LOCAL_INIT_FULL);
+}

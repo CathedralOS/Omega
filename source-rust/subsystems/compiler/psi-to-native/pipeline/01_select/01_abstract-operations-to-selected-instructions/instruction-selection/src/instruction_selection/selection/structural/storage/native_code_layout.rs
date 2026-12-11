@@ -39,13 +39,14 @@ pub(crate) fn establish(
         &[image],
         provenance(row),
     )?;
+    let load64 = builder.constraints.keys.load64.ok_or_else(invalid)?;
     for offset in [0, 8, 16] {
         let word = transport_register(builder, result.place, offset)?;
         builder.emit(
             SelectedInstructionKind::Load64 {
                 byte_offset: offset,
             },
-            builder.constraints.keys.load64.ok_or_else(invalid)?,
+            load64,
             &[image, word],
             provenance(row),
         )?;
