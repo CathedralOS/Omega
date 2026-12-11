@@ -108,6 +108,9 @@ pub fn exact_value(
             .map_or(ExactInteger::Undecided, literal_value),
         ExpressionNode::Binary(binary) if operators.accepts(binary) => {
             let left = exact_value(expressions, binary.left, operators, name);
+            if let ExactInteger::Refused(refusal) = left {
+                return ExactInteger::Refused(refusal);
+            }
             let right = exact_value(expressions, binary.right, operators, name);
             match (left, right) {
                 (
@@ -125,9 +128,7 @@ pub fn exact_value(
                     (right, right_landing),
                 ),
                 // A refused closed operand refuses the whole expression.
-                (ExactInteger::Refused(refusal), _) | (_, ExactInteger::Refused(refusal)) => {
-                    ExactInteger::Refused(refusal)
-                }
+                (_, ExactInteger::Refused(refusal)) => ExactInteger::Refused(refusal),
                 _ => ExactInteger::Undecided,
             }
         }
@@ -158,12 +159,13 @@ pub(crate) fn apply(
         (left, right) => left.or(right),
     };
     // An anonymous operand adopts the typed operand's integer type.
-    if let Some(carrier) = landing
-        && let Some(outside) = [&left, &right]
-            .into_iter()
-            .find(|operand| !admits(carrier, operand))
-    {
-        return refused_outside(outside.clone(), carrier);
+    if let Some(carrier) = landing {
+        if !admits(carrier, &left) {
+            return refused_outside(left, carrier);
+        }
+        if !admits(carrier, &right) {
+            return refused_outside(right, carrier);
+        }
     }
     let value = match operator {
         BinaryOperator::Add => left.add(&right),

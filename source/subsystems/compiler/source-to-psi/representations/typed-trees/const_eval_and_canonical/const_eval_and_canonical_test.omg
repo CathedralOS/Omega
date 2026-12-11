@@ -1,0 +1,168 @@
+use const_integer_eval.omg as cie;
+use domain_qualifications.omg as dq;
+
+public trait ConstEvalAndCanonicalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_exact_integer_folding_and_carrier_policies()
+    satisfies ConstEvalAndCanonicalTests::run
+    crashes? Trap
+{
+    let anon: |cie|::IntCarrier = |cie|::IntCarrier {
+        has_carrier: false,
+        signed: false,
+        bits: 0u8,
+        policy: |cie|::ArithPolicy::Exact
+    };
+    let u8_exact: |cie|::IntCarrier = |cie|::IntCarrier {
+        has_carrier: true,
+        signed: false,
+        bits: 8u8,
+        policy: |cie|::ArithPolicy::Exact
+    };
+    let u8_wrap: |cie|::IntCarrier = |cie|::IntCarrier {
+        has_carrier: true,
+        signed: false,
+        bits: 8u8,
+        policy: |cie|::ArithPolicy::Wrapping
+    };
+    let i8_exact: |cie|::IntCarrier = |cie|::IntCarrier {
+        has_carrier: true,
+        signed: true,
+        bits: 8u8,
+        policy: |cie|::ArithPolicy::Exact
+    };
+
+    // 255u8 + 1 (exact) -> RefusedOutsideCarrier
+    let r1: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Add, 255i64, u8_exact, 1i64, anon);
+    require_true(
+        match r1.status {
+            |cie|::ExactIntStatus::RefusedOutsideCarrier -> true,
+            _ -> false
+        }
+    );
+
+    // 255u8 + 1 (wrapping) -> Undecided (policy evaluation handles wrap), while out-of-range peer 256 refuses even on wrapping!
+    let r2: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Add, 255i64, u8_wrap, 1i64, anon);
+    require_true(
+        match r2.status {
+            |cie|::ExactIntStatus::Undecided -> true,
+            _ -> false
+        }
+    );
+    let r3: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Add, 0i64, u8_wrap, 256i64, anon);
+    require_true(
+        match r3.status {
+            |cie|::ExactIntStatus::RefusedOutsideCarrier -> true,
+            _ -> false
+        }
+    );
+
+    // Anonymous rational division: 7 / 2 -> Undecided, 8 / 2 -> Value(4)
+    let r4: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Div, 7i64, anon, 2i64, anon);
+    require_true(
+        match r4.status {
+            |cie|::ExactIntStatus::Undecided -> true,
+            _ -> false
+        }
+    );
+    let r5: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Div, 8i64, anon, 2i64, anon);
+    require_true(
+        match r5.status {
+            |cie|::ExactIntStatus::Value -> r5.value == 4i64,
+            _ -> false
+        }
+    );
+
+    // Typed i8: -128 % -1 overflows quotient (+128 outside i8) -> RefusedOutsideCarrier!
+    let r6: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Mod, -128i64, i8_exact, -1i64, i8_exact);
+    require_true(
+        match r6.status {
+            |cie|::ExactIntStatus::RefusedOutsideCarrier -> true,
+            _ -> false
+        }
+    );
+
+    // Division by zero -> RefusedDivZero
+    let r7: |cie|::ExactIntOutcome = |cie|::apply_exact_integer(|cie|::BinaryOp::Div, 5i64, u8_exact, 0i64, u8_exact);
+    require_true(
+        match r7.status {
+            |cie|::ExactIntStatus::RefusedDivZero -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_declared_domain_qualifications_peeling()
+    satisfies ConstEvalAndCanonicalTests::run
+    crashes? Trap
+{
+    // Type 0: base u64
+    // Type 1: Constrained(base=0, [ArithmeticDomain]) -> stops peeling here!
+    // Type 2: Constrained(base=1, [DeclaredDomain(10), DeclaredDomain(20)])
+    // Type 3: Constrained(base=2, [DeclaredDomain(30)])
+    let constraints: [|dq|::TypeConstraintRow; 4] = [
+        |dq|::TypeConstraintRow {
+            kind: |dq|::ConstraintKind::ArithmeticDomain,
+            symbol_id: 0u64
+        },
+        |dq|::TypeConstraintRow { kind: |dq|::ConstraintKind::DeclaredDomain, symbol_id: 10u64 },
+        |dq|::TypeConstraintRow { kind: |dq|::ConstraintKind::DeclaredDomain, symbol_id: 20u64 },
+        |dq|::TypeConstraintRow { kind: |dq|::ConstraintKind::DeclaredDomain, symbol_id: 30u64 }
+    ];
+    let types: [|dq|::TypeRefRow; 4] = [
+        |dq|::TypeRefRow {
+            is_constrained: false,
+            base_type: 0u64,
+            constraint_start: 0u64,
+            constraint_len: 0u64
+        },
+        |dq|::TypeRefRow {
+            is_constrained: true,
+            base_type: 0u64,
+            constraint_start: 0u64,
+            constraint_len: 1u64
+        },
+        |dq|::TypeRefRow {
+            is_constrained: true,
+            base_type: 1u64,
+            constraint_start: 1u64,
+            constraint_len: 2u64
+        },
+        |dq|::TypeRefRow {
+            is_constrained: true,
+            base_type: 2u64,
+            constraint_start: 3u64,
+            constraint_len: 1u64
+        }
+    ];
+
+    mutable out: [u64; 8] = zero_value::<[u64; 8]>();
+    let res: |dq|::DomainQualResult = |dq|::declared_domain_qualifications(@types[..], @constraints[..], 3u64, @mutable out[..]);
+    require_true(res.ok);
+    require_true(res.base_type == 1u64);
+    require_true(res.domain_count == 3u64);
+    // Innermost-first order: 10, 20, 30
+    require_true(out[0u64] == 10u64 && out[1u64] == 20u64 && out[2u64] == 30u64);
+
+    // Pure arithmetic wrapper yields 0 domains and stays at base=1
+    let res_plain: |dq|::DomainQualResult = |dq|::declared_domain_qualifications(@types[..], @constraints[..], 1u64, @mutable out[..]);
+    require_true(res_plain.ok && res_plain.base_type == 1u64 && res_plain.domain_count == 0u64);
+}

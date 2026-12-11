@@ -1,0 +1,8 @@
+use const_eval_and_canonical_test.omg as cectest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_const_eval_and_canonical" };
+    _ = builder.tests.group::<|cectest|::ConstEvalAndCanonicalTests::run>();
+}
