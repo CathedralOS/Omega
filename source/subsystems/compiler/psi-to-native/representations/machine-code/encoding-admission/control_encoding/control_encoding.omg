@@ -1,0 +1,299 @@
+public const STATUS_OK: u64 = 0u64;
+public const ERR_ARTIFACT_MISMATCH: u64 = 1u64;
+public const ERR_DECODE_FAILED: u64 = 2u64;
+
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+public const ARCH_WASM32: u64 = 3u64;
+
+public const FORM_BASELINE: u64 = 0u64;
+public const FORM_WIDENED: u64 = 1u64;
+public const FORM_SHORTENED: u64 = 2u64;
+
+public const FIELD_NONE: u64 = 0u64;
+public const FIELD_RELATIVE8: u64 = 1u64;
+public const FIELD_RELATIVE32: u64 = 2u64;
+public const FIELD_AARCH64_BRANCH26: u64 = 3u64;
+public const FIELD_AARCH64_CONDITIONAL19: u64 = 4u64;
+
+public const KIND_JUMP: u64 = 1u64;
+public const KIND_COND_NONZERO: u64 = 2u64;
+public const KIND_COND_ZERO: u64 = 3u64;
+public const KIND_BRANCH_IF_NONZERO_I64: u64 = 4u64;
+public const KIND_BRANCH_IF_ZERO_I64: u64 = 5u64;
+public const KIND_COND_U64_LT: u64 = 6u64;
+public const KIND_COND_I64_LT: u64 = 7u64;
+public const KIND_COND_U64_GE: u64 = 8u64;
+public const KIND_COND_I64_GE: u64 = 9u64;
+public const KIND_COND_U64_LE: u64 = 10u64;
+public const KIND_COND_U64_GT: u64 = 11u64;
+
+public const AARCH64_FORM_CANONICAL_WORD: u64 = 1u64;
+public const AARCH64_FORM_WIDENED_PAIR: u64 = 2u64;
+
+public data ExpectedFieldSpec [copy] {
+    valid: bool;
+    field: u64;
+    field_offset: u64;
+    reference_offset: u64;
+    variant_override: u64;
+    aarch64_form: u64;
+    aarch64_displacement_offset: u64;
+}
+
+public data AlternativeFootprint [copy] {
+    register_reads_hash: u64;
+    register_writes_hash: u64;
+    implicit_defs_hash: u64;
+    implicit_clobbers_hash: u64;
+    encoded_effects_hash: u64;
+}
+
+public data EncodedAlternativeRow [copy] {
+    alternative_family: u64;
+    alternative_variant: u64;
+    bytes_hash: u64;
+    byte_len: u64;
+    field: u64;
+    field_offset: u64;
+    reference_offset: u64;
+    footprint: AlternativeFootprint;
+}
+
+public data DecodedAlternativeSummary [copy] {
+    decode_ok: bool;
+    bytes_hash: u64;
+    byte_len: u64;
+    footprint: AlternativeFootprint;
+}
+
+public machine is_supported_x86_control_kind(
+    kind: u64
+) -> bool {
+    kind == KIND_JUMP || kind == KIND_COND_NONZERO || kind == KIND_COND_ZERO || kind == KIND_COND_U64_LT || kind == KIND_COND_I64_LT || kind == KIND_COND_U64_GE
+        || kind == KIND_COND_I64_GE || kind == KIND_COND_U64_LE || kind == KIND_COND_U64_GT
+}
+
+public machine is_supported_aarch64_control_kind(
+    kind: u64
+) -> bool {
+    kind == KIND_JUMP || kind == KIND_COND_NONZERO || kind == KIND_COND_ZERO || kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64
+        || kind == KIND_COND_U64_LT || kind == KIND_COND_I64_LT || kind == KIND_COND_U64_GE || kind == KIND_COND_I64_GE || kind == KIND_COND_U64_LE
+        || kind == KIND_COND_U64_GT
+}
+
+public machine check_alternative_presence(
+    architecture: u64,
+    kind: u64,
+    has_widened: bool,
+    has_shortened: bool
+) -> bool {
+    let is_jump: bool = kind == KIND_JUMP;
+    let expect_widened: bool = architecture == ARCH_AARCH64 && !is_jump;
+    let expect_shortened: bool = architecture == ARCH_X86_64 && !is_jump;
+    has_widened == expect_widened && has_shortened == expect_shortened
+}
+
+public machine expected_form_key_variant(
+    base_variant: u64,
+    kind: u64,
+    form: u64
+) -> u64 {
+    match form == FORM_SHORTENED && kind != KIND_COND_NONZERO && kind != KIND_COND_ZERO {
+        true -> 1u64,
+        false -> base_variant
+    }
+}
+
+public machine expected_field_spec(
+    architecture: u64,
+    kind: u64,
+    form: u64,
+    base_variant: u64,
+    machine_operand_count: u64
+) -> ExpectedFieldSpec {
+    let variant: u64 = expected_form_key_variant(base_variant, kind, form);
+    let is_jump: bool = kind == KIND_JUMP;
+    match architecture == ARCH_X86_64 {
+        true ->
+            match is_supported_x86_control_kind(kind) {
+                false ->
+                    ExpectedFieldSpec {
+                        valid: false,
+                        field: FIELD_NONE,
+                        field_offset: 0u64,
+                        reference_offset: 0u64,
+                        variant_override: variant,
+                        aarch64_form: 0u64,
+                        aarch64_displacement_offset: 0u64
+                    },
+                true ->
+                    match form == FORM_SHORTENED {
+                        true ->
+                            ExpectedFieldSpec {
+                                valid: !is_jump,
+                                field: FIELD_RELATIVE8,
+                                field_offset: 1u64,
+                                reference_offset: 2u64,
+                                variant_override: variant,
+                                aarch64_form: 0u64,
+                                aarch64_displacement_offset: 0u64
+                            },
+                        false ->
+                            match form == FORM_BASELINE {
+                                false ->
+                                    ExpectedFieldSpec {
+                                        valid: false,
+                                        field: FIELD_NONE,
+                                        field_offset: 0u64,
+                                        reference_offset: 0u64,
+                                        variant_override: variant,
+                                        aarch64_form: 0u64,
+                                        aarch64_displacement_offset: 0u64
+                                    },
+                                true -> {
+                                    let f_off: u64 = match is_jump {
+                                        true -> 1u64,
+                                        false -> 2u64
+                                    };
+                                    let r_off: u64 = match is_jump {
+                                        true -> 5u64,
+                                        false -> 6u64
+                                    };
+                                    ExpectedFieldSpec {
+                                        valid: true,
+                                        field: FIELD_RELATIVE32,
+                                        field_offset: f_off,
+                                        reference_offset: r_off,
+                                        variant_override: variant,
+                                        aarch64_form: 0u64,
+                                        aarch64_displacement_offset: 0u64
+                                    }
+                                }
+                            }
+                    }
+            },
+        false ->
+            match architecture == ARCH_AARCH64 {
+                false ->
+                    ExpectedFieldSpec {
+                        valid: false,
+                        field: FIELD_NONE,
+                        field_offset: 0u64,
+                        reference_offset: 0u64,
+                        variant_override: variant,
+                        aarch64_form: 0u64,
+                        aarch64_displacement_offset: 0u64
+                    },
+                true ->
+                    match is_supported_aarch64_control_kind(kind) {
+                        false ->
+                            ExpectedFieldSpec {
+                                valid: false,
+                                field: FIELD_NONE,
+                                field_offset: 0u64,
+                                reference_offset: 0u64,
+                                variant_override: variant,
+                                aarch64_form: 0u64,
+                                aarch64_displacement_offset: 0u64
+                            },
+                        true ->
+                            match is_jump {
+                                true ->
+                                    ExpectedFieldSpec {
+                                        valid: form == FORM_BASELINE,
+                                        field: FIELD_AARCH64_BRANCH26,
+                                        field_offset: 0u64,
+                                        reference_offset: 0u64,
+                                        variant_override: variant,
+                                        aarch64_form: AARCH64_FORM_CANONICAL_WORD,
+                                        aarch64_displacement_offset: 0u64
+                                    },
+                                false -> {
+                                    let needs_single_op: bool = kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64;
+                                    match needs_single_op && machine_operand_count != 1u64 {
+                                        true ->
+                                            ExpectedFieldSpec {
+                                                valid: false,
+                                                field: FIELD_NONE,
+                                                field_offset: 0u64,
+                                                reference_offset: 0u64,
+                                                variant_override: variant,
+                                                aarch64_form: 0u64,
+                                                aarch64_displacement_offset: 0u64
+                                            },
+                                        false ->
+                                            match form == FORM_WIDENED {
+                                                true ->
+                                                    ExpectedFieldSpec {
+                                                        valid: true,
+                                                        field: FIELD_AARCH64_BRANCH26,
+                                                        field_offset: 4u64,
+                                                        reference_offset: 4u64,
+                                                        variant_override: variant,
+                                                        aarch64_form: AARCH64_FORM_WIDENED_PAIR,
+                                                        aarch64_displacement_offset: 4u64
+                                                    },
+                                                false ->
+                                                    match form == FORM_BASELINE {
+                                                        true ->
+                                                            ExpectedFieldSpec {
+                                                                valid: true,
+                                                                field: FIELD_AARCH64_CONDITIONAL19,
+                                                                field_offset: 0u64,
+                                                                reference_offset: 0u64,
+                                                                variant_override: variant,
+                                                                aarch64_form: AARCH64_FORM_CANONICAL_WORD,
+                                                                aarch64_displacement_offset: 0u64
+                                                            },
+                                                        false ->
+                                                            ExpectedFieldSpec {
+                                                                valid: false,
+                                                                field: FIELD_NONE,
+                                                                field_offset: 0u64,
+                                                                reference_offset: 0u64,
+                                                                variant_override: variant,
+                                                                aarch64_form: 0u64,
+                                                                aarch64_displacement_offset: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_alternative_row(
+    architecture: u64,
+    kind: u64,
+    form: u64,
+    machine_family: u64,
+    machine_base_variant: u64,
+    machine_operand_count: u64,
+    machine_encoded_effects_hash: u64,
+    row: EncodedAlternativeRow,
+    decoded: DecodedAlternativeSummary
+) -> u64 {
+    let spec: ExpectedFieldSpec = expected_field_spec(architecture, kind, form, machine_base_variant, machine_operand_count);
+    match spec.valid {
+        false -> ERR_ARTIFACT_MISMATCH,
+        true ->
+            match decoded.decode_ok {
+                false -> ERR_DECODE_FAILED,
+                true -> {
+                    let matched: bool = row.alternative_family == machine_family && row.alternative_variant == spec.variant_override && row.bytes_hash == decoded.bytes_hash
+                        && row.byte_len == decoded.byte_len && row.field == spec.field && row.field_offset == spec.field_offset && row.reference_offset == spec.reference_offset
+                        && row.footprint.register_reads_hash == decoded.footprint.register_reads_hash && row.footprint.register_writes_hash == decoded.footprint.register_writes_hash
+                        && row.footprint.implicit_defs_hash == decoded.footprint.implicit_defs_hash && row.footprint.implicit_clobbers_hash == decoded.footprint.implicit_clobbers_hash
+                        && row.footprint.encoded_effects_hash == decoded.footprint.encoded_effects_hash && row.footprint.encoded_effects_hash == machine_encoded_effects_hash;
+                    match matched {
+                        true -> STATUS_OK,
+                        false -> ERR_ARTIFACT_MISMATCH
+                    }
+                }
+            }
+    }
+}

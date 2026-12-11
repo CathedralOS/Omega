@@ -1,0 +1,8 @@
+use control_encoding_test.omg as cetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_control_encoding" };
+    _ = builder.tests.group::<|cetest|::ControlEncodingTests::run>();
+}
