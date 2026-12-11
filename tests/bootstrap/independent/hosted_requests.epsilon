@@ -13,7 +13,7 @@ machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32,
     machine suppliers(index: i32) {
         transition index < self.compiler.parser.sources.package_count { true -> issued(index) _ -> root() }
     }
-    machine issued(index: i32) { self.observe_word(self.stage_inputs[index]); transition true { true -> suppliers(index + 1) } }
+    machine issued(index: i32) { self.observe_word(self.compiler.build.stage_inputs[index]); transition true { true -> suppliers(index + 1) } }
     machine root() {
         self.observe_authored_body(source, row, 1);
         transition true { true -> packages(0) }
@@ -34,6 +34,7 @@ machine Main::observe_hosted_builds(@mutable self, source: @[u8], prepared: i32,
 }
 
 machine Main::observe_authored_body(@mutable self, source: @[u8], row: ConstructionBuildSource, application: i32) {
+    self.compiler.build.has_preparing_scope = application;
     self.compiler.parser.sources.demand_active = 0;
     self.compiler.parser.parse_build_designators(source);
     transition self.compiler.parser.status {
@@ -111,7 +112,17 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         transition count > 0 { true -> service(index, first, count) _ -> dependency(index + 1) }
     }
     machine service(index: i32, first: i32, count: i32) {
-        self.observe_word(self.compiler.build.services[first]);
+        transition self.compiler.build.services[first] {
+            GroundServiceReference::Unexecuted -> self.console.exit_process(17)
+            GroundServiceReference::Checked{coordinate} -> service_location(index, first, count, 0, coordinate, 0)
+            GroundServiceReference::Deferred{formation} -> deferred(index, first, count, self.compiler.dependency_reach.formations[formation].site)
+        }
+    }
+    machine deferred(index: i32, first: i32, count: i32, site: OmegaRelativeSpan) {
+        transition true { true -> service_location(index, first, count, 1, site.start, site.end) }
+    }
+    machine service_location(index: i32, first: i32, count: i32, kind: i32, start: i32, end: i32) {
+        self.observe_word(kind); self.observe_word(start); self.observe_word(end);
         transition true { true -> services(index, first + 1, count - 1) }
     }
     machine finish() { self.compiler.parser.sources.unit_count = self.compiler.parser.sources.unit_count - 1; }

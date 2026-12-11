@@ -95,6 +95,7 @@ data OmegaConstructionDirectory {
     services: [OmegaConstructionDeclaration; 4096];
     service_has_parents: [i32; 4096];
     service_requirement_counts: [i32; 4096];
+    service_parameter_counts: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionConst; 4096];
     aliases: [OmegaConstructionDeclaration; 4096];
@@ -297,6 +298,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
         self.construction.service_requirement_counts[global] = row.requirement_count;
+        self.construction.service_parameter_counts[global] = row.static_parameter_count;
         self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }

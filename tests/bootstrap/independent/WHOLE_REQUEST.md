@@ -232,9 +232,10 @@ accounted for 18 groups and ten optimization selections. Fifteen service
 occurrences across two registrations matched the ordinary per-edge counts.
 For the root, the ordinary compiler recorded twelve checked service
 identities. For `compiler_source_to_psi` it recorded two checked identities
-and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer can
-locate that service in `system/virtual_memory.omg`. Its report preserves the
-ordinary deferred path alongside the source coordinate. The ordinary ceiling
+and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer
+compares the deferred path at the exact Build operand with the ordinary
+handoff. The complete Product checks its declaration in the admitted
+`system/virtual_memory.omg`. The ordinary ceiling
 reports matched byte for byte (SHA-256
 `dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
 The system package's platform provider installation and the final Product declaration join remain

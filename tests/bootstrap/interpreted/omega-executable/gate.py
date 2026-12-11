@@ -100,8 +100,8 @@ def main():
     require_identity("Delta compiler", delta_compiler, 152411,
                      "24c1265ff2b8efd3411422dfece327c24e2e3611a6781aabb9cff231545d0ee6")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 2611154,
-                     "40a2f14b9bbcc94a2a1e211cec974fbbd08df2eaab90225e2168afe329d68017")
+    require_identity("D", compiler, 2620420,
+                     "d6e30207a52b2895b24c6e21d3430beb468f022b5c9824d1435be6f1f6b942fe")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))
