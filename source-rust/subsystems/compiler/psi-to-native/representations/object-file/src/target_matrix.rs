@@ -43,11 +43,15 @@ pub const fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
             row("_main", "__TEXT,__text", "__DATA,__data", "__DATA,__bss", 4)
         }
         (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::Coff) => {
-            row("main", ".text", ".data", ".bss", 1)
+            row("main", ".text", ".data", ".bss", 16)
         }
-        (Architecture::X86_64, ObjectFormat::MachO) => {
-            row("_main", "__TEXT,__text", "__DATA,__data", "__DATA,__bss", 1)
-        }
+        (Architecture::X86_64, ObjectFormat::MachO) => row(
+            "_main",
+            "__TEXT,__text",
+            "__DATA,__data",
+            "__DATA,__bss",
+            16,
+        ),
         (Architecture::Wasm32 | Architecture::Wasm64, _)
         | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => {
             row("_start", ".text", ".data", ".bss", 1)
@@ -73,15 +77,21 @@ mod tests {
             ),
             (
                 NativeTarget::linux_x64(),
-                row("main", ".text", ".data", ".bss", 1),
+                row("main", ".text", ".data", ".bss", 16),
             ),
             (
                 NativeTarget::macos_x64(),
-                row("_main", "__TEXT,__text", "__DATA,__data", "__DATA,__bss", 1),
+                row(
+                    "_main",
+                    "__TEXT,__text",
+                    "__DATA,__data",
+                    "__DATA,__bss",
+                    16,
+                ),
             ),
             (
                 NativeTarget::windows_x64(),
-                row("main", ".text", ".data", ".bss", 1),
+                row("main", ".text", ".data", ".bss", 16),
             ),
         ] {
             assert_eq!(object_target_policy(target), expected);

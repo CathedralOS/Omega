@@ -5,9 +5,9 @@ pub(super) fn check_placed_section(
     section: &RelocationFreeTextSectionPlacement,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     let count = fragments.functions.len();
-    let alignment = match fragments.target.architecture {
-        Architecture::X86_64 => 1,
-        Architecture::Aarch64 => 4,
+    let (section_alignment, insn_alignment) = match fragments.target.architecture {
+        Architecture::X86_64 => (X86_64_FUNCTION_ALIGNMENT, 1_u64),
+        Architecture::Aarch64 => (4_u64, 4_u64),
         Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
         }
@@ -20,7 +20,7 @@ pub(super) fn check_placed_section(
         || section.functions.len() != count
         || section.policy != TextSectionPlacementPolicy::DenseValidatedFragmentOrderNoPaddingV1
         || section.relocation_requirements != expected_requirements(fragments)
-        || section.section_alignment != alignment
+        || section.section_alignment != section_alignment
         || section.byte_count != section.bytes.len() as u64
     {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
@@ -36,7 +36,9 @@ pub(super) fn check_placed_section(
             function.machine,
             function.byte_count,
             &function.bytes,
-            alignment,
+            fragments.target.architecture,
+            section_alignment,
+            insn_alignment,
         )?;
     }
 
@@ -46,7 +48,7 @@ pub(super) fn check_placed_section(
     if section.semantic_entry_offset != entry || section.byte_count != extent {
         return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
     }
-    check_placed_functions(fragments, section, &offsets, alignment)
+    check_placed_functions(fragments, section, &offsets, insn_alignment)
 }
 
 pub(super) fn placed_call_state(
@@ -92,7 +94,9 @@ fn record_source_function(
     machine: MachineId,
     count: u64,
     bytes: &[u8],
-    alignment: u64,
+    architecture: Architecture,
+    section_alignment: u64,
+    insn_alignment: u64,
 ) -> Result<(), RelocationFreeTextSectionPlacementError> {
     if !offsets.insert(machine, *extent) {
         return Err(RelocationFreeTextSectionPlacementError::DuplicateFunction(
@@ -102,10 +106,11 @@ fn record_source_function(
     if count != bytes.len() as u64 {
         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
     }
-    if !extent.is_multiple_of(alignment) || !count.is_multiple_of(alignment) {
+    if !extent.is_multiple_of(section_alignment) || !count.is_multiple_of(insn_alignment) {
         return Err(RelocationFreeTextSectionPlacementError::MisalignedAarch64Span);
     }
-    *extent = checked_add(*extent, count)?;
+    let padded_count = padded_function_byte_count(architecture, count)?;
+    *extent = checked_add(*extent, padded_count)?;
     Ok(())
 }
 
@@ -128,7 +133,9 @@ fn check_placed_functions(
         let offset = offsets
             .get(source.machine)
             .ok_or(RelocationFreeTextSectionPlacementError::ArtifactMismatch)?;
-        check_function_span(placed, index, source.machine, offset, source.byte_count)?;
+        let padded_byte_count =
+            padded_function_byte_count(fragments.target.architecture, source.byte_count)?;
+        check_function_span(placed, index, source.machine, offset, padded_byte_count)?;
         if placed.blocks.len() != source.blocks.len() {
             return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
         }
@@ -343,6 +350,17 @@ fn check_placed_functions(
             }
         }
         unchanged_bytes(&source.bytes, candidate_bytes, patches)?;
+        if padded_byte_count > source.byte_count {
+            let pad_len = usize::try_from(padded_byte_count - source.byte_count)
+                .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+            let pad_offset = checked_add(offset, source.byte_count)?;
+            let actual_pad = slice_bytes(&section.bytes, pad_offset, pad_len as u64)?;
+            let mut expected_pad = Vec::with_capacity(pad_len);
+            append_x86_64_nop_padding(&mut expected_pad, pad_len);
+            if actual_pad != expected_pad.as_slice() {
+                return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
+            }
+        }
     }
 
     if resolutions.next().is_some() || foreign.next().is_some() || addresses.next().is_some() {

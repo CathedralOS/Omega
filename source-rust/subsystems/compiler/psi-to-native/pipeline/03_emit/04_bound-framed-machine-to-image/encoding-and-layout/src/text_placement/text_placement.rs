@@ -36,6 +36,46 @@ use selected_instructions::{MachineAlternativeKey, SelectedBlockId, SelectedInst
 use semantic_vocabulary::{MachineId, OperationId};
 use target::Architecture;
 
+pub(super) const X86_64_FUNCTION_ALIGNMENT: u64 = 16;
+
+pub(super) fn padded_function_byte_count(
+    architecture: Architecture,
+    byte_count: u64,
+) -> Result<u64, RelocationFreeTextSectionPlacementError> {
+    match architecture {
+        Architecture::X86_64 => {
+            let mask = X86_64_FUNCTION_ALIGNMENT - 1;
+            byte_count
+                .checked_add(mask)
+                .map(|rounded| rounded & !mask)
+                .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
+        }
+        Architecture::Aarch64 => Ok(byte_count),
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
+        }
+    }
+}
+
+pub(super) fn append_x86_64_nop_padding(out: &mut Vec<u8>, mut count: usize) {
+    const NOPS: [&[u8]; 9] = [
+        &[0x90],
+        &[0x66, 0x90],
+        &[0x0f, 0x1f, 0x00],
+        &[0x0f, 0x1f, 0x40, 0x00],
+        &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+        &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+        &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ];
+    while count > 0 {
+        let step = count.min(NOPS.len());
+        out.extend_from_slice(NOPS[step - 1]);
+        count -= step;
+    }
+}
+
 /// Dense O(1) offset table for `MachineId` (falling back to a sorted `Vec`
 /// only for huge sparse synthetic IDs >= 65_536), eliminating `BTreeMap` and
 /// `BTreeSet` allocations plus O(F^2) linear scans in `place` and `validate`.
