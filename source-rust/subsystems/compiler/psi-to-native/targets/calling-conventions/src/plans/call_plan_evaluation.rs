@@ -645,23 +645,29 @@ const AARCH64_INTEGER_INPUTS: [MachineRegister; 15] = [
     MachineRegister::Aarch64X(15),
 ];
 
-/// Select the private integer bank only for signatures with canonical scalar
-/// call rows. Other signatures use their ordinary target convention.
+/// Direct calls may use a larger general-purpose bank. Both conventions
+/// assign SIMD arguments independently and use identical result locations.
 pub fn evaluate_direct_only_call_plan(
     policy: CallingPolicy,
     signature: &CallSignature,
 ) -> Result<CallPlan, PlanDiagnostic> {
-    let single_integer = |shape: &ValueShape| {
-        shape.class == ValueClass::Integer && matches!(shape.byte_size, 1 | 2 | 4 | 8)
-    };
+    let mut integer_slots = 0usize;
     if !policy.is_aapcs64()
-        || signature.parameters.len() <= 8
-        || !signature
-            .parameters
-            .iter()
-            .chain(&signature.result)
-            .all(single_integer)
+        || signature.result.is_some_and(|result| {
+            result.class != ValueClass::Integer || !matches!(result.byte_size, 1 | 2 | 4 | 8)
+        })
     {
+        return evaluate_call_plan(policy, signature);
+    }
+    for shape in &signature.parameters {
+        integer_slots += match (shape.class, shape.byte_size) {
+            (ValueClass::Integer, 1 | 2 | 4 | 8) => 1,
+            (ValueClass::Integer | ValueClass::IntegerAggregate, 16) if shape.alignment <= 8 => 2,
+            (ValueClass::Vector128, 16) => 0,
+            _ => return evaluate_call_plan(policy, signature),
+        };
+    }
+    if integer_slots <= 8 {
         return evaluate_call_plan(policy, signature);
     }
     validate_signature_shapes(policy, signature)?;

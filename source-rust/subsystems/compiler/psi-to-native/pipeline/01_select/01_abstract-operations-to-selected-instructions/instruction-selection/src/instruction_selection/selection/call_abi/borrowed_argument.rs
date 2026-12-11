@@ -597,6 +597,21 @@ fn stored_argument_placement<'call>(
             return None;
         }
     }
+    let shape = if call.call_plan.uses_extended_aarch64_inputs() {
+        if !matches!(call.target, target_vocabulary::NativeCallTarget::Machine(_)) {
+            return None;
+        }
+        let LegalizedScalarArgument::Structural {
+            target, semantic, ..
+        } = call.arguments.get(argument_index)?
+        else {
+            return None;
+        };
+        let ty = source.geometry().declaration(target.structural_type).ok()?;
+        calling_conventions::terminal_layout::private_input_shape(shape, &ty.shape, semantic.access)
+    } else {
+        shape
+    };
     call.call_plan
         .parameters
         .get(argument_index)

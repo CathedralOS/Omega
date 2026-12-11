@@ -1088,6 +1088,50 @@ fn call_templates_and_callback_fields_cover_linux_macos_and_windows_arm64() {
             MachineEncodedControlEffect::DirectRelativeCallV1
         );
         assert_eq!(tmpl.effects().memory, MachineEncodedMemoryEffect::NoneV1);
+
+        for arguments in [
+            [
+                "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x9", "x10", "x11", "x12", "x0",
+            ],
+            [
+                "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x9", "x10", "q0", "q1", "x0",
+            ],
+        ] {
+            let views = vs(p, &arguments);
+            let effect = catalog
+                .declarations
+                .iter()
+                .filter(|d| d.semantic == selected_instructions::MachineSemanticKind::CallScalar)
+                .flat_map(|d| d.alternatives.iter())
+                .map(|alternative| &alternative.encoded)
+                .find(|effect| {
+                    effect.external_operand_reads.len() == arguments.len() - 1
+                        && encode_aarch64_selected_scalar_call_template(
+                            target,
+                            p,
+                            kind,
+                            key(Fam::CallScalar),
+                            &views,
+                            effect,
+                        )
+                        .is_ok()
+                })
+                .expect("register arguments have a matching direct call effect");
+            let template = encode_aarch64_selected_scalar_call_template(
+                target,
+                p,
+                kind,
+                key(Fam::CallScalar),
+                &views,
+                effect,
+            )
+            .unwrap();
+            assert_eq!(template.bytes(), &crate::ORDINARY_DIRECT_CALL_BYTES);
+            assert_eq!(
+                template.effects().memory,
+                MachineEncodedMemoryEffect::NoneV1
+            );
+        }
     }
 
     use calling_conventions::{MachineRegister as R, PrivateCallbackPlacements};

@@ -78,9 +78,9 @@ fn storage_origin_place(
     row.invocation_argument_place(usize::try_from(argument_index).ok()?)
 }
 
-pub(crate) struct PresentedDescriptor {
-    pub address: VirtualRegisterId,
-    pub words: Option<[VirtualRegisterId; 2]>,
+pub(crate) enum PresentedDescriptor {
+    Address(VirtualRegisterId),
+    Words([VirtualRegisterId; 2]),
 }
 
 pub(crate) fn descriptor(
@@ -115,10 +115,6 @@ pub(crate) fn fixed_array_argument(
     if !matches!(descriptor_byte_size, 8 | 16) {
         return Err(SelectedInstructionError::custody());
     }
-    let slot = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::argument_slot(
-        row,
-        argument_index,
-    )?;
     if descriptor_byte_size == 16 {
         let count = transport_register(builder, place, 8)?;
         builder.emit_materialize_i64(
@@ -126,11 +122,12 @@ pub(crate) fn fixed_array_argument(
             count,
             provenance(row),
         )?;
-        return Ok(PresentedDescriptor {
-            address: descriptor(builder, row, slot, backing, count)?,
-            words: Some([backing, count]),
-        });
+        return Ok(PresentedDescriptor::Words([backing, count]));
     }
+    let slot = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::argument_slot(
+        row,
+        argument_index,
+    )?;
     builder
         .transport
         .local_slots
@@ -140,25 +137,24 @@ pub(crate) fn fixed_array_argument(
             alignment: 8,
         });
     store(builder, row, slot, 0, backing)?;
-    Ok(PresentedDescriptor {
-        address: address(builder, row, slot, 0, descriptor_byte_size, false)?,
-        words: None,
-    })
+    Ok(PresentedDescriptor::Address(address(
+        builder,
+        row,
+        slot,
+        0,
+        descriptor_byte_size,
+        false,
+    )?))
 }
 
 pub(crate) fn byte_field_argument(
     builder: &mut Builder<'_>,
     row: &impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource,
     place: PlaceId,
-    argument_index: u32,
     field: VirtualRegisterId,
     field_offset: u32,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Result<PresentedDescriptor, SelectedInstructionError> {
-    let slot = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::argument_slot(
-        row,
-        argument_index,
-    )?;
     let length = transport_register(builder, place, field_offset)?;
     super::super::runtime_address::footprint(
         builder,
@@ -176,10 +172,7 @@ pub(crate) fn byte_field_argument(
         field_offset.checked_add(8).ok_or_else(|| invalid())?,
     )?;
     builder.emit_address_offset(8, field, data, provenance(row))?;
-    Ok(PresentedDescriptor {
-        address: descriptor(builder, row, slot, data, length)?,
-        words: Some([data, length]),
-    })
+    Ok(PresentedDescriptor::Words([data, length]))
 }
 
 pub(crate) fn store(

@@ -53,7 +53,7 @@ pub(crate) use interrupts::{
     static_interrupts,
 };
 pub(crate) use local_storage::{
-    byte_field_argument, descriptor as stage_descriptor, fixed_array_argument,
+    PresentedDescriptor, byte_field_argument, descriptor as stage_descriptor, fixed_array_argument,
 };
 pub(crate) use primitive_locals::{global_descriptor_table, read};
 pub(crate) use references::{descriptor_operands, descriptor_tables, reference, runtime_address};

@@ -497,14 +497,18 @@ pub(crate) fn structural_argument(
         )
         .ok_or_else(SelectedInstructionError::custody)?
         .0;
+        let (address, words) = match pointer {
+            structural::PresentedDescriptor::Address(address) => (Some(address), None),
+            structural::PresentedDescriptor::Words(words) => (None, Some(words)),
+        };
         return super::super::aggregate_argument::transport(
             operation,
             argument_index,
             target,
             &[],
-            Some(pointer.pointer),
+            address,
             target.source_byte_offset,
-            pointer.descriptor_words,
+            words,
             block,
             builder,
         );
@@ -540,19 +544,29 @@ fn argument_pointer(
         target,
         indices,
     )?;
+    let pointer = match pointer {
+        structural::PresentedDescriptor::Address(address) => address,
+        structural::PresentedDescriptor::Words([data, length]) => structural::stage_descriptor(
+            builder,
+            operation,
+            argument_slot(
+                operation,
+                argument_index
+                    .try_into()
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            )?,
+            data,
+            length,
+        )?,
+    };
     place_pointer_argument(
         builder,
         operation,
         argument_index,
         semantic.place,
         target,
-        pointer.pointer,
+        pointer,
     )
-}
-
-struct PreparedReferent {
-    pointer: VirtualRegisterId,
-    descriptor_words: Option<[VirtualRegisterId; 2]>,
 }
 
 fn referent_pointer(
@@ -563,7 +577,7 @@ fn referent_pointer(
     semantic: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
-) -> Result<PreparedReferent, SelectedInstructionError> {
+) -> Result<structural::PresentedDescriptor, SelectedInstructionError> {
     let reference = crate::instruction_selection::selection::reference_input::borrowed_argument(
         source, semantic, target, indices,
     );
@@ -715,10 +729,7 @@ fn referent_pointer(
                 codec_register,
             )?
         };
-        return Ok(PreparedReferent {
-            pointer,
-            descriptor_words: None,
-        });
+        return Ok(structural::PresentedDescriptor::Address(pointer));
     }
     let presentation = if let Some(length) = target.fixed_array_length {
         Some(structural::fixed_array_argument(
@@ -740,9 +751,6 @@ fn referent_pointer(
             builder,
             operation,
             semantic.place,
-            argument_index
-                .try_into()
-                .map_err(|_| SelectedInstructionError::custody())?,
             pointer,
             field_offset,
             indices,
@@ -750,16 +758,7 @@ fn referent_pointer(
     } else {
         None
     };
-    Ok(match presentation {
-        Some(presentation) => PreparedReferent {
-            pointer: presentation.address,
-            descriptor_words: presentation.words,
-        },
-        None => PreparedReferent {
-            pointer,
-            descriptor_words: None,
-        },
-    })
+    Ok(presentation.unwrap_or(structural::PresentedDescriptor::Address(pointer)))
 }
 
 fn place_pointer_argument(
