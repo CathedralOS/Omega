@@ -1,0 +1,8 @@
+use product_application_formation_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_product_application_formation" };
+    _ = builder.tests.group::<|tests|::ProductApplicationFormationTests::run>();
+}

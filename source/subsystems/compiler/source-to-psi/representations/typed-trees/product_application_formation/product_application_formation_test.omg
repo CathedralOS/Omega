@@ -1,0 +1,166 @@
+use product_application_formation.omg as formation;
+
+public trait ProductApplicationFormationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_shape_and_argument_binding()
+    satisfies ProductApplicationFormationTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|formation|::expected_argument_from_parameter(|formation|::PARAM_TYPE) == |formation|::EXPECTED_TYPE);
+    require_true(|formation|::expected_argument_from_parameter(|formation|::PARAM_MACHINE) == |formation|::EXPECTED_MACHINE);
+    require_true(|formation|::expected_argument_from_parameter(|formation|::PARAM_CONST_BOOL) == |formation|::EXPECTED_VALUE);
+
+    let ok_shape: |formation|::FormShapeOutcome = |formation|::validate_application_shape(|formation|::ROLE_PROVIDER, false, false, 0u64, 2u64, 2u64);
+    require_true(ok_shape.status == |formation|::OUTCOME_READY);
+
+    let bad_arity: |formation|::FormShapeOutcome = |formation|::validate_application_shape(|formation|::ROLE_BOUNDARY_SUBJECT, false, false, 0u64, 2u64, 1u64);
+    require_true(bad_arity.status == |formation|::OUTCOME_REJECTED && bad_arity.code == 1u64);
+
+    let missing_member: |formation|::FormShapeOutcome = |formation|::validate_application_shape(
+        |formation|::ROLE_TEST_REQUIREMENT,
+        false,
+        false,
+        0u64,
+        1u64,
+        1u64
+    );
+    require_true(missing_member.status == |formation|::OUTCOME_UNSERVED && missing_member.code == 2u64);
+
+    require_true(|formation|::check_node_budget(4095u64));
+    require_true(!|formation|::check_node_budget(4096u64));
+
+    let u8_param: |formation|::ParameterSpec = |formation|::ParameterSpec {
+        kind: |formation|::PARAM_CONST_INT,
+        is_signed: false,
+        bit_width: 8u64
+    };
+    let lit_255: |formation|::ClosedArgument = |formation|::ClosedArgument {
+        kind: |formation|::CLOSED_UNSIGNED_INT,
+        ref_or_sym: 0u64,
+        unsigned_val: 255u64,
+        signed_val: 0i64,
+        bool_val: false,
+        stated_width: 0u64,
+        stated_signed: false,
+        has_landing: false
+    };
+    let bound_u8: |formation|::BindOutcome = |formation|::bind_closed_argument(u8_param, lit_255);
+    require_true(bound_u8.status == |formation|::OUTCOME_READY && bound_u8.bound_value == 8u64);
+
+    let lit_256: |formation|::ClosedArgument = |formation|::ClosedArgument {
+        kind: |formation|::CLOSED_UNSIGNED_INT,
+        ref_or_sym: 0u64,
+        unsigned_val: 256u64,
+        signed_val: 0i64,
+        bool_val: false,
+        stated_width: 0u64,
+        stated_signed: false,
+        has_landing: false
+    };
+    let overflow_u8: |formation|::BindOutcome = |formation|::bind_closed_argument(u8_param, lit_256);
+    require_true(overflow_u8.status == |formation|::OUTCOME_REJECTED && overflow_u8.code == 20u64);
+
+    let u16_param: |formation|::ParameterSpec = |formation|::ParameterSpec {
+        kind: |formation|::PARAM_CONST_INT,
+        is_signed: false,
+        bit_width: 16u64
+    };
+    let lit_wrong_suffix: |formation|::ClosedArgument = |formation|::ClosedArgument {
+        kind: |formation|::CLOSED_UNSIGNED_INT,
+        ref_or_sym: 0u64,
+        unsigned_val: 10u64,
+        signed_val: 0i64,
+        bool_val: false,
+        stated_width: 32u64,
+        stated_signed: false,
+        has_landing: true
+    };
+    let bad_suffix: |formation|::BindOutcome = |formation|::bind_closed_argument(u16_param, lit_wrong_suffix);
+    require_true(bad_suffix.status == |formation|::OUTCOME_REJECTED && bad_suffix.code == 20u64);
+
+    let i8_param: |formation|::ParameterSpec = |formation|::ParameterSpec {
+        kind: |formation|::PARAM_CONST_INT,
+        is_signed: true,
+        bit_width: 8u64
+    };
+    let lit_neg128: |formation|::ClosedArgument = |formation|::ClosedArgument {
+        kind: |formation|::CLOSED_SIGNED_INT,
+        ref_or_sym: 0u64,
+        unsigned_val: 0u64,
+        signed_val: -128i64,
+        bool_val: false,
+        stated_width: 8u64,
+        stated_signed: true,
+        has_landing: true
+    };
+    let bound_i8: |formation|::BindOutcome = |formation|::bind_closed_argument(i8_param, lit_neg128);
+    require_true(bound_i8.status == |formation|::OUTCOME_READY && bound_i8.bound_value == 8u64);
+
+    let bool_param: |formation|::ParameterSpec = |formation|::ParameterSpec {
+        kind: |formation|::PARAM_CONST_BOOL,
+        is_signed: false,
+        bit_width: 0u64
+    };
+    let bool_true: |formation|::ClosedArgument = |formation|::ClosedArgument {
+        kind: |formation|::CLOSED_BOOL,
+        ref_or_sym: 0u64,
+        unsigned_val: 0u64,
+        signed_val: 0i64,
+        bool_val: true,
+        stated_width: 0u64,
+        stated_signed: false,
+        has_landing: false
+    };
+    let bound_bool: |formation|::BindOutcome = |formation|::bind_closed_argument(bool_param, bool_true);
+    require_true(bound_bool.status == |formation|::OUTCOME_READY && bound_bool.bound_value == 1u64);
+}
+
+machine test_boundary_requirements_diamond_dedup()
+    satisfies ProductApplicationFormationTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_counts: [u64; 4] = [2u64, 3u64, 5u64, 7u64];
+    let parent_starts: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
+    let parent_ends: [u64; 4] = [2u64, 3u64, 4u64, 5u64];
+    let parent_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 0u64];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let outcome: |formation|::GraphWalkOutcome = |formation|::prepare_boundary_requirements_graph(
+        0u64,
+        @req_counts[..],
+        @parent_starts[..],
+        @parent_ends[..],
+        @parent_targets[..],
+        @mutable pending[..],
+        @mutable visited[..]
+    );
+    require_true(outcome.status == |formation|::WALK_COMPLETE);
+    require_true(outcome.visited_count == 4u64);
+    require_true(outcome.prepared_requirements == 17u64);
+    require_true(visited[0u64] == 0u64);
+    require_true(visited[1u64] == 1u64);
+    require_true(visited[2u64] == 2u64);
+    require_true(visited[3u64] == 3u64);
+}
