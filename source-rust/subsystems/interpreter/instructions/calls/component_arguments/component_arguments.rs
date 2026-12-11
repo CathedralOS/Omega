@@ -27,7 +27,7 @@ pub(crate) struct ComponentInputCustody {
     pub(crate) source: Option<crate::boundary::effects::byte_buffers::BoundaryArguments>,
     pub(crate) values: Vec<TerminalStructuralValue>,
     pub(crate) contents: Vec<crate::TerminalStructuralContents>,
-    byte_arguments: BTreeMap<usize, ComponentByteInput>,
+    byte_arguments: Vec<(usize, ComponentByteInput)>,
     opaque_arguments: Vec<usize>,
     scalar_arguments: Vec<LentScalarArgument>,
     empty_arguments: Vec<SharedEmptyArgument>,
@@ -77,7 +77,7 @@ impl ComponentInputCustody {
         if entry.structural_parameters.len() != self.values.len() {
             return Err(malformed());
         }
-        for (&index, view) in &self.byte_arguments {
+        for &(index, ref view) in &self.byte_arguments {
             let parameter = entry.structural_parameters.get(index).ok_or(malformed())?;
             let home = child.structural_value(parameter.place)?.clone();
             let binding = match view {
@@ -526,9 +526,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 };
                 Ok((index, input))
             })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let mut ranges = Vec::new();
-        for input in byte_arguments.values() {
+        for (_, input) in &byte_arguments {
             if let Some(range) = input.range()? {
                 let mutable = matches!(input, ComponentByteInput::Mutable(_));
                 if ranges

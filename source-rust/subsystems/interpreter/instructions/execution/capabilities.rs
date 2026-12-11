@@ -423,13 +423,13 @@ fn check_reach(
         .as_ref()
         .map(|layouts| layouts.target());
     let target = selected_target.or(layout_target);
-    let mut imports = BTreeSet::new();
-    let mut missing_providers = BTreeSet::new();
+    let mut imports: Vec<BoundaryMachineId> = Vec::new();
+    let mut missing_providers: Vec<BoundaryMachineId> = Vec::new();
     let mut installation_bound_call = false;
     let mut access_candidates = Vec::new();
     let mut external_completion = None;
-    let mut external_demands = BTreeSet::new();
-    let mut scalar_applications = BTreeSet::new();
+    let mut external_demands: Vec<TerminalExternalCompletionDemand> = Vec::new();
+    let mut scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId> = Vec::new();
     let declarations = program
         .structural_types()
         .values()
@@ -447,7 +447,7 @@ fn check_reach(
     }
     let bound = select_implementations(values, &implementations)?;
     let callable_values = bound.view();
-    let callable_roots = BTreeSet::from([entry]);
+    let callable_roots = [entry];
     let mut callable_invocations = None;
     let mut pending = vec![entry];
     // Filled only while collecting witnesses. Each pending callee receives
@@ -465,10 +465,11 @@ fn check_reach(
             index
         });
         let mut record_import = |boundary| {
-            if imports.insert(boundary)
-                && let (Some(paths), Some(index)) = (paths.as_deref_mut(), ordinal)
-            {
-                paths.imports.push((boundary, index));
+            if let Err(pos) = imports.binary_search(&boundary) {
+                imports.insert(pos, boundary);
+                if let (Some(paths), Some(index)) = (paths.as_deref_mut(), ordinal) {
+                    paths.imports.push((boundary, index));
+                }
             }
         };
         let machine = program.verified_machine(machine_id)?;
@@ -549,7 +550,7 @@ fn check_reach(
                     .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
                 }
                 if let OperationKind::ReadScalarApplication { application } = operation.kind {
-                    scalar_applications.insert(application);
+                    scalar_applications.push(application);
                 }
                 let callee = match &operation.kind {
                     OperationKind::BorrowAt { .. } => {
@@ -834,7 +835,7 @@ fn check_reach(
                             None if declaration.service_reach_is_installation_bound
                                 || program.has_provider(boundary) =>
                             {
-                                missing_providers.insert(*boundary);
+                                missing_providers.push(*boundary);
                                 None
                             }
                             None => {
@@ -872,7 +873,7 @@ fn check_reach(
                     if let Some(callee) = callee {
                         pending.push(callee);
                     } else {
-                        external_demands.insert(TerminalExternalCompletionDemand {
+                        external_demands.push(TerminalExternalCompletionDemand {
                             boundary: program
                                 .verified_boundary_machine(boundary)?
                                 .external_completion_requirement(),
@@ -917,6 +918,8 @@ fn check_reach(
             .imports
             .sort_unstable_by_key(|&(boundary, _)| boundary);
     }
+    missing_providers.sort_unstable();
+    missing_providers.dedup();
     if !access_candidates.is_empty() {
         let selected_calls: Vec<_> = installation
             .into_iter()
@@ -935,20 +938,31 @@ fn check_reach(
                             .iter()
                             .map(|recipe| recipe.input().clone()),
                     );
-            let mut internally_bound = BTreeSet::new();
-            let mut unresolved = BTreeSet::new();
+            let mut internally_bound = Vec::new();
+            let mut unresolved = Vec::new();
             for (machine, position, boundary, arguments) in access_candidates {
                 let formations =
                     origins.boundary_formations(machine, position, boundary, &arguments);
                 if formations.is_some() {
-                    internally_bound.insert(boundary);
+                    internally_bound.push(boundary);
                 } else {
-                    unresolved.insert(boundary);
+                    unresolved.push(boundary);
                 }
             }
-            for boundary in internally_bound.difference(&unresolved) {
-                missing_providers.remove(boundary);
-                imports.remove(boundary);
+            internally_bound.sort_unstable();
+            internally_bound.dedup();
+            unresolved.sort_unstable();
+            unresolved.dedup();
+            for boundary in internally_bound {
+                if unresolved.binary_search(&boundary).is_ok() {
+                    continue;
+                }
+                if let Ok(pos) = missing_providers.binary_search(&boundary) {
+                    missing_providers.remove(pos);
+                }
+                if let Ok(pos) = imports.binary_search(&boundary) {
+                    imports.remove(pos);
+                }
             }
         }
     }
@@ -961,6 +975,10 @@ fn check_reach(
         terminal_semantics::inline_storage_extent_dependencies(storage_roots, &declarations)
             .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
     );
+    scalar_applications.sort_unstable();
+    scalar_applications.dedup();
+    external_demands.sort();
+    external_demands.dedup();
     let catalog = &program.catalogs.scalars.scalar_applications;
     let mut scalar_entry_conditions = Vec::new();
     for (position, declaration) in catalog.declarations().iter().enumerate() {
@@ -998,10 +1016,10 @@ fn check_reach(
             .map_err(TerminalInterpretError::InstallationServiceReach)?;
     }
     Ok(TerminalExecutionRequirements {
-        imports: imports.into_iter().collect(),
-        missing_providers: missing_providers.into_iter().collect(),
-        external_completions: external_demands.into_iter().collect(),
-        scalar_applications: scalar_applications.into_iter().collect(),
+        imports,
+        missing_providers,
+        external_completions: external_demands,
+        scalar_applications,
         scalar_entry_conditions,
     })
 }

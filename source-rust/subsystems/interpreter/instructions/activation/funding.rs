@@ -9,7 +9,6 @@ use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::provider_storage::value_image::geometry::ImageGeometry;
 use crate::{TerminalInterpretError, TerminalScalarValue};
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, ScalarType};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     TerminalActivationOrigin, TerminalActivationStorage, TerminalPreparedActivationEntry,
     TerminalTaskFrame, TerminalTaskResidentValue, TerminalTaskValueType,
@@ -17,6 +16,16 @@ use terminal_psi::{
 
 // Each frame carries its saved instruction position even when it has no locals.
 const CONTROL_BYTES: u64 = 8;
+
+fn lookup_frame<'a>(
+    frames: &[(u64, &'a TerminalTaskFrame)],
+    id: u64,
+) -> Option<(usize, &'a TerminalTaskFrame)> {
+    frames
+        .binary_search_by_key(&id, |(identity, _)| *identity)
+        .ok()
+        .map(|slot| (slot, frames[slot].1))
+}
 
 pub(super) fn supports(
     execution: &TerminalExecution<'_>,
@@ -31,7 +40,7 @@ pub(super) fn supports(
             path_bound(demand.root_frame, &frames, &sizes, |_| true)
         }
         TerminalActivationStorage::Split => {
-            let root = frames.get(&demand.root_frame).ok_or(malformed())?;
+            let (_, root) = lookup_frame(&frames, demand.root_frame).ok_or(malformed())?;
             if root.may_suspend {
                 path_bound(demand.root_frame, &frames, &sizes, |frame| {
                     frame.may_suspend
@@ -57,7 +66,7 @@ pub(super) fn supports_execution(
     let Some((demand, frames, sizes)) = measure_frames(execution, selected)? else {
         return Ok(false);
     };
-    let root = frames.get(&demand.root_frame).ok_or(malformed())?;
+    let (_, root) = lookup_frame(&frames, demand.root_frame).ok_or(malformed())?;
     let mut needed = 0u64;
     if !root.may_suspend {
         let Some(bound) = path_bound(demand.root_frame, &frames, &sizes, |frame| {
@@ -67,9 +76,9 @@ pub(super) fn supports_execution(
         };
         needed = needed.max(bound);
     } else {
-        for frame in frames.values().filter(|frame| frame.may_suspend) {
+        for &(_, frame) in frames.iter().filter(|(_, frame)| frame.may_suspend) {
             for call in &frame.calls {
-                let Some(callee) = frames.get(&call.callee) else {
+                let Some((_, callee)) = lookup_frame(&frames, call.callee) else {
                     return Ok(false);
                 };
                 if !callee.may_suspend {
@@ -92,8 +101,8 @@ fn measure_frames<'a>(
 ) -> Result<
     Option<(
         &'a terminal_psi::TerminalTaskActivationDemand,
-        BTreeMap<u64, &'a TerminalTaskFrame>,
-        BTreeMap<u64, u64>,
+        Vec<(u64, &'a TerminalTaskFrame)>,
+        Vec<(u64, u64)>,
     )>,
     TerminalInterpretError,
 > {
@@ -143,17 +152,22 @@ fn measure_frames<'a>(
             .iter()
             .try_fold(0u64, |n, v| n.checked_add(size(v.value_type)?))
     };
-    let frames: BTreeMap<_, _> = demand
-        .frames
-        .iter()
-        .map(|frame| (frame.identity, frame))
-        .collect();
-    let mut sizes = BTreeMap::new();
+    let mut frames: Vec<(u64, &'a TerminalTaskFrame)> = Vec::with_capacity(demand.frames.len());
+    let mut sizes: Vec<(u64, u64)> = Vec::with_capacity(demand.frames.len());
     for frame in &demand.frames {
         let Some(peak) = frame_bytes(frame, &bytes) else {
             return Ok(None);
         };
-        sizes.insert(frame.identity, peak);
+        match frames.binary_search_by_key(&frame.identity, |(id, _)| *id) {
+            Ok(pos) => {
+                frames[pos].1 = frame;
+                sizes[pos].1 = peak;
+            }
+            Err(pos) => {
+                frames.insert(pos, (frame.identity, frame));
+                sizes.insert(pos, (frame.identity, peak));
+            }
+        }
     }
     Ok(Some((demand, frames, sizes)))
 }
@@ -201,46 +215,57 @@ fn frame_bytes(
 // local cost is incurred on each path; sibling calls can reuse the same bytes.
 fn path_bound(
     root: u64,
-    frames: &BTreeMap<u64, &TerminalTaskFrame>,
-    local: &BTreeMap<u64, u64>,
+    frames: &[(u64, &TerminalTaskFrame)],
+    local: &[(u64, u64)],
     include: impl Fn(&TerminalTaskFrame) -> bool,
 ) -> Option<u64> {
-    let mut entering = BTreeSet::new();
-    let mut finished = BTreeMap::new();
-    let mut pending = vec![(root, false)];
-    while let Some((id, leaving)) = pending.pop() {
-        if finished.contains_key(&id) {
+    let (root_slot, _) = lookup_frame(frames, root)?;
+    // 0 = unvisited, 1 = entering, 2 = finished
+    let mut state = vec![0u8; frames.len()];
+    let mut finished = vec![0u64; frames.len()];
+    let mut pending = vec![(root_slot, false)];
+    while let Some((slot, leaving)) = pending.pop() {
+        if state[slot] == 2 {
             continue;
         }
-        let frame = frames.get(&id)?;
+        let (id, frame) = frames[slot];
         if !include(frame) {
-            finished.insert(id, 0);
+            state[slot] = 2;
+            finished[slot] = 0;
             continue;
         }
         if leaving {
             let child = frame.calls.iter().try_fold(0u64, |peak, call| {
-                let callee = frames.get(&call.callee)?;
+                let (callee_slot, callee) = lookup_frame(frames, call.callee)?;
                 if !include(callee) {
                     return Some(peak);
                 }
-                Some(peak.max(*finished.get(&call.callee)?))
+                if state[callee_slot] != 2 {
+                    return None;
+                }
+                Some(peak.max(finished[callee_slot]))
             })?;
-            finished.insert(id, local.get(&id)?.checked_add(child)?);
-            entering.remove(&id);
+            let local_bytes = local
+                .binary_search_by_key(&id, |(key, _)| *key)
+                .ok()
+                .map(|pos| local[pos].1)?;
+            finished[slot] = local_bytes.checked_add(child)?;
+            state[slot] = 2;
         } else {
-            if !entering.insert(id) {
+            if state[slot] == 1 {
                 return None;
             }
-            pending.push((id, true));
+            state[slot] = 1;
+            pending.push((slot, true));
             for call in &frame.calls {
-                let callee = frames.get(&call.callee)?;
+                let (callee_slot, callee) = lookup_frame(frames, call.callee)?;
                 if include(callee) {
-                    pending.push((call.callee, false));
+                    pending.push((callee_slot, false));
                 }
             }
         }
     }
-    finished.get(&root).copied()
+    (state[root_slot] == 2).then_some(finished[root_slot])
 }
 
 impl RetainedBacking {
@@ -382,17 +407,16 @@ mod tests {
             frame(3, false, &[4]),
             frame(4, false, &[]),
         ];
-        let frames = frame_list
+        let mut frames: Vec<_> = frame_list
             .iter()
             .map(|frame| (frame.identity, frame))
             .collect();
-        let sizes = BTreeMap::from([(1, 8), (2, 32), (3, 64), (4, 16)]);
+        let sizes = [(1, 8), (2, 32), (3, 64), (4, 16)];
         assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(88));
         let cyclic = frame(4, false, &[1]);
-        let mut frames = frames;
-        frames.insert(4, &cyclic);
+        frames[3] = (4, &cyclic);
         assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
-        frames.remove(&4);
+        frames.pop();
         assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
     }
 
@@ -404,11 +428,11 @@ mod tests {
             frame(3, false, &[4]),
             frame(4, false, &[]),
         ];
-        let frames = frame_list
+        let frames: Vec<_> = frame_list
             .iter()
             .map(|frame| (frame.identity, frame))
             .collect();
-        let sizes = BTreeMap::from([(1, 16), (2, 24), (3, 128), (4, 64)]);
+        let sizes = [(1, 16), (2, 24), (3, 128), (4, 64)];
         assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(208));
         assert_eq!(
             path_bound(1, &frames, &sizes, |frame| frame.may_suspend),
