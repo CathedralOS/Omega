@@ -14,11 +14,11 @@ use target::TargetProfile;
 
 pub(in crate::lockfile) fn write(policy: &PackagePolicyAcceptance) -> Result<String, Error> {
     let mut writer = Writer::new(&LOCK, MAXIMUM_POLICY_TEXT_BYTES);
-    writer.row("acceptance_schema", PACKAGE_POLICY_ROW_VERSION)?;
-    writer.row("rows", policy.rows.len())?;
+    writer.row_usize("acceptance_schema", usize::from(PACKAGE_POLICY_ROW_VERSION))?;
+    writer.row_usize("rows", policy.rows.len())?;
     for row in &policy.rows {
-        writer.row("row", row.kind.as_str())?;
-        writer.row("key", crate::Hex(&row.key))?;
+        writer.row_str("row", row.kind.as_str())?;
+        writer.row_hex("key", &row.key)?;
         writer.section("meaning", &row.text)?;
     }
     writer.append("end_acceptance\n")?;

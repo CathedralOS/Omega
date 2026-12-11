@@ -29,9 +29,9 @@ impl PackageLock {
         budget.entries::<PackageLockTarget>(self.targets.len())?;
         let mut writer = Writer::new(&LOCK, limits.maximum_bytes);
         writer.append(HEADER)?;
-        writer.row("targets", self.targets.len())?;
+        writer.row_usize("targets", self.targets.len())?;
         for target in &self.targets {
-            writer.row("target", target.target().identity().as_str())?;
+            writer.row_str("target", target.target().identity().as_str())?;
             let source = target
                 .source
                 .canonical_text(limits.source_limits())
@@ -39,7 +39,7 @@ impl PackageLock {
             drop(budget.source(&source)?);
             writer.section("source", &source)?;
             drop(source);
-            writer.row("occurrences", target.occurrences.len())?;
+            writer.row_usize("occurrences", target.occurrences.len())?;
             budget.entries::<PackagePolicyOccurrence>(target.occurrences.len())?;
             let packages = target.source.packages();
             let mut index = 0;
