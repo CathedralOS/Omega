@@ -597,6 +597,52 @@ impl<'t> Program<'t> {
         })
     }
 
+    /// A retained source selection can name an earlier activation of a
+    /// declaration. Its binding names the new symbol, which must have the
+    /// same exact authored declaration coordinate.
+    fn reactivates_callable(&self, active: SymbolHandle, original: SymbolHandle) -> bool {
+        let symbols = &self.typed.symbols;
+        let declaration_source = |symbol| {
+            if !symbols.symbols().nodes().is_valid(symbol) {
+                return None;
+            }
+            let declaration = symbols.get(symbol);
+            if declaration.generated_from.is_valid() {
+                return None;
+            }
+            let span = match declaration.kind {
+                SymbolKind::Machine => symbols.symbol_source_span(symbol)?,
+                SymbolKind::State
+                    if symbols.get(declaration.parent).kind == SymbolKind::Machine =>
+                {
+                    if let Some(span) = symbols.symbol_source_span(symbol) {
+                        span
+                    } else {
+                        // An implicit entry has no token. Only the one state
+                        // of the machine can use its declaration coordinate.
+                        let mut states = symbols
+                            .child_handles(declaration.parent)?
+                            .filter(|&child| symbols.get(child).kind == SymbolKind::State);
+                        if states.next() != Some(symbol) || states.next().is_some() {
+                            return None;
+                        }
+                        symbols.symbol_source_span(declaration.parent)?
+                    }
+                }
+                _ => return None,
+            };
+            Some((declaration.kind, span))
+        };
+        active != original
+            && self
+                .typed
+                .machine_by_own_or_state_symbol(original)
+                .is_none()
+            && self.typed.machine_by_own_or_state_symbol(active).is_some()
+            && declaration_source(active)
+                .is_some_and(|source| declaration_source(original) == Some(source))
+    }
+
     /// A call is direct only when its authored selection, if recorded,
     /// resolved to exactly the called machine, and its call binding, if
     /// recorded, neither rebinds it nor reaches it through another
@@ -608,7 +654,9 @@ impl<'t> Program<'t> {
         selection: Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>,
         binding: Option<crate::declaration_selection::ResolvedAuthoredCallBinding>,
     ) -> Checked<()> {
-        use crate::declaration_selection::AuthoredDeclarationSelectionTarget;
+        use crate::declaration_selection::{
+            AuthoredDeclarationSelectionKind, AuthoredDeclarationSelectionTarget,
+        };
         let foreign = |what| Err(identity(id, what));
         if !self.typed.symbols.symbols().nodes().is_valid(target) {
             return foreign("callee without a declaration symbol");
@@ -743,7 +791,19 @@ impl<'t> Program<'t> {
                 // being read records the two differently.
                 AuthoredDeclarationSelectionTarget::Resolved(resolved)
                     if selects_target(resolved.selected_symbol()) => {}
-                AuthoredDeclarationSelectionTarget::Resolved(_) => {
+                AuthoredDeclarationSelectionTarget::Resolved(resolved) => {
+                    // The retained occurrence and call binding must agree
+                    // on the original declaration. Check the active binding
+                    // against both that declaration and the execution target.
+                    if selected.kind() == AuthoredDeclarationSelectionKind::Call
+                        && binding.is_some_and(|binding| {
+                            binding.original == resolved.selected_symbol()
+                                && selects_target(binding.selected)
+                                && self.reactivates_callable(binding.selected, binding.original)
+                        })
+                    {
+                        return Ok(());
+                    }
                     return foreign("selection resolved to another declaration");
                 }
                 AuthoredDeclarationSelectionTarget::Intrinsic(_) => {
