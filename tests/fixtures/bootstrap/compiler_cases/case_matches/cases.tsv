@@ -24,6 +24,6 @@ braced-wrong-result	refuse	1	0	false
 braced-statement-body	exit	42
 braced-local-sibling	exit	42
 braced-local-bad-alternate	refuse	1	0	false
-braced-local-escape	refuse	1
+braced-local-escape	refuse	1	0	inner,
 braced-local-unsupported-statement	refuse	2	0	{ /* mutable arm */
 braced-local-field-shadow	refuse	1	0	code:u8 = 7
