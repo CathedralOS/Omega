@@ -1,0 +1,99 @@
+use advisories.omg;
+
+public trait CompilerDriverAdvisoriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_upsert_merge_and_queried_file_import_marking()
+    satisfies CompilerDriverAdvisoriesTests::run
+    crashes? Trap
+{
+    let empty_entry: |advisories|::AdvisoryEntry = |advisories|::AdvisoryEntry {
+        key: |advisories|::AdvisoryKey { path_id: 0u64, byte_offset: 0u64, source_digest: 0u64 },
+        alias_id: 0u64,
+        flag_satisfied: false
+    };
+    mutable entries: [|advisories|::AdvisoryEntry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+
+    let key_b: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_id: 2u64, byte_offset: 20u64, source_digest: 200u64 };
+    let key_a: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_id: 1u64, byte_offset: 10u64, source_digest: 100u64 };
+    let key_b2: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_id: 2u64, byte_offset: 50u64, source_digest: 200u64 };
+
+    // Out-of-order inserts stay sorted by (path_id, byte_offset, source_digest).
+    let after_first: |advisories|::AdvisoryUpsertOutcome = |advisories|::upsert_sorted_advisory(@mutable entries[..], 0u64, key_b, 21u64, false);
+    let after_second: |advisories|::AdvisoryUpsertOutcome = |advisories|::upsert_sorted_advisory(
+        @mutable entries[..],
+        after_first.next_entry_count,
+        key_a,
+        11u64,
+        false
+    );
+    let after_third: |advisories|::AdvisoryUpsertOutcome = |advisories|::upsert_sorted_advisory(
+        @mutable entries[..],
+        after_second.next_entry_count,
+        key_b2,
+        22u64,
+        false
+    );
+    require_true(after_third.next_entry_count == 3u64);
+    require_true(entries[0u64].key.path_id == 1u64 && entries[1u64].key.byte_offset == 20u64 && entries[2u64].key.byte_offset == 50u64);
+
+    // Stage merge ORs flag_satisfied for key_a and inserts new key_c.
+    let key_c: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_id: 3u64, byte_offset: 5u64, source_digest: 300u64 };
+    let incoming: [|advisories|::AdvisoryEntry; 2] = [
+        |advisories|::AdvisoryEntry { key: key_a, alias_id: 11u64, flag_satisfied: true },
+        |advisories|::AdvisoryEntry { key: key_c, alias_id: 31u64, flag_satisfied: false }
+    ];
+    let merged_count: u64 = |advisories|::merge_advisories(@mutable entries[..], after_third.next_entry_count, @incoming[..]);
+    require_true(merged_count == 4u64);
+    require_true(entries[0u64].flag_satisfied && !entries[1u64].flag_satisfied && !entries[2u64].flag_satisfied && !entries[3u64].flag_satisfied);
+    require_true(|advisories|::count_unsatisfied_warnings(@entries[..], merged_count) == 3u64);
+
+    // Queried file marks only matching (path_id=2, digest=200, alias=22).
+    |advisories|::mark_queried_file_imports(@mutable entries[..], merged_count, 2u64, 200u64, 22u64);
+    require_true(!entries[1u64].flag_satisfied && entries[2u64].flag_satisfied);
+    require_true(|advisories|::count_unsatisfied_warnings(@entries[..], merged_count) == 2u64);
+}
+
+public machine test_declaration_role_classification_and_deferred_span_filtering()
+    satisfies CompilerDriverAdvisoriesTests::run
+    crashes? Trap
+{
+    // Public or conformance declarations become roots; private top-level non-provider-defaults become candidates.
+    require_true(|advisories|::classify_declaration_usage_role(true, true, true, true, false, true, false, true) == |advisories|::DECLARATION_ROLE_ROOT);
+    require_true(|advisories|::classify_declaration_usage_role(true, true, false, false, true, true, false, false) == |advisories|::DECLARATION_ROLE_ROOT);
+    require_true(|advisories|::classify_declaration_usage_role(true, true, true, false, false, true, false, true) == |advisories|::DECLARATION_ROLE_PRIVATE_CANDIDATE);
+    require_true(|advisories|::classify_declaration_usage_role(true, true, true, false, false, true, true, true) == |advisories|::DECLARATION_ROLE_SKIP);
+    require_true(|advisories|::classify_declaration_usage_role(true, true, true, false, false, false, false, true) == |advisories|::DECLARATION_ROLE_SKIP);
+
+    // Generic declaration compiled in any instantiation is removed from deferred spans.
+    mutable deferred_spans: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let complete_spans: [u64; 2] = [20u64, 40u64];
+    let remaining_count: u64 = |advisories|::filter_uncompiled_deferred_spans(@mutable deferred_spans[..], 5u64, @complete_spans[..]);
+    require_true(remaining_count == 3u64);
+    require_true(deferred_spans[0u64] == 10u64 && deferred_spans[1u64] == 30u64 && deferred_spans[2u64] == 50u64);
+}

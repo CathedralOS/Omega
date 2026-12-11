@@ -1,0 +1,398 @@
+/*
+source-to-psi/driver/advisories/advisories.omg:
+1:1 Omega port of staged declaration-usage and file-import advisory tracking from
+`source-rust/subsystems/compiler/source-to-psi/driver/declaration_usage.rs` and
+`source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/import_advisories.rs`:
+- Sorted advisory upsert with OR-merged satisfaction flags (`upsert_sorted_advisory`),
+- Stage advisory merge (`merge_advisories`),
+- Partition-point range scan for queried-file import usage (`mark_queried_file_imports`),
+- Single-pass declaration root vs private-candidate classification (`classify_declaration_usage_role`),
+- Deferred-vs-complete generic span filtering (`filter_uncompiled_deferred_spans`),
+- Unsatisfied warning count (`count_unsatisfied_warnings`).
+*/
+
+public const DECLARATION_ROLE_SKIP: u8 = 0u8;
+public const DECLARATION_ROLE_ROOT: u8 = 1u8;
+public const DECLARATION_ROLE_PRIVATE_CANDIDATE: u8 = 2u8;
+
+public data AdvisoryKey [copy] {
+    path_id: u64;
+    byte_offset: u64;
+    source_digest: u64;
+}
+
+public data AdvisoryEntry [copy] {
+    key: AdvisoryKey;
+    alias_id: u64;
+    flag_satisfied: bool;
+}
+
+public data AdvisoryUpsertOutcome [copy] {
+    inserted: bool;
+    next_entry_count: u64;
+}
+
+public machine advisory_key_equal(
+    left: AdvisoryKey,
+    right: AdvisoryKey
+) -> bool
+    reaches none
+{
+    left.path_id == right.path_id && left.byte_offset == right.byte_offset && left.source_digest == right.source_digest
+}
+
+public machine advisory_key_less(
+    left: AdvisoryKey,
+    right: AdvisoryKey
+) -> bool
+    reaches none
+{
+    match left.path_id != right.path_id {
+        true -> left.path_id < right.path_id,
+        _ ->
+            match left.byte_offset != right.byte_offset {
+                true -> left.byte_offset < right.byte_offset,
+                _ -> left.source_digest < right.source_digest
+            }
+    }
+}
+
+machine find_insert_slot(
+    entries: @[AdvisoryEntry],
+    entry_count: u64,
+    target_key: AdvisoryKey
+) -> u64
+    reaches none
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    walk(entries, 0u64, entry_count, target_key, entry_count)
+
+    machine walk(
+        entries: @[AdvisoryEntry],
+        low_index: u64,
+        high_index: u64,
+        target_key: AdvisoryKey,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= entries.length
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match advisory_key_less(entries[midpoint].key, target_key) {
+                    true -> walk(entries, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
+                    _ -> walk(entries, low_index, midpoint, target_key, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine shift_entries_right(
+    entries: @mutable [AdvisoryEntry],
+    insert_index: u64,
+    write_index: u64
+)
+    reaches none
+    requires insert_index <= write_index
+    requires write_index < entries.length
+    terminates by write_index - insert_index
+{
+    transition write_index > insert_index {
+        false -> {
+        },
+        true -> {
+            entries[write_index] = entries[write_index - 1u64];
+            shift_entries_right(entries, insert_index, write_index - 1u64)
+        }
+    }
+}
+
+// Sorted binary-search upsert OR-merging `flag_satisfied` on hits (1:1 port of
+// `upsert_sorted_ref` and `upsert_import_ref`).
+public machine upsert_sorted_advisory(
+    entries: @mutable [AdvisoryEntry],
+    entry_count: u64,
+    key: AdvisoryKey,
+    alias_id: u64,
+    flag_value: bool
+) -> AdvisoryUpsertOutcome
+    reaches none
+    requires entry_count <= entries.length
+    ensures result.next_entry_count <= entries.length
+{
+    let slot_index: u64 = find_insert_slot(@entries[..], entry_count, key);
+    let hit_existing: bool = match slot_index < entry_count {
+        true -> advisory_key_equal(entries[slot_index].key, key),
+        _ -> false
+    };
+    match hit_existing {
+        true -> {
+            let current: AdvisoryEntry = entries[slot_index];
+            entries[slot_index] = AdvisoryEntry {
+                key: current.key,
+                alias_id: current.alias_id,
+                flag_satisfied: current.flag_satisfied || flag_value
+            };
+            AdvisoryUpsertOutcome { inserted: false, next_entry_count: entry_count }
+        },
+        _ ->
+            match entry_count < entries.length {
+                false -> AdvisoryUpsertOutcome { inserted: false, next_entry_count: entry_count },
+                _ -> {
+                    shift_entries_right(entries, slot_index, entry_count);
+                    entries[slot_index] = AdvisoryEntry { key: key, alias_id: alias_id, flag_satisfied: flag_value };
+                    AdvisoryUpsertOutcome { inserted: true, next_entry_count: entry_count + 1u64 }
+                }
+            }
+    }
+}
+
+// Merge another stage's advisories into `destination`, OR-combining usage/grant flags
+// (1:1 port of `DeclarationUsageAdvisories::extend` and `FileImportAdvisories::extend`).
+public machine merge_advisories(
+    destination: @mutable [AdvisoryEntry],
+    destination_count: u64,
+    incoming: @[AdvisoryEntry]
+) -> u64
+    reaches none
+    requires destination_count <= destination.length
+    ensures result <= destination.length
+{
+    walk(destination, destination_count, incoming, 0u64)
+
+    machine walk(
+        destination: @mutable [AdvisoryEntry],
+        current_count: u64,
+        incoming: @[AdvisoryEntry],
+        incoming_index: u64
+    ) -> u64
+        reaches none
+        requires current_count <= destination.length
+        requires incoming_index <= incoming.length
+        ensures result <= destination.length
+        terminates by incoming.length - incoming_index
+    {
+        transition incoming_index < incoming.length {
+            false -> current_count,
+            true -> {
+                let entry: AdvisoryEntry = incoming[incoming_index];
+                let outcome: AdvisoryUpsertOutcome = upsert_sorted_advisory(destination, current_count, entry.key, entry.alias_id, entry.flag_satisfied);
+                walk(destination, outcome.next_entry_count, incoming, incoming_index + 1u64)
+            }
+        }
+    }
+}
+
+// Jump to `issuer_path_id` via binary search and mark matching `(alias_id, source_digest)`
+// file imports as used (1:1 port of `FileImportAdvisories::use_queried_file`).
+public machine mark_queried_file_imports(
+    entries: @mutable [AdvisoryEntry],
+    entry_count: u64,
+    issuer_path_id: u64,
+    issuer_digest: u64,
+    target_alias_id: u64
+)
+    reaches none
+    requires entry_count <= entries.length
+{
+    let start_key: AdvisoryKey = AdvisoryKey {
+        path_id: issuer_path_id,
+        byte_offset: 0u64,
+        source_digest: 0u64
+    };
+    let start_index: u64 = find_insert_slot(@entries[..], entry_count, start_key);
+    scan_path_range(entries, entry_count, start_index, issuer_path_id, issuer_digest, target_alias_id)
+
+    machine scan_path_range(
+        entries: @mutable [AdvisoryEntry],
+        entry_count: u64,
+        entry_index: u64,
+        issuer_path_id: u64,
+        issuer_digest: u64,
+        target_alias_id: u64
+    )
+        reaches none
+        requires entry_count <= entries.length
+        requires entry_index <= entry_count
+        terminates by entry_count - entry_index
+    {
+        transition entry_index < entry_count {
+            false -> {
+            },
+            true -> {
+                let entry: AdvisoryEntry = entries[entry_index];
+                match entry.key.path_id != issuer_path_id {
+                    true -> {
+                    },
+                    _ -> {
+                        match entry.alias_id == target_alias_id && entry.key.source_digest == issuer_digest {
+                            true -> {
+                                entries[entry_index] = AdvisoryEntry {
+                                    key: entry.key,
+                                    alias_id: entry.alias_id,
+                                    flag_satisfied: true
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                        scan_path_range(entries, entry_count, entry_index + 1u64, issuer_path_id, issuer_digest, target_alias_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify one authored declaration in the fused single pass of
+// `DeclarationUsageAdvisories::observe`.
+public machine classify_declaration_usage_role(
+    is_valid_authored: bool,
+    in_subject: bool,
+    has_visibility: bool,
+    is_public: bool,
+    is_conformance: bool,
+    is_top_level: bool,
+    is_provider_defaults: bool,
+    is_trackable_kind: bool
+) -> u8
+    reaches none
+{
+    match !is_valid_authored || !in_subject {
+        true -> DECLARATION_ROLE_SKIP,
+        _ ->
+            match (has_visibility && is_public) || is_conformance {
+                true -> DECLARATION_ROLE_ROOT,
+                _ ->
+                    match has_visibility && !is_public && is_top_level && is_trackable_kind && !is_provider_defaults {
+                        true -> DECLARATION_ROLE_PRIVATE_CANDIDATE,
+                        _ -> DECLARATION_ROLE_SKIP
+                    }
+            }
+    }
+}
+
+machine sorted_contains_u64(
+    sorted_values: @[u64],
+    target_value: u64
+) -> bool
+    reaches none
+{
+    walk(sorted_values, 0u64, sorted_values.length, target_value, sorted_values.length)
+
+    machine walk(
+        sorted_values: @[u64],
+        low_index: u64,
+        high_index: u64,
+        target_value: u64,
+        remaining_steps: u64
+    ) -> bool
+        reaches none
+        requires high_index <= sorted_values.length
+        requires low_index <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> false,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let current: u64 = sorted_values[midpoint];
+                match current == target_value {
+                    true -> true,
+                    _ ->
+                        match current < target_value {
+                            true -> walk(sorted_values, midpoint + 1u64, high_index, target_value, remaining_steps - 1u64),
+                            _ -> walk(sorted_values, low_index, midpoint, target_value, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Retain only deferred declaration spans not present in `complete_spans`
+// (1:1 port of `FileImportAdvisories::observe_build` lines 54-69).
+public machine filter_uncompiled_deferred_spans(
+    deferred_spans: @mutable [u64],
+    deferred_count: u64,
+    complete_spans: @[u64]
+) -> u64
+    reaches none
+    requires deferred_count <= deferred_spans.length
+    ensures result <= deferred_count
+{
+    walk(deferred_spans, deferred_count, complete_spans, 0u64, 0u64)
+
+    machine walk(
+        deferred_spans: @mutable [u64],
+        deferred_count: u64,
+        complete_spans: @[u64],
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        reaches none
+        requires deferred_count <= deferred_spans.length
+        requires write_count <= read_index
+        requires read_index <= deferred_count
+        ensures result <= deferred_count
+        terminates by deferred_count - read_index
+    {
+        transition read_index < deferred_count {
+            false -> write_count,
+            true -> {
+                let span_id: u64 = deferred_spans[read_index];
+                match sorted_contains_u64(complete_spans, span_id) {
+                    true -> walk(deferred_spans, deferred_count, complete_spans, read_index + 1u64, write_count),
+                    _ -> {
+                        deferred_spans[write_count] = span_id;
+                        walk(deferred_spans, deferred_count, complete_spans, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Count entries whose usage or grant flag remains false (`warnings()`).
+public machine count_unsatisfied_warnings(
+    entries: @[AdvisoryEntry],
+    entry_count: u64
+) -> u64
+    reaches none
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    walk(entries, entry_count, 0u64, 0u64)
+
+    machine walk(
+        entries: @[AdvisoryEntry],
+        entry_count: u64,
+        entry_index: u64,
+        warning_count: u64
+    ) -> u64
+        reaches none
+        requires entry_count <= entries.length
+        requires entry_index <= entry_count
+        requires warning_count <= entry_index
+        ensures result <= entry_count
+        terminates by entry_count - entry_index
+    {
+        transition entry_index < entry_count {
+            false -> warning_count,
+            true -> {
+                let next_warnings: u64 = match entries[entry_index].flag_satisfied {
+                    true -> warning_count,
+                    _ -> warning_count + 1u64
+                };
+                walk(entries, entry_count, entry_index + 1u64, next_warnings)
+            }
+        }
+    }
+}
