@@ -60,7 +60,6 @@ public machine assign_export_ordinals(
     out_ordinals: @mutable [u16]
 ) -> OrdinalAssignResult
     requires explicit_ordinals.length == out_ordinals.length
-    terminates?
 {
     let fail_res: OrdinalAssignResult = OrdinalAssignResult {
         ok: false,
@@ -83,15 +82,15 @@ public machine assign_export_ordinals(
     machine copy_explicit(
         src: @[u16],
         dst: @mutable [u16],
-        i: u64
+        ordinal_index: u64
     )
-        requires i <= src.length && src.length == dst.length
-        terminates?
+        requires ordinal_index <= src.length && src.length == dst.length
+        terminates by src.length - ordinal_index
     {
-        transition i < src.length {
+        transition ordinal_index < src.length {
             true -> {
-                dst[i] = src[i];
-                copy_explicit(src, dst, i + 1u64)
+                dst[ordinal_index] = src[ordinal_index];
+                copy_explicit(src, dst, ordinal_index + 1u64)
             },
             _ -> done()
         }
@@ -99,17 +98,17 @@ public machine assign_export_ordinals(
 
     machine contains_ord(
         ords: @[u16],
-        i: u64,
+        ordinal_index: u64,
         needle: u16
     ) -> bool
-        requires i <= ords.length
-        terminates?
+        requires ordinal_index <= ords.length
+        terminates by ords.length - ordinal_index
     {
-        transition i < ords.length {
+        transition ordinal_index < ords.length {
             true -> {
-                transition ords[i] == needle {
+                transition ords[ordinal_index] == needle {
                     true -> true,
-                    _ -> contains_ord(ords, i + 1u64, needle)
+                    _ -> contains_ord(ords, ordinal_index + 1u64, needle)
                 }
             },
             _ -> false
@@ -120,7 +119,7 @@ public machine assign_export_ordinals(
         ords: @[u16],
         candidate: u16
     ) -> u32
-        terminates?
+        terminates by 65535u16 - candidate
     {
         transition contains_ord(ords, 0u64, candidate) {
             false -> candidate as u32,
@@ -135,33 +134,33 @@ public machine assign_export_ordinals(
 
     machine fill_named(
         named_order: @[u64],
-        i: u64,
+        order_index: u64,
         ords: @mutable [u16],
         next_ord: u16
     ) -> bool
-        requires i <= named_order.length
-        terminates?
+        requires order_index <= named_order.length
+        terminates by named_order.length - order_index
     {
-        transition i < named_order.length {
+        transition order_index < named_order.length {
             true -> {
-                let idx: u64 = named_order[i];
-                transition idx >= ords.length {
+                let target_index: u64 = named_order[order_index];
+                transition target_index >= ords.length {
                     true -> false,
                     _ -> {
-                        transition ords[idx] != 0u16 {
-                            true -> fill_named(named_order, i + 1u64, ords, next_ord),
+                        transition ords[target_index] != 0u16 {
+                            true -> fill_named(named_order, order_index + 1u64, ords, next_ord),
                             _ -> {
                                 let chosen: u32 = find_free_ord(ords, next_ord);
                                 transition chosen > 65535u32 {
                                     true -> false,
                                     _ -> {
                                         let ord16: u16 = chosen as u16;
-                                        ords[idx] = ord16;
+                                        ords[target_index] = ord16;
                                         let next_after: u16 = match ord16 == 65535u16 {
                                             true -> 65535u16,
                                             _ -> ord16 + 1u16
                                         };
-                                        fill_named(named_order, i + 1u64, ords, next_after)
+                                        fill_named(named_order, order_index + 1u64, ords, next_after)
                                     }
                                 }
                             }
@@ -175,16 +174,16 @@ public machine assign_export_ordinals(
 
     machine summarize(
         ords: @[u16],
-        i: u64,
+        ordinal_index: u64,
         min_v: u16,
         max_v: u16
     ) -> OrdinalAssignResult
-        requires i <= ords.length
-        terminates?
+        requires ordinal_index <= ords.length
+        terminates by ords.length - ordinal_index
     {
-        transition i < ords.length {
+        transition ordinal_index < ords.length {
             true -> {
-                let v: u16 = ords[i];
+                let v: u16 = ords[ordinal_index];
                 transition v == 0u16 {
                     true -> OrdinalAssignResult {
                             ok: false,
@@ -201,7 +200,7 @@ public machine assign_export_ordinals(
                             true -> v,
                             _ -> max_v
                         };
-                        summarize(ords, i + 1u64, next_min, next_max)
+                        summarize(ords, ordinal_index + 1u64, next_min, next_max)
                     }
                 }
             },
@@ -304,9 +303,7 @@ public machine write_export_directory_header(
     functions_rva: u32,
     names_rva: u32,
     ordinals_rva: u32
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
     transition r0.ok {
         false -> r0,
@@ -374,9 +371,7 @@ public machine emit_windows_internet_provider(
     make_bytes: @[u8],
     host_bytes: @[u8],
     out: @mutable [u8]
-) -> ProviderEmitResult
-    terminates?
-{
+) -> ProviderEmitResult {
     let fail_res: ProviderEmitResult = ProviderEmitResult {
         ok: false,
         written: 0u64,
@@ -396,7 +391,6 @@ public machine emit_windows_internet_provider(
         fail_res: ProviderEmitResult
     ) -> ProviderEmitResult
         requires make_bytes.length <= 4096u64 && host_bytes.length <= 4096u64
-        terminates?
     {
         let text_len: u64 = make_bytes.length + host_bytes.length;
         let text_raw_opt: |sec|::OptU64 = |sec|::align_to_u64(text_len, 512u64);
@@ -417,16 +411,16 @@ public machine emit_windows_internet_provider(
 
     machine zero_range(
         out: @mutable [u8],
-        i: u64,
+        byte_index: u64,
         end: u64
     )
-        requires i <= end && end <= out.length
-        terminates?
+        requires byte_index <= end && end <= out.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                out[i] = 0u8;
-                zero_range(out, i + 1u64, end)
+                out[byte_index] = 0u8;
+                zero_range(out, byte_index + 1u64, end)
             },
             _ -> done()
         }
@@ -444,7 +438,6 @@ public machine emit_windows_internet_provider(
     ) -> ProviderEmitResult
         requires make_bytes.length <= 4096u64 && host_bytes.length <= 4096u64
         requires text_len <= 8192u64 && text_raw_len <= 8192u64 && rdata_len == 100u64 && rdata_raw_len == 512u64
-        terminates?
     {
         let total_size: u64 = 512u64 + text_raw_len + rdata_raw_len;
         transition total_size > out.length {

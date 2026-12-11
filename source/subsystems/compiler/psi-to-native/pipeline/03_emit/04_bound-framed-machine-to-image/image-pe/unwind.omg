@@ -60,9 +60,7 @@ public data X64SlotsResult [copy] {
 // Mirrors `unwind/unwind.rs` overlap validation over sorted function ranges.
 public machine ranges_sorted_non_overlapping(
     ranges: @[FunctionRangeSpan]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ranges.length < 2u64 {
         true -> true,
         _ -> scan(ranges, 1u64)
@@ -70,18 +68,18 @@ public machine ranges_sorted_non_overlapping(
 
     machine scan(
         ranges: @[FunctionRangeSpan],
-        i: u64
+        range_index: u64
     ) -> bool
-        requires i >= 1u64 && i <= ranges.length
-        terminates?
+        requires range_index >= 1u64 && range_index <= ranges.length
+        terminates by ranges.length - range_index
     {
-        transition i < ranges.length {
+        transition range_index < ranges.length {
             true -> {
-                let prev: FunctionRangeSpan = ranges[i - 1u64];
-                let cur: FunctionRangeSpan = ranges[i];
+                let prev: FunctionRangeSpan = ranges[range_index - 1u64];
+                let cur: FunctionRangeSpan = ranges[range_index];
                 transition prev.end > cur.begin || prev.begin >= cur.begin {
                     true -> false,
-                    _ -> scan(ranges, i + 1u64)
+                    _ -> scan(ranges, range_index + 1u64)
                 }
             },
             _ -> true
@@ -118,9 +116,7 @@ public machine x64_append_unwind_info(
     parent_info: u32,
     out: @mutable [u8],
     pos: u64
-) -> UnwindEmitResult
-    terminates?
-{
+) -> UnwindEmitResult {
     transition region_end < region_start {
         true -> UnwindEmitResult { ok: false, written: pos },
         _ -> {
@@ -163,13 +159,13 @@ public machine x64_append_unwind_info(
         count: u64
     ) -> X64SlotsResult
         requires remaining <= steps.length && count <= slots.length
-        terminates?
+        terminates by remaining
     {
         transition remaining == 0u64 {
             true -> X64SlotsResult { ok: true, count: count },
             _ -> {
-                let idx: u64 = remaining - 1u64;
-                let step: FrameProtocolStep = steps[idx];
+                let step_index: u64 = remaining - 1u64;
+                let step: FrameProtocolStep = steps[step_index];
                 transition step.end_offset < region_start {
                     true -> X64SlotsResult { ok: false, count: count },
                     _ -> {
@@ -182,7 +178,7 @@ public machine x64_append_unwind_info(
                                     false -> res,
                                     _ -> {
                                         transition res.count <= slots.length {
-                                            true -> collect_slots_rev(steps, idx, region_start, slots, res.count),
+                                            true -> collect_slots_rev(steps, step_index, region_start, slots, res.count),
                                             _ -> X64SlotsResult { ok: false, count: count }
                                         }
                                     }
@@ -352,20 +348,20 @@ public machine x64_append_unwind_info(
 
     machine emit_slots(
         slots: @[u16],
-        i: u64,
+        slot_index: u64,
         count: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires i <= count && count <= slots.length
-        terminates?
+        requires slot_index <= count && count <= slots.length
+        terminates by count - slot_index
     {
-        transition i < count {
+        transition slot_index < count {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, slots[i]);
+                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, slots[slot_index]);
                 transition r.ok {
                     false -> r,
-                    _ -> emit_slots(slots, i + 1u64, count, out, r.next_pos)
+                    _ -> emit_slots(slots, slot_index + 1u64, count, out, r.next_pos)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -384,7 +380,6 @@ public machine x64_append_unwind_info(
         pos: u64
     ) -> UnwindEmitResult
         requires count <= 255u64 && count <= slots.length
-        terminates?
     {
         let flags: u8 = match has_parent {
             true -> UNW_FLAG_CHAININFO,
@@ -414,9 +409,7 @@ public machine x64_append_unwind_info(
         out: @mutable [u8],
         pos: u64,
         odd: bool
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition odd {
             true -> |cb|::write_u16(out, pos, 0u16),
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -430,9 +423,7 @@ public machine x64_append_unwind_info(
         parent_begin: u32,
         parent_end: u32,
         parent_info: u32
-    ) -> UnwindEmitResult
-        terminates?
-    {
+    ) -> UnwindEmitResult {
         transition has_parent {
             false -> UnwindEmitResult { ok: true, written: pos },
             _ -> {
@@ -460,9 +451,7 @@ public machine arm64_append_code(
     step: FrameProtocolStep,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     transition step.effect_kind == EFFECT_UNCHANGED {
         true -> |cb|::write_byte(out, pos, ARM64_NOP),
         _ -> {
@@ -487,9 +476,7 @@ public machine arm64_append_code(
         bytes: u32,
         out: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition bytes == 0u32 || bytes % 16u32 != 0u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
@@ -531,9 +518,7 @@ public machine arm64_append_code(
         frame_off: u32,
         out: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition frame_off % 8u32 != 0u32 || frame_off > 504u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
@@ -544,8 +529,11 @@ public machine arm64_append_code(
                             true -> {
                                 transition reg_num <= 30u8 {
                                     true -> {
-                                        let index: u8 = reg_num - 19u8;
-                                        let enc: [u8; 2] = [208u8 | (index >> 2u8), ((index & 3u8) << 6u8) | scaled];
+                                        let register_index: u8 = reg_num - 19u8;
+                                        let enc: [u8; 2] = [
+                                            208u8 | (register_index >> 2u8),
+                                            ((register_index & 3u8) << 6u8) | scaled
+                                        ];
                                         |cb|::write_bytes(out, pos, @enc[..])
                                     },
                                     _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -561,8 +549,11 @@ public machine arm64_append_code(
                                     true -> {
                                         transition reg_num <= 15u8 {
                                             true -> {
-                                                let index: u8 = reg_num - 8u8;
-                                                let enc: [u8; 2] = [220u8 | (index >> 2u8), ((index & 3u8) << 6u8) | scaled];
+                                                let register_index: u8 = reg_num - 8u8;
+                                                let enc: [u8; 2] = [
+                                                    220u8 | (register_index >> 2u8),
+                                                    ((register_index & 3u8) << 6u8) | scaled
+                                                ];
                                                 |cb|::write_bytes(out, pos, @enc[..])
                                             },
                                             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -587,9 +578,7 @@ public machine arm64_append_code(
         frame_off: u32,
         out: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition frame_off % 8u32 != 0u32 || frame_off > 504u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
@@ -619,9 +608,7 @@ public machine arm64_append_code(
         scaled: u8,
         out: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition r1 >= 19u8 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
@@ -631,8 +618,11 @@ public machine arm64_append_code(
                         // save_regp: (x(19+X), x(20+X))
                         transition r2 == r1 + 1u8 {
                             true -> {
-                                let index: u8 = r1 - 19u8;
-                                let enc: [u8; 2] = [200u8 | (index >> 2u8), ((index & 3u8) << 6u8) | scaled];
+                                let register_index: u8 = r1 - 19u8;
+                                let enc: [u8; 2] = [
+                                    200u8 | (register_index >> 2u8),
+                                    ((register_index & 3u8) << 6u8) | scaled
+                                ];
                                 |cb|::write_bytes(out, pos, @enc[..])
                             },
                             _ -> {
@@ -640,8 +630,11 @@ public machine arm64_append_code(
                                 let diff: u8 = r1 - 19u8;
                                 transition r2 == 30u8 && diff % 2u8 == 0u8 {
                                     true -> {
-                                        let index: u8 = diff / 2u8;
-                                        let enc: [u8; 2] = [214u8 | (index >> 2u8), ((index & 3u8) << 6u8) | scaled];
+                                        let register_index: u8 = diff / 2u8;
+                                        let enc: [u8; 2] = [
+                                            214u8 | (register_index >> 2u8),
+                                            ((register_index & 3u8) << 6u8) | scaled
+                                        ];
                                         |cb|::write_bytes(out, pos, @enc[..])
                                     },
                                     _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -660,9 +653,7 @@ public machine arm64_append_code(
         scaled: u8,
         out: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition r1 >= 8u8 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
@@ -671,8 +662,11 @@ public machine arm64_append_code(
                     _ -> {
                         transition r2 == r1 + 1u8 {
                             true -> {
-                                let index: u8 = r1 - 8u8;
-                                let enc: [u8; 2] = [216u8 | (index >> 2u8), ((index & 3u8) << 6u8) | scaled];
+                                let register_index: u8 = r1 - 8u8;
+                                let enc: [u8; 2] = [
+                                    216u8 | (register_index >> 2u8),
+                                    ((register_index & 3u8) << 6u8) | scaled
+                                ];
                                 |cb|::write_bytes(out, pos, @enc[..])
                             },
                             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -693,9 +687,7 @@ public machine arm64_append_xdata(
     epilogue_offsets: @[u32],
     out: @mutable [u8],
     pos: u64
-) -> UnwindEmitResult
-    terminates?
-{
+) -> UnwindEmitResult {
     transition func_end <= func_begin {
         true -> UnwindEmitResult { ok: false, written: pos },
         _ -> {
@@ -725,26 +717,26 @@ public machine arm64_append_xdata(
 
     machine epilogue_offsets_valid(
         offsets: @[u32],
-        i: u64,
+        offset_index: u64,
         length: u32
     ) -> bool
-        requires i <= offsets.length
-        terminates?
+        requires offset_index <= offsets.length
+        terminates by offsets.length - offset_index
     {
-        transition i < offsets.length {
+        transition offset_index < offsets.length {
             true -> {
-                let off: u32 = offsets[i];
+                let off: u32 = offsets[offset_index];
                 transition off % 4u32 != 0u32 || off >= length {
                     true -> false,
                     _ -> {
-                        transition i > 0u64 {
+                        transition offset_index > 0u64 {
                             true -> {
-                                transition off <= offsets[i - 1u64] {
+                                transition off <= offsets[offset_index - 1u64] {
                                     true -> false,
-                                    _ -> epilogue_offsets_valid(offsets, i + 1u64, length)
+                                    _ -> epilogue_offsets_valid(offsets, offset_index + 1u64, length)
                                 }
                             },
-                            _ -> epilogue_offsets_valid(offsets, i + 1u64, length)
+                            _ -> epilogue_offsets_valid(offsets, offset_index + 1u64, length)
                         }
                     }
                 }
@@ -755,21 +747,21 @@ public machine arm64_append_xdata(
 
     machine encode_prologue_rev(
         steps: @[FrameProtocolStep],
-        rem: u64,
+        remaining: u64,
         codes: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires rem <= steps.length
-        terminates?
+        requires remaining <= steps.length
+        terminates by remaining
     {
-        transition rem == 0u64 {
+        transition remaining == 0u64 {
             true -> |cb|::WriteResult { ok: true, next_pos: pos },
             _ -> {
-                let idx: u64 = rem - 1u64;
-                let r: |cb|::WriteResult = arm64_append_code(steps[idx], codes, pos);
+                let step_index: u64 = remaining - 1u64;
+                let r: |cb|::WriteResult = arm64_append_code(steps[step_index], codes, pos);
                 transition r.ok {
                     false -> r,
-                    _ -> encode_prologue_rev(steps, idx, codes, r.next_pos)
+                    _ -> encode_prologue_rev(steps, step_index, codes, r.next_pos)
                 }
             }
         }
@@ -777,19 +769,19 @@ public machine arm64_append_xdata(
 
     machine encode_epilogue_fwd(
         steps: @[FrameProtocolStep],
-        i: u64,
+        step_index: u64,
         codes: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires i <= steps.length
-        terminates?
+        requires step_index <= steps.length
+        terminates by steps.length - step_index
     {
-        transition i < steps.length {
+        transition step_index < steps.length {
             true -> {
-                let r: |cb|::WriteResult = arm64_append_code(steps[i], codes, pos);
+                let r: |cb|::WriteResult = arm64_append_code(steps[step_index], codes, pos);
                 transition r.ok {
                     false -> r,
-                    _ -> encode_epilogue_fwd(steps, i + 1u64, codes, r.next_pos)
+                    _ -> encode_epilogue_fwd(steps, step_index + 1u64, codes, r.next_pos)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -801,14 +793,15 @@ public machine arm64_append_xdata(
         pos: u64,
         target_len: u64
     ) -> |cb|::WriteResult
-        terminates?
+        requires pos <= target_len
+        terminates by target_len - pos
     {
         transition pos < target_len {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_byte(codes, pos, ARM64_NOP);
-                transition r.ok {
-                    false -> r,
-                    _ -> pad_nops(codes, r.next_pos, target_len)
+                transition r.ok && r.next_pos == pos + 1u64 {
+                    true -> pad_nops(codes, pos + 1u64, target_len),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -817,21 +810,21 @@ public machine arm64_append_xdata(
 
     machine write_scopes(
         offsets: @[u32],
-        i: u64,
+        scope_index: u64,
         epilogue_index: u32,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires i <= offsets.length
-        terminates?
+        requires scope_index <= offsets.length
+        terminates by offsets.length - scope_index
     {
-        transition i < offsets.length {
+        transition scope_index < offsets.length {
             true -> {
-                let word: u32 = (offsets[i] / 4u32) | ((epilogue_index & 1023u32) << 22u32);
+                let word: u32 = (offsets[scope_index] / 4u32) | ((epilogue_index & 1023u32) << 22u32);
                 let r: |cb|::WriteResult = |cb|::write_u32(out, pos, word);
                 transition r.ok {
                     false -> r,
-                    _ -> write_scopes(offsets, i + 1u64, epilogue_index, out, r.next_pos)
+                    _ -> write_scopes(offsets, scope_index + 1u64, epilogue_index, out, r.next_pos)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -840,20 +833,20 @@ public machine arm64_append_xdata(
 
     machine write_code_slice(
         codes: @[u8],
-        i: u64,
+        byte_index: u64,
         len: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires i <= len && len <= codes.length
-        terminates?
+        requires byte_index <= len && len <= codes.length
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_byte(out, pos, codes[i]);
+                let r: |cb|::WriteResult = |cb|::write_byte(out, pos, codes[byte_index]);
                 transition r.ok {
                     false -> r,
-                    _ -> write_code_slice(codes, i + 1u64, len, out, r.next_pos)
+                    _ -> write_code_slice(codes, byte_index + 1u64, len, out, r.next_pos)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
@@ -867,9 +860,7 @@ public machine arm64_append_xdata(
         epilogue_offsets: @[u32],
         out: @mutable [u8],
         pos: u64
-    ) -> UnwindEmitResult
-        terminates?
-    {
+    ) -> UnwindEmitResult {
         mutable codes: [u8; 256];
         let rp: |cb|::WriteResult = encode_prologue_rev(prologue, prologue.length, @mutable codes[..], 0u64);
         transition rp.ok {
@@ -906,9 +897,7 @@ public machine arm64_append_xdata(
         has_epilogue: bool,
         codes: @mutable [u8],
         pos: u64
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition has_epilogue {
             false -> |cb|::WriteResult { ok: true, next_pos: pos },
             _ -> {
@@ -929,9 +918,7 @@ public machine arm64_append_xdata(
         epilogue_offsets: @[u32],
         out: @mutable [u8],
         pos: u64
-    ) -> UnwindEmitResult
-        terminates?
-    {
+    ) -> UnwindEmitResult {
         transition code_len > 256u64 {
             true -> UnwindEmitResult { ok: false, written: pos },
             _ -> {
@@ -940,7 +927,7 @@ public machine arm64_append_xdata(
                     true -> code_len,
                     _ -> code_len + (4u64 - rem)
                 };
-                transition padded_len > codes.length {
+                transition code_len > padded_len || padded_len > codes.length {
                     true -> UnwindEmitResult { ok: false, written: pos },
                     _ -> {
                         let code_words: u64 = padded_len / 4u64;
@@ -993,9 +980,7 @@ public machine arm64_append_xdata(
         extended: bool,
         ep_count: u32,
         code_words: u32
-    ) -> |cb|::WriteResult
-        terminates?
-    {
+    ) -> |cb|::WriteResult {
         transition extended {
             true -> |cb|::write_u32(out, pos, ep_count | ((code_words & 255u32) << 16u32)),
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }

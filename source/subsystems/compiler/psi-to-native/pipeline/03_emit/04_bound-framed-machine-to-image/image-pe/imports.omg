@@ -19,9 +19,7 @@ public data PeImportLayoutSummary [copy] {
 // Mirrors `imports.rs` library/export byte coordinate check: non-empty, no NUL.
 public machine pe_import_name_valid(
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition name.length == 0u64 {
         true -> false,
         _ -> no_nul(name, 0u64)
@@ -29,16 +27,16 @@ public machine pe_import_name_valid(
 
     machine no_nul(
         name: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= name.length
-        terminates?
+        requires byte_index <= name.length
+        terminates by name.length - byte_index
     {
-        transition i < name.length {
+        transition byte_index < name.length {
             true -> {
-                transition name[i] == 0u8 {
+                transition name[byte_index] == 0u8 {
                     true -> false,
-                    _ -> no_nul(name, i + 1u64)
+                    _ -> no_nul(name, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -64,9 +62,7 @@ public machine pe_import_lookup_word(
 public machine plan_pe_import_regions(
     member_counts: @[u64],
     rdata_rva: u32
-) -> PeImportLayoutSummary
-    terminates?
-{
+) -> PeImportLayoutSummary {
     let empty_res: PeImportLayoutSummary = PeImportLayoutSummary {
         ok: true,
         import_directory_rva: 0u32,
@@ -142,15 +138,15 @@ public machine plan_pe_import_regions(
 
     machine sum_table_bytes(
         counts: @[u64],
-        i: u64,
+        library_index: u64,
         acc: u64
     ) -> |sec|::OptU64
-        requires i <= counts.length
-        terminates?
+        requires library_index <= counts.length
+        terminates by counts.length - library_index
     {
-        transition i < counts.length {
+        transition library_index < counts.length {
             true -> {
-                let c: u64 = counts[i];
+                let c: u64 = counts[library_index];
                 transition c > 100000000u64 {
                     true -> |sec|::OptU64 { some: false, value: 0u64 },
                     _ -> {
@@ -160,7 +156,7 @@ public machine plan_pe_import_regions(
                         let bytes: u64 = s4 + s4;
                         transition bytes > 18446744073709551615u64 - acc {
                             true -> |sec|::OptU64 { some: false, value: 0u64 },
-                            _ -> sum_table_bytes(counts, i + 1u64, acc + bytes)
+                            _ -> sum_table_bytes(counts, library_index + 1u64, acc + bytes)
                         }
                     }
                 }

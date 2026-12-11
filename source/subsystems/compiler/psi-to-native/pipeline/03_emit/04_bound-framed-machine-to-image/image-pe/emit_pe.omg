@@ -125,7 +125,6 @@ public machine emit_pe_container(
     out: @mutable [u8]
 ) -> PeEmitResult
     ensures result.bytes_written <= out.length
-    terminates?
 {
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
     match !plan.ok {

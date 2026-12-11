@@ -77,7 +77,6 @@ pub(crate) fn install_import_thunks(
         return Ok(Vec::new());
     }
     let mut seen_handles = arena::HandleSet::with_capacity(image.symbol_table.imports.len());
-    let mut imports = Vec::with_capacity(image.symbol_table.imports.len());
     for (_, import) in image.symbol_table.imports.iter() {
         if !image.symbol_table.symbols.is_valid(import.symbol_handle) {
             return Err(
@@ -103,13 +102,20 @@ pub(crate) fn install_import_thunks(
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
         }
-        imports.push((import.symbol_handle, import.import.clone()));
     }
-    let mut thunks = Vec::with_capacity(imports.len());
 
-    for (symbol_handle, import) in imports {
+    struct PreparedPeImport {
+        symbol_handle: image::FinalImageSymbolHandle,
+        symbol: String,
+        library: Vec<u8>,
+        lookup: PeImportLookup,
+    }
+
+    let mut prepared = Vec::with_capacity(image.symbol_table.imports.len());
+    for (_, import) in image.symbol_table.imports.iter() {
+        let symbol_handle = import.symbol_handle;
         let symbol = image.symbol_table.symbols.get(symbol_handle).name.clone();
-        let (library, lookup) = match import {
+        let (library, lookup) = match &import.import {
             FinalImageImportPlan::Normalized(target::NormalizedImportLocator::Foreign(locator)) => {
                 if !locator.target().imports_through_pe()
                     || locator.target().native_target() != image.target
@@ -183,12 +189,21 @@ pub(crate) fn install_import_thunks(
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
         }
-        let text_offset = image.install_slot_thunk("PE", symbol_handle)?;
-
-        thunks.push(PeImportThunk {
+        prepared.push(PreparedPeImport {
+            symbol_handle,
             symbol,
             library,
             lookup,
+        });
+    }
+
+    let mut thunks = Vec::with_capacity(prepared.len());
+    for item in prepared {
+        let text_offset = image.install_slot_thunk("PE", item.symbol_handle)?;
+        thunks.push(PeImportThunk {
+            symbol: item.symbol,
+            library: item.library,
+            lookup: item.lookup,
             text_offset,
         });
     }
@@ -218,12 +233,27 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
             iat_size: 0,
         };
     }
-    let mut libraries: Vec<(&[u8], Vec<usize>)> = Vec::new();
-    for (index, import) in imports.iter().enumerate() {
+    struct LibraryGroup<'a> {
+        name: &'a [u8],
+        first_import: usize,
+        last_import: usize,
+        member_count: usize,
+    }
+    let mut libraries: Vec<LibraryGroup<'_>> = Vec::new();
+    let mut next_in_library = vec![usize::MAX; imports.len()];
+    for (import_index, import) in imports.iter().enumerate() {
         let library = import.library.as_slice();
-        match libraries.iter_mut().find(|(name, _)| *name == library) {
-            Some((_, members)) => members.push(index),
-            None => libraries.push((library, vec![index])),
+        if let Some(group) = libraries.iter_mut().find(|group| group.name == library) {
+            next_in_library[group.last_import] = import_index;
+            group.last_import = import_index;
+            group.member_count += 1;
+        } else {
+            libraries.push(LibraryGroup {
+                name: library,
+                first_import: import_index,
+                last_import: import_index,
+                member_count: 1,
+            });
         }
     }
 
@@ -234,23 +264,23 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     // thunk can only load an 8-byte-aligned IAT slot.
     let ilt_region_offset = align_to(descriptor_table_size, 8);
     let mut cursor = ilt_region_offset;
-    for (_, members) in &libraries {
+    for group in &libraries {
         ilt_offsets.push(cursor);
-        cursor += (members.len() + 1) * 8;
+        cursor += (group.member_count + 1) * 8;
     }
     let iat_region_offset = cursor;
     let iat_region_size = iat_region_offset - ilt_region_offset;
     cursor += iat_region_size;
     let mut dll_name_offsets = Vec::with_capacity(libraries.len());
-    for (library, _) in &libraries {
+    for group in &libraries {
         dll_name_offsets.push(cursor);
-        cursor += library.len() + 1;
+        cursor += group.name.len() + 1;
     }
     cursor = align_to(cursor, 2);
     let mut hint_name_offsets = vec![None; imports.len()];
-    for (index, import) in imports.iter().enumerate() {
+    for (import_index, import) in imports.iter().enumerate() {
         if let PeImportLookup::ByName(export) = &import.lookup {
-            hint_name_offsets[index] = Some(cursor);
+            hint_name_offsets[import_index] = Some(cursor);
             cursor = align_to(cursor + 2 + export.len() + 1, 2);
         }
     }
@@ -258,7 +288,7 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     let mut bytes = vec![0; cursor];
 
     let mut iat_table_offsets = vec![0usize; imports.len()];
-    for (library_index, (library, members)) in libraries.iter().enumerate() {
+    for (library_index, group) in libraries.iter().enumerate() {
         let descriptor_offset = library_index * 20;
         let ilt_base = ilt_offsets[library_index];
         let iat_base = ilt_base + iat_region_size;
@@ -270,12 +300,14 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
         write_u32_at(&mut bytes, descriptor_offset + 16, iat_rva);
 
         let name_offset = dll_name_offsets[library_index];
-        bytes[name_offset..name_offset + library.len()].copy_from_slice(library);
+        bytes[name_offset..name_offset + group.name.len()].copy_from_slice(group.name);
 
-        for (slot, import_index) in members.iter().enumerate() {
+        let mut import_index = group.first_import;
+        let mut slot = 0usize;
+        while import_index != usize::MAX {
             let lookup = match (
-                &imports[*import_index].lookup,
-                hint_name_offsets[*import_index],
+                &imports[import_index].lookup,
+                hint_name_offsets[import_index],
             ) {
                 (PeImportLookup::ByName(_), Some(offset)) => u64::from(rdata_rva + offset as u32),
                 (PeImportLookup::ByOrdinal(ordinal), None) => {
@@ -284,9 +316,11 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
                 _ => unreachable!("PE import lookup layout must match its retained case"),
             };
             let slot_offset = iat_base + slot * 8;
-            iat_table_offsets[*import_index] = slot_offset;
+            iat_table_offsets[import_index] = slot_offset;
             write_u64_at(&mut bytes, ilt_base + slot * 8, lookup);
             write_u64_at(&mut bytes, slot_offset, lookup);
+            import_index = next_in_library[import_index];
+            slot += 1;
         }
     }
 

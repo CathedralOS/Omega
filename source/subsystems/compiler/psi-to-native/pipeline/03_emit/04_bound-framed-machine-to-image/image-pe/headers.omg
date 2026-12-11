@@ -81,7 +81,7 @@ machine write_zeros(
     pos: u64,
     remaining: u64
 ) -> |cb|::WriteResult
-    terminates?
+    terminates by remaining
 {
     transition remaining == 0u64 {
         true -> |cb|::WriteResult { ok: true, next_pos: pos },
@@ -99,9 +99,7 @@ machine write_zeros(
 public machine write_dos_header(
     buf: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let mz: [u8; 2] = [77u8, 90u8];
     let r0: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @mz[..]);
     transition r0.ok {
@@ -127,9 +125,7 @@ public machine write_pe_headers(
     buf: @mutable [u8],
     pos: u64,
     input: PeHeaderInput
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let total: u64 = 264u64;
     transition pos > 18446744073709551351u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -159,7 +155,6 @@ public machine write_pe_headers(
         end_pos: u64
     ) -> |cb|::WriteResult
         requires pos <= 18446744073709551351u64
-        terminates?
     {
         let sig: [u8; 4] = [80u8, 69u8, 0u8, 0u8];
         let _sig: |cb|::WriteResult = |cb|::write_bytes(buf, pos, @sig[..]);
@@ -215,9 +210,7 @@ public machine write_section_header(
     raw_size: u32,
     raw_pointer: u32,
     characteristics: u32
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     transition pos > 18446744073709551575u64 {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
         _ -> {
@@ -251,7 +244,6 @@ public machine write_section_header(
         end_pos: u64
     ) -> |cb|::WriteResult
         requires pos <= 18446744073709551575u64
-        terminates?
     {
         let copy_len: u64 = match name.length < 8u64 {
             true -> name.length,
@@ -270,18 +262,18 @@ public machine write_section_header(
         buf: @mutable [u8],
         pos: u64,
         name: @[u8],
-        i: u64,
+        byte_index: u64,
         len: u64
     ) -> |cb|::WriteResult
-        requires i <= len && len <= name.length
-        terminates?
+        requires byte_index <= len && len <= name.length
+        terminates by len - byte_index
     {
-        transition i < len {
+        transition byte_index < len {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, name[i]);
+                let r: |cb|::WriteResult = |cb|::write_byte(buf, pos, name[byte_index]);
                 transition r.ok {
                     false -> r,
-                    _ -> copy_prefix(buf, r.next_pos, name, i + 1u64, len)
+                    _ -> copy_prefix(buf, r.next_pos, name, byte_index + 1u64, len)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
