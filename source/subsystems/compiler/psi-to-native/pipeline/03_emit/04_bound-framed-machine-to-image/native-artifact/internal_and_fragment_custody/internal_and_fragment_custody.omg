@@ -1,0 +1,423 @@
+// Internal boundary call custody and fragment-published foreign call rejoin checks.
+// 1:1 port of native-artifact/src/physical/derivation/{internal_calls,fragment_custody}.rs.
+
+public const SITE_OPERATION: u64 = 0u64;
+public const SITE_EXTERNAL_COMPLETION: u64 = 1u64;
+public const SITE_INVOKE_NO_NORMAL: u64 = 2u64;
+public const SITE_CLEANUP: u64 = 3u64;
+
+public const RES_STATE_UNRESOLVED_IMPORT_V1: u64 = 1u64;
+
+public const DEST_REGISTER: u64 = 0u64;
+public const DEST_OUTGOING_STACK: u64 = 1u64;
+public const DEST_RECORD_FIELD: u64 = 2u64;
+
+public const LOC_REGISTER: u64 = 0u64;
+public const LOC_STACK: u64 = 1u64;
+
+public data CallOriginRecord [copy] {
+    owner_kind: u64;
+    owner_id: u64;
+    instruction_id: u64;
+    block_id: u64;
+    call_target_machine: u64;
+    instruction_callee: u64;
+    retains_owner: bool;
+}
+
+public data PlacedInternalResolution [copy] {
+    caller: u64;
+    owner_kind: u64;
+    owner_id: u64;
+    instruction_id: u64;
+    block_id: u64;
+    callee: u64;
+    field_section_offset: u64;
+}
+
+public data CallStackOwnerRow [copy] {
+    owner_kind: u64;
+    owner_id: u64;
+}
+
+public data ClaimTransferRow [copy] {
+    claim_id: u64;
+    argument_index: u64;
+    segments_hash: u64;
+}
+
+public data CompletionReceiptRow [copy] {
+    claim_id: u64;
+    argument_index: u64;
+    segments_hash: u64;
+}
+
+public data CallbackTargetRow [copy] {
+    target_id: u64;
+    dest_kind: u64;
+    dest_id: u64;
+    is_field_dest: bool;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+    loc_count: u64;
+    loc_kind: u64;
+    loc_register: u64;
+    loc_stack_offset: u64;
+    loc_value_offset: u64;
+    loc_byte_size: u64;
+    loc_alignment: u64;
+    field_layout_hash: u64;
+    has_field_layout: bool;
+}
+
+public data CallbackMaterializationRow [copy] {
+    target_id: u64;
+    dest_kind: u64;
+    register_id: u64;
+    stack_byte_offset: u64;
+    field_layout_hash: u64;
+}
+
+public data PlanCallbackDestRow [copy] {
+    dest_kind: u64;
+    dest_id: u64;
+}
+
+public data ImportFieldResolution [copy] {
+    caller: u64;
+    owner_kind: u64;
+    owner_id: u64;
+    call_function_offset: u64;
+    call_section_offset: u64;
+    call_byte_count: u64;
+    boundary: u64;
+    instruction_id: u64;
+    block_id: u64;
+    ordinal: u64;
+    field_section_offset: u64;
+    state: u64;
+    symbol_id: u64;
+}
+
+public data FixedActivationField [copy] {
+    caller: u64;
+    owner_kind: u64;
+    owner_id: u64;
+    instruction_id: u64;
+    block_id: u64;
+    boundary: u64;
+    ordinal: u64;
+    call_section_offset: u64;
+    field_section_offset: u64;
+}
+
+machine any_owner_matches_loop(
+    owner_kind: u64,
+    owner_id: u64,
+    rows: @[CallStackOwnerRow],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> false,
+        false -> {
+            let row: CallStackOwnerRow = rows[index];
+            match row.owner_kind == owner_kind && row.owner_id == owner_id {
+                true -> true,
+                false -> any_owner_matches_loop(owner_kind, owner_id, rows, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine boundary_internal_call_exists(
+    owner_kind: u64,
+    owner_id: u64,
+    unit_calls: @[CallStackOwnerRow],
+    scalar_calls: @[CallStackOwnerRow]
+) -> bool {
+    match owner_kind == SITE_CLEANUP {
+        true -> false,
+        false -> any_owner_matches_loop(owner_kind, owner_id, unit_calls, 0u64) || any_owner_matches_loop(owner_kind, owner_id, scalar_calls, 0u64)
+    }
+}
+
+data OriginMatch [copy] {
+    ok: bool;
+    instruction_id: u64;
+    block_id: u64;
+}
+
+machine find_sole_origin_loop(
+    owner_kind: u64,
+    owner_id: u64,
+    callee: u64,
+    origins: @[CallOriginRecord],
+    index: u64,
+    found_count: u64,
+    found_ok: bool,
+    found_instr: u64,
+    found_block: u64
+) -> OriginMatch
+    requires index <= origins.length
+    terminates by origins.length - index
+{
+    match found_count >= 2u64 || index >= origins.length {
+        true -> OriginMatch {
+                ok: found_count == 1u64 && found_ok,
+                instruction_id: found_instr,
+                block_id: found_block
+            },
+        false -> {
+            let row: CallOriginRecord = origins[index];
+            match row.owner_kind == owner_kind && row.owner_id == owner_id {
+                false -> find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count, found_ok, found_instr, found_block),
+                true -> {
+                    let row_ok: bool = row.call_target_machine == callee && row.instruction_callee == callee && row.retains_owner;
+                    find_sole_origin_loop(owner_kind, owner_id, callee, origins, index + 1u64, found_count + 1u64, row_ok, row.instruction_id, row.block_id)
+                }
+            }
+        }
+    }
+}
+
+machine find_sole_resolution_loop(
+    caller: u64,
+    owner_kind: u64,
+    owner_id: u64,
+    expected_instr: u64,
+    expected_block: u64,
+    expected_callee: u64,
+    expected_field_offset: u64,
+    resolutions: @[PlacedInternalResolution],
+    index: u64,
+    found_count: u64,
+    found_ok: bool
+) -> bool
+    requires index <= resolutions.length
+    terminates by resolutions.length - index
+{
+    match found_count >= 2u64 || index >= resolutions.length {
+        true -> found_count == 1u64 && found_ok,
+        false -> {
+            let row: PlacedInternalResolution = resolutions[index];
+            match row.caller == caller && row.owner_kind == owner_kind && row.owner_id == owner_id {
+                false ->
+                    find_sole_resolution_loop(
+                        caller,
+                        owner_kind,
+                        owner_id,
+                        expected_instr,
+                        expected_block,
+                        expected_callee,
+                        expected_field_offset,
+                        resolutions,
+                        index + 1u64,
+                        found_count,
+                        found_ok
+                    ),
+                true -> {
+                    let row_ok: bool = row.instruction_id == expected_instr && row.block_id == expected_block && row.callee == expected_callee
+                        && row.field_section_offset == expected_field_offset;
+                    find_sole_resolution_loop(
+                        caller,
+                        owner_kind,
+                        owner_id,
+                        expected_instr,
+                        expected_block,
+                        expected_callee,
+                        expected_field_offset,
+                        resolutions,
+                        index + 1u64,
+                        found_count + 1u64,
+                        row_ok
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine rejoin_call_custody(
+    caller: u64,
+    owner_kind: u64,
+    owner_id: u64,
+    callee: u64,
+    field_offset: u64,
+    origins: @[CallOriginRecord],
+    resolutions: @[PlacedInternalResolution]
+) -> bool {
+    match owner_kind == SITE_CLEANUP {
+        true -> false,
+        false -> {
+            let origin: OriginMatch = find_sole_origin_loop(owner_kind, owner_id, callee, origins, 0u64, 0u64, false, 0u64, 0u64);
+            match origin.ok {
+                false -> false,
+                true ->
+                    find_sole_resolution_loop(
+                        caller,
+                        owner_kind,
+                        owner_id,
+                        origin.instruction_id,
+                        origin.block_id,
+                        callee,
+                        field_offset,
+                        resolutions,
+                        0u64,
+                        0u64,
+                        false
+                    )
+            }
+        }
+    }
+}
+
+machine claim_transfers_match_loop(
+    transfers: @[ClaimTransferRow],
+    receipts: @[CompletionReceiptRow],
+    index: u64
+) -> bool
+    requires transfers.length == receipts.length && index <= transfers.length
+    terminates by transfers.length - index
+{
+    match index >= transfers.length {
+        true -> true,
+        false -> {
+            let t: ClaimTransferRow = transfers[index];
+            let r: CompletionReceiptRow = receipts[index];
+            match t.claim_id == r.claim_id && t.argument_index == r.argument_index && t.segments_hash == r.segments_hash {
+                false -> false,
+                true -> claim_transfers_match_loop(transfers, receipts, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine claim_transfers_match_receipts(
+    transfers: @[ClaimTransferRow],
+    receipts: @[CompletionReceiptRow]
+) -> bool {
+    match transfers.length == receipts.length {
+        false -> false,
+        true -> claim_transfers_match_loop(transfers, receipts, 0u64)
+    }
+}
+
+machine count_plan_dest_matches_loop(
+    dest_kind: u64,
+    dest_id: u64,
+    plan_dests: @[PlanCallbackDestRow],
+    index: u64,
+    matches: u64
+) -> u64
+    requires index <= plan_dests.length
+    terminates by plan_dests.length - index
+{
+    match matches >= 2u64 || index >= plan_dests.length {
+        true -> matches,
+        false -> {
+            let row: PlanCallbackDestRow = plan_dests[index];
+            let next: u64 = match row.dest_kind == dest_kind && row.dest_id == dest_id {
+                true -> matches + 1u64,
+                false -> matches
+            };
+            count_plan_dest_matches_loop(dest_kind, dest_id, plan_dests, index + 1u64, next)
+        }
+    }
+}
+
+machine callback_materialization_entry_ok(
+    cb: CallbackTargetRow,
+    mat: CallbackMaterializationRow,
+    plan_dests: @[PlanCallbackDestRow]
+) -> bool {
+    let base_ok: bool = cb.target_id == mat.target_id && cb.loc_count == 1u64 && count_plan_dest_matches_loop(cb.dest_kind, cb.dest_id, plan_dests, 0u64, 0u64) == 1u64;
+    match base_ok {
+        false -> false,
+        true ->
+            match mat.dest_kind == DEST_REGISTER {
+                true ->
+                    cb.loc_kind == LOC_REGISTER && cb.loc_register == mat.register_id && cb.loc_value_offset == 0u64 && cb.loc_byte_size == cb.shape_byte_size,
+                false ->
+                    match mat.dest_kind == DEST_OUTGOING_STACK {
+                        true ->
+                            cb.loc_kind == LOC_STACK && cb.loc_stack_offset == mat.stack_byte_offset && cb.loc_value_offset == 0u64 && cb.loc_byte_size == cb.shape_byte_size
+                                && cb.loc_alignment == cb.shape_alignment,
+                        false ->
+                            match mat.dest_kind == DEST_RECORD_FIELD {
+                                true ->
+                                    cb.is_field_dest && cb.has_field_layout && cb.field_layout_hash == mat.field_layout_hash && cb.loc_kind == LOC_REGISTER
+                                        && cb.loc_register == mat.register_id && cb.loc_value_offset == 0u64 && cb.loc_byte_size == cb.shape_byte_size,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine callback_rejoin_loop(
+    callbacks: @[CallbackTargetRow],
+    materializations: @[CallbackMaterializationRow],
+    plan_dests: @[PlanCallbackDestRow],
+    index: u64
+) -> bool
+    requires callbacks.length == materializations.length && index <= callbacks.length
+    terminates by callbacks.length - index
+{
+    match index >= callbacks.length {
+        true -> true,
+        false ->
+            match callback_materialization_entry_ok(callbacks[index], materializations[index], plan_dests) {
+                false -> false,
+                true -> callback_rejoin_loop(callbacks, materializations, plan_dests, index + 1u64)
+            }
+    }
+}
+
+public machine fragment_callback_materialization_rejoin(
+    callbacks: @[CallbackTargetRow],
+    materializations: @[CallbackMaterializationRow],
+    plan_dests: @[PlanCallbackDestRow]
+) -> bool {
+    match callbacks.length == materializations.length && materializations.length == plan_dests.length {
+        false -> false,
+        true -> callback_rejoin_loop(callbacks, materializations, plan_dests, 0u64)
+    }
+}
+
+public machine validate_import_field_resolution(
+    res: ImportFieldResolution,
+    caller: u64,
+    owner_kind: u64,
+    owner_id: u64,
+    call_fn_offset: u64,
+    call_sec_offset: u64,
+    call_byte_count: u64,
+    boundary: u64,
+    instruction_id: u64,
+    block_id: u64,
+    ordinal: u64,
+    foreign_text_offset: u64
+) -> bool {
+    res.caller == caller && res.owner_kind == owner_kind && res.owner_id == owner_id && res.call_function_offset == call_fn_offset && res.call_section_offset == call_sec_offset
+        && res.call_byte_count == call_byte_count && res.boundary == boundary && res.instruction_id == instruction_id && res.block_id == block_id
+        && res.ordinal == ordinal && res.field_section_offset == foreign_text_offset && res.state == RES_STATE_UNRESOLVED_IMPORT_V1
+}
+
+public machine validate_fixed_activation_field(
+    field: FixedActivationField,
+    caller: u64,
+    owner_kind: u64,
+    owner_id: u64,
+    instruction_id: u64,
+    block_id: u64,
+    boundary: u64,
+    ordinal: u64,
+    call_sec_offset: u64,
+    foreign_text_offset: u64
+) -> bool {
+    field.caller == caller && field.owner_kind == owner_kind && field.owner_id == owner_id && field.instruction_id == instruction_id && field.block_id == block_id
+        && field.boundary == boundary && field.ordinal == ordinal && field.call_section_offset == call_sec_offset && field.field_section_offset == foreign_text_offset
+}

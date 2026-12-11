@@ -1,0 +1,8 @@
+use internal_and_fragment_custody_test.omg as ifctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_internal_and_fragment_custody" };
+    _ = builder.tests.group::<|ifctest|::InternalAndFragmentCustodyTests::run>();
+}

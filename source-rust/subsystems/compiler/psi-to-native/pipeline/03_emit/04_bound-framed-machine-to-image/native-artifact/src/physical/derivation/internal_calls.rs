@@ -220,7 +220,7 @@ pub(super) fn derive_boundary_internal_call_child(
     if !retains_owner {
         return Err("selected boundary internal call left its function provenance");
     }
-    let calls = function
+    let mut calls = function
         .unit_call_stacks
         .iter()
         .map(InternalCallRow::Unit)
@@ -230,30 +230,29 @@ pub(super) fn derive_boundary_internal_call_child(
                 .iter()
                 .map(InternalCallRow::Scalar),
         )
-        .filter(|call| call.owner() == CallSiteOwner::from(occurrence.invocation_site()))
-        .collect::<Vec<_>>();
-    let [call] = calls.as_slice() else {
-        return if calls.is_empty() {
-            Ok(None)
-        } else {
-            Err("selected boundary internal call rejoins duplicate call custody")
-        };
+        .filter(|call| call.owner() == CallSiteOwner::from(occurrence.invocation_site()));
+    let Some(call) = calls.next() else {
+        return Ok(None);
     };
+    if calls.next().is_some() {
+        return Err("selected boundary internal call rejoins duplicate call custody");
+    }
     let record = rejoin_call_custody(
         fragment_publication.ok_or("selected boundary internal call lacks fragment custody")?,
         occurrence,
         call.target(),
         call.text_offset(),
     )?;
-    if record.claim_transfers
-        != completion_receipts
+    if record.claim_transfers.len() != completion_receipts.len()
+        || !record
+            .claim_transfers
             .iter()
-            .map(|receipt| terminal_psi::ClaimTransfer {
-                claim: receipt.claim,
-                argument_index: receipt.argument_index,
-                path: receipt.path.clone(),
+            .zip(completion_receipts)
+            .all(|(transfer, receipt)| {
+                transfer.claim == receipt.claim
+                    && transfer.argument_index == receipt.argument_index
+                    && transfer.path == receipt.path
             })
-            .collect::<Vec<_>>()
     {
         return Err("selected boundary internal call changed its completion transfers");
     }
@@ -274,13 +273,12 @@ pub(super) fn derive_boundary_internal_call_child(
     {
         return Err("installed provider internal call changed its selection or completion custody");
     }
-    let conformances = module
+    let mut conformances = module
         .interfaces
         .provider_candidates
         .iter()
-        .filter(|conformance| *conformance == provider)
-        .collect::<Vec<_>>();
-    let [conformance] = conformances.as_slice() else {
+        .filter(|conformance| *conformance == provider);
+    let (Some(conformance), None) = (conformances.next(), conformances.next()) else {
         return Err("installed provider internal call cannot rejoin one provider conformance");
     };
     if module.identities.text(conformance.requirement_identity) != Some(requirement_identity) {
