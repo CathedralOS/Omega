@@ -1,0 +1,256 @@
+use text_framing.omg as fr;
+use source_and_requests.omg as sr;
+
+public trait SubjectTextFramingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine b32_4(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            a,
+            b,
+            c,
+            d,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 4u64
+    }
+}
+
+machine b32_6(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    e: u8,
+    f: u8
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 6u64
+    }
+}
+
+public machine test_writer_coalesced_runs_verifying_and_escapes()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
+    let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
+    |fr|::writer_row1(@mutable w, label, ascii6);
+    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+    // "name \"kernel\"\n" => 14 bytes.
+    // append calls: label(1) + " \""(1) + coalesced "kernel"(1) + "\""(1) + "\n"(1) = 5 calls (not 10!)
+    assert_true(w.position == 14u64);
+    assert_true(w.append_calls == 5u64);
+
+    // Verifying writer accepts identical canonical output and rejects mutations.
+    mutable v_ok: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, w.position, 512u64);
+    |fr|::writer_row1(@mutable v_ok, label, ascii6);
+    assert_true(|fr|::writer_finish(@mutable v_ok) == |fr|::ERR_OK);
+
+    mutable v_bad: |fr|::WriterState = |fr|::writer_verifying(160u64, w.buf, w.position, 512u64);
+    |fr|::writer_row1(@mutable v_bad, label, label);
+    assert_true(|fr|::writer_finish(@mutable v_bad) == |fr|::ERR_NOT_CANONICAL);
+
+    // Escaped value: a"b\c\n (6 bytes -> "a\"b\\c\x0a" = 10 escaped bytes)
+    mutable w_esc: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let raw_esc: |fr|::Bytes32 = b32_6(97u8, 34u8, 98u8, 92u8, 99u8, 10u8);
+    |fr|::writer_row1(@mutable w_esc, label, raw_esc);
+    assert_true(|fr|::writer_finish(@mutable w_esc) == |fr|::ERR_OK);
+    // "name \"a\\\"b\\\\c\\x0a\"\n" => 4 + 2 + 11 + 1 + 1 = 19 bytes
+    assert_true(w_esc.position == 19u64);
+
+    // Read back escaped value via Reader -> pass2_decodes > 0 and exact bytes preserved.
+    mutable r_esc: |fr|::ReaderState = |fr|::reader_new(w_esc.buf, w_esc.position, 160u64, 512u64);
+    assert_true(|fr|::reader_expect(@mutable r_esc, label) == |fr|::ERR_OK);
+    let dec: |fr|::BytesResult = |fr|::reader_bytes(@mutable r_esc, 32u64);
+    assert_true(dec.err == |fr|::ERR_OK);
+    assert_true(|fr|::bytes32_eq(dec.bytes, raw_esc));
+    assert_true(r_esc.pass2_decodes == 6u64);
+    assert_true(|fr|::reader_finish(@mutable r_esc) == |fr|::ERR_OK);
+}
+
+public machine test_reader_fast_copy_and_single_pass_number()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
+    let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
+    |fr|::writer_row1(@mutable w, label, ascii6);
+    |fr|::writer_number(@mutable w, b32_4(112u8, 107u8, 103u8, 115u8), 42u64);
+    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+
+    mutable r: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 512u64);
+    assert_true(|fr|::reader_expect(@mutable r, label) == |fr|::ERR_OK);
+    let val: |fr|::BytesResult = |fr|::reader_bytes(@mutable r, 32u64);
+    assert_true(val.err == |fr|::ERR_OK);
+    assert_true(|fr|::bytes32_eq(val.bytes, ascii6));
+    // Unescaped string takes fast-copy path: 0 pass-2 decodes!
+    assert_true(r.pass2_decodes == 0u64);
+
+    assert_true(|fr|::reader_expect(@mutable r, b32_4(112u8, 107u8, 103u8, 115u8)) == |fr|::ERR_OK);
+    let num: |fr|::NumberResult = |fr|::reader_number(@mutable r, 100u64);
+    assert_true(num.err == |fr|::ERR_OK);
+    assert_true(num.value == 42u64);
+    assert_true(|fr|::reader_finish(@mutable r) == |fr|::ERR_OK);
+
+    // Single-pass number error precedence: non-digit after overflow -> ERR_INVALID_COUNT!
+    mutable buf_bad: [u8; 160] = |fr|::zero160();
+    // "99999999999x" (12 bytes): overflows 1e9 bound at digit 10, then sees 'x'
+    buf_bad[0u64] = 57u8;
+    buf_bad[1u64] = 57u8;
+    buf_bad[2u64] = 57u8;
+    buf_bad[3u64] = 57u8;
+    buf_bad[4u64] = 57u8;
+    buf_bad[5u64] = 57u8;
+    buf_bad[6u64] = 57u8;
+    buf_bad[7u64] = 57u8;
+    buf_bad[8u64] = 57u8;
+    buf_bad[9u64] = 57u8;
+    buf_bad[10u64] = 57u8;
+    buf_bad[11u64] = 120u8;
+    mutable r_bad: |fr|::ReaderState = |fr|::reader_new(buf_bad, 12u64, 160u64, 512u64);
+    let bad_res: |fr|::NumberResult = |fr|::reader_number(@mutable r_bad, 1000u64);
+    assert_true(bad_res.err == |fr|::ERR_INVALID_COUNT);
+
+    // Remaining framing check: count=50 with only 1 byte left -> ERR_COUNT_REMAINING
+    mutable buf_rem: [u8; 160] = |fr|::zero160();
+    buf_rem[0u64] = 53u8;
+    buf_rem[1u64] = 48u8;
+    buf_rem[2u64] = 10u8;
+    mutable r_rem: |fr|::ReaderState = |fr|::reader_new(buf_rem, 3u64, 160u64, 512u64);
+    let rem_res: |fr|::NumberResult = |fr|::reader_count(@mutable r_rem, 100u64);
+    assert_true(rem_res.err == |fr|::ERR_COUNT_REMAINING);
+}
+
+public machine test_source_resolution_and_request_roundtrip()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    let res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+        kind: |sr|::RES_WORKSPACE,
+        commit: [0u8, 0u8, 0u8, 0u8],
+        tree: [0u8, 0u8, 0u8, 0u8],
+        content: [18u8, 52u8, 171u8, 205u8]
+    };
+    let req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_PATH,
+        field_a: b32_4(108u8, 105u8, 98u8, 49u8),
+        field_b: |fr|::empty_bytes32(),
+        selection_kind: |sr|::SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: true,
+        alias_name: b32_4(99u8, 111u8, 114u8, 101u8)
+    };
+
+    mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |sr|::write_resolution(@mutable w, res);
+    |sr|::write_request(@mutable w, req);
+    assert_true(|fr|::writer_finish(@mutable w) == |fr|::ERR_OK);
+    // Budget charged includes the preserved 64-byte digest charge plus writer capacity.
+    assert_true(w.budget_used >= 64u64);
+
+    mutable r: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 512u64);
+    let r_res: |sr|::ReadResolutionResult = |sr|::read_resolution(@mutable r);
+    assert_true(r_res.err == |fr|::ERR_OK);
+    assert_true(r_res.kind == |sr|::RES_WORKSPACE);
+    assert_true(|fr|::bytes32_eq(r_res.content_hex, |fr|::encode_hex4(res.content)));
+
+    let r_req: |sr|::ReadDepRequestResult = |sr|::read_request(@mutable r, 32u64);
+    assert_true(r_req.err == |fr|::ERR_OK);
+    assert_true(r_req.record.kind == |sr|::REQ_PATH);
+    assert_true(|fr|::bytes32_eq(r_req.record.field_a, req.field_a));
+    assert_true(r_req.record.has_alias);
+    assert_true(|fr|::bytes32_eq(r_req.record.alias_name, req.alias_name));
+    assert_true(r.pass2_decodes == 0u64);
+    assert_true(|fr|::reader_finish(@mutable r) == |fr|::ERR_OK);
+}
