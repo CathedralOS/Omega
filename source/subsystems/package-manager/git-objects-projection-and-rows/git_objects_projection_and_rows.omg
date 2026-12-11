@@ -233,41 +233,99 @@ public machine plan_member_projection(
     }
 }
 
-machine bitmask_from_ids_loop(
-    ids: @[u64; 8],
-    count: u64,
-    idx: u64,
-    mask: u64,
-    rem: u64
+machine merge_sorted_union_loop(
+    declaration_ids: @[u64; 8],
+    declaration_count: u64,
+    declaration_index: u64,
+    member_blob_ids: @[u64; 8],
+    member_count: u64,
+    member_index: u64,
+    unique_count: u64,
+    remaining_steps: u64
 ) -> u64
-    terminates by rem
+    terminates by remaining_steps
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
-        true -> mask,
+    let has_decl: bool = declaration_index < declaration_count && declaration_index < 8u64;
+    let has_member: bool = member_index < member_count && member_index < 8u64;
+    transition (remaining_steps == 0u64 || (!has_decl && !has_member)) {
+        true -> unique_count,
         false -> {
-            let bit: u64 = 1u64 << (ids[idx] & 31u64);
-            bitmask_from_ids_loop(ids, count, idx + 1u64, mask | bit, rem - 1u64)
+            transition (has_decl && has_member) {
+                true -> {
+                    let decl_id: u64 = declaration_ids[declaration_index];
+                    let member_id: u64 = member_blob_ids[member_index];
+                    transition (decl_id < member_id) {
+                        true ->
+                            merge_sorted_union_loop(
+                                declaration_ids,
+                                declaration_count,
+                                declaration_index + 1u64,
+                                member_blob_ids,
+                                member_count,
+                                member_index,
+                                (unique_count & 255u64) + 1u64,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            transition (decl_id > member_id) {
+                                true ->
+                                    merge_sorted_union_loop(
+                                        declaration_ids,
+                                        declaration_count,
+                                        declaration_index,
+                                        member_blob_ids,
+                                        member_count,
+                                        member_index + 1u64,
+                                        (unique_count & 255u64) + 1u64,
+                                        remaining_steps - 1u64
+                                    ),
+                                false ->
+                                    merge_sorted_union_loop(
+                                        declaration_ids,
+                                        declaration_count,
+                                        declaration_index + 1u64,
+                                        member_blob_ids,
+                                        member_count,
+                                        member_index + 1u64,
+                                        (unique_count & 255u64) + 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (has_decl) {
+                        true ->
+                            merge_sorted_union_loop(
+                                declaration_ids,
+                                declaration_count,
+                                declaration_index + 1u64,
+                                member_blob_ids,
+                                member_count,
+                                member_index,
+                                (unique_count & 255u64) + 1u64,
+                                remaining_steps - 1u64
+                            ),
+                        false ->
+                            merge_sorted_union_loop(
+                                declaration_ids,
+                                declaration_count,
+                                declaration_index,
+                                member_blob_ids,
+                                member_count,
+                                member_index + 1u64,
+                                (unique_count & 255u64) + 1u64,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
         }
     }
 }
 
-machine popcount32_loop(
-    mask: u64,
-    idx: u64,
-    acc: u64,
-    rem: u64
-) -> u64
-    terminates by rem
-{
-    transition (rem == 0u64 || idx >= 32u64) {
-        true -> acc,
-        false -> {
-            let bit: u64 = (mask >>(idx & 31u64)) & 1u64;
-            popcount32_loop(mask, idx + 1u64, (acc & 255u64) + bit, rem - 1u64)
-        }
-    }
-}
-
+// Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union.
 public machine merge_selected_payload_paths(
     decl_ids: @[u64; 8],
     raw_decl_count: u64,
@@ -275,13 +333,112 @@ public machine merge_selected_payload_paths(
     raw_member_count: u64,
     max_entries: u64
 ) -> PayloadSelectPlan {
-    let dc: u64 = cap_u64(raw_decl_count, 8u64);
-    let mc: u64 = cap_u64(raw_member_count, 8u64);
-    let m1: u64 = bitmask_from_ids_loop(decl_ids, dc, 0u64, 0u64, 8u64);
-    let combined: u64 = bitmask_from_ids_loop(member_blob_ids, mc, 0u64, m1, 8u64);
-    let unique: u64 = popcount32_loop(combined, 0u64, 0u64, 32u64);
+    let decl_count: u64 = cap_u64(raw_decl_count, 8u64);
+    let member_count: u64 = cap_u64(raw_member_count, 8u64);
+    let unique: u64 = merge_sorted_union_loop(decl_ids, decl_count, 0u64, member_blob_ids, member_count, 0u64, 0u64, 16u64);
     transition (unique > max_entries) {
         true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
         false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
     }
+}
+
+public const HYDRATE_OK: u64 = 0u64;
+public const HYDRATE_ERR_MISSING_BLOB: u64 = 1u64;
+
+public data HydrationResult [copy] {
+    status: u64;
+    hydrated_blobs: u64;
+}
+
+machine hydrate_member_merge_loop(
+    member_ids: @[u64; 8],
+    member_kinds: @[u64; 8],
+    member_count: u64,
+    member_index: u64,
+    opened_ids: @[u64; 8],
+    opened_count: u64,
+    opened_index: u64,
+    hydrated_blobs: u64,
+    remaining_steps: u64
+) -> HydrationResult
+    terminates by remaining_steps
+{
+    transition (remaining_steps == 0u64 || member_index >= member_count || member_index >= 8u64) {
+        true -> HydrationResult { status: HYDRATE_OK, hydrated_blobs: hydrated_blobs },
+        false -> {
+            transition (!carries_blob(member_kinds[member_index])) {
+                true ->
+                    hydrate_member_merge_loop(
+                        member_ids,
+                        member_kinds,
+                        member_count,
+                        member_index + 1u64,
+                        opened_ids,
+                        opened_count,
+                        opened_index,
+                        hydrated_blobs,
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    transition (opened_index >= opened_count || opened_index >= 8u64) {
+                        true -> HydrationResult {
+                                status: HYDRATE_ERR_MISSING_BLOB,
+                                hydrated_blobs: hydrated_blobs
+                            },
+                        false -> {
+                            let target_id: u64 = member_ids[member_index];
+                            let opened_id: u64 = opened_ids[opened_index];
+                            transition (opened_id < target_id) {
+                                true ->
+                                    hydrate_member_merge_loop(
+                                        member_ids,
+                                        member_kinds,
+                                        member_count,
+                                        member_index,
+                                        opened_ids,
+                                        opened_count,
+                                        opened_index + 1u64,
+                                        hydrated_blobs,
+                                        remaining_steps - 1u64
+                                    ),
+                                false -> {
+                                    transition (opened_id == target_id) {
+                                        true ->
+                                            hydrate_member_merge_loop(
+                                                member_ids,
+                                                member_kinds,
+                                                member_count,
+                                                member_index + 1u64,
+                                                opened_ids,
+                                                opened_count,
+                                                opened_index + 1u64,
+                                                (hydrated_blobs & 255u64) + 1u64,
+                                                remaining_steps - 1u64
+                                            ),
+                                        false -> HydrationResult {
+                                                status: HYDRATE_ERR_MISSING_BLOB,
+                                                hydrated_blobs: hydrated_blobs
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration.
+public machine hydrate_projected_member_entries(
+    member_ids: @[u64; 8],
+    member_kinds: @[u64; 8],
+    raw_member_count: u64,
+    opened_ids: @[u64; 8],
+    raw_opened_count: u64
+) -> HydrationResult {
+    let member_count: u64 = cap_u64(raw_member_count, 8u64);
+    let opened_count: u64 = cap_u64(raw_opened_count, 8u64);
+    hydrate_member_merge_loop(member_ids, member_kinds, member_count, 0u64, opened_ids, opened_count, 0u64, 0u64, 16u64)
 }

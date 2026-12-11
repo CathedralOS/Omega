@@ -151,4 +151,33 @@ public machine test_payload_union_dedup_and_entry_cap()
     let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 4u64);
     assert_eq_u64(over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
     assert_eq_u64(over.unique_count, 5u64);
+
+    // Works for arbitrary u64 IDs beyond 32 (sorted two-pointer union)
+    let large_decls: [u64; 8] = [1000u64, 5000u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let large_blobs: [u64; 8] = [2000u64, 5000u64, 9000u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let large_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@large_decls, 2u64, @large_blobs, 3u64, 8u64);
+    assert_eq_u64(large_ok.status, |gopr|::SELECT_OK);
+    assert_eq_u64(large_ok.unique_count, 4u64);
+
+    // O(M + N) two-pointer member hydration skips Tree rows and matches opened blobs
+    let member_ids: [u64; 8] = [100u64, 200u64, 300u64, 400u64, 0u64, 0u64, 0u64, 0u64];
+    let member_kinds: [u64; 8] = [
+        |gopr|::KIND_TREE,
+        |gopr|::KIND_FILE,
+        |gopr|::KIND_TREE,
+        |gopr|::KIND_SYMLINK,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let opened_ids: [u64; 8] = [50u64, 200u64, 250u64, 400u64, 500u64, 0u64, 0u64, 0u64];
+    let hydrated_ok: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @opened_ids, 5u64);
+    assert_eq_u64(hydrated_ok.status, |gopr|::HYDRATE_OK);
+    assert_eq_u64(hydrated_ok.hydrated_blobs, 2u64);
+
+    // Missing blob rejected cleanly
+    let opened_missing: [u64; 8] = [50u64, 200u64, 500u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let hydrated_err: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @opened_missing, 3u64);
+    assert_eq_u64(hydrated_err.status, |gopr|::HYDRATE_ERR_MISSING_BLOB);
 }
