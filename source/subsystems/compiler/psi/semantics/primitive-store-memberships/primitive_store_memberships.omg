@@ -1,0 +1,556 @@
+// Intrinsic scalar-restriction memberships, primitive-store byte narrowing,
+// and prerequisite domain closure checks.
+// Mirrors source-rust/subsystems/compiler/psi/semantics/src/descriptors/primitive_store_memberships/.
+
+public const BYTE_PRED_NONE: u64 = 0u64;
+public const BYTE_PRED_ASCII: u64 = 1u64;
+public const BYTE_PRED_NO_NUL: u64 = 2u64;
+public const BYTE_PRED_UTF8: u64 = 4u64;
+
+public const STORE_RESTR_OK_UNCONSTRAINED: u64 = 0u64;
+public const STORE_RESTR_OK_EXISTING_SCALAR: u64 = 1u64;
+public const STORE_RESTR_OK_BYTE_BOUNDS: u64 = 2u64;
+public const STORE_RESTR_ERR_CONFLICT: u64 = 3u64;
+
+public data DomainDeclRow [copy] {
+    domain_id: u64;
+    carrier_id: u64;
+    semantic_id: u64;
+    complete_predicate_theory: bool;
+    has_required_memberships: bool;
+    has_establishment_routes: bool;
+    has_content_projection: bool;
+    byte_pred_mask: u64;
+    // Closed scalar refinement interval [min_val, max_val] when present.
+    has_scalar_refinement: bool;
+    scalar_carrier: u64;
+    ref_min: u64;
+    ref_max: u64;
+    // Prerequisite semantic domain range for closure checks.
+    prereq_start: u64;
+    prereq_len: u64;
+    prereqs_present: bool;
+}
+
+public data ScalarRestrictionRow [copy] {
+    restriction_id: u64;
+    scalar_carrier: u64;
+    min_val: u64;
+    max_val: u64;
+}
+
+public data IntrinsicPlanRow [copy] {
+    domain_id: u64;
+    carrier_id: u64;
+    entail_start: u64;
+    entail_len: u64;
+}
+
+public data PrepareResult [copy] {
+    plan_len: u64;
+    entail_len: u64;
+}
+
+public data StoreByteRestriction [copy] {
+    status: u64;
+    min_byte: u64;
+    max_byte: u64;
+}
+
+public data ClosureResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// --- IntrinsicMemberships::prepare & entails ---
+
+machine count_domain_id_loop(
+    domains: @[DomainDeclRow],
+    target_id: u64,
+    idx: u64,
+    hits: u64
+) -> u64
+    requires idx <= domains.length && hits <= idx
+    terminates by domains.length - idx
+{
+    match idx < domains.length {
+        false -> hits,
+        true -> {
+            let next_hits: u64 = match domains[idx].domain_id == target_id {
+                true -> hits + 1u64,
+                false -> hits
+            };
+            count_domain_id_loop(domains, target_id, idx + 1u64, next_hits)
+        }
+    }
+}
+
+public machine interval_entails(
+    actual_min: u64,
+    actual_max: u64,
+    req_min: u64,
+    req_max: u64
+) -> bool {
+    actual_min <= actual_max && actual_min >= req_min && actual_max <= req_max
+}
+
+machine collect_entailing_restrictions_loop(
+    restrictions: @[ScalarRestrictionRow],
+    idx: u64,
+    scalar_carrier: u64,
+    req_min: u64,
+    req_max: u64,
+    entail_out: @mutable [u64],
+    entail_len: u64
+) -> u64
+    requires idx <= restrictions.length && entail_len <= entail_out.length
+    ensures result <= entail_out.length
+    terminates by restrictions.length - idx
+{
+    match idx < restrictions.length {
+        false -> entail_len,
+        true -> {
+            let r: ScalarRestrictionRow = restrictions[idx];
+            let matches: bool = r.scalar_carrier == scalar_carrier && interval_entails(r.min_val, r.max_val, req_min, req_max);
+            match matches && entail_len < entail_out.length {
+                true -> {
+                    entail_out[entail_len] = r.restriction_id;
+                    collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len + 1u64)
+                },
+                false -> collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len)
+            }
+        }
+    }
+}
+
+machine prepare_intrinsic_loop(
+    domains: @[DomainDeclRow],
+    restrictions: @[ScalarRestrictionRow],
+    idx: u64,
+    plan_out: @mutable [IntrinsicPlanRow],
+    plan_len: u64,
+    entail_out: @mutable [u64],
+    entail_len: u64
+) -> PrepareResult
+    requires idx <= domains.length && plan_len <= plan_out.length && entail_len <= entail_out.length
+    ensures result.plan_len <= plan_out.length
+    terminates by domains.length - idx
+{
+    match idx < domains.length {
+        false -> PrepareResult { plan_len: plan_len, entail_len: entail_len },
+        true -> {
+            let d: DomainDeclRow = domains[idx];
+            let eligible: bool = d.complete_predicate_theory && !d.has_required_memberships && !d.has_establishment_routes && !d.has_content_projection
+                && d.byte_pred_mask == BYTE_PRED_NONE && d.has_scalar_refinement && count_domain_id_loop(domains, d.domain_id, 0u64, 0u64) == 1u64;
+            match eligible && plan_len < plan_out.length {
+                false -> prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len, entail_out, entail_len),
+                true -> {
+                    let next_entail: u64 = collect_entailing_restrictions_loop(
+                        restrictions,
+                        0u64,
+                        d.scalar_carrier,
+                        d.ref_min,
+                        d.ref_max,
+                        entail_out,
+                        entail_len
+                    );
+                    let added: u64 = match next_entail >= entail_len {
+                        true -> next_entail - entail_len,
+                        false -> 0u64
+                    };
+                    plan_out[plan_len] = IntrinsicPlanRow {
+                        domain_id: d.domain_id,
+                        carrier_id: d.carrier_id,
+                        entail_start: entail_len,
+                        entail_len: added
+                    };
+                    prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len + 1u64, entail_out, next_entail)
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_intrinsic_memberships(
+    domains: @[DomainDeclRow],
+    restrictions: @[ScalarRestrictionRow],
+    plan_out: @mutable [IntrinsicPlanRow],
+    entail_out: @mutable [u64]
+) -> PrepareResult
+    ensures result.plan_len <= plan_out.length
+{
+    prepare_intrinsic_loop(domains, restrictions, 0u64, plan_out, 0u64, entail_out, 0u64)
+}
+
+machine u64_range_contains(
+    buf: @[u64],
+    idx: u64,
+    end: u64,
+    target: u64
+) -> bool
+    requires idx <= end && end <= buf.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> false,
+        true ->
+            match buf[idx] == target {
+                true -> true,
+                false -> u64_range_contains(buf, idx + 1u64, end, target)
+            }
+    }
+}
+
+machine find_plan_row_loop(
+    plan: @[IntrinsicPlanRow],
+    plan_len: u64,
+    idx: u64,
+    domain_id: u64
+) -> u64
+    requires idx <= plan_len && plan_len <= plan.length
+    terminates by plan_len - idx
+{
+    match idx < plan_len {
+        false -> plan_len,
+        true ->
+            match plan[idx].domain_id == domain_id {
+                true -> idx,
+                false -> find_plan_row_loop(plan, plan_len, idx + 1u64, domain_id)
+            }
+    }
+}
+
+public machine intrinsic_entails(
+    plan: @[IntrinsicPlanRow],
+    plan_len: u64,
+    entail_ids: @[u64],
+    path_carrier: u64,
+    restriction_id: u64,
+    membership_id: u64
+) -> bool
+    requires plan_len <= plan.length
+{
+    let pos: u64 = find_plan_row_loop(plan, plan_len, 0u64, membership_id);
+    match pos < plan_len {
+        false -> false,
+        true -> {
+            let row: IntrinsicPlanRow = plan[pos];
+            match row.carrier_id == path_carrier && row.entail_start <= entail_ids.length && row.entail_len <= entail_ids.length - row.entail_start {
+                false -> false,
+                true -> u64_range_contains(entail_ids, row.entail_start, row.entail_start + row.entail_len, restriction_id)
+            }
+        }
+    }
+}
+
+// --- Primitive store byte-predicate narrowing (primitive_store_restriction) ---
+
+public machine narrow_byte_store_restriction(
+    has_existing_scalar: bool,
+    enclosing_pred_mask: u64
+) -> StoreByteRestriction {
+    let ascii: bool = (enclosing_pred_mask & BYTE_PRED_ASCII) != 0u64;
+    let nonzero: bool = (enclosing_pred_mask & BYTE_PRED_NO_NUL) != 0u64;
+    match !ascii && !nonzero {
+        true ->
+            match has_existing_scalar {
+                true -> StoreByteRestriction {
+                        status: STORE_RESTR_OK_EXISTING_SCALAR,
+                        min_byte: 0u64,
+                        max_byte: 255u64
+                    },
+                false -> StoreByteRestriction {
+                        status: STORE_RESTR_OK_UNCONSTRAINED,
+                        min_byte: 0u64,
+                        max_byte: 255u64
+                    }
+            },
+        false ->
+            match has_existing_scalar {
+                true -> StoreByteRestriction {
+                        status: STORE_RESTR_ERR_CONFLICT,
+                        min_byte: 0u64,
+                        max_byte: 0u64
+                    },
+                false -> {
+                    let lo: u64 = match nonzero {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let hi: u64 = match ascii {
+                        true -> 127u64,
+                        false -> 255u64
+                    };
+                    StoreByteRestriction {
+                        status: STORE_RESTR_OK_BYTE_BOUNDS,
+                        min_byte: lo,
+                        max_byte: hi
+                    }
+                }
+            }
+    }
+}
+
+// --- scalar::required_domains closure (cycle-checked, strictly sorted prereqs) ---
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine find_unique_domain_by_semantic_loop(
+    domains: @[DomainDeclRow],
+    carrier_id: u64,
+    semantic_id: u64,
+    idx: u64,
+    hits: u64,
+    found_slot: u64
+) -> u64
+    requires idx <= domains.length && hits <= idx
+    terminates by domains.length - idx
+{
+    match idx < domains.length {
+        false ->
+            match hits == 1u64 {
+                true -> found_slot,
+                false -> domains.length
+            },
+        true -> {
+            let d: DomainDeclRow = domains[idx];
+            match d.carrier_id == carrier_id && d.semantic_id == semantic_id {
+                true -> find_unique_domain_by_semantic_loop(domains, carrier_id, semantic_id, idx + 1u64, hits + 1u64, idx),
+                false -> find_unique_domain_by_semantic_loop(domains, carrier_id, semantic_id, idx + 1u64, hits, found_slot)
+            }
+        }
+    }
+}
+
+machine prereqs_strictly_sorted_loop(
+    prereqs: @[u64],
+    idx: u64,
+    end: u64,
+    has_prev: bool,
+    prev: u64
+) -> bool
+    requires idx <= end && end <= prereqs.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true -> {
+            let cur: u64 = prereqs[idx];
+            match has_prev && prev >= cur {
+                true -> false,
+                false -> prereqs_strictly_sorted_loop(prereqs, idx + 1u64, end, true, cur)
+            }
+        }
+    }
+}
+
+data PushPrereqsResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
+machine push_prereqs_rev_loop(
+    prereqs: @[u64],
+    start: u64,
+    end: u64,
+    pending_sem: @mutable [u64],
+    pending_done: @mutable [bool],
+    stack_len: u64
+) -> PushPrereqsResult
+    requires start <= end && end <= prereqs.length && pending_sem.length == pending_done.length && stack_len <= pending_sem.length
+    ensures result.stack_len <= pending_sem.length
+    terminates by end - start
+{
+    match start < end {
+        false -> PushPrereqsResult { ok: true, stack_len: stack_len },
+        true ->
+            match stack_len < pending_sem.length {
+                false -> PushPrereqsResult { ok: false, stack_len: stack_len },
+                true -> {
+                    let prev_end: u64 = end - 1u64;
+                    pending_sem[stack_len] = prereqs[prev_end];
+                    pending_done[stack_len] = false;
+                    push_prereqs_rev_loop(prereqs, start, prev_end, pending_sem, pending_done, stack_len + 1u64)
+                }
+            }
+    }
+}
+
+// state: 0 = unseen, 1 = active, 2 = visited.
+machine required_domains_dfs_loop(
+    domains: @[DomainDeclRow],
+    prereqs: @[u64],
+    carrier_id: u64,
+    slot_state: @mutable [u64],
+    pending_sem: @mutable [u64],
+    pending_done: @mutable [bool],
+    stack_len: u64,
+    out_slots: @mutable [u64],
+    out_len: u64,
+    fuel: u64
+) -> ClosureResult
+    requires pending_sem.length == pending_done.length && stack_len <= pending_sem.length && out_len <= out_slots.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> ClosureResult { ok: true, count: out_len },
+        false ->
+            match fuel == 0u64 {
+                true -> ClosureResult { ok: false, count: 0u64 },
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let sem: u64 = pending_sem[top];
+                    let completed: bool = pending_done[top];
+                    let slot: u64 = find_unique_domain_by_semantic_loop(domains, carrier_id, sem, 0u64, 0u64, 0u64);
+                    match slot < domains.length && slot < slot_state.length {
+                        false -> ClosureResult { ok: false, count: 0u64 },
+                        true ->
+                            match completed {
+                                true ->
+                                    match slot_state[slot] == 1u64 {
+                                        false -> ClosureResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            slot_state[slot] = 2u64;
+                                            required_domains_dfs_loop(
+                                                domains,
+                                                prereqs,
+                                                carrier_id,
+                                                slot_state,
+                                                pending_sem,
+                                                pending_done,
+                                                top,
+                                                out_slots,
+                                                out_len,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    },
+                                false -> {
+                                    let st: u64 = slot_state[slot];
+                                    match st == 1u64 {
+                                        true -> ClosureResult { ok: false, count: 0u64 },
+                                        false ->
+                                            match st == 2u64 {
+                                                true ->
+                                                    required_domains_dfs_loop(
+                                                        domains,
+                                                        prereqs,
+                                                        carrier_id,
+                                                        slot_state,
+                                                        pending_sem,
+                                                        pending_done,
+                                                        top,
+                                                        out_slots,
+                                                        out_len,
+                                                        fuel - 1u64
+                                                    ),
+                                                false -> {
+                                                    let d: DomainDeclRow = domains[slot];
+                                                    match d.prereqs_present && d.prereq_start <= prereqs.length && d.prereq_len <= prereqs.length - d.prereq_start
+                                                            && out_len < out_slots.length {
+                                                        false -> ClosureResult { ok: false, count: 0u64 },
+                                                        true ->
+                                                            match prereqs_strictly_sorted_loop(
+                                                                    prereqs,
+                                                                    d.prereq_start,
+                                                                    d.prereq_start + d.prereq_len,
+                                                                    false,
+                                                                    0u64
+                                                                ) {
+                                                                false -> ClosureResult { ok: false, count: 0u64 },
+                                                                true -> {
+                                                                    out_slots[out_len] = slot;
+                                                                    slot_state[slot] = 1u64;
+                                                                    pending_sem[top] = sem;
+                                                                    pending_done[top] = true;
+                                                                    let pushed: PushPrereqsResult = push_prereqs_rev_loop(
+                                                                        prereqs,
+                                                                        d.prereq_start,
+                                                                        d.prereq_start + d.prereq_len,
+                                                                        pending_sem,
+                                                                        pending_done,
+                                                                        stack_len
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false -> ClosureResult { ok: false, count: 0u64 },
+                                                                        true ->
+                                                                            required_domains_dfs_loop(
+                                                                                domains,
+                                                                                prereqs,
+                                                                                carrier_id,
+                                                                                slot_state,
+                                                                                pending_sem,
+                                                                                pending_done,
+                                                                                pushed.stack_len,
+                                                                                out_slots,
+                                                                                out_len + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine required_domains_closure(
+    domains: @[DomainDeclRow],
+    prereqs: @[u64],
+    root_slot: u64,
+    slot_state: @mutable [u64],
+    pending_sem: @mutable [u64],
+    pending_done: @mutable [bool],
+    out_slots: @mutable [u64],
+    fuel: u64
+) -> ClosureResult
+    requires pending_sem.length == pending_done.length
+{
+    match root_slot < domains.length && pending_sem.length > 0u64 && out_slots.length > 0u64 {
+        false -> ClosureResult { ok: false, count: 0u64 },
+        true -> {
+            let root: DomainDeclRow = domains[root_slot];
+            // Zero-prerequisite fast-path mirroring scalar::required_domains.
+            match root.prereqs_present && root.prereq_len == 0u64 {
+                true -> {
+                    let unique: u64 = find_unique_domain_by_semantic_loop(domains, root.carrier_id, root.semantic_id, 0u64, 0u64, 0u64);
+                    match unique < domains.length {
+                        false -> ClosureResult { ok: false, count: 0u64 },
+                        true -> {
+                            out_slots[0u64] = unique;
+                            ClosureResult { ok: true, count: 1u64 }
+                        }
+                    }
+                },
+                false -> {
+                    clear_u64_loop(slot_state, 0u64);
+                    pending_sem[0u64] = root.semantic_id;
+                    pending_done[0u64] = false;
+                    required_domains_dfs_loop(domains, prereqs, root.carrier_id, slot_state, pending_sem, pending_done, 1u64, out_slots, 0u64, fuel)
+                }
+            }
+        }
+    }
+}
