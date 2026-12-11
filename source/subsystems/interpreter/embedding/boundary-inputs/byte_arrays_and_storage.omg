@@ -1,0 +1,216 @@
+// Byte-array shape recognition, boundary byte-array binding admission,
+// byte-view handback qualification checks, resident-cell replacement checks,
+// and frame byte-array nested window projection.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_inputs/byte_arrays/byte_arrays.rs`
+// and `source-rust/subsystems/interpreter/embedding/boundary_inputs/byte_arrays/storage.rs`.
+// Structural type shape classes for byte arrays.
+public const BYTE_SHAPE_BOUNDED_VIEW: u8 = 0u8;
+public const BYTE_SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const BYTE_SHAPE_OTHER: u8 = 2u8;
+
+// Structural access & multiplicity codes.
+public const BYTE_ACCESS_OWNED: u8 = 0u8;
+public const BYTE_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const BYTE_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const BYTE_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const BYTE_MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const BYTE_MULTIPLICITY_AFFINE: u8 = 1u8;
+public const BYTE_MULTIPLICITY_LINEAR: u8 = 2u8;
+
+// Status codes.
+public const BYTE_ARRAY_OK: u8 = 0u8;
+public const BYTE_ARRAY_ERR_NOT_BYTE_ARRAY: u8 = 1u8;
+public const BYTE_ARRAY_ERR_INVALID_BINDING: u8 = 2u8;
+public const BYTE_ARRAY_ERR_LENGTH_MISMATCH: u8 = 3u8;
+public const BYTE_ARRAY_ERR_HANDBACK_MISMATCH: u8 = 4u8;
+public const BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS: u8 = 5u8;
+public const BYTE_ARRAY_ERR_REPLACEMENT_MISMATCH: u8 = 6u8;
+public const BYTE_ARRAY_REPLACEMENT_NOT_NEEDED: u8 = 7u8;
+
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data ByteArrayShapeSummary [copy] {
+    shape_kind: u8;
+    declared_length: u64;
+    element_is_primitive_integer: bool;
+    element_is_address: bool;
+    element_is_unsigned: bool;
+    element_bits: u16;
+}
+
+public data ByteArrayLengthResult [copy] {
+    status: u8;
+    byte_length: u64;
+}
+
+public data ByteArrayBindSpec [copy] {
+    path_only_field_or_fixed_index: bool;
+    parameter_access: u8;
+    parameter_multiplicity: u8;
+    parameter_qualifications_empty: bool;
+    parameter_projected_qualifications_empty: bool;
+    place_is_claimed: bool;
+    root_qualifications_empty: bool;
+    root_type_matches_parameter: bool;
+    declared_length: u64;
+    supplied_length: u64;
+}
+
+public data FrameWindowStep [copy] {
+    element_index: u64;
+    child_leaf_count: u64;
+}
+
+public data FrameWindowResult [copy] {
+    status: u8;
+    start_offset: u64;
+    end_offset: u64;
+}
+
+// Mirrors `byte_arrays.rs::byte_array_length`: accepts `BoundedView { capacity }`
+// or `FixedArray` of non-address unsigned 8-bit integers.
+public machine resolve_byte_array_length(
+    shape: ByteArrayShapeSummary
+) -> ByteArrayLengthResult
+    reaches none
+{
+    match shape.shape_kind == BYTE_SHAPE_BOUNDED_VIEW {
+        true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: shape.declared_length },
+        false ->
+            match shape.shape_kind == BYTE_SHAPE_FIXED_ARRAY && shape.element_is_primitive_integer && !shape.element_is_address && shape.element_is_unsigned
+                    && shape.element_bits == 8u16 {
+                true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: shape.declared_length },
+                false -> ByteArrayLengthResult { status: BYTE_ARRAY_ERR_NOT_BYTE_ARRAY, byte_length: 0u64 }
+            }
+    }
+}
+
+// Mirrors `byte_arrays.rs::bind_byte_arrays` per-argument admission checks.
+public machine validate_byte_array_binding(
+    spec: ByteArrayBindSpec
+) -> u8
+    reaches none
+{
+    let access_admitted: bool = spec.parameter_access == BYTE_ACCESS_OWNED || spec.parameter_access == BYTE_ACCESS_SHARED_BORROW || spec.parameter_access == BYTE_ACCESS_MUTABLE_BORROW;
+    let nonlinear_multiplicity: bool = spec.parameter_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.parameter_multiplicity == BYTE_MULTIPLICITY_AFFINE;
+    let header_ok: bool = spec.path_only_field_or_fixed_index && access_admitted && nonlinear_multiplicity && spec.parameter_qualifications_empty
+        && spec.parameter_projected_qualifications_empty && !spec.place_is_claimed && spec.root_qualifications_empty && spec.root_type_matches_parameter;
+    match !header_ok {
+        true -> BYTE_ARRAY_ERR_INVALID_BINDING,
+        false ->
+            match spec.supplied_length != spec.declared_length {
+                true -> BYTE_ARRAY_ERR_LENGTH_MISMATCH,
+                false -> BYTE_ARRAY_OK
+            }
+    }
+}
+
+// Mirrors `byte_arrays.rs::check_byte_view_handback`: requires empty projected
+// qualifications, original implies required, and mutual implication for MutableBorrow.
+public machine validate_byte_view_handback(
+    projected_qualifications_empty: bool,
+    original_implies_required: bool,
+    required_implies_original: bool,
+    argument_access: u8
+) -> u8
+    reaches none
+{
+    let mutable_bidirectional_ok: bool = match argument_access == BYTE_ACCESS_MUTABLE_BORROW {
+        true -> required_implies_original,
+        false -> true
+    };
+    match projected_qualifications_empty && original_implies_required && mutable_bidirectional_ok {
+        true -> BYTE_ARRAY_OK,
+        false -> BYTE_ARRAY_ERR_HANDBACK_MISMATCH
+    }
+}
+
+// Mirrors `storage.rs::StructuralByteArrayStorage::prepare_replacement` decision.
+public machine classify_byte_array_replacement(
+    has_resident_cells: bool,
+    structural_type_matches: bool,
+    lengths_match: bool
+) -> u8
+    reaches none
+{
+    match !has_resident_cells {
+        true -> BYTE_ARRAY_REPLACEMENT_NOT_NEEDED,
+        false ->
+            match !structural_type_matches || !lengths_match {
+                true -> BYTE_ARRAY_ERR_REPLACEMENT_MISMATCH,
+                false -> BYTE_ARRAY_OK
+            }
+    }
+}
+
+// Mirrors `storage.rs::frame_byte_array_window`: accumulates nested fixed-index
+// offsets (`index * child_leaf_count`) with overflow checks and verifies `[offset, offset + leaf_length] <= total_array_length`.
+public machine compute_frame_byte_array_window(
+    steps: @[FrameWindowStep],
+    selected_leaf_length: u64,
+    total_array_length: u64
+) -> FrameWindowResult
+    reaches none
+{
+    accumulate_offset(steps, selected_leaf_length, total_array_length, 0u64, 0u64)
+
+    machine accumulate_offset(
+        window_steps: @[FrameWindowStep],
+        leaf_length: u64,
+        total_length: u64,
+        step_index: u64,
+        running_offset: u64
+    ) -> FrameWindowResult
+        requires step_index <= window_steps.length
+        terminates by window_steps.length - step_index
+    {
+        transition step_index < window_steps.length {
+            false ->
+                match leaf_length > U64_MAXIMUM - running_offset {
+                    true -> FrameWindowResult {
+                            status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                            start_offset: 0u64,
+                            end_offset: 0u64
+                        },
+                    false -> {
+                        let end_offset: u64 = running_offset + leaf_length;
+                        match end_offset > total_length {
+                            true -> FrameWindowResult {
+                                    status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                                    start_offset: 0u64,
+                                    end_offset: 0u64
+                                },
+                            false -> FrameWindowResult {
+                                    status: BYTE_ARRAY_OK,
+                                    start_offset: running_offset,
+                                    end_offset: end_offset
+                                }
+                        }
+                    }
+                },
+            true -> {
+                let step: FrameWindowStep = window_steps[step_index];
+                let stride: u128 = (step.element_index as u128) * (step.child_leaf_count as u128);
+                match stride >(U64_MAXIMUM as u128) {
+                    true -> FrameWindowResult {
+                            status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                            start_offset: 0u64,
+                            end_offset: 0u64
+                        },
+                    false -> {
+                        let stride_u64: u64 = stride as u64;
+                        match stride_u64 > U64_MAXIMUM - running_offset {
+                            true -> FrameWindowResult {
+                                    status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
+                                    start_offset: 0u64,
+                                    end_offset: 0u64
+                                },
+                            false -> accumulate_offset(window_steps, leaf_length, total_length, step_index + 1u64, running_offset + stride_u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

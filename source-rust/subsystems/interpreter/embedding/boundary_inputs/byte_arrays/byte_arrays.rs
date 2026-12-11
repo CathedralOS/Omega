@@ -96,7 +96,11 @@ impl TerminalExecution<'_> {
         &mut self,
         arguments: &[TerminalStructuralByteArrayValue],
     ) -> Result<(), TerminalInterpretError> {
+        if arguments.is_empty() {
+            return Ok(());
+        }
         let machine = self.program.machine(self.current_machine)?;
+        let structural_types = self.structural_types();
         let mut storage = RuntimeRows::new(self.account.as_ref());
         let mut descriptors = RuntimeRows::new(self.account.as_ref());
         for argument in arguments {
@@ -129,14 +133,10 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
-            let array_type = array_path_type(
-                &self.structural_types(),
-                root.structural_type,
-                &argument.path,
-            )
-            .ok_or(malformed())?;
-            let length =
-                byte_array_length(&self.structural_types(), array_type).ok_or(malformed())?;
+            let array_type =
+                array_path_type(&structural_types, root.structural_type, &argument.path)
+                    .ok_or(malformed())?;
+            let length = byte_array_length(&structural_types, array_type).ok_or(malformed())?;
             if argument.bytes.len() as u128 != u128::from(length) {
                 return Err(malformed());
             }
@@ -148,9 +148,7 @@ impl TerminalExecution<'_> {
             )?);
             if argument.path.is_empty()
                 && matches!(
-                    self.structural_types()
-                        .get(&array_type)
-                        .map(|row| &row.shape),
+                    structural_types.get(&array_type).map(|row| &row.shape),
                     Some(StructuralTypeShape::ByteSequence(
                         terminal_psi::ByteSequenceCarrier::BoundedView { .. }
                     ))
