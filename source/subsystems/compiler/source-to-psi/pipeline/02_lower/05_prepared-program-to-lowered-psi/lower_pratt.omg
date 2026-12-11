@@ -7473,7 +7473,7 @@ machine pratt_expect_atom(
                             _ -> outer_exp
                         },
                     _ ->
-                        match is_plain_id {
+                        match is_plain_id && |lcor|::tok_kind(ts, i + 1) != |lex|::TOK_LBRACE {
                             true -> |fir|::TY_NONE,
                             _ -> |llfp|::current_expected_ty(prog, stk, outer_exp)
                         }

@@ -5914,7 +5914,11 @@ public machine lower_field_assign(
         let is_mut: u8 = ir.places[pid].mutable_flag;
         let pty: u16 = ir.places[pid].type_id;
         let ety: u16 = ir.places[pid].elem_type;
-        let is_deref: bool = pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE;
+        let base_pty: u16 = |fir|::strip_domains(prog, pty);
+        let layout_referent: bool = |fir|::is_layout_storage_type(|fir|::strip_domains(prog, ety));
+        // Qualifiers on the handle do not change the layout referent's access.
+        let is_deref: bool = pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE || (layout_referent && (base_pty == |fir|::TY_BORROW_MUT
+            || base_pty == |fir|::TY_BORROW_WRITE));
         let rec_ty: u16 = |fir|::strip_domains(
             prog,
             match is_deref {
@@ -5988,7 +5992,7 @@ public machine lower_field_assign(
                 let field_ty: u16 = packed_field_type(src, prog, fp);
                 do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, field_ty, is_deref, n_pos, base, ir)
             },
-            is_mut == 1 && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
+            is_mut == 1 && !is_bits && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
                 do_rhs(
                     src,
                     prog,
