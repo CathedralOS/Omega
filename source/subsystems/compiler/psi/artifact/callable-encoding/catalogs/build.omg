@@ -1,0 +1,8 @@
+use catalogs_test.omg as cattest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_callable_encoding_catalogs" };
+    _ = builder.tests.group::<|cattest|::CallableCatalogTests::run>();
+}

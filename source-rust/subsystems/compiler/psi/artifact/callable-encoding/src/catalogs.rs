@@ -41,7 +41,7 @@ wire_record! {
         result_claim_paths: List<Path, 4>,
         result_reference_regions: List<Region, 14>,
         proof: ProofContract,
-        evidence_contract: List<EvidenceLane>,
+        evidence_contract: List<EvidenceLane, 63>,
         envelope: Envelope,
     }
     EvidenceLane: TerminalCallableEvidenceLane {
@@ -50,7 +50,7 @@ wire_record! {
         declaration: EvidenceDeclaration,
         application: EvidenceApplication,
         term: Term,
-        argument_subjects: List<Subject>,
+        argument_subjects: List<Subject, 5>,
     }
     Descriptor: TerminalMachineDescriptor {
         id: Id,
@@ -58,7 +58,7 @@ wire_record! {
         machine: Id,
         origin: Origin,
         refinement_obligations: Ids,
-        refinement_evidence: List<crate::proof_evidence::ProofEvidence>,
+        refinement_evidence: List<crate::proof_evidence::ProofEvidence, 10>,
     }
     Origin: TerminalMachineDescriptorOrigin {
         application: Index,

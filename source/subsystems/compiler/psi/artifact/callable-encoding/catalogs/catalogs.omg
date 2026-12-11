@@ -1,0 +1,844 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/catalogs.rs
+//
+// Encodes and decodes callable catalog wire structures: Invocation (tags 1..=3),
+// Termination (tags 0..=1), Premise, Envelope, NamedEnvelope, BoundaryEnvelope,
+// DeclarationEnvelope, DescriptorOrigin, and Catalog roster counts with tight
+// minimum-element bounds (54/38/1/1/19/63/5/10/16) and trailing-bytes refusal.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_ZERO_IDENTITY: u32 = 3u32;
+public const ERR_INVALID_TAG: u32 = 4u32;
+public const ERR_INVALID_BOOL: u32 = 5u32;
+public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 6u32;
+public const ERR_TRAILING_BYTES: u32 = 7u32;
+
+// Invocation wire tags (matching catalogs::Invocation).
+public const INVOCATION_PARAMETER: u8 = 1u8;
+public const INVOCATION_SERVICE: u8 = 2u8;
+public const INVOCATION_PROJECTED_PARAMETER: u8 = 3u8;
+
+// Termination wire tags (matching catalogs::Termination).
+public const TERMINATION_NOT_GUARANTEED: u8 = 0u8;
+public const TERMINATION_TERMINATES: u8 = 1u8;
+
+// Tight minimum-element byte bounds matching catalogs.rs.
+public const MIN_CONTRACT_BYTES: u64 = 54u64;
+public const MIN_DESCRIPTOR_BYTES: u64 = 38u64;
+public const MIN_OPTIONAL_ENVELOPE_BYTES: u64 = 1u64;
+public const MIN_DECL_ENVELOPE_BYTES: u64 = 19u64;
+public const MIN_EVIDENCE_LANE_BYTES: u64 = 63u64;
+public const MIN_SUBJECT_BYTES: u64 = 5u64;
+public const MIN_PROOF_EVIDENCE_BYTES: u64 = 10u64;
+public const MIN_INVOCATION_BYTES: u64 = 5u64;
+public const MIN_PREMISE_BYTES: u64 = 16u64;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data InvocationRow [copy] {
+    tag: u8;
+    target: u32;
+    segment_count: u32;
+}
+
+public data DecodedInvocation [copy] {
+    code: u32;
+    offset: u64;
+    row: InvocationRow;
+}
+
+public data TerminationRow [copy] {
+    tag: u8;
+    premise_count: u32;
+}
+
+public data DecodedTermination [copy] {
+    code: u32;
+    offset: u64;
+    row: TerminationRow;
+}
+
+public data DescriptorOriginRow [copy] {
+    application: u32;
+    has_conformance: bool;
+    conformance: u32;
+    has_requirement: bool;
+    requirement: u32;
+}
+
+public data DecodedDescriptorOrigin [copy] {
+    code: u32;
+    offset: u64;
+    row: DescriptorOriginRow;
+}
+
+public data EnvelopeRow [copy] {
+    has_service_reach: bool;
+    service_reach_id: u32;
+    has_invocation: bool;
+    invocation: InvocationRow;
+    suspends: bool;
+    blocks: bool;
+    termination: TerminationRow;
+}
+
+public data DecodedEnvelope [copy] {
+    code: u32;
+    offset: u64;
+    row: EnvelopeRow;
+}
+
+public data DeclarationEnvelopeRow [copy] {
+    contract_id: u32;
+    envelope: EnvelopeRow;
+}
+
+public data DecodedDeclarationEnvelope [copy] {
+    code: u32;
+    offset: u64;
+    row: DeclarationEnvelopeRow;
+}
+
+public machine empty_invocation(
+) -> InvocationRow {
+    InvocationRow { tag: 0u8, target: 0u32, segment_count: 0u32 }
+}
+
+public machine empty_termination(
+) -> TerminationRow {
+    TerminationRow { tag: 0u8, premise_count: 0u32 }
+}
+
+public machine empty_origin(
+) -> DescriptorOriginRow {
+    DescriptorOriginRow {
+        application: 0u32,
+        has_conformance: false,
+        conformance: 0u32,
+        has_requirement: false,
+        requirement: 0u32
+    }
+}
+
+public machine empty_envelope(
+) -> EnvelopeRow {
+    EnvelopeRow {
+        has_service_reach: false,
+        service_reach_id: 0u32,
+        has_invocation: false,
+        invocation: empty_invocation(),
+        suspends: false,
+        blocks: false,
+        termination: empty_termination()
+    }
+}
+
+public machine empty_declaration_envelope(
+) -> DeclarationEnvelopeRow {
+    DeclarationEnvelopeRow { contract_id: 0u32, envelope: empty_envelope() }
+}
+
+machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset < buf.length {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+machine write_bool(
+    buf: @mutable [u8],
+    offset: u64,
+    value: bool
+) -> WireCursor {
+    match value {
+        false -> write_u8(buf, offset, 0u8),
+        true -> write_u8(buf, offset, 1u8)
+    }
+}
+
+machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 0x000000ffu32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 0x000000ffu32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 0x000000ffu32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 0x000000ffu32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+machine write_id(
+    buf: @mutable [u8],
+    offset: u64,
+    id: u32
+) -> WireCursor {
+    match id == 0u32 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false -> write_u32_le(buf, offset, id)
+    }
+}
+
+machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset < buf.length {
+        false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+machine read_bool(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    let r: ReadU8 = read_u8(buf, offset);
+    match r.code != OK {
+        true -> r,
+        false ->
+            match r.value > 1u8 {
+                true -> ReadU8 { code: ERR_INVALID_BOOL, offset: offset, value: 0u8 },
+                false -> r
+            }
+    }
+}
+
+machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = buf[offset + 1u64] as u32;
+                    let b2: u32 = buf[offset + 2u64] as u32;
+                    let b3: u32 = buf[offset + 3u64] as u32;
+                    ReadU32 {
+                        code: OK,
+                        offset: offset + 4u64,
+                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                    }
+                }
+            }
+    }
+}
+
+machine read_id(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    let r: ReadU32 = read_u32_le(buf, offset);
+    match r.code != OK {
+        true -> r,
+        false ->
+            match r.value == 0u32 {
+                true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
+                false -> r
+            }
+    }
+}
+
+public machine read_bounded_count(
+    buf: @[u8],
+    offset: u64,
+    min_elem_bytes: u64
+) -> ReadU32 {
+    let r: ReadU32 = read_u32_le(buf, offset);
+    match r.code != OK {
+        true -> r,
+        false -> {
+            let next_off: u64 = r.offset;
+            match next_off <= buf.length {
+                false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                true -> {
+                    let remaining: u64 = buf.length - next_off;
+                    let count64: u64 = r.value as u64;
+                    match min_elem_bytes == 0u64 {
+                        true -> r,
+                        false ->
+                            match count64 > remaining / min_elem_bytes {
+                                true -> ReadU32 {
+                                        code: ERR_COUNT_EXCEEDS_REMAINING,
+                                        offset: offset,
+                                        value: 0u32
+                                    },
+                                false -> r
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_invocation(
+    buf: @mutable [u8],
+    offset: u64,
+    row: InvocationRow
+) -> WireCursor {
+    match row.tag == INVOCATION_PARAMETER {
+        true -> {
+            let c0: WireCursor = write_u8(buf, offset, INVOCATION_PARAMETER);
+            match c0.code != OK {
+                true -> c0,
+                false -> write_u32_le(buf, c0.offset, row.target)
+            }
+        },
+        false ->
+            match row.tag == INVOCATION_SERVICE {
+                true ->
+                    match row.target == 0u32 {
+                        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                        false -> {
+                            let c0: WireCursor = write_u8(buf, offset, INVOCATION_SERVICE);
+                            match c0.code != OK {
+                                true -> c0,
+                                false -> write_id(buf, c0.offset, row.target)
+                            }
+                        }
+                    },
+                false ->
+                    match row.tag == INVOCATION_PROJECTED_PARAMETER {
+                        true -> {
+                            let c0: WireCursor = write_u8(buf, offset, INVOCATION_PROJECTED_PARAMETER);
+                            match c0.code != OK {
+                                true -> c0,
+                                false -> {
+                                    let c1: WireCursor = write_u32_le(buf, c0.offset, row.target);
+                                    match c1.code != OK {
+                                        true -> c1,
+                                        false -> write_u32_le(buf, c1.offset, row.segment_count)
+                                    }
+                                }
+                            }
+                        },
+                        false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
+                    }
+            }
+    }
+}
+
+public machine decode_invocation(
+    buf: @[u8],
+    offset: u64
+) -> DecodedInvocation {
+    let r_tag: ReadU8 = read_u8(buf, offset);
+    match r_tag.code != OK {
+        true -> DecodedInvocation { code: r_tag.code, offset: offset, row: empty_invocation() },
+        false ->
+            match r_tag.value == INVOCATION_PARAMETER {
+                true -> {
+                    let r0: ReadU32 = read_u32_le(buf, r_tag.offset);
+                    match r0.code != OK {
+                        true -> DecodedInvocation { code: r0.code, offset: offset, row: empty_invocation() },
+                        false ->
+                            DecodedInvocation {
+                                code: OK,
+                                offset: r0.offset,
+                                row: InvocationRow {
+                                    tag: INVOCATION_PARAMETER,
+                                    target: r0.value,
+                                    segment_count: 0u32
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match r_tag.value == INVOCATION_SERVICE {
+                        true -> {
+                            let r0: ReadU32 = read_id(buf, r_tag.offset);
+                            match r0.code != OK {
+                                true -> DecodedInvocation { code: r0.code, offset: offset, row: empty_invocation() },
+                                false ->
+                                    DecodedInvocation {
+                                        code: OK,
+                                        offset: r0.offset,
+                                        row: InvocationRow {
+                                            tag: INVOCATION_SERVICE,
+                                            target: r0.value,
+                                            segment_count: 0u32
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            match r_tag.value == INVOCATION_PROJECTED_PARAMETER {
+                                true -> {
+                                    let r0: ReadU32 = read_u32_le(buf, r_tag.offset);
+                                    match r0.code != OK {
+                                        true -> DecodedInvocation { code: r0.code, offset: offset, row: empty_invocation() },
+                                        false -> {
+                                            let r1: ReadU32 = read_bounded_count(buf, r0.offset, 1u64);
+                                            match r1.code != OK {
+                                                true -> DecodedInvocation { code: r1.code, offset: offset, row: empty_invocation() },
+                                                false ->
+                                                    DecodedInvocation {
+                                                        code: OK,
+                                                        offset: r1.offset,
+                                                        row: InvocationRow {
+                                                            tag: INVOCATION_PROJECTED_PARAMETER,
+                                                            target: r0.value,
+                                                            segment_count: r1.value
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> DecodedInvocation {
+                                        code: ERR_INVALID_TAG,
+                                        offset: offset,
+                                        row: empty_invocation()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine encode_termination(
+    buf: @mutable [u8],
+    offset: u64,
+    row: TerminationRow
+) -> WireCursor {
+    match row.tag == TERMINATION_NOT_GUARANTEED {
+        true -> write_u8(buf, offset, TERMINATION_NOT_GUARANTEED),
+        false ->
+            match row.tag == TERMINATION_TERMINATES {
+                true -> {
+                    let c0: WireCursor = write_u8(buf, offset, TERMINATION_TERMINATES);
+                    match c0.code != OK {
+                        true -> c0,
+                        false -> write_u32_le(buf, c0.offset, row.premise_count)
+                    }
+                },
+                false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
+            }
+    }
+}
+
+public machine decode_termination(
+    buf: @[u8],
+    offset: u64
+) -> DecodedTermination {
+    let r_tag: ReadU8 = read_u8(buf, offset);
+    match r_tag.code != OK {
+        true -> DecodedTermination { code: r_tag.code, offset: offset, row: empty_termination() },
+        false ->
+            match r_tag.value == TERMINATION_NOT_GUARANTEED {
+                true -> DecodedTermination {
+                        code: OK,
+                        offset: r_tag.offset,
+                        row: TerminationRow { tag: TERMINATION_NOT_GUARANTEED, premise_count: 0u32 }
+                    },
+                false ->
+                    match r_tag.value == TERMINATION_TERMINATES {
+                        true -> {
+                            let r_cnt: ReadU32 = read_bounded_count(buf, r_tag.offset, MIN_PREMISE_BYTES);
+                            match r_cnt.code != OK {
+                                true -> DecodedTermination { code: r_cnt.code, offset: offset, row: empty_termination() },
+                                false ->
+                                    DecodedTermination {
+                                        code: OK,
+                                        offset: r_cnt.offset,
+                                        row: TerminationRow { tag: TERMINATION_TERMINATES, premise_count: r_cnt.value }
+                                    }
+                            }
+                        },
+                        false -> DecodedTermination {
+                                code: ERR_INVALID_TAG,
+                                offset: offset,
+                                row: empty_termination()
+                            }
+                    }
+            }
+    }
+}
+
+public machine encode_descriptor_origin(
+    buf: @mutable [u8],
+    offset: u64,
+    row: DescriptorOriginRow
+) -> WireCursor {
+    let c0: WireCursor = write_u32_le(buf, offset, row.application);
+    match c0.code != OK {
+        true -> c0,
+        false -> {
+            let c1: WireCursor = match row.has_conformance {
+                false -> write_u8(buf, c0.offset, 0u8),
+                true -> {
+                    let cb: WireCursor = write_u8(buf, c0.offset, 1u8);
+                    match cb.code != OK {
+                        true -> cb,
+                        false -> write_u32_le(buf, cb.offset, row.conformance)
+                    }
+                }
+            };
+            match c1.code != OK {
+                true -> c1,
+                false ->
+                    match row.has_requirement {
+                        false -> write_u8(buf, c1.offset, 0u8),
+                        true -> {
+                            let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
+                            match cb.code != OK {
+                                true -> cb,
+                                false -> write_u32_le(buf, cb.offset, row.requirement)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_descriptor_origin(
+    buf: @[u8],
+    offset: u64
+) -> DecodedDescriptorOrigin {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code != OK {
+        true -> DecodedDescriptorOrigin { code: r0.code, offset: offset, row: empty_origin() },
+        false -> {
+            let r_cflag: ReadU8 = read_bool(buf, r0.offset);
+            match r_cflag.code != OK {
+                true -> DecodedDescriptorOrigin { code: r_cflag.code, offset: offset, row: empty_origin() },
+                false -> {
+                    let has_conf: bool = r_cflag.value == 1u8;
+                    let r_conf: ReadU32 = match has_conf {
+                        false -> ReadU32 { code: OK, offset: r_cflag.offset, value: 0u32 },
+                        true -> read_u32_le(buf, r_cflag.offset)
+                    };
+                    match r_conf.code != OK {
+                        true -> DecodedDescriptorOrigin { code: r_conf.code, offset: offset, row: empty_origin() },
+                        false -> {
+                            let r_rflag: ReadU8 = read_bool(buf, r_conf.offset);
+                            match r_rflag.code != OK {
+                                true -> DecodedDescriptorOrigin { code: r_rflag.code, offset: offset, row: empty_origin() },
+                                false -> {
+                                    let has_req: bool = r_rflag.value == 1u8;
+                                    let r_req: ReadU32 = match has_req {
+                                        false -> ReadU32 { code: OK, offset: r_rflag.offset, value: 0u32 },
+                                        true -> read_u32_le(buf, r_rflag.offset)
+                                    };
+                                    match r_req.code != OK {
+                                        true -> DecodedDescriptorOrigin { code: r_req.code, offset: offset, row: empty_origin() },
+                                        false ->
+                                            DecodedDescriptorOrigin {
+                                                code: OK,
+                                                offset: r_req.offset,
+                                                row: DescriptorOriginRow {
+                                                    application: r0.value,
+                                                    has_conformance: has_conf,
+                                                    conformance: r_conf.value,
+                                                    has_requirement: has_req,
+                                                    requirement: r_req.value
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_envelope(
+    buf: @mutable [u8],
+    offset: u64,
+    row: EnvelopeRow
+) -> WireCursor {
+    let c0: WireCursor = match row.has_service_reach {
+        false -> write_u32_le(buf, offset, 0u32),
+        true -> {
+            let ca: WireCursor = write_u32_le(buf, offset, 1u32);
+            match ca.code != OK {
+                true -> ca,
+                false -> write_id(buf, ca.offset, row.service_reach_id)
+            }
+        }
+    };
+    match c0.code != OK {
+        true -> c0,
+        false -> {
+            let c1: WireCursor = match row.has_invocation {
+                false -> write_u32_le(buf, c0.offset, 0u32),
+                true -> {
+                    let ca: WireCursor = write_u32_le(buf, c0.offset, 1u32);
+                    match ca.code != OK {
+                        true -> ca,
+                        false -> encode_invocation(buf, ca.offset, row.invocation)
+                    }
+                }
+            };
+            match c1.code != OK {
+                true -> c1,
+                false -> {
+                    let c2: WireCursor = write_bool(buf, c1.offset, row.suspends);
+                    match c2.code != OK {
+                        true -> c2,
+                        false -> {
+                            let c3: WireCursor = write_bool(buf, c2.offset, row.blocks);
+                            match c3.code != OK {
+                                true -> c3,
+                                false -> encode_termination(buf, c3.offset, row.termination)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_envelope(
+    buf: @[u8],
+    offset: u64
+) -> DecodedEnvelope {
+    let r_sr_cnt: ReadU32 = read_bounded_count(buf, offset, 4u64);
+    match r_sr_cnt.code != OK {
+        true -> DecodedEnvelope { code: r_sr_cnt.code, offset: offset, row: empty_envelope() },
+        false ->
+            match r_sr_cnt.value > 1u32 {
+                true -> DecodedEnvelope {
+                        code: ERR_COUNT_EXCEEDS_REMAINING,
+                        offset: offset,
+                        row: empty_envelope()
+                    },
+                false -> {
+                    let has_sr: bool = r_sr_cnt.value == 1u32;
+                    let r_sr: ReadU32 = match has_sr {
+                        false -> ReadU32 { code: OK, offset: r_sr_cnt.offset, value: 0u32 },
+                        true -> read_id(buf, r_sr_cnt.offset)
+                    };
+                    match r_sr.code != OK {
+                        true -> DecodedEnvelope { code: r_sr.code, offset: offset, row: empty_envelope() },
+                        false -> {
+                            let r_inv_cnt: ReadU32 = read_bounded_count(buf, r_sr.offset, MIN_INVOCATION_BYTES);
+                            match r_inv_cnt.code != OK {
+                                true -> DecodedEnvelope { code: r_inv_cnt.code, offset: offset, row: empty_envelope() },
+                                false ->
+                                    match r_inv_cnt.value > 1u32 {
+                                        true -> DecodedEnvelope {
+                                                code: ERR_COUNT_EXCEEDS_REMAINING,
+                                                offset: offset,
+                                                row: empty_envelope()
+                                            },
+                                        false -> {
+                                            let has_inv: bool = r_inv_cnt.value == 1u32;
+                                            let r_inv: DecodedInvocation = match has_inv {
+                                                false -> DecodedInvocation { code: OK, offset: r_inv_cnt.offset, row: empty_invocation() },
+                                                true -> decode_invocation(buf, r_inv_cnt.offset)
+                                            };
+                                            match r_inv.code != OK {
+                                                true -> DecodedEnvelope { code: r_inv.code, offset: offset, row: empty_envelope() },
+                                                false -> {
+                                                    let r_susp: ReadU8 = read_bool(buf, r_inv.offset);
+                                                    match r_susp.code != OK {
+                                                        true -> DecodedEnvelope { code: r_susp.code, offset: offset, row: empty_envelope() },
+                                                        false -> {
+                                                            let r_blk: ReadU8 = read_bool(buf, r_susp.offset);
+                                                            match r_blk.code != OK {
+                                                                true -> DecodedEnvelope { code: r_blk.code, offset: offset, row: empty_envelope() },
+                                                                false -> {
+                                                                    let r_term: DecodedTermination = decode_termination(buf, r_blk.offset);
+                                                                    match r_term.code != OK {
+                                                                        true -> DecodedEnvelope { code: r_term.code, offset: offset, row: empty_envelope() },
+                                                                        false ->
+                                                                            DecodedEnvelope {
+                                                                                code: OK,
+                                                                                offset: r_term.offset,
+                                                                                row: EnvelopeRow {
+                                                                                    has_service_reach: has_sr,
+                                                                                    service_reach_id: r_sr.value,
+                                                                                    has_invocation: has_inv,
+                                                                                    invocation: r_inv.row,
+                                                                                    suspends: r_susp.value == 1u8,
+                                                                                    blocks: r_blk.value == 1u8,
+                                                                                    termination: r_term.row
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Encodes a standalone single-declaration-envelope callable catalog wire payload
+// (contracts=0, descriptors=0, machine_envelopes=0, boundary_envelopes=0, declaration_envelopes=1).
+public machine encode_single_declaration_envelope_catalog(
+    buf: @mutable [u8],
+    row: DeclarationEnvelopeRow
+) -> WireCursor {
+    match row.contract_id == 0u32 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: 0u64 },
+        false -> {
+            let c0: WireCursor = write_u32_le(buf, 0u64, 0u32);
+            let c1: WireCursor = write_u32_le(buf, c0.offset, 0u32);
+            let c2: WireCursor = write_u32_le(buf, c1.offset, 0u32);
+            let c3: WireCursor = write_u32_le(buf, c2.offset, 0u32);
+            let c4: WireCursor = write_u32_le(buf, c3.offset, 1u32);
+            match c0.code != OK || c1.code != OK || c2.code != OK || c3.code != OK || c4.code != OK {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: 0u64 },
+                false -> {
+                    let c5: WireCursor = write_id(buf, c4.offset, row.contract_id);
+                    match c5.code != OK {
+                        true -> c5,
+                        false -> encode_envelope(buf, c5.offset, row.envelope)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes a standalone single-declaration-envelope callable catalog, enforcing
+// exact section counts, bounded counts, and zero trailing bytes.
+public machine decode_single_declaration_envelope_catalog(
+    buf: @[u8]
+) -> DecodedDeclarationEnvelope {
+    let r0: ReadU32 = read_bounded_count(buf, 0u64, MIN_CONTRACT_BYTES);
+    match r0.code != OK {
+        true -> DecodedDeclarationEnvelope {
+                code: r0.code,
+                offset: 0u64,
+                row: empty_declaration_envelope()
+            },
+        false -> {
+            let r1: ReadU32 = read_bounded_count(buf, r0.offset, MIN_DESCRIPTOR_BYTES);
+            match r1.code != OK {
+                true -> DecodedDeclarationEnvelope {
+                        code: r1.code,
+                        offset: 0u64,
+                        row: empty_declaration_envelope()
+                    },
+                false -> {
+                    let r2: ReadU32 = read_bounded_count(buf, r1.offset, MIN_OPTIONAL_ENVELOPE_BYTES);
+                    match r2.code != OK {
+                        true -> DecodedDeclarationEnvelope {
+                                code: r2.code,
+                                offset: 0u64,
+                                row: empty_declaration_envelope()
+                            },
+                        false -> {
+                            let r3: ReadU32 = read_bounded_count(buf, r2.offset, MIN_OPTIONAL_ENVELOPE_BYTES);
+                            match r3.code != OK {
+                                true -> DecodedDeclarationEnvelope {
+                                        code: r3.code,
+                                        offset: 0u64,
+                                        row: empty_declaration_envelope()
+                                    },
+                                false -> {
+                                    let r4: ReadU32 = read_bounded_count(buf, r3.offset, MIN_DECL_ENVELOPE_BYTES);
+                                    match r4.code != OK {
+                                        true -> DecodedDeclarationEnvelope {
+                                                code: r4.code,
+                                                offset: 0u64,
+                                                row: empty_declaration_envelope()
+                                            },
+                                        false ->
+                                            match r0.value != 0u32 || r1.value != 0u32 || r2.value != 0u32 || r3.value != 0u32 || r4.value != 1u32 {
+                                                true -> DecodedDeclarationEnvelope {
+                                                        code: ERR_INVALID_TAG,
+                                                        offset: 0u64,
+                                                        row: empty_declaration_envelope()
+                                                    },
+                                                false -> {
+                                                    let r_cid: ReadU32 = read_id(buf, r4.offset);
+                                                    match r_cid.code != OK {
+                                                        true -> DecodedDeclarationEnvelope {
+                                                                code: r_cid.code,
+                                                                offset: 0u64,
+                                                                row: empty_declaration_envelope()
+                                                            },
+                                                        false -> {
+                                                            let r_env: DecodedEnvelope = decode_envelope(buf, r_cid.offset);
+                                                            match r_env.code != OK {
+                                                                true ->
+                                                                    DecodedDeclarationEnvelope {
+                                                                        code: r_env.code,
+                                                                        offset: 0u64,
+                                                                        row: empty_declaration_envelope()
+                                                                    },
+                                                                false ->
+                                                                    match r_env.offset != buf.length {
+                                                                        true ->
+                                                                            DecodedDeclarationEnvelope {
+                                                                                code: ERR_TRAILING_BYTES,
+                                                                                offset: r_env.offset,
+                                                                                row: empty_declaration_envelope()
+                                                                            },
+                                                                        false ->
+                                                                            DecodedDeclarationEnvelope {
+                                                                                code: OK,
+                                                                                offset: r_env.offset,
+                                                                                row: DeclarationEnvelopeRow { contract_id: r_cid.value, envelope: r_env.row }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
