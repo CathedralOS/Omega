@@ -1,0 +1,168 @@
+// Git revision selection policy (`git/resolution/selection.rs`), exact-object
+// fetch gating (`git/resolution/exact_objects.rs`), pinned whole-repository
+// dispatch (`git/resolution/pinned_source.rs`), and bounded `git fetch`
+// argument sentinel sizing (`git/resolution/resolution.rs`), ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/git/resolution/`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_ALGORITHM_MISMATCH: u64 = 1u64;
+public const ERR_REVISION_MISMATCH: u64 = 2u64;
+public const ERR_PIN_MISMATCH: u64 = 3u64;
+public const ERR_CONFIG_FORMAT_MISMATCH: u64 = 4u64;
+public const ERR_WRONG_OBJECT_KIND: u64 = 5u64;
+public const ERR_OFFLINE_UNAVAILABLE: u64 = 6u64;
+public const ERR_BYTE_LIMIT_OVERFLOW: u64 = 7u64;
+
+public const ALGO_NONE: u64 = 0u64;
+public const ALGO_SHA1: u64 = 1u64;
+public const ALGO_SHA256: u64 = 2u64;
+
+public const SEL_ORDINARY_UNPINNED: u64 = 0u64;
+public const SEL_ORDINARY_PINNED: u64 = 1u64;
+public const SEL_EXACT_OFFLINE: u64 = 2u64;
+public const SEL_EXACT_ALLOW_FETCH: u64 = 3u64;
+
+public const OBJ_MISSING: u64 = 0u64;
+public const OBJ_COMMIT: u64 = 1u64;
+public const OBJ_TREE: u64 = 2u64;
+public const OBJ_BLOB: u64 = 3u64;
+public const OBJ_TAG: u64 = 4u64;
+
+public const FETCH_TARGET_REQUESTED_REV: u64 = 0u64;
+public const FETCH_TARGET_EXACT_COMMIT: u64 = 1u64;
+
+public const BOUNDED_FETCH_ARG_COUNT: u64 = 9u64;
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data ExactRevisionInput [copy] {
+    commit_algo: u64;
+    has_tree: bool;
+    tree_algo: u64;
+    requested_rev_matches_commit: bool;
+}
+
+public data ExactObjectProbeInput [copy] {
+    revision_algo: u64;
+    repo_config_algo: u64;
+    commit_probe: u64;
+    has_tree_to_probe: bool;
+    tree_probe: u64;
+    allow_fetch: bool;
+}
+
+public data ExactFetchDecision [copy] {
+    status: u64;
+    needs_fetch: bool;
+}
+
+public data BoundedFetchPlan [copy] {
+    status: u64;
+    blob_limit_sentinel: u64;
+    arg_count: u64;
+}
+
+// Mirrors `selection.rs::ExactGitRevision::new`.
+public machine validate_exact_git_revision_spec(
+    input: ExactRevisionInput
+) -> u64 {
+    transition (input.has_tree && input.commit_algo != input.tree_algo) {
+        true -> ERR_ALGORITHM_MISMATCH,
+        false -> {
+            transition (!input.requested_rev_matches_commit) {
+                true -> ERR_REVISION_MISMATCH,
+                false -> STATUS_OK
+            }
+        }
+    }
+}
+
+// Mirrors `selection.rs::GitRevisionSelection::validate_request`.
+public machine validate_selection_request(
+    selection_kind: u64,
+    pin_matches_request: bool
+) -> u64 {
+    transition (selection_kind == SEL_ORDINARY_PINNED && !pin_matches_request) {
+        true -> ERR_PIN_MISMATCH,
+        false -> STATUS_OK
+    }
+}
+
+// Mirrors `selection.rs::GitRevisionSelection::permits_new_acquisition`.
+public machine selection_permits_new_acquisition(
+    selection_kind: u64
+) -> bool {
+    selection_kind == SEL_ORDINARY_UNPINNED || selection_kind == SEL_EXACT_ALLOW_FETCH
+}
+
+// Mirrors `selection.rs::GitRevisionSelection::known_object_algorithm`.
+public machine selection_known_algorithm(
+    selection_kind: u64,
+    exact_algo: u64
+) -> u64 {
+    transition (selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH) {
+        true -> exact_algo,
+        false -> ALGO_NONE
+    }
+}
+
+// Mirrors `selection.rs::GitRevisionSelection::fetch_revision`.
+public machine selection_fetch_target(
+    selection_kind: u64
+) -> u64 {
+    transition (selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH) {
+        true -> FETCH_TARGET_EXACT_COMMIT,
+        false -> FETCH_TARGET_REQUESTED_REV
+    }
+}
+
+// Mirrors `exact_objects.rs::exact_revision_needs_fetch`.
+public machine decide_exact_revision_fetch(
+    input: ExactObjectProbeInput
+) -> ExactFetchDecision {
+    transition (input.repo_config_algo != input.revision_algo) {
+        true -> ExactFetchDecision { status: ERR_CONFIG_FORMAT_MISMATCH, needs_fetch: false },
+        false -> {
+            let commit_wrong_kind: bool = input.commit_probe != OBJ_MISSING && input.commit_probe != OBJ_COMMIT;
+            transition (commit_wrong_kind) {
+                true -> ExactFetchDecision { status: ERR_WRONG_OBJECT_KIND, needs_fetch: false },
+                false -> {
+                    let commit_present: bool = input.commit_probe == OBJ_COMMIT;
+                    let tree_wrong_kind: bool = input.has_tree_to_probe && input.tree_probe != OBJ_MISSING && input.tree_probe != OBJ_TREE;
+                    transition (tree_wrong_kind) {
+                        true -> ExactFetchDecision { status: ERR_WRONG_OBJECT_KIND, needs_fetch: false },
+                        false -> {
+                            let tree_present: bool = input.has_tree_to_probe && input.tree_probe == OBJ_TREE;
+                            transition (commit_present && tree_present) {
+                                true -> ExactFetchDecision { status: STATUS_OK, needs_fetch: false },
+                                false -> {
+                                    transition (input.allow_fetch) {
+                                        true -> ExactFetchDecision { status: STATUS_OK, needs_fetch: true },
+                                        false -> ExactFetchDecision { status: ERR_OFFLINE_UNAVAILABLE, needs_fetch: false }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resolution.rs::bounded_git_fetch_arguments` sentinel computation.
+public machine plan_bounded_git_fetch(
+    max_bytes: u64
+) -> BoundedFetchPlan {
+    transition (max_bytes == U64_MAX_VALUE) {
+        true -> BoundedFetchPlan {
+                status: ERR_BYTE_LIMIT_OVERFLOW,
+                blob_limit_sentinel: 0u64,
+                arg_count: 0u64
+            },
+        false -> BoundedFetchPlan {
+                status: STATUS_OK,
+                blob_limit_sentinel: max_bytes + 1u64,
+                arg_count: BOUNDED_FETCH_ARG_COUNT
+            }
+    }
+}

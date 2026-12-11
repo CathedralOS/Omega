@@ -1,0 +1,162 @@
+use git_resolution_selection_and_exact_objects.omg as grse;
+
+public trait GitResolutionSelectionAndExactObjectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selection_validation_and_acquisition_policy()
+    satisfies GitResolutionSelectionAndExactObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_eq_u64(
+        |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
+            commit_algo: |grse|::ALGO_SHA1,
+            has_tree: true,
+            tree_algo: |grse|::ALGO_SHA1,
+            requested_rev_matches_commit: true
+        }),
+        |grse|::STATUS_OK
+    );
+    assert_eq_u64(
+        |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
+            commit_algo: |grse|::ALGO_SHA1,
+            has_tree: true,
+            tree_algo: |grse|::ALGO_SHA256,
+            requested_rev_matches_commit: true
+        }),
+        |grse|::ERR_ALGORITHM_MISMATCH
+    );
+    assert_eq_u64(
+        |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
+            commit_algo: |grse|::ALGO_SHA256,
+            has_tree: false,
+            tree_algo: |grse|::ALGO_NONE,
+            requested_rev_matches_commit: false
+        }),
+        |grse|::ERR_REVISION_MISMATCH
+    );
+
+    assert_eq_u64(|grse|::validate_selection_request(|grse|::SEL_ORDINARY_PINNED, false), |grse|::ERR_PIN_MISMATCH);
+    assert_eq_u64(|grse|::validate_selection_request(|grse|::SEL_ORDINARY_PINNED, true), |grse|::STATUS_OK);
+
+    assert_eq_bool(|grse|::selection_permits_new_acquisition(|grse|::SEL_ORDINARY_UNPINNED), true);
+    assert_eq_bool(|grse|::selection_permits_new_acquisition(|grse|::SEL_ORDINARY_PINNED), false);
+    assert_eq_bool(|grse|::selection_permits_new_acquisition(|grse|::SEL_EXACT_OFFLINE), false);
+    assert_eq_bool(|grse|::selection_permits_new_acquisition(|grse|::SEL_EXACT_ALLOW_FETCH), true);
+
+    assert_eq_u64(|grse|::selection_known_algorithm(|grse|::SEL_ORDINARY_UNPINNED, |grse|::ALGO_SHA256), |grse|::ALGO_NONE);
+    assert_eq_u64(|grse|::selection_known_algorithm(|grse|::SEL_EXACT_OFFLINE, |grse|::ALGO_SHA256), |grse|::ALGO_SHA256);
+    assert_eq_u64(|grse|::selection_fetch_target(|grse|::SEL_ORDINARY_UNPINNED), |grse|::FETCH_TARGET_REQUESTED_REV);
+    assert_eq_u64(|grse|::selection_fetch_target(|grse|::SEL_EXACT_ALLOW_FETCH), |grse|::FETCH_TARGET_EXACT_COMMIT);
+}
+
+public machine test_exact_objects_fetch_gating_and_kind_checks()
+    satisfies GitResolutionSelectionAndExactObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both commit and tree present -> no fetch needed
+    let present: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_SHA1,
+        repo_config_algo: |grse|::ALGO_SHA1,
+        commit_probe: |grse|::OBJ_COMMIT,
+        has_tree_to_probe: true,
+        tree_probe: |grse|::OBJ_TREE,
+        allow_fetch: false
+    });
+    assert_eq_u64(present.status, |grse|::STATUS_OK);
+    assert_eq_bool(present.needs_fetch, false);
+
+    // Config format mismatch rejected before probing
+    let bad_cfg: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_SHA256,
+        repo_config_algo: |grse|::ALGO_SHA1,
+        commit_probe: |grse|::OBJ_COMMIT,
+        has_tree_to_probe: true,
+        tree_probe: |grse|::OBJ_TREE,
+        allow_fetch: true
+    });
+    assert_eq_u64(bad_cfg.status, |grse|::ERR_CONFIG_FORMAT_MISMATCH);
+
+    // Wrong kind (blob instead of commit) rejected
+    let bad_kind: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_SHA1,
+        repo_config_algo: |grse|::ALGO_SHA1,
+        commit_probe: |grse|::OBJ_BLOB,
+        has_tree_to_probe: false,
+        tree_probe: |grse|::OBJ_MISSING,
+        allow_fetch: true
+    });
+    assert_eq_u64(bad_kind.status, |grse|::ERR_WRONG_OBJECT_KIND);
+
+    // Missing tree: Offline refuses, AllowFetch requests fetch
+    let offline_miss: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_SHA1,
+        repo_config_algo: |grse|::ALGO_SHA1,
+        commit_probe: |grse|::OBJ_COMMIT,
+        has_tree_to_probe: true,
+        tree_probe: |grse|::OBJ_MISSING,
+        allow_fetch: false
+    });
+    assert_eq_u64(offline_miss.status, |grse|::ERR_OFFLINE_UNAVAILABLE);
+
+    let fetch_miss: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_SHA1,
+        repo_config_algo: |grse|::ALGO_SHA1,
+        commit_probe: |grse|::OBJ_COMMIT,
+        has_tree_to_probe: true,
+        tree_probe: |grse|::OBJ_MISSING,
+        allow_fetch: true
+    });
+    assert_eq_u64(fetch_miss.status, |grse|::STATUS_OK);
+    assert_eq_bool(fetch_miss.needs_fetch, true);
+}
+
+public machine test_bounded_git_fetch_sentinel_plan()
+    satisfies GitResolutionSelectionAndExactObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok: |grse|::BoundedFetchPlan = |grse|::plan_bounded_git_fetch(1048576u64);
+    assert_eq_u64(ok.status, |grse|::STATUS_OK);
+    assert_eq_u64(ok.blob_limit_sentinel, 1048577u64);
+    assert_eq_u64(ok.arg_count, |grse|::BOUNDED_FETCH_ARG_COUNT);
+
+    let overflow: |grse|::BoundedFetchPlan = |grse|::plan_bounded_git_fetch(|grse|::U64_MAX_VALUE);
+    assert_eq_u64(overflow.status, |grse|::ERR_BYTE_LIMIT_OVERFLOW);
+}
