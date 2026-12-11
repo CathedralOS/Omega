@@ -6,26 +6,28 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
 
+fn has_case_segment(segments: &[StructuralPathSegment]) -> bool {
+    segments
+        .iter()
+        .any(|step| matches!(step, StructuralPathSegment::Case(_)))
+}
+
 fn case_release(operation: &Operation) -> Option<(PlaceId, &[StructuralPathSegment])> {
     let OperationKind::ReleaseReference { source, path } = &operation.kind else {
         return None;
     };
-    path.iter()
-        .any(|step| matches!(step, StructuralPathSegment::Case(_)))
-        .then_some((*source, path))
+    has_case_segment(path).then_some((*source, path))
 }
 
-fn cases_established(
+fn cases_established_with_root(
     analysis: &mut DescriptorAnalysis<'_>,
     module: &TerminalModule,
     machine: &TerminalMachine,
     position: DescriptorPosition,
     source: PlaceId,
+    root: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> bool {
-    let Some(root) = structural_place_type(machine, source) else {
-        return false;
-    };
     path.iter().enumerate().all(|(ordinal, segment)| {
         let StructuralPathSegment::Case(case) = segment else {
             return true;
@@ -50,40 +52,72 @@ fn cases_established(
     })
 }
 
+fn cases_established(
+    analysis: &mut DescriptorAnalysis<'_>,
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    position: DescriptorPosition,
+    source: PlaceId,
+    path: &[StructuralPathSegment],
+) -> bool {
+    let Some(root) = structural_place_type(machine, source) else {
+        return false;
+    };
+    cases_established_with_root(analysis, module, machine, position, source, root, path)
+}
+
 pub(in crate::foundation_validation) fn validate(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     contracts: &TerminalContracts<'_>,
     inhabitation: &Inhabitation,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
-    let machines = module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine.blocks.iter().any(|block| {
-                matches!(block.terminator, Terminator::EliminateEmpty { .. })
-                    || block
-                        .operations
-                        .iter()
-                        .any(|operation| case_release(operation).is_some())
-            })
-        })
-        .collect::<Vec<_>>();
+    let mut machines = Vec::new();
+    let mut needs_descriptor_analysis = false;
+    for machine in &module.machines {
+        let mut has_eliminate_empty = false;
+        let mut machine_needs_descriptors = false;
+        for block in &machine.blocks {
+            if let Terminator::EliminateEmpty { path, .. } = &block.terminator {
+                has_eliminate_empty = true;
+                if !machine_needs_descriptors && has_case_segment(path) {
+                    machine_needs_descriptors = true;
+                }
+            }
+            if !machine_needs_descriptors
+                && block
+                    .operations
+                    .iter()
+                    .any(|operation| case_release(operation).is_some())
+            {
+                machine_needs_descriptors = true;
+            }
+        }
+        if has_eliminate_empty || machine_needs_descriptors {
+            needs_descriptor_analysis |= machine_needs_descriptors;
+            machines.push((machine, has_eliminate_empty));
+        }
+    }
     if machines.is_empty() {
         return Ok(());
     }
     // A closure with an incomplete row gets an empty analysis, which
-    // establishes no enclosing case.
-    let rows = analyses
-        .descriptor_closure(
-            DescriptorSlotKind::Views,
-            machines.iter().map(|machine| machine.id),
-        )
-        .unwrap_or(DescriptorRows::Owned(Vec::new()));
-    let mut analysis = analyses.analysis(DescriptorSlotKind::Views, &rows);
+    // establishes no enclosing case. Skip building the descriptor closure
+    // altogether when no operation or empty-elimination path traverses a case.
+    let rows = needs_descriptor_analysis.then(|| {
+        analyses
+            .descriptor_closure(
+                DescriptorSlotKind::Views,
+                machines.iter().map(|(machine, _)| machine.id),
+            )
+            .unwrap_or(DescriptorRows::Owned(Vec::new()))
+    });
+    let mut analysis = rows
+        .as_ref()
+        .map(|rows| analyses.analysis(DescriptorSlotKind::Views, rows));
     // The same module-aware walk stage 06 judges with: a call made while
     // borrowed storage is vacant is judged by its callee in this module.
-    for machine in machines {
+    for (machine, has_eliminate_empty) in machines {
         for block in &machine.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
                 let Some((source, path)) = case_release(operation) else {
@@ -97,7 +131,10 @@ pub(in crate::foundation_validation) fn validate(
                         )
                     })?,
                 );
-                if !cases_established(&mut analysis, module, machine, position, source, path) {
+                let Some(analysis) = analysis.as_mut() else {
+                    unreachable!("case release always triggers descriptor analysis");
+                };
+                if !cases_established(analysis, module, machine, position, source, path) {
                     return Err(super::super::operation_foundation_error(
                         module,
                         machine,
@@ -139,10 +176,17 @@ pub(in crate::foundation_validation) fn validate(
                     )
                 })?,
             );
-            if !cases_established(&mut analysis, module, machine, position, *source, path) {
-                return malformed(
-                    "empty elimination has no current selected case at its source path",
-                );
+            if has_case_segment(path) {
+                let Some(analysis) = analysis.as_mut() else {
+                    unreachable!("case-path empty elimination always triggers descriptor analysis");
+                };
+                if !cases_established_with_root(
+                    analysis, module, machine, position, *source, root, path,
+                ) {
+                    return malformed(
+                        "empty elimination has no current selected case at its source path",
+                    );
+                }
             }
         }
         let availability = analyses
@@ -154,17 +198,11 @@ pub(in crate::foundation_validation) fn validate(
                 )
             })?;
         if !availability.unavailable.is_empty() {
-            return malformed(
-                if machine
-                    .blocks
-                    .iter()
-                    .any(|block| matches!(block.terminator, Terminator::EliminateEmpty { .. }))
-                {
-                    "empty elimination observes unavailable storage"
-                } else {
-                    "reference release observes unavailable storage"
-                },
-            );
+            return malformed(if has_eliminate_empty {
+                "empty elimination observes unavailable storage"
+            } else {
+                "reference release observes unavailable storage"
+            });
         }
     }
     Ok(())

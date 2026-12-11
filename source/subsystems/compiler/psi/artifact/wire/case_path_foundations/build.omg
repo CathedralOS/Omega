@@ -1,0 +1,8 @@
+use case_path_foundations_test.omg as cpftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_case_path_foundations" };
+    _ = builder.tests.group::<|cpftest|::CasePathFoundationsTests::run>();
+}
