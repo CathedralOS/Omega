@@ -414,8 +414,8 @@ impl Program<'_> {
                 };
                 crate::read::types::landed_type(*integer_type, id)? == ScalarType::Integer(integer)
                     && match current {
-                        IntegerValue::Signed(current) => *value == bignum::BigInt::from(*current),
-                        IntegerValue::Unsigned(current) => *value == bignum::BigInt::from(*current),
+                        IntegerValue::Signed(current) => value.to_i128() == Some(*current),
+                        IntegerValue::Unsigned(current) => value.to_u128() == Some(*current),
                     }
             }
             (
@@ -620,16 +620,54 @@ impl Program<'_> {
 /// Whether a constant value holds a machine selection at any leaf.
 fn selects_callable(value: &DecodedCanonicalConstValue) -> bool {
     match value {
-        DecodedCanonicalConstValue::StaticCallable { .. } => true,
-        DecodedCanonicalConstValue::Array { values, .. } => values.iter().any(selects_callable),
-        DecodedCanonicalConstValue::Record { fields, .. }
-        | DecodedCanonicalConstValue::Variant { fields, .. } => {
-            fields.iter().any(|(_, value)| selects_callable(value))
-        }
+        DecodedCanonicalConstValue::StaticCallable { .. } => return true,
         DecodedCanonicalConstValue::Integer { .. }
         | DecodedCanonicalConstValue::Boolean(_)
-        | DecodedCanonicalConstValue::Float { .. } => false,
+        | DecodedCanonicalConstValue::Float { .. } => return false,
+        DecodedCanonicalConstValue::Array { .. }
+        | DecodedCanonicalConstValue::Record { .. }
+        | DecodedCanonicalConstValue::Variant { .. } => {}
     }
+    let mut inline = [value; 16];
+    let mut inline_len = 1usize;
+    let mut overflow: Vec<&DecodedCanonicalConstValue> = Vec::new();
+    while let Some(current) = if let Some(item) = overflow.pop() {
+        Some(item)
+    } else if inline_len > 0 {
+        inline_len -= 1;
+        Some(inline[inline_len])
+    } else {
+        None
+    } {
+        match current {
+            DecodedCanonicalConstValue::StaticCallable { .. } => return true,
+            DecodedCanonicalConstValue::Array { values, .. } => {
+                for item in values {
+                    if inline_len < inline.len() {
+                        inline[inline_len] = item;
+                        inline_len += 1;
+                    } else {
+                        overflow.push(item);
+                    }
+                }
+            }
+            DecodedCanonicalConstValue::Record { fields, .. }
+            | DecodedCanonicalConstValue::Variant { fields, .. } => {
+                for (_, item) in fields {
+                    if inline_len < inline.len() {
+                        inline[inline_len] = item;
+                        inline_len += 1;
+                    } else {
+                        overflow.push(item);
+                    }
+                }
+            }
+            DecodedCanonicalConstValue::Integer { .. }
+            | DecodedCanonicalConstValue::Boolean(_)
+            | DecodedCanonicalConstValue::Float { .. } => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]

@@ -167,16 +167,15 @@ impl Program<'_> {
         use numerics::arithmetic::ArithmeticDomain;
         let named = Policy::of_domain(cast.domain);
         let target_type = self.value_type(id, cast.target_type)?;
-        let quotient = self
-            .quotient_of(target_type)
-            .filter(|_| self.mathematical)
-            .map(|row| (ValueType::record(row.carrier), Some(row.record)))
-            .or_else(|| {
-                self.executable_quotient_of(target_type)
-                    .map(|row| (row.carrier, None))
-            });
         if named.is_none()
-            && let Some((carrier, mathematical)) = quotient
+            && let Some((carrier, mathematical)) = self
+                .quotient_of(target_type)
+                .filter(|_| self.mathematical)
+                .map(|row| (ValueType::record(row.carrier), Some(row.record)))
+                .or_else(|| {
+                    self.executable_quotient_of(target_type)
+                        .map(|row| (row.carrier, None))
+                })
         {
             if cast.result_type.is_valid() && self.value_type(id, cast.result_type)? != target_type
             {
@@ -741,12 +740,8 @@ impl Program<'_> {
         _first_read: &TableCastExpression,
         _entry: language_core::cast_form::CastEntry,
     ) -> Checked<DomainCast> {
-        let Some(plan) = self
-            .typed
-            .expression_table
-            .resolved_domain_cast(handle)
-            .cloned()
-        else {
+        let typed = self.typed;
+        let Some(plan) = typed.expression_table.resolved_domain_cast(handle) else {
             return Err(foreign(id, "domain cast typing did not account for"));
         };
         let input = self.value_type(id, plan.input_type)?;
@@ -763,7 +758,7 @@ impl Program<'_> {
             if matches!(context, CastContext::Clause) && !self.is_core_policy_marker(domain) {
                 return Err(reject(
                     id,
-                    SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                    SourceOrigin::of(typed.expression_table.source_span(handle)),
                     "domain establishment in a clause term",
                 ));
             }
@@ -774,7 +769,7 @@ impl Program<'_> {
         if matches!(context, CastContext::Clause) && plan.adds_trapping_policy {
             return Err(reject(
                 id,
-                SourceOrigin::of(self.typed.expression_table.source_span(handle)),
+                SourceOrigin::of(typed.expression_table.source_span(handle)),
                 "domain establishment in a clause term",
             ));
         }
@@ -787,7 +782,7 @@ impl Program<'_> {
                     identity: entry.semantic_id,
                 },
             )?;
-            let at = SourceOrigin::of(self.typed.expression_table.source_span(entry.entry));
+            let at = SourceOrigin::of(typed.expression_table.source_span(entry.entry));
             removed.push((domain, at));
         }
         let mut tests = Vec::new();
@@ -796,8 +791,7 @@ impl Program<'_> {
                 if entry_handle == handle {
                     continue;
                 }
-                for test in self
-                    .typed
+                for test in typed
                     .expression_table
                     .executable_domain_tests(entry_handle)
                     .iter()
@@ -966,6 +960,14 @@ impl Program<'_> {
         added: DomainSet,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        if added.is_empty() {
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result: Some(result),
+                source,
+            });
+        }
         let mut predicates = false;
         for domain in added.members() {
             predicates |= crate::read::authority::has_predicates(self.domain_theory(id, domain)?);
@@ -1166,29 +1168,28 @@ impl Program<'_> {
         match definition.issuance() {
             DomainIssuance::Unrestricted => {}
             DomainIssuance::Only(routes) => {
-                let routed = self.is_issuance_route(id, routes)?;
-                // "Naming a machine is neither trait sealing nor an implicit
-                // grant to other machines in its package." So when no route
-                // is a boundary requirement and none admits this machine,
-                // the cast is wrong in every program: "a cast cannot mint
-                // it".
-                let exact = !routes.iter().any(|route| {
-                    matches!(route, DomainEstablishmentRoute::BoundaryRequirement { .. })
-                });
-                if !routed && exact {
-                    return Err(reject(
-                        id,
-                        source,
-                        format!(
-                            "this cast adds {} in a machine that is not one of the domain's \
-                             establishment routes: a domain with routes is added only inside a \
-                             machine its declaration names, and a cast anywhere else cannot \
-                             mint that evidence",
-                            self.domain_named(domain),
-                        ),
-                    ));
-                }
-                if !routed {
+                if !self.is_issuance_route(id, routes)? {
+                    // "Naming a machine is neither trait sealing nor an implicit
+                    // grant to other machines in its package." So when no route
+                    // is a boundary requirement and none admits this machine,
+                    // the cast is wrong in every program: "a cast cannot mint
+                    // it".
+                    let exact = !routes.iter().any(|route| {
+                        matches!(route, DomainEstablishmentRoute::BoundaryRequirement { .. })
+                    });
+                    if exact {
+                        return Err(reject(
+                            id,
+                            source,
+                            format!(
+                                "this cast adds {} in a machine that is not one of the domain's \
+                                 establishment routes: a domain with routes is added only inside a \
+                                 machine its declaration names, and a cast anywhere else cannot \
+                                 mint that evidence",
+                                self.domain_named(domain),
+                            ),
+                        ));
+                    }
                     return Err(reject(
                         id,
                         source,
