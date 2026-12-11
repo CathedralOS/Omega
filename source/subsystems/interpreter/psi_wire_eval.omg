@@ -130,8 +130,9 @@ public machine append_checked_ir_to_psi(
 ) -> bool
     terminates?
 {
-    transition ir.ok && cs.ok {
-        true -> check_cap(prog, ir, cs, m),
+    transition {
+        m.build_invocation -> false,
+        ir.ok && cs.ok -> check_cap(prog, ir, cs, m),
         _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
     }
     machine check_cap(

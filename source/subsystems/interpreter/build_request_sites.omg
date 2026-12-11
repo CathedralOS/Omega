@@ -25,9 +25,13 @@ public machine publish_checked_build(
 {
     transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
         true -> {
-            let file: u64 = begin_publication(source, declarations, installed_prelude, program);
+            let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
             transition file > 0 {
-                true -> walk(source, declarations, file, bodies, checks, program, 0),
+                true -> {
+                    let ok: bool = walk(source, declarations, file, bodies, checks, program, 0);
+                    program.build_invocation = true;
+                    ok
+                },
                 _ -> false
             }
         },
@@ -69,18 +73,22 @@ public machine publish_checked_build_machine(
 ) -> bool
     terminates?
 {
-    let file: u64 = begin_publication(source, declarations, installed_prelude, program);
+    let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
     transition file > 0 {
-        true -> append_machine(source, declarations, file, body, checked, program),
+        true -> {
+            let ok: bool = append_machine(source, declarations, file, body, checked, program);
+            program.build_invocation = true;
+            ok
+        },
         _ -> false
     }
 }
 
-machine begin_publication(
+machine selected_prelude(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
     installed_prelude: @|custody|::SourceFile,
-    program: @mutable |codec|::PsiModule
+    program: @|codec|::PsiModule
 ) -> u64
     terminates?
 {
@@ -90,18 +98,10 @@ machine begin_publication(
     let owned: bool = installed_prelude.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && installed_prelude.dependency_scope == |provenance|::DEP_SCOPE_BUILD
         && !installed_prelude.has_package_identity && installed_prelude.resolution_stratum == |custody|::STRATUM_BASE;
     let fresh: bool = !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0;
-    let prelude: u64 = match fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
+    match fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
         true -> indexed_prelude(declarations, row, text, 1, 0),
         _ -> 0
-    };
-    match prelude != 0 {
-        true -> {
-            program.build_invocation = true;
-        },
-        _ -> {
-        }
-    };
-    prelude
+    }
 }
 
 machine append_machine(

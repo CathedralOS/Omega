@@ -1654,7 +1654,7 @@ public machine run_psi_module(
     |pw_cod|::reset_shapes(st, 0);
     st.work_budget = budget;
     st.steps = 0;
-    transition m.ok && m.entry_machine_id > 0 {
+    transition m.ok && !m.build_invocation && m.entry_machine_id > 0 {
         true -> start_entry(m, budget, st),
         _ -> |pw_cod|::PsiExecResult {
                 outcome: |pw_cod|::PSI_OUTCOME_FAULTED,
