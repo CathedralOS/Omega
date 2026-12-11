@@ -231,7 +231,18 @@ pub(crate) fn establish(
                         .byte_sequence_carrier()
                         .is_some_and(|carrier| carrier.is_borrowed()),
                 };
+                let atomic = field_type.atomic_cell_type();
                 let nested = match field_type {
+                    _ if atomic.is_some() => field_declaration
+                        .and_then(|field| {
+                            inline_carrier_declaration(types.values().copied(), field)
+                        })
+                        .filter(|carrier| {
+                            matches!(carrier.shape, StructuralTypeShape::AtomicCell(cell)
+                                if Some(cell) == atomic)
+                        })
+                        .map(|carrier| carrier.id)
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
                     StructuralFieldType::Structural(nested) => *nested,
                     _ if byte_carrier.is_some() => {
                         let nested = live
@@ -272,7 +283,9 @@ pub(crate) fn establish(
                 let reference_bearing = super::references::contains_reference(types, nested);
                 let (selected, multiplicity) =
                     super::aggregate_results::value_input(function, types, live, argument)?;
-                if selected != nested {
+                if selected != nested
+                    || atomic.is_some() && multiplicity == StructuralMultiplicity::Unrestricted
+                {
                     return Err(LoweringError::unsupported_control_flow(function.machine));
                 }
                 if argument.access != StructuralAccess::Owned

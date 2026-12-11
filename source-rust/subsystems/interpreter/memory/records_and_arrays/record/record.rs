@@ -173,6 +173,26 @@ impl TerminalExecution<'_> {
                         )?;
                         continue;
                     }
+                    if field_type.atomic_cell_type().is_some()
+                        && *field_type == declaration.field_type
+                    {
+                        let transfers_custody =
+                            self.stage_constructor_operand(argument, &mut frontier, &mut consumed)?;
+                        storage.stage_atomic_field(
+                            self,
+                            declaration,
+                            argument,
+                            &child,
+                            crate::boundary::values::StructuralScalarRuntimeField {
+                                parent: StructuralRuntimePlace::from(&value),
+                                namespace:
+                                    crate::boundary::values::StructuralFieldNamespace::Member,
+                                field: binding.field,
+                            },
+                            transfers_custody,
+                        )?;
+                        continue;
+                    }
                     if argument.access != StructuralAccess::Owned
                         || *field_type != StructuralFieldType::Structural(child.structural_type())
                     {
