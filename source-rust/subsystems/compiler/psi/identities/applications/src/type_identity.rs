@@ -10,21 +10,63 @@ pub mod package_applications;
 
 /// Encodes a built-in compiler type name from its atom string.
 pub fn compiler_type_name(atom: &str) -> String {
-    encoding::compound(
-        vocabulary::NameForm::CompilerType,
-        [encoding::atom(vocabulary::Label::Atom, atom)],
-    )
+    use vocabulary::{Label, NameForm, Spelled};
+    let form_tag = NameForm::CompilerType.spelling();
+    let atom_tag = Label::Atom.spelling();
+    let atom_escaped_len = encoding::escaped_len(atom);
+    let mut output = String::with_capacity(form_tag.len() + atom_tag.len() + atom_escaped_len + 4);
+    output.push_str(form_tag);
+    output.push('(');
+    encoding::push_framed_atom_with_len(&mut output, atom_tag, atom, atom_escaped_len);
+    output.push(')');
+    output
 }
 
 /// Encodes the full named type identity for a built-in compiler atom.
 pub fn compiler_type_identity(atom: &str) -> String {
-    encoding::compound(
-        vocabulary::TypeForm::Named,
-        [encoding::atom(
-            vocabulary::Label::Name,
-            &compiler_type_name(atom),
-        )],
-    )
+    use vocabulary::{Label, NameForm, Spelled, TypeForm};
+    let named_tag = TypeForm::Named.spelling();
+    let name_tag = Label::Name.spelling();
+    let form_tag = NameForm::CompilerType.spelling();
+    let atom_tag = Label::Atom.spelling();
+    let special_count = encoding::escaped_len(atom) - atom.len();
+    let capacity = named_tag.len()
+        + name_tag.len()
+        + form_tag.len()
+        + atom_tag.len()
+        + atom.len()
+        + special_count * 3
+        + 12;
+    let mut output = String::with_capacity(capacity);
+    output.push_str(named_tag);
+    output.push('(');
+    output.push_str(name_tag);
+    output.push('(');
+    output.push_str(form_tag);
+    output.push_str("\\(");
+    output.push_str(atom_tag);
+    output.push_str("\\(");
+    if special_count == 0 {
+        output.push_str(atom);
+    } else {
+        let bytes = atom.as_bytes();
+        let mut segment_start = 0;
+        for (byte_index, &byte) in bytes.iter().enumerate() {
+            if matches!(byte, b'\\' | b'(' | b')' | b',') {
+                if segment_start < byte_index {
+                    output.push_str(&atom[segment_start..byte_index]);
+                }
+                output.push_str("\\\\\\");
+                output.push(byte as char);
+                segment_start = byte_index + 1;
+            }
+        }
+        if segment_start < bytes.len() {
+            output.push_str(&atom[segment_start..]);
+        }
+    }
+    output.push_str("\\)\\)))");
+    output
 }
 
 /// Inverse of `compiler_type_identity`. User types named after primitives

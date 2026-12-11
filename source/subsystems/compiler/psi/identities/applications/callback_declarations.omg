@@ -8,23 +8,21 @@ public const BOUNDARY_NATIVE_PARAMETER_CAPACITY: u64 = 32u64;
 public const BOUNDARY_CALLBACK_CAPACITY: u64 = 64u64;
 
 machine commitment_is_zero(
-    c: [u8; 32]
-) -> bool
-    terminates?
-{
-    loop_z(c, 0u64)
+    commitment: [u8; 32]
+) -> bool {
+    scan_zero(commitment, 0u64)
 
-    machine loop_z(
-        c: [u8; 32],
-        i: u64
+    machine scan_zero(
+        commitment: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match c[i] == 0u8 {
-                    true -> loop_z(c, i + 1u64),
+                match commitment[byte_index] == 0u8 {
+                    true -> scan_zero(commitment, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -33,25 +31,23 @@ machine commitment_is_zero(
 }
 
 machine commitment_eq(
-    a: [u8; 32],
-    b: [u8; 32]
-) -> bool
-    terminates?
-{
-    loop_eq(a, b, 0u64)
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool {
+    compare_bytes(left, right, 0u64)
 
-    machine loop_eq(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+    machine compare_bytes(
+        left: [u8; 32],
+        right: [u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -69,9 +65,7 @@ public machine private_callback_slot_validate(
     report_fingerprint: u64,
     commitment: [u8; 32],
     application_encoding: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let complete: bool = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
         && application_encoding.length > 0u64;
     match complete {
