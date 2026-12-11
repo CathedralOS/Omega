@@ -798,6 +798,12 @@ fn compile_op(
                         | StructuralAccess::MutableBorrow
                         | StructuralAccess::WriteOnlyBorrow
                 )
+                && let Some(decl) = types.get(&param.structural_type)
+                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
+                && let Some(member) = fields.iter().find(|f| f.id == *field)
+                && !member.relevance.is_erased()
+                && let Some(scalar_type) = member.field_type.scalar_type()
+                && !matches!(scalar_type, ScalarType::Callable(_))
                 && terminal_semantics::scalar_field_store_preserves_domain_content(
                     types.values(),
                     module.types.structural_domains.iter(),
@@ -818,12 +824,6 @@ fn compile_op(
                     path,
                     *field,
                 )
-                && let Some(decl) = types.get(&param.structural_type)
-                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(member) = fields.iter().find(|f| f.id == *field)
-                && !member.relevance.is_erased()
-                && let Some(scalar_type) = member.field_type.scalar_type()
-                && !matches!(scalar_type, ScalarType::Callable(_))
             {
                 return CompiledOp::FastRecordFieldStore {
                     destination: *destination,

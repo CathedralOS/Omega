@@ -45,10 +45,11 @@ impl ScalarSpills {
         let mut offset = start;
         let mut digest = commitment();
         let mut homes = Vec::new();
+        let mut live = Vec::new();
         for (index, frame) in stack.into_iter().enumerate() {
             let saved = execution.call_stack.get(frame).ok_or(malformed())?;
             let machine = program.verified_machine(saved.current_machine)?;
-            let mut live = Vec::new();
+            live.clear();
             if before_entry {
                 live.extend(machine.parameters.iter().map(|parameter| parameter.id));
             } else {
@@ -86,7 +87,7 @@ impl ScalarSpills {
                 live.sort_unstable();
                 live.dedup();
             }
-            for id in live {
+            for &id in &live {
                 let (ty, encoded) = {
                     let value = execution
                         .call_stack

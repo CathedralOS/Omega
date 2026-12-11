@@ -362,14 +362,14 @@ impl crate::engine::execution::TerminalExecution<'_> {
         use crate::boundary::results::TerminalExecutionResult;
         use crate::engine::execution::OperationFlow;
         use terminal_psi::OperationResult;
+        if reply.completed.rebound_claims.is_some() || reply.completed.destination.is_some() {
+            return Err(malformed());
+        }
         let remaining = crate::engine::custody::complete_claims(
             &self.live_claims,
             std::slice::from_ref(request),
             receipts,
         )?;
-        if reply.completed.rebound_claims.is_some() || reply.completed.destination.is_some() {
-            return Err(malformed());
-        }
         use crate::engine::terminators::completion::ReturnDestination;
         let destination = match (&operation.result, &reply.completed.value) {
             (OperationResult::Unit, TerminalExecutionResult::Unit) => ReturnDestination::Unit,

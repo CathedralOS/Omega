@@ -1,4 +1,5 @@
 use activation_funding.omg as af;
+use step_control_and_spills.omg as scs;
 
 public trait InterpreterActivationFundingTests {
     machine run()
@@ -429,4 +430,75 @@ public machine test_frame_bytes_and_value_sizes()
     };
     let unres_peak: |af|::SizeOption = |af|::frame_bytes(unresolved_frame, @states[..], @crossings[..], @values[..]);
     require_true(!unres_peak.valid);
+}
+
+public machine test_step_control_and_scalar_spills()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap
+{
+    // StepControl plain park -> reject wrong slot -> answer -> reject duplicate answer.
+    let s0: |scs|::StepControlState = |scs|::step_control_running();
+    let p1: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 10u64, 20u64, 30u64, |scs|::LEASE_MODE_NONE, 0u64);
+    require_true(p1.accepted && p1.next_state.state_kind == |scs|::STEP_STATE_WAITING);
+    let bad_slot: |scs|::StepTransitionResult = |scs|::step_control_answer_from(p1.next_state, 10u64, 99u64, 30u64);
+    require_true(!bad_slot.accepted);
+    let a1: |scs|::StepTransitionResult = |scs|::step_control_answer_from(p1.next_state, 10u64, 20u64, 30u64);
+    require_true(a1.accepted && a1.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
+    let dup: |scs|::StepTransitionResult = |scs|::step_control_answer_from(a1.next_state, 10u64, 20u64, 30u64);
+    require_true(!dup.accepted);
+
+    // StepControl lease flow: park_with_lease -> reject direct answer -> open_lease -> answer_lease.
+    let lp: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 11u64, 21u64, 31u64, |scs|::LEASE_MODE_MUTABLE, 41u64);
+    require_true(lp.accepted);
+    require_true(!|scs|::step_control_answer_from(lp.next_state, 11u64, 21u64, 31u64).accepted);
+    let opened: |scs|::StepTransitionResult = |scs|::step_control_open_lease(lp.next_state, 11u64, 21u64, |scs|::LEASE_MODE_MUTABLE, 41u64, 31u64);
+    require_true(opened.accepted && opened.next_state.state_kind == |scs|::STEP_STATE_LEASED);
+    let answered: |scs|::StepTransitionResult = |scs|::step_control_answer_lease(opened.next_state, |scs|::LEASE_MODE_MUTABLE, 41u64, 31u64);
+    require_true(answered.accepted && answered.next_state.state_kind == |scs|::STEP_STATE_ANSWERED);
+
+    // Owned park finish destination checks.
+    let struct_rebind_ok: |scs|::FinishOwnedParkInput = |scs|::FinishOwnedParkInput {
+        reply_has_rebound_claims: false,
+        reply_has_destination: false,
+        operation_result_kind: |scs|::PARK_DEST_STRUCTURAL,
+        reply_value_kind: |scs|::PARK_DEST_STRUCTURAL,
+        scalar_type_matches: false,
+        structural_type_matches: true,
+        returned_claims_match_value_claims: true,
+        active_destination_claims_empty: false,
+        returned_claims_empty: false,
+        has_source_claims: true
+    };
+    let struct_missing_source: |scs|::FinishOwnedParkInput = |scs|::FinishOwnedParkInput {
+        reply_has_rebound_claims: false,
+        reply_has_destination: false,
+        operation_result_kind: |scs|::PARK_DEST_STRUCTURAL,
+        reply_value_kind: |scs|::PARK_DEST_STRUCTURAL,
+        scalar_type_matches: false,
+        structural_type_matches: true,
+        returned_claims_match_value_claims: true,
+        active_destination_claims_empty: false,
+        returned_claims_empty: false,
+        has_source_claims: false
+    };
+    require_true(|scs|::classify_finish_owned_park_destination(struct_rebind_ok) == |scs|::PARK_DEST_STRUCTURAL);
+    require_true(|scs|::classify_finish_owned_park_destination(struct_missing_source) == |scs|::PARK_DEST_MALFORMED);
+
+    // Concrete spill encoding & signed 12-bit + float NaN + invalid bool decoding (matches spills.rs test).
+    let encoded_i12: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_SIGNED_INT, 12u64, 0xf801u64);
+    require_true(encoded_i12.should_spill && encoded_i12.byte_width == 2u64 && encoded_i12.bytes[0u64] == 0x01u8 && encoded_i12.bytes[1u64] == 0xf8u8);
+    let runtime_skip: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_RUNTIME_ONLY, 64u64, 123u64);
+    require_true(!runtime_skip.should_spill);
+
+    let signed_12_bytes: [u8; 2] = [0x01u8, 0xf8u8];
+    let decoded_i12: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_SIGNED_INT, @signed_12_bytes[..]);
+    require_true(decoded_i12.valid && decoded_i12.signed_value == -2047i64);
+
+    let nan_f32_bytes: [u8; 4] = [0x37u8, 0x00u8, 0xc0u8, 0x7fu8];
+    let decoded_nan: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @nan_f32_bytes[..]);
+    require_true(decoded_nan.valid && decoded_nan.unsigned_value == 0x7fc0_0037u64);
+
+    let bad_bool_bytes: [u8; 1] = [2u8];
+    let decoded_bad_bool: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, @bad_bool_bytes[..]);
+    require_true(!decoded_bad_bool.valid);
 }

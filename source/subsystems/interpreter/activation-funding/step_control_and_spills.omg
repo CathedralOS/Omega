@@ -1,0 +1,419 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/instructions/activation/activation.rs
+//   - source-rust/subsystems/interpreter/instructions/activation/spills.rs
+//
+// Owned-activation StepControl state machine (park, park_with_lease,
+// answer_from, open_lease, answer_lease), owned-park reply completion checks,
+// and concrete scalar spill encoding/decoding with signed sign-extension.
+
+public const STEP_STATE_RUNNING: u8 = 0u8;
+public const STEP_STATE_WAITING: u8 = 1u8;
+public const STEP_STATE_LEASED: u8 = 2u8;
+public const STEP_STATE_ANSWERED: u8 = 3u8;
+
+public const LEASE_MODE_NONE: u8 = 0u8;
+public const LEASE_MODE_SHARED: u8 = 1u8;
+public const LEASE_MODE_MUTABLE: u8 = 2u8;
+
+public const PARK_DEST_UNIT: u8 = 0u8;
+public const PARK_DEST_SCALAR: u8 = 1u8;
+public const PARK_DEST_STRUCTURAL: u8 = 2u8;
+public const PARK_DEST_SCALAR_ARRAY: u8 = 3u8;
+public const PARK_DEST_MALFORMED: u8 = 4u8;
+
+public const SPILL_SCALAR_BOOLEAN: u8 = 0u8;
+public const SPILL_SCALAR_SIGNED_INT: u8 = 1u8;
+public const SPILL_SCALAR_UNSIGNED_INT: u8 = 2u8;
+public const SPILL_SCALAR_BINARY32: u8 = 3u8;
+public const SPILL_SCALAR_BINARY64: u8 = 4u8;
+public const SPILL_SCALAR_RUNTIME_ONLY: u8 = 5u8;
+
+public data StepControlState [copy] {
+    state_kind: u8;
+    suspension_identity: u64;
+    publication_slot_identity: u64;
+    reply_type_identity: u64;
+    lease_mode: u8;
+    lease_payload_type_identity: u64;
+}
+
+public data StepTransitionResult [copy] {
+    accepted: bool;
+    next_state: StepControlState;
+}
+
+public data FinishOwnedParkInput [copy] {
+    reply_has_rebound_claims: bool;
+    reply_has_destination: bool;
+    operation_result_kind: u8;
+    reply_value_kind: u8;
+    scalar_type_matches: bool;
+    structural_type_matches: bool;
+    returned_claims_match_value_claims: bool;
+    active_destination_claims_empty: bool;
+    returned_claims_empty: bool;
+    has_source_claims: bool;
+}
+
+public data EncodedSpill [copy] {
+    should_spill: bool;
+    byte_width: u64;
+    bytes: [u8; 8];
+}
+
+public data DecodedSpill [copy] {
+    valid: bool;
+    unsigned_value: u64;
+    signed_value: i64;
+    boolean_value: bool;
+}
+
+public machine step_control_running(
+) -> StepControlState {
+    StepControlState {
+        state_kind: STEP_STATE_RUNNING,
+        suspension_identity: 0u64,
+        publication_slot_identity: 0u64,
+        reply_type_identity: 0u64,
+        lease_mode: LEASE_MODE_NONE,
+        lease_payload_type_identity: 0u64
+    }
+}
+
+public machine step_control_park(
+    current_state: StepControlState,
+    suspension_identity: u64,
+    publication_slot_identity: u64,
+    reply_type_identity: u64,
+    lease_mode: u8,
+    lease_payload_type_identity: u64
+) -> StepTransitionResult {
+    match current_state.state_kind == STEP_STATE_RUNNING {
+        false -> StepTransitionResult { accepted: false, next_state: current_state },
+        true ->
+            StepTransitionResult {
+                accepted: true,
+                next_state: StepControlState {
+                    state_kind: STEP_STATE_WAITING,
+                    suspension_identity: suspension_identity,
+                    publication_slot_identity: publication_slot_identity,
+                    reply_type_identity: reply_type_identity,
+                    lease_mode: lease_mode,
+                    lease_payload_type_identity: lease_payload_type_identity
+                }
+            }
+    }
+}
+
+machine parked_accepts(
+    parked_state: StepControlState,
+    occurrence_identity: u64,
+    permit_slot_identity: u64,
+    reply_type_identity: u64
+) -> bool {
+    parked_state.suspension_identity == occurrence_identity && parked_state.publication_slot_identity == permit_slot_identity && parked_state.reply_type_identity == reply_type_identity
+}
+
+public machine step_control_answer_from(
+    current_state: StepControlState,
+    occurrence_identity: u64,
+    permit_slot_identity: u64,
+    reply_type_identity: u64
+) -> StepTransitionResult {
+    let can_answer: bool = current_state.state_kind == STEP_STATE_WAITING && current_state.lease_mode == LEASE_MODE_NONE && parked_accepts(
+        current_state,
+        occurrence_identity,
+        permit_slot_identity,
+        reply_type_identity
+    );
+    match can_answer {
+        false -> StepTransitionResult { accepted: false, next_state: current_state },
+        true ->
+            StepTransitionResult {
+                accepted: true,
+                next_state: StepControlState {
+                    state_kind: STEP_STATE_ANSWERED,
+                    suspension_identity: current_state.suspension_identity,
+                    publication_slot_identity: current_state.publication_slot_identity,
+                    reply_type_identity: current_state.reply_type_identity,
+                    lease_mode: LEASE_MODE_NONE,
+                    lease_payload_type_identity: 0u64
+                }
+            }
+    }
+}
+
+public machine step_control_open_lease(
+    current_state: StepControlState,
+    occurrence_identity: u64,
+    permit_slot_identity: u64,
+    lease_mode: u8,
+    payload_type_identity: u64,
+    reply_type_identity: u64
+) -> StepTransitionResult {
+    let can_open: bool = current_state.state_kind == STEP_STATE_WAITING && lease_mode != LEASE_MODE_NONE && parked_accepts(
+        current_state,
+        occurrence_identity,
+        permit_slot_identity,
+        reply_type_identity
+    ) && current_state.lease_mode == lease_mode && current_state.lease_payload_type_identity == payload_type_identity;
+    match can_open {
+        false -> StepTransitionResult { accepted: false, next_state: current_state },
+        true ->
+            StepTransitionResult {
+                accepted: true,
+                next_state: StepControlState {
+                    state_kind: STEP_STATE_LEASED,
+                    suspension_identity: current_state.suspension_identity,
+                    publication_slot_identity: current_state.publication_slot_identity,
+                    reply_type_identity: current_state.reply_type_identity,
+                    lease_mode: current_state.lease_mode,
+                    lease_payload_type_identity: current_state.lease_payload_type_identity
+                }
+            }
+    }
+}
+
+public machine step_control_answer_lease(
+    current_state: StepControlState,
+    lease_mode: u8,
+    payload_type_identity: u64,
+    reply_type_identity: u64
+) -> StepTransitionResult {
+    let can_answer: bool = current_state.state_kind == STEP_STATE_LEASED && lease_mode != LEASE_MODE_NONE && current_state.reply_type_identity == reply_type_identity
+        && current_state.lease_mode == lease_mode && current_state.lease_payload_type_identity == payload_type_identity;
+    match can_answer {
+        false -> StepTransitionResult { accepted: false, next_state: current_state },
+        true ->
+            StepTransitionResult {
+                accepted: true,
+                next_state: StepControlState {
+                    state_kind: STEP_STATE_ANSWERED,
+                    suspension_identity: current_state.suspension_identity,
+                    publication_slot_identity: current_state.publication_slot_identity,
+                    reply_type_identity: current_state.reply_type_identity,
+                    lease_mode: LEASE_MODE_NONE,
+                    lease_payload_type_identity: 0u64
+                }
+            }
+    }
+}
+
+public machine classify_finish_owned_park_destination(
+    park_input: FinishOwnedParkInput
+) -> u8 {
+    match park_input.reply_has_rebound_claims || park_input.reply_has_destination {
+        true -> PARK_DEST_MALFORMED,
+        false ->
+            match park_input.operation_result_kind == PARK_DEST_UNIT && park_input.reply_value_kind == PARK_DEST_UNIT {
+                true ->
+                    match !park_input.has_source_claims && park_input.returned_claims_empty {
+                        true -> PARK_DEST_UNIT,
+                        false -> PARK_DEST_MALFORMED
+                    },
+                false ->
+                    match park_input.operation_result_kind == PARK_DEST_SCALAR && park_input.reply_value_kind == PARK_DEST_SCALAR && park_input.scalar_type_matches {
+                        true ->
+                            match !park_input.has_source_claims && park_input.returned_claims_empty {
+                                true -> PARK_DEST_SCALAR,
+                                false -> PARK_DEST_MALFORMED
+                            },
+                        false ->
+                            match park_input.operation_result_kind == PARK_DEST_STRUCTURAL && park_input.reply_value_kind == PARK_DEST_STRUCTURAL
+                                    && park_input.structural_type_matches && park_input.returned_claims_match_value_claims {
+                                true -> {
+                                    let needs_rebind: bool = !park_input.active_destination_claims_empty || !park_input.returned_claims_empty;
+                                    match needs_rebind {
+                                        true ->
+                                            match park_input.has_source_claims {
+                                                true -> PARK_DEST_STRUCTURAL,
+                                                false -> PARK_DEST_MALFORMED
+                                            },
+                                        false ->
+                                            match !park_input.has_source_claims {
+                                                true -> PARK_DEST_STRUCTURAL,
+                                                false -> PARK_DEST_MALFORMED
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match park_input.operation_result_kind == PARK_DEST_STRUCTURAL && park_input.reply_value_kind == PARK_DEST_SCALAR_ARRAY
+                                            && park_input.structural_type_matches && park_input.active_destination_claims_empty && !park_input.has_source_claims
+                                            && park_input.returned_claims_empty {
+                                        true -> PARK_DEST_SCALAR_ARRAY,
+                                        false -> PARK_DEST_MALFORMED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine spill_integer_byte_width(
+    bit_width: u64
+) -> u64
+    requires bit_width >= 1u64
+    requires bit_width <= 64u64
+    ensures result >= 1u64
+    ensures result <= 8u64
+{
+    (bit_width + 7u64) / 8u64
+}
+
+public machine encode_spill_scalar_u64(
+    scalar_kind: u8,
+    bit_width: u64,
+    raw_bits: u64
+) -> EncodedSpill {
+    let b0: u8 = (raw_bits & 0xffu64) as u8;
+    let b1: u8 = ((raw_bits >> 8u64) & 0xffu64) as u8;
+    let b2: u8 = ((raw_bits >> 16u64) & 0xffu64) as u8;
+    let b3: u8 = ((raw_bits >> 24u64) & 0xffu64) as u8;
+    let b4: u8 = ((raw_bits >> 32u64) & 0xffu64) as u8;
+    let b5: u8 = ((raw_bits >> 40u64) & 0xffu64) as u8;
+    let b6: u8 = ((raw_bits >> 48u64) & 0xffu64) as u8;
+    let b7: u8 = ((raw_bits >> 56u64) & 0xffu64) as u8;
+    let all_bytes: [u8; 8] = [b0, b1, b2, b3, b4, b5, b6, b7];
+    match scalar_kind == SPILL_SCALAR_BOOLEAN {
+        true -> EncodedSpill {
+                should_spill: true,
+                byte_width: 1u64,
+                bytes: [b0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+            },
+        false ->
+            match scalar_kind == SPILL_SCALAR_BINARY32 {
+                true -> EncodedSpill {
+                        should_spill: true,
+                        byte_width: 4u64,
+                        bytes: [b0, b1, b2, b3, 0u8, 0u8, 0u8, 0u8]
+                    },
+                false ->
+                    match scalar_kind == SPILL_SCALAR_BINARY64 {
+                        true -> EncodedSpill { should_spill: true, byte_width: 8u64, bytes: all_bytes },
+                        false ->
+                            match (scalar_kind == SPILL_SCALAR_SIGNED_INT || scalar_kind == SPILL_SCALAR_UNSIGNED_INT) && bit_width >= 1u64 && bit_width <= 64u64 {
+                                true -> EncodedSpill {
+                                        should_spill: true,
+                                        byte_width: spill_integer_byte_width(bit_width),
+                                        bytes: all_bytes
+                                    },
+                                false -> EncodedSpill {
+                                        should_spill: false,
+                                        byte_width: 0u64,
+                                        bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine decode_le_bytes_step(
+    encoded: @[u8],
+    byte_index: u64,
+    sign_extend: bool,
+    accumulator: u64
+) -> u64
+    requires byte_index <= 8u64
+    terminates by 8u64 - byte_index
+{
+    match byte_index < 8u64 {
+        false -> accumulator,
+        true -> {
+            let byte_value: u64 = match byte_index < encoded.length {
+                true -> encoded[byte_index] as u64,
+                false ->
+                    match sign_extend {
+                        true -> 0xffu64,
+                        false -> 0u64
+                    }
+            };
+            let shift_bits: u64 = byte_index * 8u64;
+            let next_accumulator: u64 = accumulator | (byte_value << shift_bits);
+            decode_le_bytes_step(encoded, byte_index + 1u64, sign_extend, next_accumulator)
+        }
+    }
+}
+
+machine reinterpret_u64_to_i64(
+    bits: u64
+) -> i64 {
+    match bits < 0x8000_0000_0000_0000u64 {
+        true -> bits as i64,
+        false -> {
+            let negative_offset: u64 = (0xffff_ffff_ffff_ffffu64 - bits);
+            let negative_base: i64 = -1i64;
+            negative_base - (negative_offset as i64)
+        }
+    }
+}
+
+// Mirrors `spills::decode` (rejects boolean >= 2 and sign-extends signed integers).
+public machine decode_spill_scalar_u64(
+    scalar_kind: u8,
+    encoded: @[u8]
+) -> DecodedSpill {
+    match encoded.length == 0u64 || encoded.length > 8u64 {
+        true -> DecodedSpill {
+                valid: false,
+                unsigned_value: 0u64,
+                signed_value: 0i64,
+                boolean_value: false
+            },
+        false -> {
+            let last_byte: u8 = encoded[encoded.length - 1u64];
+            let sign_extend: bool = scalar_kind == SPILL_SCALAR_SIGNED_INT && (last_byte & 0x80u8) != 0u8;
+            let raw_bits: u64 = decode_le_bytes_step(encoded, 0u64, sign_extend, 0u64);
+            match scalar_kind == SPILL_SCALAR_BOOLEAN {
+                true ->
+                    match raw_bits <= 1u64 {
+                        true -> DecodedSpill {
+                                valid: true,
+                                unsigned_value: raw_bits,
+                                signed_value: 0i64,
+                                boolean_value: raw_bits != 0u64
+                            },
+                        false -> DecodedSpill {
+                                valid: false,
+                                unsigned_value: 0u64,
+                                signed_value: 0i64,
+                                boolean_value: false
+                            }
+                    },
+                false ->
+                    match scalar_kind == SPILL_SCALAR_SIGNED_INT {
+                        true -> DecodedSpill {
+                                valid: true,
+                                unsigned_value: raw_bits,
+                                signed_value: reinterpret_u64_to_i64(raw_bits),
+                                boolean_value: false
+                            },
+                        false ->
+                            match scalar_kind == SPILL_SCALAR_UNSIGNED_INT || scalar_kind == SPILL_SCALAR_BINARY64 {
+                                true -> DecodedSpill {
+                                        valid: true,
+                                        unsigned_value: raw_bits,
+                                        signed_value: 0i64,
+                                        boolean_value: false
+                                    },
+                                false ->
+                                    match scalar_kind == SPILL_SCALAR_BINARY32 && raw_bits <= 0xffff_ffffu64 {
+                                        true -> DecodedSpill {
+                                                valid: true,
+                                                unsigned_value: raw_bits,
+                                                signed_value: 0i64,
+                                                boolean_value: false
+                                            },
+                                        false -> DecodedSpill {
+                                                valid: false,
+                                                unsigned_value: 0u64,
+                                                signed_value: 0i64,
+                                                boolean_value: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
