@@ -138,19 +138,22 @@ fn parse_conformance_members<'tokens, 'source>(
 }
 
 fn normalize_conformance_machine_entry(syntax_trees: &mut SyntaxTrees, machine: &mut Machine) {
-    let requirement_name = machine.name.clone();
-    let state_handles = syntax_trees.items.state_handles(machine.states).to_vec();
-    if let Some(first) = state_handles.first().copied() {
+    if let Some(first) = syntax_trees
+        .items
+        .state_handles(machine.states)
+        .first()
+        .copied()
+    {
         let state = syntax_trees.items.state(first);
         if state.name.as_str(syntax_trees) == "entry" && !state.name.is_source_backed() {
-            syntax_trees.items.state_mut(first).name = requirement_name;
+            syntax_trees.items.state_mut(first).name = machine.name.clone();
         }
         return;
     }
 
     let state = syntax_trees.items.insert_state(&State {
         assembly_target_requirement: Default::default(),
-        name: requirement_name,
+        name: machine.name.clone(),
         parameters: HandleSpan::empty(),
         return_type: syntax_trees::types::TypeReferenceHandle::invalid(),
         contracts: HandleSpan::empty(),

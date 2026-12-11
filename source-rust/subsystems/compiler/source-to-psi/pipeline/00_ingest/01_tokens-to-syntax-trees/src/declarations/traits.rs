@@ -84,15 +84,18 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
 
     if refines.is_some() {
         while !input.at_punctuation(PunctuationKind::RightBrace) {
-            if input.at_contextual("requires") {
-                return Err(input.error_here(
-                    "a refinement narrows its base contract; it cannot add `requires` requirements",
-                ));
-            }
-            if input.at_contextual("invariant") {
-                return Err(input.error_here(
-                    "the `invariant` clause is retired: a refinement narrows operational axes only",
-                ));
+            match input.current_word_spelling() {
+                Some("requires") => {
+                    return Err(input.error_here(
+                        "a refinement narrows its base contract; it cannot add `requires` requirements",
+                    ));
+                }
+                Some("invariant") => {
+                    return Err(input.error_here(
+                        "the `invariant` clause is retired: a refinement narrows operational axes only",
+                    ));
+                }
+                _ => {}
             }
             input = input.take_keyword(KeywordKind::Machine, "machine")?;
             let ((), next) =
@@ -121,60 +124,64 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
     }
 
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        if input.at_contextual("invariant") {
-            return Err(input.error_here(
-                "`invariant` clauses are removed; use `requires` and `ensures` on traits, or put value-wide facts in the type's default domain",
-            ));
-        }
-
-        if input.at_contextual("requires") {
-            let (required_trait, rest) = parse_trait_requirement(input)?;
-            let handle = syntax_trees
-                .items
-                .append_identifier_path_member(required_trait);
-            requires.push_contiguous(handle);
-            input = rest;
-            continue;
-        }
-
-        if input.at_contextual("default") {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "the `default` keyword is retired: a trait machine with a body IS \
-                 the default -- drop the keyword and keep the body",
-            ));
-        }
-        if input.at_contextual("operator") {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "the `operator` introducer is retired: a trait requirement binds operator \
-                 syntax as an ordinary machine -- write `machine + name(...)`, or \
-                 `machine name(...)` without a token",
-            ));
-        }
-        if !input.at_keyword(KeywordKind::Machine) && input.at_name_like() {
-            let (field_name, after_field_name) = input.take_identifier()?;
-            let (relevance, after_relevance) =
-                parse_binding_relevance_brackets(after_field_name, "trait-field")?;
-            if !after_relevance.at_punctuation(PunctuationKind::Colon) {
+        match input.current_word_spelling() {
+            Some("invariant") => {
                 return Err(input.error_here(
-                    "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body",
+                    "`invariant` clauses are removed; use `requires` and `ensures` on traits, or put value-wide facts in the type's default domain",
                 ));
             }
-            let field_type_start = after_relevance.take_punctuation(PunctuationKind::Colon, ":")?;
-            let ((type_reference, mathematical_type), after_field_type) =
-                parse_field_type(syntax_trees, field_type_start)?;
-            let after_field = after_field_type.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            let handle = syntax_trees.items.append_trait_field(DataField {
-                identity: None,
-                name: field_name,
-                relevance,
-                type_reference,
-                mathematical_type,
-            });
-            fields.push_contiguous(handle);
-            input = after_field;
-            continue;
+            Some("requires") => {
+                let (required_trait, rest) = parse_trait_requirement(input)?;
+                let handle = syntax_trees
+                    .items
+                    .append_identifier_path_member(required_trait);
+                requires.push_contiguous(handle);
+                input = rest;
+                continue;
+            }
+            Some("default") => {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "the `default` keyword is retired: a trait machine with a body IS \
+                     the default -- drop the keyword and keep the body",
+                ));
+            }
+            Some("operator") => {
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "the `operator` introducer is retired: a trait requirement binds operator \
+                     syntax as an ordinary machine -- write `machine + name(...)`, or \
+                     `machine name(...)` without a token",
+                ));
+            }
+            Some("machine") => {}
+            Some(_) if input.at_name_like() => {
+                let (field_name, after_field_name) = input.take_identifier()?;
+                let (relevance, after_relevance) =
+                    parse_binding_relevance_brackets(after_field_name, "trait-field")?;
+                if !after_relevance.at_punctuation(PunctuationKind::Colon) {
+                    return Err(input.error_here(
+                        "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body",
+                    ));
+                }
+                let field_type_start =
+                    after_relevance.take_punctuation(PunctuationKind::Colon, ":")?;
+                let ((type_reference, mathematical_type), after_field_type) =
+                    parse_field_type(syntax_trees, field_type_start)?;
+                let after_field =
+                    after_field_type.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                let handle = syntax_trees.items.append_trait_field(DataField {
+                    identity: None,
+                    name: field_name,
+                    relevance,
+                    type_reference,
+                    mathematical_type,
+                });
+                fields.push_contiguous(handle);
+                input = after_field;
+                continue;
+            }
+            _ => {}
         }
         input = input.take_keyword(KeywordKind::Machine, "machine")?;
         let spelling = if input
@@ -269,38 +276,40 @@ fn parse_refinement_clause<'tokens, 'source>(
         input = input.take_punctuation(PunctuationKind::Asterisk, "*")?;
         None
     } else {
-        let mut segments = Vec::new();
-        let (member, rest) = input.take_identifier()?;
-        segments.push(member);
+        let (first_member, rest) = input.take_identifier()?;
         input = rest;
-        while input.at_path_member() {
+        if !input.at_path_member() {
+            Some(first_member)
+        } else {
             input = input.take_path_separator()?;
-            let (member, rest) = input.take_identifier()?;
-            segments.push(member);
+            let (second_member, rest) = input.take_identifier()?;
             input = rest;
-        }
-        let qualifier = &segments[..segments.len() - 1];
-        if !qualifier.is_empty() {
+            let mut extra_qualifier = false;
+            while input.at_path_member() {
+                extra_qualifier = true;
+                input = input.take_path_separator()?;
+                let (_, rest) = input.take_identifier()?;
+                input = rest;
+            }
             let base_name =
                 refines.and_then(
                     |base| match syntax_trees.type_references.type_reference(base) {
-                        TypeReferenceNode::Named(name) => Some(name.clone()),
-                        TypeReferenceNode::Generic { base_name, .. } => Some(base_name.clone()),
+                        TypeReferenceNode::Named(name) => Some(name.as_str(syntax_trees)),
+                        TypeReferenceNode::Generic { base_name, .. } => {
+                            Some(base_name.as_str(syntax_trees))
+                        }
                         _ => None,
                     },
                 );
-            let qualifies_base = qualifier.iter().all(|segment| {
-                base_name
-                    .as_ref()
-                    .is_some_and(|name| segment.as_str(syntax_trees) == name.as_str(syntax_trees))
-            });
-            if !qualifies_base || qualifier.len() > 1 {
+            let qualifies_base =
+                !extra_qualifier && base_name == Some(first_member.as_str(syntax_trees));
+            if !qualifies_base {
                 return Err(input.error_here(
                     "a refinement clause qualifies its requirement with the base trait name",
                 ));
             }
+            Some(second_member)
         }
-        Some(segments.last().expect("nonempty segments").clone())
     };
     if input.at_punctuation(PunctuationKind::LeftParen)
         || input.at_punctuation(PunctuationKind::Arrow)
@@ -320,102 +329,110 @@ fn parse_refinement_clause<'tokens, 'source>(
     let mut authored_reaches = false;
     let mut contracts = Vec::new();
     loop {
-        if input.at_contextual("ensures") {
-            if requirement.is_none() {
-                return Err(
-                    input.error_here("a refinement postcondition names one exact base requirement")
-                );
-            }
-            let keyword_source_span = Some(input.current_source_span());
-            input = input.take_contextual("ensures")?;
-            let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
-                syntax_trees,
-                fact_input,
-                refinement_reaches_clause_boundary,
-                false,
-            )?;
-            contracts.push(syntax_trees::item::CapabilityContract {
-                kind: syntax_trees::item::CapabilityContractKind::Ensures,
-                keyword_source_span,
-                binding,
-                facts,
-            });
-            input = rest;
-            continue;
-        }
-        if input.at_contextual("reaches") {
-            if authored_reaches {
-                return Err(input.error_here("duplicate `reaches` clause on a refinement member"));
-            }
-            authored_reaches = true;
-            let after_keyword = input.take_contextual("reaches")?;
-            if after_keyword.at_punctuation(PunctuationKind::LessEqual) {
-                return Err(after_keyword.error_here(
-                    "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set",
-                ));
-            }
-            let mut reaches = Vec::new();
-            let mut installation_bound = false;
-            input = crate::contracts::effects::take_operational_reaches_clause(
-                syntax_trees,
-                input,
-                &mut signature.service_reach_keyword_source_spans,
-                &mut reaches,
-                &mut installation_bound,
-                refinement_reaches_clause_boundary,
-            )?;
-            signature.service_reaches = syntax_trees
-                .type_references
-                .insert_type_reference_handles(reaches);
-            signature.contract_axes.reaches = language_core::ReachAxis::Closed;
-            continue;
-        }
-        if input.at_contextual("suspends") {
-            if authored_suspends {
-                return Err(input.error_here("duplicate `suspends` clause on a refinement member"));
-            }
-            authored_suspends = true;
-            signature
-                .suspends_keyword_source_spans
-                .push(input.current_source_span());
-            input = input.take_contextual("suspends")?;
-            (signature.suspend_modality, input) = refinement_operational_modality(input)?;
-            signature.suspends = signature.suspend_modality.is_possible();
-            continue;
-        }
-        if input.at_contextual("blocks") {
-            if authored_blocks {
-                return Err(input.error_here("duplicate `blocks` clause on a refinement member"));
-            }
-            authored_blocks = true;
-            signature
-                .blocks_keyword_source_spans
-                .push(input.current_source_span());
-            input = input.take_contextual("blocks")?;
-            (signature.block_modality, input) = refinement_operational_modality(input)?;
-            signature.blocks = signature.block_modality.is_possible();
-            continue;
-        }
-        if input.at_contextual("terminates") {
-            if authored_terminates {
-                return Err(
-                    input.error_here("duplicate `terminates?` clause on a refinement member")
-                );
-            }
-            authored_terminates = true;
-            input = input.take_contextual("terminates")?;
-            if input.at_punctuation(PunctuationKind::Question) {
-                input = input.take_punctuation(PunctuationKind::Question, "?")?;
-                signature.terminates_guarantee = false;
+        match input.current_word_spelling() {
+            Some("ensures") => {
+                if requirement.is_none() {
+                    return Err(input.error_here(
+                        "a refinement postcondition names one exact base requirement",
+                    ));
+                }
+                let keyword_source_span = Some(input.current_source_span());
+                input = input.take_contextual("ensures")?;
+                let (binding, fact_input) = input.take_optional_label()?;
+                let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                    syntax_trees,
+                    fact_input,
+                    refinement_reaches_clause_boundary,
+                    false,
+                )?;
+                contracts.push(syntax_trees::item::CapabilityContract {
+                    kind: syntax_trees::item::CapabilityContractKind::Ensures,
+                    keyword_source_span,
+                    binding,
+                    facts,
+                });
+                input = rest;
                 continue;
             }
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "bare `terminates` is retired: termination is the uniform default — write `terminates?` to opt out",
-            ));
+            Some("reaches") => {
+                if authored_reaches {
+                    return Err(
+                        input.error_here("duplicate `reaches` clause on a refinement member")
+                    );
+                }
+                authored_reaches = true;
+                let after_keyword = input.take_contextual("reaches")?;
+                if after_keyword.at_punctuation(PunctuationKind::LessEqual) {
+                    return Err(after_keyword.error_here(
+                        "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set",
+                    ));
+                }
+                let mut reaches = Vec::new();
+                let mut installation_bound = false;
+                input = crate::contracts::effects::take_operational_reaches_clause(
+                    syntax_trees,
+                    input,
+                    &mut signature.service_reach_keyword_source_spans,
+                    &mut reaches,
+                    &mut installation_bound,
+                    refinement_reaches_clause_boundary,
+                )?;
+                signature.service_reaches = syntax_trees
+                    .type_references
+                    .insert_type_reference_handles(reaches);
+                signature.contract_axes.reaches = language_core::ReachAxis::Closed;
+                continue;
+            }
+            Some("suspends") => {
+                if authored_suspends {
+                    return Err(
+                        input.error_here("duplicate `suspends` clause on a refinement member")
+                    );
+                }
+                authored_suspends = true;
+                signature
+                    .suspends_keyword_source_spans
+                    .push(input.current_source_span());
+                input = input.take_contextual("suspends")?;
+                (signature.suspend_modality, input) = refinement_operational_modality(input)?;
+                signature.suspends = signature.suspend_modality.is_possible();
+                continue;
+            }
+            Some("blocks") => {
+                if authored_blocks {
+                    return Err(
+                        input.error_here("duplicate `blocks` clause on a refinement member")
+                    );
+                }
+                authored_blocks = true;
+                signature
+                    .blocks_keyword_source_spans
+                    .push(input.current_source_span());
+                input = input.take_contextual("blocks")?;
+                (signature.block_modality, input) = refinement_operational_modality(input)?;
+                signature.blocks = signature.block_modality.is_possible();
+                continue;
+            }
+            Some("terminates") => {
+                if authored_terminates {
+                    return Err(
+                        input.error_here("duplicate `terminates?` clause on a refinement member")
+                    );
+                }
+                authored_terminates = true;
+                input = input.take_contextual("terminates")?;
+                if input.at_punctuation(PunctuationKind::Question) {
+                    input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                    signature.terminates_guarantee = false;
+                    continue;
+                }
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "bare `terminates` is retired: termination is the uniform default — write `terminates?` to opt out",
+                ));
+            }
+            _ => break,
         }
-        break;
     }
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
     signature.contracts =
@@ -441,11 +458,19 @@ fn refinement_operational_modality<'tokens, 'source>(
 }
 
 fn refinement_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Semicolon)
+    if input.at_punctuation(PunctuationKind::Semicolon)
         || input.at_punctuation(PunctuationKind::RightBrace)
-        || input.at_contract_continuation_keyword()
-        || input.at_contextual("requires")
-        || input.at_contextual("ensures")
+    {
+        return true;
+    }
+    match input.current_word_spelling() {
+        Some("requires" | "ensures") => true,
+        Some(
+            "terminates" | "decreases" | "reaches" | "effects" | "invokes" | "suspends" | "blocks"
+            | "crashes" | "boundary",
+        ) => !input.clause_word_is_an_operand(),
+        _ => false,
+    }
 }
 
 /// A relation family declares its signature as its binder's mathematical
