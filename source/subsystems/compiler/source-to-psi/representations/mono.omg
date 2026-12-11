@@ -3505,8 +3505,11 @@ machine applied_callable_matches(
     let actual: |ptab|::Decl = prog.decls[actual_id];
     let expected_count: u64 = expected.param_count;
     let actual_count: u64 = actual.param_count;
+    // An applied alias contract needs proof under its own substitution.
+    // The source clause matcher cannot establish that correspondence.
     transition expected.kind == |arena|::DECL_CALLABLE_ALIAS && actual.kind == |arena|::DECL_MACHINE && actual.parent_decl == 0 && (prog.decl_proof_flags[actual_id] & |arena|::FLAG_IS_THEOREM) == 0
-            && expected_count == actual_count && expected_count <= 32 && expected.ret_lifetime_origin == actual.ret_lifetime_origin && prog.ret_lifetime_mask[expected_id] == prog.ret_lifetime_mask[actual_id]
+            && expected_count == actual_count && expected_count <= 32 && expected.contract_count == 0 && expected.req_count == 0 && actual.req_count == 0
+            && expected.ret_lifetime_origin == actual.ret_lifetime_origin && prog.ret_lifetime_mask[expected_id] == prog.ret_lifetime_mask[actual_id]
             && |mcor|::check_callable_contract_compat(src, prog, expected_id, actual_id) {
         true -> compare_signature(src, prog, mono, expected, expected_substitution, actual, actual_substitution, depth),
         _ -> false
