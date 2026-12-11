@@ -452,11 +452,15 @@ pub(crate) struct CalleeSummary {
 
 #[derive(Default)]
 pub(crate) struct CalleeSummaries {
-    pub(crate) rows: arena::HandleKeyMap<SymbolHandle, Option<CalleeSummary>>,
+    rows: Vec<((u32, u32), Option<CalleeSummary>)>,
     pub(crate) mutable_stubs: Option<std::sync::atomic::AtomicBool>,
 }
 
 impl CalleeSummaries {
+    fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+        (symbol.arena_index(), symbol.generation())
+    }
+
     pub(crate) fn without_mutable_stubs(&self) -> Self {
         Self {
             rows: self.rows.clone(),
@@ -464,55 +468,73 @@ impl CalleeSummaries {
         }
     }
 
-    pub(crate) fn insert(&mut self, symbol: SymbolHandle, mut summary: CalleeSummary) {
-        match self.rows.get_mut(&symbol) {
-            Some(slot @ Some(_)) => {
-                // Different input precision restricts mutable stubbing only.
-                let known = slot.as_mut().expect("matched summary");
-                known.fixed_inputs_and_full_write_ceiling &=
-                    summary.fixed_inputs_and_full_write_ceiling;
-                summary.fixed_inputs_and_full_write_ceiling =
-                    known.fixed_inputs_and_full_write_ceiling;
-                known.all_result_lifetimes_derived_from_inputs &=
-                    summary.all_result_lifetimes_derived_from_inputs;
-                summary.all_result_lifetimes_derived_from_inputs =
-                    known.all_result_lifetimes_derived_from_inputs;
-                if known.fixed_root_body != summary.fixed_root_body
-                    || known.fixed_root_write_frame != summary.fixed_root_write_frame
-                {
-                    known.fixed_root_body = None;
-                    summary.fixed_root_body = None;
-                    known.fixed_root_write_frame = None;
-                    summary.fixed_root_write_frame = None;
-                }
-                if *known != summary {
-                    *slot = None;
+    fn insert_key(&mut self, key: (u32, u32), mut summary: CalleeSummary) {
+        match self
+            .rows
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => {
+                if let slot @ Some(_) = &mut self.rows[index].1 {
+                    // Different input precision restricts mutable stubbing only.
+                    let known = slot.as_mut().expect("matched summary");
+                    known.fixed_inputs_and_full_write_ceiling &=
+                        summary.fixed_inputs_and_full_write_ceiling;
+                    summary.fixed_inputs_and_full_write_ceiling =
+                        known.fixed_inputs_and_full_write_ceiling;
+                    known.all_result_lifetimes_derived_from_inputs &=
+                        summary.all_result_lifetimes_derived_from_inputs;
+                    summary.all_result_lifetimes_derived_from_inputs =
+                        known.all_result_lifetimes_derived_from_inputs;
+                    if known.fixed_root_body != summary.fixed_root_body
+                        || known.fixed_root_write_frame != summary.fixed_root_write_frame
+                    {
+                        known.fixed_root_body = None;
+                        summary.fixed_root_body = None;
+                        known.fixed_root_write_frame = None;
+                        summary.fixed_root_write_frame = None;
+                    }
+                    if *known != summary {
+                        *slot = None;
+                    }
                 }
             }
-            Some(None) => {}
-            None => {
-                self.rows.insert(symbol, Some(summary));
-            }
+            Err(index) => self.rows.insert(index, (key, Some(summary))),
         }
     }
 
+    fn block_key(&mut self, key: (u32, u32)) {
+        match self
+            .rows
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => self.rows[index].1 = None,
+            Err(index) => self.rows.insert(index, (key, None)),
+        }
+    }
+
+    pub(crate) fn insert(&mut self, symbol: SymbolHandle, summary: CalleeSummary) {
+        self.insert_key(Self::symbol_key(symbol), summary);
+    }
+
     pub(crate) fn block(&mut self, symbol: SymbolHandle) {
-        self.rows.insert(symbol, None);
+        self.block_key(Self::symbol_key(symbol));
     }
 
     pub(crate) fn merge(&mut self, other: Self) {
-        for (symbol, entry) in other.rows {
+        for (key, entry) in other.rows {
             match entry {
-                Some(summary) => self.insert(symbol, summary),
-                None => {
-                    self.rows.insert(symbol, None);
-                }
+                Some(summary) => self.insert_key(key, summary),
+                None => self.block_key(key),
             }
         }
     }
 
     pub(crate) fn get(&self, symbol: SymbolHandle) -> Option<&CalleeSummary> {
-        self.rows.get(&symbol).and_then(Option::as_ref)
+        let key = Self::symbol_key(symbol);
+        self.rows
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .and_then(|index| self.rows[index].1.as_ref())
     }
 }
 

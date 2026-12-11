@@ -215,7 +215,7 @@ fn a_domain_declared_on_a_qualified_alias_keeps_its_carrier_membership() {
                 .domains
                 .iter()
                 .map(|row| (row.semantic_domain, row.required_memberships.as_deref()));
-            let requirements: std::collections::BTreeMap<_, _> = structural
+            let mut requirements: Vec<_> = structural
                 .chain(scalar)
                 .map(|(id, required)| {
                     (
@@ -229,15 +229,15 @@ fn a_domain_declared_on_a_qualified_alias_keeps_its_carrier_membership() {
                     )
                 })
                 .collect();
-            assert_eq!(
-                requirements,
-                std::collections::BTreeMap::from([
-                    ("u16::Positive", vec![]),
-                    ("Count::Selected", vec!["u16::Positive"]),
-                    ("Segment::Stored", vec![]),
-                    ("Kept::Side", vec!["Segment::Stored"]),
-                ])
-            );
+            requirements.sort_by(|left, right| left.0.cmp(right.0));
+            let mut expected = vec![
+                ("u16::Positive", vec![]),
+                ("Count::Selected", vec!["u16::Positive"]),
+                ("Segment::Stored", vec![]),
+                ("Kept::Side", vec!["Segment::Stored"]),
+            ];
+            expected.sort_by(|left, right| left.0.cmp(right.0));
+            assert_eq!(requirements, expected);
         })
         .accepted();
 }

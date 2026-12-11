@@ -1490,11 +1490,7 @@ fn publish_parents(
             usize,
         )> = Vec::new();
         for (idx, (_, life)) in parents.iter().enumerate() {
-            if life
-                .authorized
-                .values()
-                .all(std::collections::BTreeSet::is_empty)
-            {
+            if life.authorized.values().all(|set| set.is_empty()) {
                 continue;
             }
             for &pos in life.authorized.keys().chain(life.surviving.keys()) {

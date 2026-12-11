@@ -3,7 +3,7 @@ Lower an inline checked assembly CFG (`asm { ... }`) into ordinary Terminal Psi
 blocks, edges, block parameters, and `ScalarBlockInvariant` checks.
 */
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use semantic_vocabulary::{
     BlockId, CanonicalStructuralPathSegment, ContentPlaceVersion, PlaceId, Proposition, ScalarTerm,
@@ -170,43 +170,57 @@ impl Lowering<'_> {
         }
 
         // 2. Must-initialization dataflow for scratch slots across reachable blocks.
-        let scratch_set: BTreeSet<usize> = scratch_slots.iter().copied().collect();
-        let mut block_gen = vec![BTreeSet::<usize>::new(); count];
-        let mut block_kill = vec![BTreeSet::<usize>::new(); count];
+        let mut sorted_scratch: Vec<usize> = scratch_slots.to_vec();
+        sorted_scratch.sort_unstable();
+        sorted_scratch.dedup();
+        let word_count = sorted_scratch.len().div_ceil(64);
+        let scratch_index = |slot: usize| sorted_scratch.binary_search(&slot).ok();
+        let mut all_scratch = vec![0u64; word_count];
+        for bit in 0..sorted_scratch.len() {
+            all_scratch[bit / 64] |= 1u64 << (bit % 64);
+        }
+        let mut block_gen = vec![vec![0u64; word_count]; count];
+        let mut block_kill = vec![vec![0u64; word_count]; count];
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
                 continue;
             }
             for statement in &block.statements {
                 match statement {
-                    Statement::Bind { slot, .. } if scratch_set.contains(slot) => {
-                        block_gen[index].insert(*slot);
-                        block_kill[index].remove(slot);
+                    Statement::Bind { slot, .. } => {
+                        if let Some(bit) = scratch_index(*slot) {
+                            let mask = 1u64 << (bit % 64);
+                            block_gen[index][bit / 64] |= mask;
+                            block_kill[index][bit / 64] &= !mask;
+                        }
                     }
-                    Statement::AssemblyRegister { slot } if scratch_set.contains(slot) => {
-                        block_kill[index].insert(*slot);
-                        block_gen[index].remove(slot);
+                    Statement::AssemblyRegister { slot } => {
+                        if let Some(bit) = scratch_index(*slot) {
+                            let mask = 1u64 << (bit % 64);
+                            block_kill[index][bit / 64] |= mask;
+                            block_gen[index][bit / 64] &= !mask;
+                        }
                     }
                     _ => {}
                 }
             }
         }
-        let mut in_init = vec![BTreeSet::<usize>::new(); count];
-        let mut out_init = vec![BTreeSet::<usize>::new(); count];
+        let mut in_init = vec![vec![0u64; word_count]; count];
+        let mut out_init = vec![vec![0u64; word_count]; count];
         for index in 1..count {
             if reachable[index] {
-                in_init[index] = scratch_set.clone();
+                in_init[index].copy_from_slice(&all_scratch);
             }
         }
         for index in 0..count {
             if reachable[index] {
-                out_init[index] = in_init[index]
-                    .difference(&block_kill[index])
-                    .copied()
-                    .chain(block_gen[index].iter().copied())
-                    .collect();
+                for word in 0..word_count {
+                    out_init[index][word] =
+                        (in_init[index][word] & !block_kill[index][word]) | block_gen[index][word];
+                }
             }
         }
+        let mut next_in = vec![0u64; word_count];
         loop {
             let mut changed = false;
             for index in 1..count {
@@ -214,20 +228,21 @@ impl Lowering<'_> {
                     continue;
                 }
                 let mut preds = predecessors[index].iter().copied();
-                let mut next_in = match preds.next() {
-                    Some(first) => out_init[first].clone(),
-                    None => BTreeSet::new(),
-                };
+                match preds.next() {
+                    Some(first) => next_in.copy_from_slice(&out_init[first]),
+                    None => next_in.fill(0),
+                }
                 for pred in preds {
-                    next_in.retain(|slot| out_init[pred].contains(slot));
+                    for word in 0..word_count {
+                        next_in[word] &= out_init[pred][word];
+                    }
                 }
                 if next_in != in_init[index] {
-                    in_init[index] = next_in;
-                    out_init[index] = in_init[index]
-                        .difference(&block_kill[index])
-                        .copied()
-                        .chain(block_gen[index].iter().copied())
-                        .collect();
+                    in_init[index].copy_from_slice(&next_in);
+                    for word in 0..word_count {
+                        out_init[index][word] = (in_init[index][word] & !block_kill[index][word])
+                            | block_gen[index][word];
+                    }
                     changed = true;
                 }
             }
@@ -245,7 +260,7 @@ impl Lowering<'_> {
             }
             for statement in &block.statements {
                 if let Statement::Bind { slot, .. } = statement
-                    && !scratch_set.contains(slot)
+                    && scratch_index(*slot).is_none()
                     && matches!(entry_slots.get(*slot), Some(Some(Bound::Scalar(_))))
                     && !written_outer_scalars.contains(slot)
                 {
@@ -269,8 +284,10 @@ impl Lowering<'_> {
             block_ids[index] = Some(block_id);
 
             let mut param_slots = written_outer_scalars.clone();
-            for &slot in &in_init[index] {
-                if !param_slots.contains(&slot) {
+            for (bit, &slot) in sorted_scratch.iter().enumerate() {
+                if (in_init[index][bit / 64] & (1u64 << (bit % 64))) != 0
+                    && !param_slots.contains(&slot)
+                {
                     param_slots.push(slot);
                 }
             }
@@ -287,7 +304,7 @@ impl Lowering<'_> {
                     if param_slots.contains(&slot) {
                         continue;
                     }
-                    if scratch_set.contains(&slot) {
+                    if scratch_index(slot).is_some() {
                         return Err(crate::reject(
                             self.id,
                             block.source,
@@ -313,7 +330,9 @@ impl Lowering<'_> {
             if let Some(slot) = block.ranking
                 && !param_slots.contains(&slot)
             {
-                if scratch_set.contains(&slot) && !in_init[index].contains(&slot) {
+                if let Some(bit) = scratch_index(slot)
+                    && (in_init[index][bit / 64] & (1u64 << (bit % 64))) == 0
+                {
                     return Err(crate::reject(
                         self.id,
                         block.source,

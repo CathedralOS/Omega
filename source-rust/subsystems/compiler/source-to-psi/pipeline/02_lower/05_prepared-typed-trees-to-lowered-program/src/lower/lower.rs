@@ -1036,10 +1036,7 @@ struct Lowering<'a> {
     slots: Vec<Option<Bound>>,
     erased_applications: Vec<semantic_vocabulary::ScalarTerm>,
     /// Original erased value-index terms per root for checking reassignments.
-    place_value_indices: arena::HandleKeyMap<
-        (PlaceId, semantic_vocabulary::StructuralFieldId),
-        semantic_vocabulary::ScalarTerm,
-    >,
+    place_value_indices: ErasedFieldIndexTable,
     /// Enclosing case-dispatch arms (outermost first) with their tag and payload bindings.
     selected: Vec<places::Chosen>,
     observed: Vec<places::Observed>,
@@ -1662,26 +1659,32 @@ impl<'a> Lowering<'a> {
     /// forwards an integer machine input unchanged (so `ensures` can refer to it).
     fn forwarded_result_inputs(&mut self) -> Checked<()> {
         use semantic_vocabulary::ScalarTerm;
-        use std::collections::{BTreeMap, BTreeSet};
         if self.heads.is_empty() || self.signature.ensures.is_empty() {
             return Ok(());
         }
-        let mut inputs = BTreeSet::new();
+        let mut inputs = Vec::new();
         for clause in &self.signature.ensures {
             clause.visit_value_ids(|value| {
-                inputs.insert(value);
+                inputs.push(value);
             });
         }
-        let heads: BTreeMap<_, _> = self
+        inputs.sort_unstable();
+        inputs.dedup();
+        let mut heads: Vec<_> = self
             .heads
             .iter()
-            .map(|head| (head.block, &head.parameters))
+            .map(|head| (head.block, head.parameters.as_slice()))
             .collect();
-        let mut incoming = BTreeMap::<ValueId, Vec<ValueId>>::new();
+        heads.sort_unstable_by_key(|(block, _)| *block);
+        let mut incoming: Vec<(ValueId, Vec<ValueId>)> = Vec::new();
         let mut record = |block, arguments: &[ValueId]| {
-            if let Some(parameters) = heads.get(&block) {
+            if let Ok(index) = heads.binary_search_by_key(&block, |(existing, _)| *existing) {
+                let parameters = heads[index].1;
                 for (&parameter, &source) in parameters.iter().zip(arguments) {
-                    incoming.entry(parameter).or_default().push(source);
+                    match incoming.binary_search_by_key(&parameter, |(existing, _)| *existing) {
+                        Ok(entry_index) => incoming[entry_index].1.push(source),
+                        Err(entry_index) => incoming.insert(entry_index, (parameter, vec![source])),
+                    }
                 }
             }
         };
@@ -1701,19 +1704,23 @@ impl<'a> Lowering<'a> {
                 _ => {}
             }
         }
+        let mut seen = Vec::new();
         for head in &self.heads {
             let mut equalities = Vec::new();
             for &parameter in &head.parameters {
                 let mut pending = vec![parameter];
-                let mut seen = BTreeSet::new();
+                seen.clear();
                 let mut origin = None;
                 while let Some(value) = pending.pop() {
-                    if !seen.insert(value) {
+                    let Err(insert_at) = seen.binary_search(&value) else {
                         continue;
-                    }
-                    if let Some(arguments) = incoming.get(&value) {
-                        pending.extend(arguments.iter().copied());
-                    } else if inputs.contains(&value)
+                    };
+                    seen.insert(insert_at, value);
+                    if let Ok(index) =
+                        incoming.binary_search_by_key(&value, |(existing, _)| *existing)
+                    {
+                        pending.extend(incoming[index].1.iter().copied());
+                    } else if inputs.binary_search(&value).is_ok()
                         && self.tables.values.get(value).is_some_and(|row| {
                             row.rigid.is_none()
                                 && matches!(row.origin, ValueOrigin::MachineParameter { .. })
@@ -2040,4 +2047,38 @@ pub(crate) fn apply_machine_qualifications(
         .append(&mut lowered.structural_changes);
     qualifications.complete(&lowered.machine, coercions_start)?;
     Ok(())
+}
+
+#[derive(Default)]
+struct ErasedFieldIndexTable {
+    entries: Vec<(
+        (PlaceId, semantic_vocabulary::StructuralFieldId),
+        semantic_vocabulary::ScalarTerm,
+    )>,
+}
+
+impl ErasedFieldIndexTable {
+    fn get(
+        &self,
+        key: &(PlaceId, semantic_vocabulary::StructuralFieldId),
+    ) -> Option<&semantic_vocabulary::ScalarTerm> {
+        self.entries
+            .binary_search_by_key(key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+
+    fn insert(
+        &mut self,
+        key: (PlaceId, semantic_vocabulary::StructuralFieldId),
+        term: semantic_vocabulary::ScalarTerm,
+    ) {
+        match self
+            .entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => self.entries[index].1 = term,
+            Err(index) => self.entries.insert(index, (key, term)),
+        }
+    }
 }

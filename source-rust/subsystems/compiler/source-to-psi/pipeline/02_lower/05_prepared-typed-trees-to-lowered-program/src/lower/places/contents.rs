@@ -3,7 +3,7 @@
 //! Allocate them after lowering so exact-place order is independent of when a
 //! body or a callee's clause first demands the leaf.
 
-use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use arena::NumericId;
 use semantic_vocabulary::{
@@ -33,7 +33,8 @@ struct Observation {
 
 #[derive(Default)]
 struct ElementDemands {
-    seen: HashSet<(StructuralTypeId, Vec<Segment>, ScalarType)>,
+    /// Indices into `ordered`, sorted by `(record, segments, scalar_type)`.
+    by_key: Vec<usize>,
     ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>,
 }
 
@@ -45,16 +46,76 @@ impl ElementDemands {
         segments: Vec<Segment>,
         scalar_type: ScalarType,
     ) {
-        let key = (record, segments, scalar_type);
-        if !self.seen.contains(&key) {
-            self.ordered
-                .push((record, root, key.1.clone(), scalar_type));
-            self.seen.insert(key);
+        let lookup = self.by_key.binary_search_by(|&index| {
+            let entry = &self.ordered[index];
+            (entry.0, entry.2.as_slice(), entry.3).cmp(&(record, segments.as_slice(), scalar_type))
+        });
+        if let Err(insert_at) = lookup {
+            let index = self.ordered.len();
+            self.ordered.push((record, root, segments, scalar_type));
+            self.by_key.insert(insert_at, index);
         }
     }
 
     fn into_ordered(self) -> Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)> {
         self.ordered
+    }
+}
+
+#[derive(Default)]
+struct ClauseIndex {
+    keys: Vec<(StructuralTypeId, Proposition)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl ClauseIndex {
+    fn hash_key(key: &(StructuralTypeId, Proposition)) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let target = if self.slots.is_empty() {
+            8
+        } else {
+            self.slots.len() * 2
+        };
+        let mut next = vec![None; target];
+        let mask = target - 1;
+        for (index, key) in self.keys.iter().enumerate() {
+            let mut slot = Self::hash_key(key) & mask;
+            while next[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            next[slot] = Some(index);
+        }
+        self.slots = next;
+    }
+
+    fn intern(
+        &mut self,
+        carrier: StructuralTypeId,
+        clause: Proposition,
+        clauses: &mut Vec<Vec<Observation>>,
+    ) -> usize {
+        if self.slots.is_empty() || (self.keys.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let key = (carrier, clause);
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(&key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.keys[index] == key => return index,
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    let index = clauses.len();
+                    clauses.push(Observation::in_clause(&key.1));
+                    self.keys.push(key);
+                    self.slots[slot] = Some(index);
+                    return index;
+                }
+            }
+        }
     }
 }
 
@@ -728,7 +789,7 @@ impl Lowering<'_> {
             .declared_snapshot_seeds()
             .map_err(|error| self.internal(error.detail))?;
         let mut clauses: Vec<Vec<Observation>> = Vec::new();
-        let mut by_clause: HashMap<(StructuralTypeId, Proposition), usize> = HashMap::new();
+        let mut by_clause = ClauseIndex::default();
         let mut seed_clauses = Vec::new();
         for (root, path, carrier) in seeds {
             let Some((_, root_type)) = self.roots.get(root) else {
@@ -745,8 +806,7 @@ impl Lowering<'_> {
                 let clause = requirements
                     .clause(&item)
                     .map_err(|error| self.internal(error.detail))?;
-                let index =
-                    cache_clause_observations(item.carrier, clause, &mut by_clause, &mut clauses);
+                let index = by_clause.intern(item.carrier, clause, &mut clauses);
                 if !clauses[index].is_empty() {
                     indices.push(index);
                 }
@@ -838,12 +898,7 @@ impl Lowering<'_> {
                     let clause = requirements
                         .clause(&item)
                         .map_err(|error| self.internal(error.detail))?;
-                    indices.push(cache_clause_observations(
-                        item.carrier,
-                        clause,
-                        &mut by_clause,
-                        &mut clauses,
-                    ));
+                    indices.push(by_clause.intern(item.carrier, clause, &mut clauses));
                 }
                 for index in indices {
                     self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
@@ -1111,21 +1166,6 @@ fn find_type(
 
 fn is_reference_type(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
     find_type(types, id).is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
-}
-
-fn cache_clause_observations(
-    carrier: StructuralTypeId,
-    clause: Proposition,
-    by_clause: &mut HashMap<(StructuralTypeId, Proposition), usize>,
-    clauses: &mut Vec<Vec<Observation>>,
-) -> usize {
-    *by_clause
-        .entry((carrier, clause))
-        .or_insert_with_key(|(_, clause)| {
-            let index = clauses.len();
-            clauses.push(Observation::in_clause(clause));
-            index
-        })
 }
 
 fn segment_path_to_structural_carrier(
@@ -1617,7 +1657,7 @@ pub(crate) fn append_resolved_storage_contents(
 
     let mut next_place = tables.places.len() + 1;
     let mut clauses: Vec<Vec<Observation>> = Vec::new();
-    let mut by_clause: HashMap<(StructuralTypeId, Proposition), usize> = HashMap::new();
+    let mut by_clause = ClauseIndex::default();
 
     for (root, segments, scalar_type) in extra_demands {
         let Some(&exact_root) = tables.roots.get(*root) else {
@@ -1638,8 +1678,7 @@ pub(crate) fn append_resolved_storage_contents(
         for &segment in segments {
             exact = intern_projection(id, &mut tables.places, exact, segment)?;
         }
-        let index =
-            cache_clause_observations(*carrier, clause.clone(), &mut by_clause, &mut clauses);
+        let index = by_clause.intern(*carrier, clause.clone(), &mut clauses);
         for observation in &clauses[index] {
             if observation.root != subject {
                 continue;
@@ -1685,12 +1724,7 @@ pub(crate) fn append_resolved_storage_contents(
                     let clause = requirements
                         .clause(&item)
                         .map_err(|error| internal(error.detail))?;
-                    let index = cache_clause_observations(
-                        item.carrier,
-                        clause,
-                        &mut by_clause,
-                        &mut clauses,
-                    );
+                    let index = by_clause.intern(item.carrier, clause, &mut clauses);
                     for observation in &clauses[index] {
                         if observation.root != subject {
                             continue;
