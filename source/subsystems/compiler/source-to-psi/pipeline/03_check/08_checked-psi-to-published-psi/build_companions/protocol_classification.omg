@@ -1,0 +1,643 @@
+/*
+    Stage 08 Build companion protocol classification, native action agreement,
+    owned/targeted provider option verification, and designated operand tracking.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/companions.rs`
+    over flat zero-allocation tables.
+*/
+
+public const COMPANION_ABSENT: u32 = 4294967295u32;
+
+public const COMPANION_OK: u32 = 0u32;
+public const COMPANION_ERR_UNKNOWN_OPERATION: u32 = 1u32;
+public const COMPANION_ERR_DESCRIPTION_CANNOT_MUTATE: u32 = 2u32;
+public const COMPANION_ERR_NATIVE_OPERATION_DISAGREEMENT: u32 = 3u32;
+public const COMPANION_ERR_OPERAND_NOT_SINGLE_OWNED: u32 = 4u32;
+public const COMPANION_ERR_OPERAND_RECORD_NOT_UNIQUE: u32 = 5u32;
+public const COMPANION_ERR_PROVIDER_OPTION_INVALID_TYPE: u32 = 6u32;
+public const COMPANION_ERR_PROVIDER_OPTION_INVALID_CASE: u32 = 7u32;
+public const COMPANION_ERR_DESIGNATED_OPERAND_MISSING: u32 = 8u32;
+public const COMPANION_ERR_DESIGNATED_OPERAND_UNCONSUMED: u32 = 9u32;
+
+public const PROTOCOL_KIND_NONE: u32 = 0u32;
+public const PROTOCOL_KIND_SELECTION: u32 = 1u32;
+public const PROTOCOL_KIND_REQUEST: u32 = 2u32;
+public const PROTOCOL_KIND_FILESYSTEM: u32 = 3u32;
+public const PROTOCOL_KIND_PRODUCT_QUERY: u32 = 4u32;
+
+public const COMPANION_FILE_NONE: u32 = 0u32;
+public const COMPANION_FILE_SANDBOX_STREAMS: u32 = 1u32;
+public const COMPANION_FILE_SANDBOX_DATAGRAM: u32 = 2u32;
+public const COMPANION_FILE_BUILD_FILESYSTEM: u32 = 3u32;
+public const COMPANION_FILE_SYSTEM_FILESYSTEM: u32 = 4u32;
+public const COMPANION_FILE_BUILD_PROGRAM: u32 = 5u32;
+
+public const OWNER_NAME_OTHER: u32 = 0u32;
+public const OWNER_NAME_SANDBOX_OUTPUT: u32 = 1u32;
+public const OWNER_NAME_DATAGRAM_REPLIES: u32 = 2u32;
+public const OWNER_NAME_DATAGRAM: u32 = 3u32;
+public const OWNER_NAME_MEMORY_FILESYSTEM: u32 = 4u32;
+public const OWNER_NAME_FILESYSTEM: u32 = 5u32;
+public const OWNER_NAME_LAUNCHER: u32 = 6u32;
+public const OWNER_NAME_SELECTION_PROTOCOL: u32 = 7u32;
+public const OWNER_NAME_BUILD_REQUEST_PROTOCOL: u32 = 8u32;
+public const OWNER_NAME_BUILD_FILESYSTEM_PROTOCOL: u32 = 9u32;
+public const OWNER_NAME_BUILD_PRODUCT_PROTOCOL: u32 = 10u32;
+
+public const REQ_NAME_UNKNOWN: u32 = 0u32;
+public const REQ_NAME_WRITE: u32 = 1u32;
+public const REQ_NAME_RECEIVE: u32 = 2u32;
+public const REQ_NAME_SEND: u32 = 3u32;
+public const REQ_NAME_LAUNCH_PROGRAM: u32 = 4u32;
+public const REQ_NAME_FS_CREATE: u32 = 5u32;
+public const REQ_NAME_FS_OPEN: u32 = 6u32;
+public const REQ_NAME_FS_READ_ALL: u32 = 7u32;
+public const REQ_NAME_BUILD_EXTEND_WORKSPACE: u32 = 8u32;
+public const REQ_NAME_BUILD_CONFIGURE_TEST_ENGINE: u32 = 9u32;
+public const REQ_NAME_BUILD_RESOLVE_SOURCE: u32 = 10u32;
+public const REQ_NAME_QUERY_ENTRY: u32 = 11u32;
+public const REQ_NAME_QUERY_PROVIDER_PATH: u32 = 12u32;
+
+public const ACTION_NONE: u32 = 0u32;
+public const ACTION_SANDBOX_WRITE: u32 = 1u32;
+public const ACTION_RECEIVE_DATAGRAM: u32 = 2u32;
+public const ACTION_SEND_DATAGRAM: u32 = 3u32;
+public const ACTION_LAUNCH_PROGRAM: u32 = 4u32;
+public const ACTION_MEMORY_CREATE: u32 = 5u32;
+public const ACTION_OPEN_FILE: u32 = 6u32;
+public const ACTION_READ_ALL: u32 = 7u32;
+public const ACTION_EXTEND_WORKSPACE: u32 = 8u32;
+public const ACTION_CONFIGURE_TEST_ENGINE: u32 = 9u32;
+public const ACTION_RESOLVE_SOURCE: u32 = 10u32;
+public const ACTION_QUERY_ENTRY: u32 = 11u32;
+public const ACTION_QUERY_PROVIDER_PATH: u32 = 12u32;
+
+public const BINDING_ACTION_OTHER: u32 = 0u32;
+public const BINDING_ACTION_PREPARE: u32 = 1u32;
+public const BINDING_ACTION_BIND_NATIVE: u32 = 2u32;
+public const BINDING_ACTION_EXPORT_NATIVE: u32 = 3u32;
+
+public const BUILD_OP_OTHER: u32 = 0u32;
+public const BUILD_OP_NATIVE_BINDING: u32 = 1u32;
+public const BUILD_OP_NATIVE_EXPORT: u32 = 2u32;
+
+public const ACCESS_BORROWED: u32 = 0u32;
+public const ACCESS_OWNED: u32 = 1u32;
+
+public const PRELUDE_TYPE_OTHER: u32 = 0u32;
+public const PRELUDE_TYPE_TEST_GROUP_SETTINGS: u32 = 1u32;
+public const PRELUDE_TYPE_COMPOSITION_MODE: u32 = 2u32;
+public const PRELUDE_TYPE_BUILD_TARGET: u32 = 3u32;
+
+public const OPTION_RESULT_NONE: u32 = 0u32;
+public const OPTION_RESULT_TEST_GROUP: u32 = 1u32;
+public const OPTION_RESULT_PROVIDER_OPTION: u32 = 2u32;
+
+public const SUM_CASE_UNKNOWN: u32 = 0u32;
+public const SUM_CASE_FUSED: u32 = 1u32;
+public const SUM_CASE_INDEPENDENT: u32 = 2u32;
+public const SUM_CASE_LINUX_X86_64: u32 = 3u32;
+public const SUM_CASE_WINDOWS_X86_64: u32 = 4u32;
+
+public data BoundaryProtocolInput [copy] {
+    owner_is_boundary: bool;
+    owner_name_code: u32;
+    requirement_name_code: u32;
+    companion_file_code: u32;
+    has_matching_toolchain_core_root: bool;
+    is_official_build_protocol: bool;
+}
+
+public data BoundaryProtocolClassification [copy] {
+    status: u32;
+    protocol_kind: u32;
+    action_code: u32;
+}
+
+public data BoundaryOperandSignature [copy] {
+    structural_parameter_count: u32;
+    parameter_access: u32;
+    parameter_structural_type_id: u32;
+    is_sum_shape: bool;
+}
+
+public data RecordOwnerRow [copy] {
+    structural_type_id: u32;
+    is_build_prelude_symbol: bool;
+    prelude_type_code: u32;
+}
+
+public data ProviderOptionCaseRow [copy] {
+    case_id: u32;
+    case_name_code: u32;
+    field_count: u32;
+}
+
+public data ProviderOptionOutcome [copy] {
+    status: u32;
+    operand_kind: u32;
+    structural_type_id: u32;
+    validated_case_count: u64;
+}
+
+public data DesignatedOperandSite [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    request_id: u32;
+    consumed: bool;
+}
+
+public data SelectionCallSite [copy] {
+    machine_id: u32;
+    operation_id: u32;
+}
+
+data RecordMatchOutcome [copy] {
+    match_count: u32;
+    row: RecordOwnerRow;
+}
+
+// Mirrors build/companions.rs::classify + installed_request_operation + installed_filesystem_operation + is_installed_launcher.
+public machine classify_boundary_protocol(
+    input: BoundaryProtocolInput
+) -> BoundaryProtocolClassification {
+    let installed_request: u32 = match input.owner_is_boundary {
+        false -> ACTION_NONE,
+        true ->
+            match input.owner_name_code == OWNER_NAME_SANDBOX_OUTPUT && input.requirement_name_code == REQ_NAME_WRITE && input.companion_file_code == COMPANION_FILE_SANDBOX_STREAMS {
+                true -> ACTION_SANDBOX_WRITE,
+                false ->
+                    match input.owner_name_code == OWNER_NAME_DATAGRAM_REPLIES && input.requirement_name_code == REQ_NAME_RECEIVE && input.companion_file_code == COMPANION_FILE_SANDBOX_DATAGRAM {
+                        true -> ACTION_RECEIVE_DATAGRAM,
+                        false ->
+                            match input.owner_name_code == OWNER_NAME_DATAGRAM && input.requirement_name_code == REQ_NAME_SEND && input.companion_file_code == COMPANION_FILE_SANDBOX_DATAGRAM {
+                                true -> ACTION_SEND_DATAGRAM,
+                                false -> ACTION_NONE
+                            }
+                    }
+            }
+    };
+    match installed_request != ACTION_NONE {
+        true -> BoundaryProtocolClassification {
+                status: COMPANION_OK,
+                protocol_kind: PROTOCOL_KIND_REQUEST,
+                action_code: installed_request
+            },
+        false -> {
+            let installed_fs: u32 = classify_installed_filesystem(input);
+            match installed_fs != ACTION_NONE {
+                true -> BoundaryProtocolClassification {
+                        status: COMPANION_OK,
+                        protocol_kind: PROTOCOL_KIND_FILESYSTEM,
+                        action_code: installed_fs
+                    },
+                false -> {
+                    let is_launcher: bool = input.owner_name_code == OWNER_NAME_LAUNCHER && input.requirement_name_code == REQ_NAME_LAUNCH_PROGRAM
+                        && input.companion_file_code == COMPANION_FILE_BUILD_PROGRAM;
+                    match is_launcher {
+                        true ->
+                            BoundaryProtocolClassification {
+                                status: COMPANION_OK,
+                                protocol_kind: PROTOCOL_KIND_REQUEST,
+                                action_code: ACTION_LAUNCH_PROGRAM
+                            },
+                        false -> classify_build_protocol_owner(input)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_installed_filesystem(
+    input: BoundaryProtocolInput
+) -> u32 {
+    match input.owner_is_boundary == false {
+        true -> ACTION_NONE,
+        false ->
+            match input.owner_name_code == OWNER_NAME_MEMORY_FILESYSTEM && input.companion_file_code == COMPANION_FILE_BUILD_FILESYSTEM {
+                true ->
+                    match input.requirement_name_code == REQ_NAME_FS_CREATE {
+                        true -> ACTION_MEMORY_CREATE,
+                        false -> ACTION_NONE
+                    },
+                false ->
+                    match input.owner_name_code != OWNER_NAME_FILESYSTEM {
+                        true -> ACTION_NONE,
+                        false -> {
+                            let fs_action: u32 = match input.requirement_name_code == REQ_NAME_FS_OPEN {
+                                true -> ACTION_OPEN_FILE,
+                                false ->
+                                    match input.requirement_name_code == REQ_NAME_FS_READ_ALL {
+                                        true -> ACTION_READ_ALL,
+                                        false -> ACTION_NONE
+                                    }
+                            };
+                            let file_authorized: bool = input.companion_file_code == COMPANION_FILE_BUILD_FILESYSTEM || (input.companion_file_code == COMPANION_FILE_SYSTEM_FILESYSTEM
+                                && input.has_matching_toolchain_core_root);
+                            match file_authorized {
+                                true -> fs_action,
+                                false -> ACTION_NONE
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine classify_build_protocol_owner(
+    input: BoundaryProtocolInput
+) -> BoundaryProtocolClassification {
+    let protocol_eligible: bool = input.owner_is_boundary && input.is_official_build_protocol;
+    match protocol_eligible == false {
+        true -> BoundaryProtocolClassification {
+                status: COMPANION_OK,
+                protocol_kind: PROTOCOL_KIND_NONE,
+                action_code: ACTION_NONE
+            },
+        false ->
+            match input.owner_name_code == OWNER_NAME_SELECTION_PROTOCOL {
+                true -> BoundaryProtocolClassification {
+                        status: COMPANION_OK,
+                        protocol_kind: PROTOCOL_KIND_SELECTION,
+                        action_code: ACTION_NONE
+                    },
+                false ->
+                    match input.owner_name_code == OWNER_NAME_BUILD_REQUEST_PROTOCOL {
+                        true -> {
+                            let action: u32 = match input.requirement_name_code == REQ_NAME_BUILD_EXTEND_WORKSPACE {
+                                true -> ACTION_EXTEND_WORKSPACE,
+                                false ->
+                                    match input.requirement_name_code == REQ_NAME_BUILD_CONFIGURE_TEST_ENGINE {
+                                        true -> ACTION_CONFIGURE_TEST_ENGINE,
+                                        false -> ACTION_NONE
+                                    }
+                            };
+                            match action == ACTION_NONE {
+                                true ->
+                                    BoundaryProtocolClassification {
+                                        status: COMPANION_ERR_UNKNOWN_OPERATION,
+                                        protocol_kind: PROTOCOL_KIND_REQUEST,
+                                        action_code: ACTION_NONE
+                                    },
+                                false -> BoundaryProtocolClassification {
+                                        status: COMPANION_OK,
+                                        protocol_kind: PROTOCOL_KIND_REQUEST,
+                                        action_code: action
+                                    }
+                            }
+                        },
+                        false ->
+                            match input.owner_name_code == OWNER_NAME_BUILD_FILESYSTEM_PROTOCOL {
+                                true -> {
+                                    let action: u32 = match input.requirement_name_code == REQ_NAME_BUILD_RESOLVE_SOURCE {
+                                        true -> ACTION_RESOLVE_SOURCE,
+                                        false -> ACTION_NONE
+                                    };
+                                    match action == ACTION_NONE {
+                                        true ->
+                                            BoundaryProtocolClassification {
+                                                status: COMPANION_ERR_UNKNOWN_OPERATION,
+                                                protocol_kind: PROTOCOL_KIND_FILESYSTEM,
+                                                action_code: ACTION_NONE
+                                            },
+                                        false ->
+                                            BoundaryProtocolClassification {
+                                                status: COMPANION_OK,
+                                                protocol_kind: PROTOCOL_KIND_FILESYSTEM,
+                                                action_code: action
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match input.owner_name_code == OWNER_NAME_BUILD_PRODUCT_PROTOCOL {
+                                        true -> {
+                                            let action: u32 = match input.requirement_name_code == REQ_NAME_QUERY_ENTRY {
+                                                true -> ACTION_QUERY_ENTRY,
+                                                false ->
+                                                    match input.requirement_name_code == REQ_NAME_QUERY_PROVIDER_PATH {
+                                                        true -> ACTION_QUERY_PROVIDER_PATH,
+                                                        false -> ACTION_NONE
+                                                    }
+                                            };
+                                            match action == ACTION_NONE {
+                                                true ->
+                                                    BoundaryProtocolClassification {
+                                                        status: COMPANION_ERR_UNKNOWN_OPERATION,
+                                                        protocol_kind: PROTOCOL_KIND_PRODUCT_QUERY,
+                                                        action_code: ACTION_NONE
+                                                    },
+                                                false ->
+                                                    BoundaryProtocolClassification {
+                                                        status: COMPANION_OK,
+                                                        protocol_kind: PROTOCOL_KIND_PRODUCT_QUERY,
+                                                        action_code: action
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            BoundaryProtocolClassification {
+                                                status: COMPANION_OK,
+                                                protocol_kind: PROTOCOL_KIND_NONE,
+                                                action_code: ACTION_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors build/companions.rs::binding lines 419-440.
+public machine verify_native_action_agreement(
+    binding_action: u32,
+    declaration_operation: u32
+) -> u32 {
+    let is_native_binding: bool = declaration_operation == BUILD_OP_NATIVE_BINDING;
+    let is_native_export: bool = declaration_operation == BUILD_OP_NATIVE_EXPORT;
+    let mismatch: bool = (binding_action == BINDING_ACTION_BIND_NATIVE && is_native_binding == false) || (is_native_binding && binding_action != BINDING_ACTION_PREPARE
+        && binding_action != BINDING_ACTION_BIND_NATIVE) || (binding_action == BINDING_ACTION_EXPORT_NATIVE && is_native_export == false) || (is_native_export
+        && binding_action != BINDING_ACTION_PREPARE && binding_action != BINDING_ACTION_EXPORT_NATIVE);
+    match mismatch {
+        true -> COMPANION_ERR_NATIVE_OPERATION_DISAGREEMENT,
+        false -> COMPANION_OK
+    }
+}
+
+machine scan_record_owner(
+    records: @[RecordOwnerRow],
+    structural_type_id: u32
+) -> RecordMatchOutcome
+    terminates?
+{
+    mutable empty_row: RecordOwnerRow;
+    let initial: RecordMatchOutcome = RecordMatchOutcome { match_count: 0u32, row: empty_row };
+    scan_loop(records, structural_type_id, 0u64, initial)
+
+    machine scan_loop(
+        rows: @[RecordOwnerRow],
+        target_type_id: u32,
+        record_index: u64,
+        accumulated: RecordMatchOutcome
+    ) -> RecordMatchOutcome
+        terminates?
+    {
+        transition record_index >= rows.length {
+            true -> accumulated,
+            false -> {
+                let row: RecordOwnerRow = rows[record_index];
+                let updated: RecordMatchOutcome = match row.structural_type_id == target_type_id {
+                    false -> accumulated,
+                    true -> {
+                        let next_count: u32 = match accumulated.match_count < 4294967295u32 {
+                            true -> accumulated.match_count + 1u32,
+                            false -> accumulated.match_count
+                        };
+                        match accumulated.match_count == 0u32 {
+                            true -> RecordMatchOutcome { match_count: next_count, row: row },
+                            false -> RecordMatchOutcome { match_count: next_count, row: accumulated.row }
+                        }
+                    }
+                };
+                scan_loop(rows, target_type_id, record_index +% 1u64, updated)
+            }
+        }
+    }
+}
+
+machine all_provider_cases_valid(
+    prelude_type_code: u32,
+    cases: @[ProviderOptionCaseRow]
+) -> bool
+    terminates?
+{
+    check_case(prelude_type_code, cases, 0u64)
+
+    machine check_case(
+        type_code: u32,
+        rows: @[ProviderOptionCaseRow],
+        case_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition case_index >= rows.length {
+            true -> true,
+            false -> {
+                let case_row: ProviderOptionCaseRow = rows[case_index];
+                let case_valid: bool = case_row.field_count == 0u32 && match type_code == PRELUDE_TYPE_COMPOSITION_MODE {
+                    true -> case_row.case_name_code == SUM_CASE_FUSED || case_row.case_name_code == SUM_CASE_INDEPENDENT,
+                    false ->
+                        match type_code == PRELUDE_TYPE_BUILD_TARGET {
+                            true -> case_row.case_name_code == SUM_CASE_LINUX_X86_64 || case_row.case_name_code == SUM_CASE_WINDOWS_X86_64,
+                            false -> false
+                        }
+                };
+                transition case_valid == false {
+                    true -> false,
+                    false -> check_case(type_code, rows, case_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors build/companions.rs::provider_option + owned_binding_operand.
+public machine verify_provider_option_operand(
+    targeted: bool,
+    signature: BoundaryOperandSignature,
+    records: @[RecordOwnerRow],
+    sum_cases: @[ProviderOptionCaseRow]
+) -> ProviderOptionOutcome
+    terminates?
+{
+    transition signature.structural_parameter_count != 1u32 {
+        true ->
+            ProviderOptionOutcome {
+                status: COMPANION_ERR_OPERAND_NOT_SINGLE_OWNED,
+                operand_kind: OPTION_RESULT_NONE,
+                structural_type_id: COMPANION_ABSENT,
+                validated_case_count: 0u64
+            },
+        false -> {
+            let record_scan: RecordMatchOutcome = scan_record_owner(records, signature.parameter_structural_type_id);
+            transition targeted && signature.parameter_access != ACCESS_OWNED {
+                true -> {
+                    let is_test_group: bool = record_scan.match_count == 1u32 && record_scan.row.is_build_prelude_symbol && record_scan.row.prelude_type_code == PRELUDE_TYPE_TEST_GROUP_SETTINGS;
+                    transition is_test_group {
+                        true ->
+                            ProviderOptionOutcome {
+                                status: COMPANION_OK,
+                                operand_kind: OPTION_RESULT_TEST_GROUP,
+                                structural_type_id: signature.parameter_structural_type_id,
+                                validated_case_count: 0u64
+                            },
+                        false ->
+                            ProviderOptionOutcome {
+                                status: COMPANION_ERR_PROVIDER_OPTION_INVALID_TYPE,
+                                operand_kind: OPTION_RESULT_NONE,
+                                structural_type_id: COMPANION_ABSENT,
+                                validated_case_count: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    transition signature.parameter_access != ACCESS_OWNED {
+                        true ->
+                            ProviderOptionOutcome {
+                                status: COMPANION_ERR_OPERAND_NOT_SINGLE_OWNED,
+                                operand_kind: OPTION_RESULT_NONE,
+                                structural_type_id: COMPANION_ABSENT,
+                                validated_case_count: 0u64
+                            },
+                        false -> {
+                            transition record_scan.match_count != 1u32 {
+                                true ->
+                                    ProviderOptionOutcome {
+                                        status: COMPANION_ERR_OPERAND_RECORD_NOT_UNIQUE,
+                                        operand_kind: OPTION_RESULT_NONE,
+                                        structural_type_id: COMPANION_ABSENT,
+                                        validated_case_count: 0u64
+                                    },
+                                false -> {
+                                    let owner_ok: bool = record_scan.row.is_build_prelude_symbol && (record_scan.row.prelude_type_code == PRELUDE_TYPE_COMPOSITION_MODE
+                                        || (targeted == false && record_scan.row.prelude_type_code == PRELUDE_TYPE_BUILD_TARGET));
+                                    transition owner_ok == false || signature.is_sum_shape == false {
+                                        true ->
+                                            ProviderOptionOutcome {
+                                                status: COMPANION_ERR_PROVIDER_OPTION_INVALID_TYPE,
+                                                operand_kind: OPTION_RESULT_NONE,
+                                                structural_type_id: COMPANION_ABSENT,
+                                                validated_case_count: 0u64
+                                            },
+                                        false -> {
+                                            transition all_provider_cases_valid(record_scan.row.prelude_type_code, sum_cases) {
+                                                false ->
+                                                    ProviderOptionOutcome {
+                                                        status: COMPANION_ERR_PROVIDER_OPTION_INVALID_CASE,
+                                                        operand_kind: OPTION_RESULT_NONE,
+                                                        structural_type_id: COMPANION_ABSENT,
+                                                        validated_case_count: 0u64
+                                                    },
+                                                true ->
+                                                    ProviderOptionOutcome {
+                                                        status: COMPANION_OK,
+                                                        operand_kind: OPTION_RESULT_PROVIDER_OPTION,
+                                                        structural_type_id: signature.parameter_structural_type_id,
+                                                        validated_case_count: sum_cases.length
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine site_pair_is_less(
+    left_machine: u32,
+    left_operation: u32,
+    right_machine: u32,
+    right_operation: u32
+) -> bool {
+    match left_machine < right_machine {
+        true -> true,
+        false -> (left_machine == right_machine && left_operation < right_operation)
+    }
+}
+
+// Mirrors build/companions.rs::produce designated operand consumption + leftover check.
+public machine consume_and_verify_designated_operands(
+    sorted_operands: @mutable [DesignatedOperandSite],
+    selection_calls: @[SelectionCallSite]
+) -> u32
+    terminates?
+{
+    let consume_status: u32 = consume_calls(sorted_operands, selection_calls, 0u64);
+    transition consume_status != COMPANION_OK {
+        true -> consume_status,
+        false -> verify_none_leftover(sorted_operands, 0u64)
+    }
+
+    machine find_operand_slot(
+        operands: @[DesignatedOperandSite],
+        machine_id: u32,
+        operation_id: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> operands.length,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= operands.length {
+                    true -> operands.length,
+                    false -> {
+                        let row: DesignatedOperandSite = operands[midpoint];
+                        transition row.machine_id == machine_id && row.operation_id == operation_id {
+                            true -> midpoint,
+                            false -> {
+                                transition site_pair_is_less(row.machine_id, row.operation_id, machine_id, operation_id) {
+                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint +% 1u64, high),
+                                    false -> find_operand_slot(operands, machine_id, operation_id, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine consume_calls(
+        operands: @mutable [DesignatedOperandSite],
+        calls: @[SelectionCallSite],
+        call_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition call_index >= calls.length {
+            true -> COMPANION_OK,
+            false -> {
+                let call: SelectionCallSite = calls[call_index];
+                let operand_count: u64 = operands.length;
+                let slot: u64 = find_operand_slot(operands, call.machine_id, call.operation_id, 0u64, operand_count);
+                transition slot >= operands.length {
+                    true -> COMPANION_ERR_DESIGNATED_OPERAND_MISSING,
+                    false -> {
+                        transition operands[slot].consumed {
+                            true -> COMPANION_ERR_DESIGNATED_OPERAND_MISSING,
+                            false -> {
+                                operands[slot].consumed = true;
+                                consume_calls(operands, calls, call_index +% 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_none_leftover(
+        operands: @[DesignatedOperandSite],
+        operand_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition operand_index >= operands.length {
+            true -> COMPANION_OK,
+            false -> {
+                transition operands[operand_index].consumed == false {
+                    true -> COMPANION_ERR_DESIGNATED_OPERAND_UNCONSUMED,
+                    false -> verify_none_leftover(operands, operand_index +% 1u64)
+                }
+            }
+        }
+    }
+}
