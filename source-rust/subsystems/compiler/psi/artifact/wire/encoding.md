@@ -1314,15 +1314,15 @@ addition requires both operands and the result to share an integer carrier.
 | 145 | BorrowAt | address value id; affine shared or mutable reference result specifies referent type and access |
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
-| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 4 AddF32x8, 5 SubF32x8, 6 MulF32x8, 8 DivF32x4, 9 AddF64x2, 10 SubF64x2, 11 MulF64x2, 12 DivF64x2, 13 CmpEqF32x4, 14 CmpLtF32x4, 15 CmpLeF32x4, 16 CmpEqF64x2, 17 CmpLtF64x2, 18 CmpLeF64x2, 19 MinF32x4, 20 MaxF32x4, 21 MinF64x2, 22 MaxF64x2, 23 MinF32x8, 24 MaxF32x8; 3 and 7 retired), left and right structural arguments |
-| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 3 FmaF32x8, 5 FmaF64x2, 6 BitSelectF32x4; 1, 2, and 4 retired), a, b, and c structural arguments |
+| 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 4 AddF32x8, 5 SubF32x8, 6 MulF32x8, 8 DivF32x4, 9 AddF64x2, 10 SubF64x2, 11 MulF64x2, 12 DivF64x2, 13 CmpEqF32x4, 14 CmpLtF32x4, 15 CmpLeF32x4, 16 CmpEqF64x2, 17 CmpLtF64x2, 18 CmpLeF64x2, 19 MinF32x4, 20 MaxF32x4, 21 MinF64x2, 22 MaxF64x2, 23 MinF32x8, 24 MaxF32x8, 25 AddF32x16, 26 MulF32x16; 3 and 7 retired), left and right structural arguments |
+| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 3 FmaF32x8, 5 FmaF64x2, 6 BitSelectF32x4, 7 FmaF32x16; 1, 2, and 4 retired), a, b, and c structural arguments |
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
 | 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask, 8 AbsF32x4, 9 AbsF64x2, 10 NegF64x2, 11 HsumF32x4, 12 HminF32x4, 13 HmaxF32x4, 14 HsumF64x2, 15 HminF64x2, 16 HmaxF64x2, 17 LoadLeF32x4, 18 StoreLeF32x4, 19 LoadLeF64x2, 20 StoreLeF64x2, 21 ConvertF16x4ToF32x4, 22 ConvertF32x4ToF16x4, 23 ConvertF16x8ToF32x8, 24 ConvertF32x8ToF16x8, 25 ConvertF32x8ToI32x8Saturating, 26 ConvertI32x8ToF32x8), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
-| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8), a, b, and c structural arguments |
+| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8, 9 UsdotAddU8I8x64ToI32x16), a, b, and c structural arguments |
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
 

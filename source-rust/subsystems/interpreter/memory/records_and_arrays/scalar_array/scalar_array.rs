@@ -988,12 +988,23 @@ impl TerminalExecution<'_> {
                         }
                         out
                     }
-                    PackedFloatBinaryOperation::AddF32x8
+                    PackedFloatBinaryOperation::AddF32x16
+                    | PackedFloatBinaryOperation::MulF32x16
+                    | PackedFloatBinaryOperation::AddF32x8
                     | PackedFloatBinaryOperation::SubF32x8
                     | PackedFloatBinaryOperation::MulF32x8
                     | PackedFloatBinaryOperation::MinF32x8
                     | PackedFloatBinaryOperation::MaxF32x8 => {
-                        let l = self.packed_input_f32_vec(left, 8, |ty| {
+                        let lane_count = if matches!(
+                            op,
+                            PackedFloatBinaryOperation::AddF32x16
+                                | PackedFloatBinaryOperation::MulF32x16
+                        ) {
+                            16
+                        } else {
+                            8
+                        };
+                        let left_lanes = self.packed_input_f32_vec(left, lane_count, |ty| {
                             terminal_semantics::packed_float_binary_operand_type(
                                 self.structural_types(),
                                 ty,
@@ -1001,7 +1012,7 @@ impl TerminalExecution<'_> {
                                 PackedFloatRole::FirstInput,
                             )
                         })?;
-                        let r = self.packed_input_f32_vec(right, 8, |ty| {
+                        let right_lanes = self.packed_input_f32_vec(right, lane_count, |ty| {
                             terminal_semantics::packed_float_binary_operand_type(
                                 self.structural_types(),
                                 ty,
@@ -1009,22 +1020,32 @@ impl TerminalExecution<'_> {
                                 PackedFloatRole::SecondInput,
                             )
                         })?;
-                        let mut out = Vec::with_capacity(8);
-                        for i in 0..8 {
-                            out.push(match op {
-                                PackedFloatBinaryOperation::AddF32x8 => l[i] + r[i],
-                                PackedFloatBinaryOperation::SubF32x8 => l[i] - r[i],
-                                PackedFloatBinaryOperation::MulF32x8 => l[i] * r[i],
-                                PackedFloatBinaryOperation::MinF32x8 => {
-                                    ieee_min_num_f32(l[i], r[i])
+                        let mut result_lanes = Vec::with_capacity(lane_count);
+                        for lane_index in 0..lane_count {
+                            result_lanes.push(match op {
+                                PackedFloatBinaryOperation::AddF32x16
+                                | PackedFloatBinaryOperation::AddF32x8 => {
+                                    left_lanes[lane_index] + right_lanes[lane_index]
                                 }
-                                PackedFloatBinaryOperation::MaxF32x8 => {
-                                    ieee_max_num_f32(l[i], r[i])
+                                PackedFloatBinaryOperation::SubF32x8 => {
+                                    left_lanes[lane_index] - right_lanes[lane_index]
                                 }
+                                PackedFloatBinaryOperation::MulF32x16
+                                | PackedFloatBinaryOperation::MulF32x8 => {
+                                    left_lanes[lane_index] * right_lanes[lane_index]
+                                }
+                                PackedFloatBinaryOperation::MinF32x8 => ieee_min_num_f32(
+                                    left_lanes[lane_index],
+                                    right_lanes[lane_index],
+                                ),
+                                PackedFloatBinaryOperation::MaxF32x8 => ieee_max_num_f32(
+                                    left_lanes[lane_index],
+                                    right_lanes[lane_index],
+                                ),
                                 _ => unreachable!(),
                             });
                         }
-                        out
+                        result_lanes
                     }
                 }
             }
@@ -1201,8 +1222,14 @@ impl TerminalExecution<'_> {
                         }
                         out
                     }
-                    PackedFloatTernaryOperation::FmaF32x8 => {
-                        let vacc = self.packed_input_f32_vec(a, 8, |ty| {
+                    PackedFloatTernaryOperation::FmaF32x8
+                    | PackedFloatTernaryOperation::FmaF32x16 => {
+                        let lane_count = if *op == PackedFloatTernaryOperation::FmaF32x16 {
+                            16
+                        } else {
+                            8
+                        };
+                        let accumulator_lanes = self.packed_input_f32_vec(a, lane_count, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
                                 self.structural_types(),
                                 ty,
@@ -1210,7 +1237,7 @@ impl TerminalExecution<'_> {
                                 PackedFloatRole::FirstInput,
                             )
                         })?;
-                        let va = self.packed_input_f32_vec(b, 8, |ty| {
+                        let left_lanes = self.packed_input_f32_vec(b, lane_count, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
                                 self.structural_types(),
                                 ty,
@@ -1218,7 +1245,7 @@ impl TerminalExecution<'_> {
                                 PackedFloatRole::SecondInput,
                             )
                         })?;
-                        let vb = self.packed_input_f32_vec(c, 8, |ty| {
+                        let right_lanes = self.packed_input_f32_vec(c, lane_count, |ty| {
                             terminal_semantics::packed_float_ternary_operand_type(
                                 self.structural_types(),
                                 ty,
@@ -1226,11 +1253,16 @@ impl TerminalExecution<'_> {
                                 PackedFloatRole::ThirdInput,
                             )
                         })?;
-                        let mut out = Vec::with_capacity(8);
-                        for i in 0..8 {
-                            out.push(va[i].mul_add(vb[i], vacc[i]));
+                        let mut result_lanes = Vec::with_capacity(lane_count);
+                        for lane_index in 0..lane_count {
+                            result_lanes.push(
+                                left_lanes[lane_index].mul_add(
+                                    right_lanes[lane_index],
+                                    accumulator_lanes[lane_index],
+                                ),
+                            );
                         }
-                        out
+                        result_lanes
                     }
                     PackedFloatTernaryOperation::BitSelectF32x4 => {
                         if a.access != StructuralAccess::SharedBorrow {

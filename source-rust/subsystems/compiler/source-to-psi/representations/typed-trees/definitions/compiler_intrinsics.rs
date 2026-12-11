@@ -1228,6 +1228,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::HminF64x2
             | PackedIntegerPrimitive::HmaxF64x2
             | PackedIntegerPrimitive::StoreLeF64x2 => (f64_atom, 2),
+            PackedIntegerPrimitive::AddF32x16
+            | PackedIntegerPrimitive::MulF32x16
+            | PackedIntegerPrimitive::FmaF32x16 => (f32_atom, 16),
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8
@@ -1286,6 +1289,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::SdotAddI8x16ToI32x4 => (i8_atom, 16),
             PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4
             | PackedIntegerPrimitive::MulAddBytesU8x16I8x16SaturatingToI16x8 => (u8_atom, 16),
+            PackedIntegerPrimitive::UsdotAddU8I8x64ToI32x16 => (u8_atom, 64),
             PackedIntegerPrimitive::SdotAddI8x32ToI32x8 => (i8_atom, 32),
             PackedIntegerPrimitive::UsdotAddU8I8x32ToI32x8
             | PackedIntegerPrimitive::MulAddBytesU8x32I8x32SaturatingToI16x16 => (u8_atom, 32),
@@ -1493,6 +1497,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::AbsF64x2
             | PackedIntegerPrimitive::NegF64x2
             | PackedIntegerPrimitive::LoadLeF64x2 => (f64_atom, 2),
+            PackedIntegerPrimitive::AddF32x16
+            | PackedIntegerPrimitive::MulF32x16
+            | PackedIntegerPrimitive::FmaF32x16 => (f32_atom, 16),
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8
@@ -1583,6 +1590,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => (i32_atom, 4),
             PackedIntegerPrimitive::SdotAddI8x32ToI32x8
             | PackedIntegerPrimitive::UsdotAddU8I8x32ToI32x8 => (i32_atom, 8),
+            PackedIntegerPrimitive::UsdotAddU8I8x64ToI32x16 => (i32_atom, 16),
             PackedIntegerPrimitive::BitAndU16x8
             | PackedIntegerPrimitive::BitAndNotU16x8
             | PackedIntegerPrimitive::BitOrU16x8
@@ -1659,6 +1667,8 @@ fn packed_integer_header(
                     1,
                 ) => (i8_atom, 32),
                 (PackedIntegerPrimitive::ShiftLanesU16x8, 1) => (i16_atom, 8),
+                (PackedIntegerPrimitive::UsdotAddU8I8x64ToI32x16, 1) => (i8_atom, 64),
+                (PackedIntegerPrimitive::UsdotAddU8I8x64ToI32x16, 2) => (i32_atom, 16),
                 _ => (input, input_lanes),
             };
             lane_array(*referee, expected_atom, expected_lanes)

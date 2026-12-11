@@ -175,9 +175,13 @@ impl SelectedInstructionKind {
             | Self::PackedSha256Message1
             | Self::PackedSha256Message2
             | Self::PackedAddF32x4
+            | Self::PackedAddF32x16
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
+            | Self::PackedMulF32x16
             | Self::PackedFmaF32x4
+            | Self::PackedUsdotAddU8I8x64ToI32x16
+            | Self::PackedFmaF32x16
             | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16
@@ -1197,9 +1201,13 @@ impl SelectedInstructionKind {
             | Self::PackedSha256Message1
             | Self::PackedSha256Message2
             | Self::PackedAddF32x4
+            | Self::PackedAddF32x16
             | Self::PackedSubF32x4
             | Self::PackedMulF32x4
+            | Self::PackedMulF32x16
             | Self::PackedFmaF32x4
+            | Self::PackedUsdotAddU8I8x64ToI32x16
+            | Self::PackedFmaF32x16
             | Self::PackedSha256Rounds2
             | Self::PackedFmaF64x2
             | Self::PackedTableLookup2U8x16

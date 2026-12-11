@@ -378,9 +378,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSha256Message2 => return self.rows.packed_sha256_message2,
             MachineSemanticKind::PackedSha256Rounds2 => return self.rows.packed_sha256_rounds2,
             MachineSemanticKind::PackedAddF32x4 => return self.rows.packed_add_f32x4,
+            MachineSemanticKind::PackedAddF32x16 => return self.rows.packed_add_f32x16,
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
+            MachineSemanticKind::PackedMulF32x16 => return self.rows.packed_mul_f32x16,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
+            MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16 => {
+                return self.rows.packed_usdot_add_u8_i8x64_to_i32x16;
+            }
+            MachineSemanticKind::PackedFmaF32x16 => return self.rows.packed_fma_f32x16,
             MachineSemanticKind::PackedFmaF64x2 => return self.rows.packed_fma_f64x2,
             MachineSemanticKind::PackedTableLookup2U8x16 => {
                 return self.rows.packed_table_lookup_2_u8x16;

@@ -438,9 +438,13 @@ pub enum SelectedInstructionKind {
     PackedSha256Message1,
     PackedSha256Message2,
     PackedAddF32x4,
+    PackedAddF32x16,
     PackedSubF32x4,
     PackedMulF32x4,
+    PackedMulF32x16,
     PackedFmaF32x4,
+    PackedUsdotAddU8I8x64ToI32x16,
+    PackedFmaF32x16,
     PackedSha256Rounds2,
     PackedFmaF64x2,
     PackedTableLookup2U8x16,
@@ -1422,9 +1426,13 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSha256Message1
             | $crate::SelectedInstructionKind::PackedSha256Message2
             | $crate::SelectedInstructionKind::PackedAddF32x4
+            | $crate::SelectedInstructionKind::PackedAddF32x16
             | $crate::SelectedInstructionKind::PackedSubF32x4
             | $crate::SelectedInstructionKind::PackedMulF32x4
+            | $crate::SelectedInstructionKind::PackedMulF32x16
             | $crate::SelectedInstructionKind::PackedFmaF32x4
+            | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
+            | $crate::SelectedInstructionKind::PackedFmaF32x16
             | $crate::SelectedInstructionKind::PackedSha256Rounds2
             | $crate::SelectedInstructionKind::PackedFmaF64x2
             | $crate::SelectedInstructionKind::PackedTableLookup2U8x16

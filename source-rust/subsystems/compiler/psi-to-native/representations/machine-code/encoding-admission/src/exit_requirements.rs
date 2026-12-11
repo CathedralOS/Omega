@@ -1027,6 +1027,24 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
+            SelectedInstructionKind::PackedAddF32x16 | SelectedInstructionKind::PackedMulF32x16,
+            MachineEncodedMemoryEffect::PackedBinary64BytesV1 { left_pointer_operand: 0, right_pointer_operand: 1, destination_pointer_operand: 2 },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedFmaF32x16 | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16,
+            MachineEncodedMemoryEffect::PackedTernary64BytesV1 { a_pointer_operand: 0, b_pointer_operand: 1, c_pointer_operand: 2, destination_pointer_operand: 3 },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
             SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedSha256Rounds2
             | SelectedInstructionKind::PackedFmaF64x2
@@ -1938,6 +1956,8 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedAddF32x4
                 | SelectedInstructionKind::PackedSubF32x4
                 | SelectedInstructionKind::PackedMulF32x4
+                | SelectedInstructionKind::PackedAddF32x16 | SelectedInstructionKind::PackedMulF32x16
+                | SelectedInstructionKind::PackedFmaF32x16 | SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16
                 | SelectedInstructionKind::PackedFmaF32x4
                 | SelectedInstructionKind::PackedSha256Rounds2
                 | SelectedInstructionKind::PackedFmaF64x2

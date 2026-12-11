@@ -253,6 +253,13 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
+        MachineSemanticKind::PackedAddF32x16 | MachineSemanticKind::PackedMulF32x16 => {
+            crate::MachineMemoryEffect::PackedBinary64BytesV1
+        }
+        MachineSemanticKind::PackedFmaF32x16
+        | MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16 => {
+            crate::MachineMemoryEffect::PackedTernary64BytesV1
+        }
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2
@@ -469,6 +476,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAddF32x4
         | MachineSemanticKind::PackedSubF32x4
         | MachineSemanticKind::PackedMulF32x4
+        | MachineSemanticKind::PackedAddF32x16
+        | MachineSemanticKind::PackedMulF32x16
+        | MachineSemanticKind::PackedFmaF32x16
+        | MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16
         | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedSha256Rounds2
         | MachineSemanticKind::PackedFmaF64x2

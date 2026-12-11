@@ -39,6 +39,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     installations: &'input BoundInstallations,
     pub(crate) remainder_mask: bool,
     pub(crate) scaled_loads: bool,
+    pub(crate) x86_deployment_features: target::X86FeatureSet,
     pub(crate) vnni_encoding: Option<selected_instructions::instructions::VnniEncoding>,
     pub(crate) crypto_rounds: &'input [(
         semantic_vocabulary::MachineId,
@@ -79,6 +80,7 @@ impl<'input> BoundExecutionPlan<'input> {
             installations,
             remainder_mask: false,
             scaled_loads: false,
+            x86_deployment_features: target::X86FeatureSet::EMPTY,
             vnni_encoding: None,
             crypto_rounds: &[],
             x86_aes_ni: false,

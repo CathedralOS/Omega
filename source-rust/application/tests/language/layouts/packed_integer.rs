@@ -8933,3 +8933,104 @@ public machine main() crashes? Trap {
     );
     assert!(output.status.success(), "{report}");
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn wide_fp32_and_byte_dot_follow_deployment_and_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/wide_fp32_and_byte_dot/main.omg");
+    for (deployment, wide_float, wide_dot, available) in [
+        (
+            "Baseline",
+            false,
+            false,
+            std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"),
+        ),
+        (
+            "Avx512F",
+            true,
+            false,
+            std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx2"),
+        ),
+        (
+            "Avx512Vnni",
+            true,
+            true,
+            std::is_x86_feature_detected!("avx512f")
+                && std::is_x86_feature_detected!("avx512vnni")
+                && std::is_x86_feature_detected!("avx512vl"),
+        ),
+    ] {
+        let scratch = project_source(source);
+        let build_path = scratch.path().join("build.omg");
+        let build = fs::read_to_string(&build_path).unwrap().replacen(
+            "    Build::bind(",
+            &format!("    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind("),
+            1,
+        );
+        fs::write(build_path, build).unwrap();
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{deployment}: {report}");
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        for (mnemonic, expected) in [
+            ("vmovups", wide_float),
+            ("vaddps", wide_float),
+            ("vmulps", wide_float),
+            ("vfmadd231ps", wide_float),
+            ("vpdpbusd", wide_dot),
+        ] {
+            let emitted = disassembly
+                .lines()
+                .any(|line| line.contains(mnemonic) && line.contains("zmm"));
+            assert_eq!(emitted, expected, "{deployment}: {mnemonic}");
+        }
+        if available {
+            let execution = std::process::Command::new(scratch.path().join("build/omega-program"))
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                execution.status.success()
+                    && execution.stdout.is_empty()
+                    && execution.stderr.is_empty(),
+                "{deployment}: {execution:?}"
+            );
+            let (output, report) = observations::run(
+                &scratch,
+                &["build", "--target", "linux_x86_64", "--compare-tests"],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success() && report.contains("native/Psi comparison agrees"),
+                "{deployment}: {report}"
+            );
+        }
+        if wide_dot {
+            let (output, report) = observations::run(
+                &scratch,
+                &["build", "--target", "windows_x86_64"],
+                &["build.omg"],
+            );
+            assert!(output.status.success(), "{report}");
+            let listing = std::process::Command::new("objdump")
+                .args(["-d", "-M", "intel"])
+                .arg(scratch.path().join("build/omega-program.exe"))
+                .output()
+                .unwrap();
+            assert!(listing.status.success(), "{listing:?}");
+            let disassembly = String::from_utf8(listing.stdout).unwrap();
+            assert!(disassembly.contains("pei-x86-64"), "{disassembly}");
+            for mnemonic in ["vmovups", "vaddps", "vmulps", "vfmadd231ps", "vpdpbusd"] {
+                assert!(
+                    disassembly
+                        .lines()
+                        .any(|line| line.contains(mnemonic) && line.contains("zmm")),
+                    "Windows image missing {mnemonic}"
+                );
+            }
+        }
+    }
+}

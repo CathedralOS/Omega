@@ -1211,7 +1211,11 @@ fn encoded_effects(
         }
         // Foreign/call/trapping forms need context owned by their dedicated declaration.
         // x86-only semantics have no AArch64 realization.
-        S::PackedAddI16x8
+        S::PackedAddF32x16
+        | S::PackedMulF32x16
+        | S::PackedFmaF32x16
+        | S::PackedUsdotAddU8I8x64ToI32x16
+        | S::PackedAddI16x8
         | S::PackedSubI16x8
         | S::PackedShuffleI16x8
         | S::PackedAddU8x16

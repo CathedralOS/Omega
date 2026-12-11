@@ -202,6 +202,44 @@ impl TerminalExecution<'_> {
                 )?;
                 self.scalar_array_values.publish(result.place, snapshot)
             }
+            PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16 => {
+                let unsigned_bytes = self.packed_input_u64_lanes::<64>(a, input_check)?;
+                let operand_type = |root, role| {
+                    terminal_semantics::packed_integer_ternary_array_type(types, root, op, role)
+                };
+                let signed_bytes = self.packed_input_i64_lanes::<64>(b, |root| {
+                    operand_type(root, PackedArrayRole::RightInput)
+                })?;
+                let accumulator = self.packed_input_i64_lanes::<16>(c, |root| {
+                    operand_type(root, PackedArrayRole::ThirdInput)
+                })?;
+                let elements = accumulator
+                    .into_iter()
+                    .zip(unsigned_bytes.chunks_exact(4))
+                    .zip(signed_bytes.chunks_exact(4))
+                    .map(|((initial, unsigned_group), signed_group)| {
+                        let value = unsigned_group.iter().zip(signed_group).fold(
+                            initial as i32,
+                            |sum, (&unsigned, &signed)| {
+                                sum.wrapping_add(
+                                    i32::from(unsigned as u8) * i32::from(signed as i8),
+                                )
+                            },
+                        );
+                        Ok(TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(value)),
+                        })
+                    });
+                let snapshot = TerminalScalarArrayValue::collect(
+                    result.structural_type,
+                    Vec::new(),
+                    16,
+                    elements,
+                    self.account.as_ref(),
+                )?;
+                self.scalar_array_values.publish(result.place, snapshot)
+            }
             PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
             | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
                 let third_check = |ty| {

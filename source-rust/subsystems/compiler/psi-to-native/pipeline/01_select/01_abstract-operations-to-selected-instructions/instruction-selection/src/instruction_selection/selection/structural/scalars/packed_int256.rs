@@ -83,7 +83,9 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Un::HighHalfU8x32,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerTernary {
-            operation: Tern::SdotAddI8x32ToI32x8 | Tern::UsdotAddU8I8x32ToI32x8,
+            operation: Tern::SdotAddI8x32ToI32x8
+                | Tern::UsdotAddU8I8x32ToI32x8
+                | Tern::UsdotAddU8I8x64ToI32x16,
             ..
         } | LegalizedScalarInstructionKind::PackedFloatUnary {
             operation: Float::ConvertF16x8ToF32x8 | Float::ConvertF32x8ToF16x8,
@@ -97,6 +99,14 @@ pub(super) fn emit_int256(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
+    let wide = matches!(
+        &row.kind,
+        LegalizedScalarInstructionKind::PackedIntegerTernary {
+            operation: Tern::UsdotAddU8I8x64ToI32x16,
+            ..
+        }
+    );
+    let vector_bytes = if wide { 64u32 } else { 32 };
     let geometry = source.geometry();
     let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
@@ -185,9 +195,9 @@ pub(super) fn emit_int256(
             (
                 result,
                 [
-                    Some((a, 32, PackedArrayRole::Input)),
-                    Some((b, 32, PackedArrayRole::RightInput)),
-                    Some((c, 32, PackedArrayRole::ThirdInput)),
+                    Some((a, vector_bytes, PackedArrayRole::Input)),
+                    Some((b, vector_bytes, PackedArrayRole::RightInput)),
+                    Some((c, vector_bytes, PackedArrayRole::ThirdInput)),
                 ],
                 3,
             )
@@ -231,7 +241,7 @@ pub(super) fn emit_int256(
             ..
         }
     );
-    if result_shape.byte_size != if half_result { 16 } else { 32 } {
+    if result_shape.byte_size != if half_result { 16 } else { vector_bytes } {
         return Err(invalid());
     }
 
@@ -322,6 +332,21 @@ pub(super) fn emit_int256(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    if wide
+        && builder
+            .x86_deployment_features
+            .contains(target::X86TargetFeature::Avx512Vnni)
+    {
+        return super::packed_f32x8::emit_zmm_memory_operation(
+            builder,
+            row,
+            &input_ptrs[..input_count],
+            result.place,
+            destination,
+            SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16,
+            MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16,
+        );
+    }
     let keys = builder.constraints.keys.clone();
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
@@ -329,7 +354,17 @@ pub(super) fn emit_int256(
     let vnni_encoding = builder.vnni_encoding;
 
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
-    if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
+    let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) else {
+        return emit_integer_chunks_128(
+            builder,
+            row,
+            result,
+            &input_ptrs,
+            destination,
+            vector_bytes,
+        );
+    };
+    for byte_offset in (0..vector_bytes).step_by(32) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
             let (ptr, place, base_off, bytes) = input_ptrs[idx];
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
@@ -337,12 +372,12 @@ pub(super) fn emit_int256(
                 builder,
                 row,
                 place,
-                base_off,
-                bytes,
+                base_off + byte_offset,
+                bytes.min(32),
                 SelectedMemoryAccessRole::ReadPlace,
             )?;
             builder.emit(
-                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                SelectedInstructionKind::PackedLoad256 { byte_offset },
                 load256,
                 &[ptr, v],
                 provenance(row),
@@ -920,21 +955,31 @@ pub(super) fn emit_int256(
             builder,
             row,
             result.place,
-            0,
+            byte_offset,
             32,
             SelectedMemoryAccessRole::WritePlace,
         )?;
         builder.emit(
-            SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore256 { byte_offset },
             store256,
             &[destination, vout],
             provenance(row),
         )?;
-        builder.transport.pointers.push((result.place, destination));
-        return Ok(());
     }
+    builder.transport.pointers.push((result.place, destination));
+    Ok(())
+}
 
-    // Fallback (AArch64 / targets without VECTOR256): lower as 2x 128-bit NEON register ops.
+fn emit_integer_chunks_128(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    result: &terminal_psi::StructuralOperationResult,
+    input_ptrs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32); 3],
+    destination: VirtualRegisterId,
+    vector_bytes: u32,
+) -> Result<(), SelectedInstructionError> {
+    let keys = builder.constraints.keys.clone();
+    let vec_ty = vec_u128_scalar_type();
     let load128 = keys.packed_load_128.ok_or_else(invalid)?;
     let store128 = keys.packed_store_128.ok_or_else(invalid)?;
 
@@ -993,7 +1038,7 @@ pub(super) fn emit_int256(
                 )
             };
             let key = keys.for_semantic(sem).ok_or_else(invalid)?;
-            for off in [0, 16] {
+            for off in (0..vector_bytes).step_by(16) {
                 let a = emit_load128(builder, input_ptrs[0], off)?;
                 let b = emit_load128(builder, input_ptrs[1], off)?;
                 let acc = emit_load128(builder, input_ptrs[2], off)?;

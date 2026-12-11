@@ -115,6 +115,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedCmpGtI64x2
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
+            | Semantic::PackedAddF32x16 | Semantic::PackedMulF32x16
+            | Semantic::PackedFmaF32x16 | Semantic::PackedUsdotAddU8I8x64ToI32x16
             | Semantic::PackedFmaF32x4
             | Semantic::PackedFmaF64x2
             | Semantic::PackedBitSelectF32x4
@@ -227,6 +229,31 @@ pub(super) fn declaration(
         .expect("canonical memory instruction constraint");
     let stack_pointer = super::cached_units().rsp_view;
     let (memory, trap, reads, writes, encoded_memory, size) = match semantic {
+        Semantic::PackedAddF32x16 | Semantic::PackedMulF32x16 => (
+            MachineMemoryEffect::PackedBinary64BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedBinary64BytesV1 {
+                left_pointer_operand: 0,
+                right_pointer_operand: 1,
+                destination_pointer_operand: 2,
+            },
+            crate::encoder_resolved(24, Some(27)),
+        ),
+        Semantic::PackedFmaF32x16 | Semantic::PackedUsdotAddU8I8x64ToI32x16 => (
+            MachineMemoryEffect::PackedTernary64BytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2, 3],
+            vec![],
+            MachineEncodedMemoryEffect::PackedTernary64BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            crate::encoder_resolved(30, Some(34)),
+        ),
         Semantic::AccessorScalarAccess(form) => (
             if form.write {
                 MachineMemoryEffect::WritePointerV1

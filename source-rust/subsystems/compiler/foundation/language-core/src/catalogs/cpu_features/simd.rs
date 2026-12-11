@@ -38,10 +38,12 @@ pub const fn packed_primitive_features(
             x86_64: X86FeatureSet::from_feature(X86::F16c),
             aarch64: neon,
         },
-        P::SdotAddI8x32ToI32x8 | P::UsdotAddU8I8x32ToI32x8 => SimdTargetFeatureRequirement {
-            x86_64: avx2,
-            aarch64: neon,
-        },
+        P::UsdotAddU8I8x64ToI32x16 | P::SdotAddI8x32ToI32x8 | P::UsdotAddU8I8x32ToI32x8 => {
+            SimdTargetFeatureRequirement {
+                x86_64: avx2,
+                aarch64: neon,
+            }
+        }
         P::UsdotAddU8I8x16ToI32x4 => SimdTargetFeatureRequirement {
             x86_64: avx,
             aarch64: neon,
@@ -292,15 +294,19 @@ pub const fn packed_primitive_features(
         },
 
         // 256-bit AVX binary32 vector operations (non-FMA).
-        P::AddF32x8 | P::SubF32x8 | P::MulF32x8 | P::SplatF32x8 | P::HsumF32x8 => {
-            SimdTargetFeatureRequirement {
-                x86_64: avx,
-                aarch64: neon,
-            }
-        }
+        P::AddF32x16
+        | P::MulF32x16
+        | P::AddF32x8
+        | P::SubF32x8
+        | P::MulF32x8
+        | P::SplatF32x8
+        | P::HsumF32x8 => SimdTargetFeatureRequirement {
+            x86_64: avx,
+            aarch64: neon,
+        },
 
         // 256-bit AVX2 + FMA3 binary32 fused multiply-add.
-        P::FmaF32x8 => SimdTargetFeatureRequirement {
+        P::FmaF32x16 | P::FmaF32x8 => SimdTargetFeatureRequirement {
             x86_64: avx2_fma,
             aarch64: neon,
         },

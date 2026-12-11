@@ -1057,8 +1057,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             SubF32x4 => writer.u8(1),
             MulF32x4 => writer.u8(2),
             AddF32x8 => writer.u8(4),
+            AddF32x16 => writer.u8(25),
             SubF32x8 => writer.u8(5),
             MulF32x8 => writer.u8(6),
+            MulF32x16 => writer.u8(26),
             DivF32x4 => writer.u8(8),
             AddF64x2 => writer.u8(9),
             SubF64x2 => writer.u8(10),
@@ -1088,8 +1090,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             1 => SubF32x4,
             2 => MulF32x4,
             4 => AddF32x8,
+            25 => AddF32x16,
             5 => SubF32x8,
             6 => MulF32x8,
+            26 => MulF32x16,
             8 => DivF32x4,
             9 => AddF64x2,
             10 => SubF64x2,
@@ -1129,6 +1133,7 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             SdotAddI8x32ToI32x8 => writer.u8(7),
             UsdotAddU8I8x16ToI32x4 => writer.u8(6),
             UsdotAddU8I8x32ToI32x8 => writer.u8(8),
+            UsdotAddU8I8x64ToI32x16 => writer.u8(9),
         }
         Ok(())
     }
@@ -1146,6 +1151,7 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             7 => SdotAddI8x32ToI32x8,
             6 => UsdotAddU8I8x16ToI32x4,
             8 => UsdotAddU8I8x32ToI32x8,
+            9 => UsdotAddU8I8x64ToI32x16,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }
@@ -1163,6 +1169,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         match value {
             FmaF32x4 => writer.u8(0),
             FmaF32x8 => writer.u8(3),
+            FmaF32x16 => writer.u8(7),
             FmaF64x2 => writer.u8(5),
             BitSelectF32x4 => writer.u8(6),
         }
@@ -1175,6 +1182,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         Ok(match reader.u8()? {
             0 => FmaF32x4,
             3 => FmaF32x8,
+            7 => FmaF32x16,
             5 => FmaF64x2,
             6 => BitSelectF32x4,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
