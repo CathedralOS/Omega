@@ -5,6 +5,7 @@ use {wire}/digest_encoder.omg as dde;
 use semantic-records/authority.omg as auth;
 use semantic-records/boundary.omg as bnd;
 use semantic-records/declaration_contracts.omg as dc;
+use semantic-records/dependency_reach.omg as reach;
 use semantic-records/source_selections.omg as ss;
 use semantic-records/authored_storage.omg as astor;
 use semantic-records/byte_predicates.omg as bp;
@@ -1547,4 +1548,99 @@ public machine test_propositions_and_scalar_terms_arena(
 {
     check_scalar_arena_eval_and_validation(bufs);
     check_prop_arena_and_context(bufs);
+}
+
+public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0..8: "ordinary", 8..58: "deferred-product-service(|producer|::AddressParts)" (inner 33..57),
+    // 58..63: "parts", 63..69: "parent", 69..74: "alpha", 74..78: "beta", 78..83: "gamma", 83..86: "del"
+    let service_pool: [u8; 86] = "ordinarydeferred-product-service(|producer|::AddressParts)partsparentalphabetagammadel";
+
+    let ordinary_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 0u64, length: 8u64 };
+    let deferred_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 8u64, length: 50u64 };
+    let deferred_inner_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 33u64, length: 24u64 };
+    let parts_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 58u64, length: 5u64 };
+    let parent_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 63u64, length: 6u64 };
+    let alpha_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 69u64, length: 5u64 };
+    let beta_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 74u64, length: 4u64 };
+    let gamma_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 78u64, length: 5u64 };
+    let del_span: |reach|::ServiceByteSpan = |reach|::ServiceByteSpan { offset: 83u64, length: 3u64 };
+
+    // 1. Deferred path parsing positive and negative twins.
+    let parsed_deferred: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@service_pool[8..58]);
+    require_true(parsed_deferred.is_deferred);
+    require_true(parsed_deferred.start_offset == 25u64);
+    require_true(parsed_deferred.length == 24u64);
+    let parsed_ordinary: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@service_pool[0..8]);
+    require_true(!parsed_ordinary.is_deferred);
+
+    // 2. Sorting, deduplication, binary-search admits, and subset ordering.
+    let small_raw: [|reach|::ServiceByteSpan; 3] = [gamma_span, alpha_span, gamma_span];
+    let large_raw: [|reach|::ServiceByteSpan; 3] = [gamma_span, beta_span, alpha_span];
+    let disjoint_raw: [|reach|::ServiceByteSpan; 2] = [alpha_span, del_span];
+
+    mutable small_table: |reach|::DependencyReachTable;
+    mutable large_table: |reach|::DependencyReachTable;
+    mutable disjoint_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @small_raw[..], @mutable small_table) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @large_raw[..], @mutable large_table) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @disjoint_raw[..], @mutable disjoint_table) == |reach|::REACH_OK);
+
+    require_true(small_table.entry_count == 2u64);
+    require_true(large_table.entry_count == 3u64);
+    require_true(|reach|::dependency_reach_admits(@small_table, @service_pool[..], @service_pool[69..74]));
+    require_true(!|reach|::dependency_reach_admits(@small_table, @service_pool[..], @service_pool[74..78]));
+    require_true(|reach|::dependency_reach_is_subset_of(@small_table, @service_pool[..], @large_table, @service_pool[..]));
+    require_true(|reach|::dependency_reach_is_subset_of(@large_table, @service_pool[..], @large_table, @service_pool[..]));
+    require_true(!|reach|::dependency_reach_is_subset_of(@large_table, @service_pool[..], @small_table, @service_pool[..]));
+    require_true(!|reach|::dependency_reach_is_subset_of(@disjoint_table, @service_pool[..], @large_table, @service_pool[..]));
+
+    // 3. Fast-path resolution when no deferred entries exist succeeds with empty mappings.
+    let empty_mappings: [|reach|::DeferredServiceMapping; 1] = [|reach|::DeferredServiceMapping { deferred_path: deferred_inner_span, resolved_start: 0u64, resolved_count: 2u64 }];
+    let resolved_pool_spans: [|reach|::ServiceByteSpan; 2] = [parts_span, parent_span];
+    require_true(!|reach|::dependency_reach_has_deferred(@small_table, @service_pool[..]));
+    mutable unchanged_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @small_table,
+        @service_pool[..],
+        @empty_mappings[0..0],
+        @resolved_pool_spans[0..0],
+        @mutable unchanged_table
+    ) == |reach|::REACH_OK);
+    require_true(unchanged_table.entry_count == 2u64);
+    require_true(|reach|::dependency_reach_is_subset_of(@small_table, @service_pool[..], @unchanged_table, @service_pool[..]));
+
+    // 4. Deferred resolution replaces deferred entry with mapped identities; unmapped fails closed.
+    let deferred_raw: [|reach|::ServiceByteSpan; 2] = [ordinary_span, deferred_span];
+    mutable deferred_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_from_checked(@service_pool[..], @deferred_raw[..], @mutable deferred_table) == |reach|::REACH_OK);
+    require_true(|reach|::dependency_reach_has_deferred(@deferred_table, @service_pool[..]));
+    require_true(!|reach|::dependency_reach_admits(@deferred_table, @service_pool[..], @service_pool[58..63]));
+
+    mutable resolved_table: |reach|::DependencyReachTable;
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @deferred_table,
+        @service_pool[..],
+        @empty_mappings[0..0],
+        @resolved_pool_spans[..],
+        @mutable resolved_table
+    ) == |reach|::REACH_ERR_UNRESOLVED_DEFERRED);
+
+    require_true(|reach|::dependency_reach_resolve_deferred(
+        @deferred_table,
+        @service_pool[..],
+        @empty_mappings[..],
+        @resolved_pool_spans[..],
+        @mutable resolved_table
+    ) == |reach|::REACH_OK);
+    require_true(resolved_table.entry_count == 3u64);
+    require_true(!|reach|::dependency_reach_has_deferred(@resolved_table, @service_pool[..]));
+    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[0..8]));
+    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[58..63]));
+    require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[63..69]));
 }
