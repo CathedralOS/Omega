@@ -381,28 +381,35 @@ impl BigInt {
             .unwrap_or(0)
     }
 
-    fn div_rem_power_of_two(&self, other: &Self, bits: usize) -> (Self, Self) {
-        let words = bits / 64;
-        let shift = bits % 64;
-        let quotient = if words >= self.magnitude.len() {
+    fn div_rem_power_of_two(&self, other: &Self, divisor_exponent: usize) -> (Self, Self) {
+        let whole_limb_shift = divisor_exponent / 64;
+        let intra_limb_shift = divisor_exponent % 64;
+        let quotient = if whole_limb_shift >= self.magnitude.len() {
             Vec::new()
-        } else if shift == 0 {
-            self.magnitude[words..].to_vec()
+        } else if intra_limb_shift == 0 {
+            self.magnitude[whole_limb_shift..].to_vec()
         } else {
-            let mut quotient = Vec::with_capacity(self.magnitude.len() - words);
-            for index in words..self.magnitude.len() {
-                let low = self.magnitude[index] >> shift;
-                let high = self.magnitude.get(index + 1).copied().unwrap_or(0) << (64 - shift);
-                quotient.push(low | high);
+            let mut quotient = Vec::with_capacity(self.magnitude.len() - whole_limb_shift);
+            for dividend_limb_index in whole_limb_shift..self.magnitude.len() {
+                let lower_limb_bits = self.magnitude[dividend_limb_index] >> intra_limb_shift;
+                let upper_limb_bits = self
+                    .magnitude
+                    .get(dividend_limb_index + 1)
+                    .copied()
+                    .unwrap_or(0)
+                    << (64 - intra_limb_shift);
+                quotient.push(lower_limb_bits | upper_limb_bits);
             }
             quotient
         };
-        let rem_words = words.min(self.magnitude.len());
-        let has_partial = shift != 0 && words < self.magnitude.len();
-        let mut remainder = Vec::with_capacity(rem_words + usize::from(has_partial));
-        remainder.extend_from_slice(&self.magnitude[..rem_words]);
-        if has_partial {
-            remainder.push(self.magnitude[words] & ((1u64 << shift) - 1));
+        let remainder_limb_count = whole_limb_shift.min(self.magnitude.len());
+        let has_partial_remainder_limb =
+            intra_limb_shift != 0 && whole_limb_shift < self.magnitude.len();
+        let mut remainder =
+            Vec::with_capacity(remainder_limb_count + usize::from(has_partial_remainder_limb));
+        remainder.extend_from_slice(&self.magnitude[..remainder_limb_count]);
+        if has_partial_remainder_limb {
+            remainder.push(self.magnitude[whole_limb_shift] & ((1u64 << intra_limb_shift) - 1));
         }
         (
             Self {

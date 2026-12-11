@@ -1,11 +1,11 @@
 use std::cmp::Ordering;
 
-pub(super) fn cmp_magnitudes(a: &[u64], b: &[u64]) -> Ordering {
-    if a.len() != b.len() {
-        return a.len().cmp(&b.len());
+pub(super) fn cmp_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Ordering {
+    if left_limbs.len() != right_limbs.len() {
+        return left_limbs.len().cmp(&right_limbs.len());
     }
-    for (limb_a, limb_b) in a.iter().rev().zip(b.iter().rev()) {
-        match limb_a.cmp(limb_b) {
+    for (left_limb, right_limb) in left_limbs.iter().rev().zip(right_limbs.iter().rev()) {
+        match left_limb.cmp(right_limb) {
             Ordering::Equal => continue,
             unequal => return unequal,
         }
@@ -162,15 +162,15 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
     }
     let mut quotient = vec![0u64; dividend.len() - divisor.len() + 1];
     let mut remainder: Vec<u64> = Vec::with_capacity(divisor.len() + 1);
-    for (word_index, &word) in dividend.iter().enumerate().rev() {
-        let bit_count = if word_index + 1 == dividend.len() {
-            64 - word.leading_zeros() as usize
+    for (dividend_limb_index, &dividend_limb) in dividend.iter().enumerate().rev() {
+        let bit_count = if dividend_limb_index + 1 == dividend.len() {
+            64 - dividend_limb.leading_zeros() as usize
         } else {
             64
         };
         for bit_index in (0..bit_count).rev() {
             shift_left_one_in_place(&mut remainder);
-            if (word >> bit_index) & 1 == 1 {
+            if (dividend_limb >> bit_index) & 1 == 1 {
                 if remainder.is_empty() {
                     remainder.push(1);
                 } else {
@@ -179,7 +179,7 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
             }
             if cmp_magnitudes(&remainder, divisor) != Ordering::Less {
                 sub_magnitudes_in_place(&mut remainder, divisor);
-                quotient[word_index] |= 1 << bit_index;
+                quotient[dividend_limb_index] |= 1 << bit_index;
             }
         }
     }
