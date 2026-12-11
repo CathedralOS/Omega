@@ -156,6 +156,13 @@ pub(crate) fn promote_and_simplify_with_contracts(
     }
     let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
     let gpr64_class = copy_row.operands[0].class;
+    encoded_scalar_specialization::specialize_encoded_scalar_codecs(
+        functions,
+        contracts,
+        environment,
+        &keys,
+        gpr64_class,
+    );
     let run = |function: &mut SelectedFunction| {
         let ranges = proved_value_ranges.machine(function.machine);
         promote_function(
@@ -3242,6 +3249,7 @@ mod block_state;
 mod ccmp;
 pub(crate) mod cleanup;
 mod cleanup_passes;
+mod encoded_scalar_specialization;
 mod external_coalescing;
 mod flag_reuse;
 mod if_convert;
