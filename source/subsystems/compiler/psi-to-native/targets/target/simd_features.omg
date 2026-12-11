@@ -1,14 +1,9 @@
-// Architectural CPU feature contracts for all 244 sealed packed SIMD
-// primitives (`PackedIntegerPrimitive::ALL` indices 0..244) and hosted
-// `TargetProfile` baseline feature guarantees.
-// Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/simd_features.rs` 1:1.
-
 use x86_features.omg as xf;
 use aarch64_features.omg as af;
 
-public const PACKED_PRIMITIVE_COUNT: u64 = 244u64;
+public const PACKED_PRIMITIVE_COUNT: u64 = 263u64;
 
-// Key primitive indices matching `PackedIntegerPrimitive::ALL` 0..244.
+// Key primitive indices matching `PackedIntegerPrimitive::ALL`.
 public const PRIM_WRAPPING_ADD_I16X8: u64 = 0u64;
 public const PRIM_WIDEN_U8X8_TO_I16X8: u64 = 9u64;
 public const PRIM_WIDEN_U8X4_TO_I16X8: u64 = 11u64;
@@ -21,23 +16,292 @@ public const PRIM_SHUFFLE_BYTES_U8X16: u64 = 30u64;
 public const PRIM_WRAPPING_MUL_I32X4: u64 = 33u64;
 public const PRIM_WIDEN_I16X4_TO_I32X4: u64 = 35u64;
 public const PRIM_WIDEN_DUP_U8X4_TO_I16X8: u64 = 46u64;
-public const PRIM_ADD_F32X8: u64 = 88u64;
-public const PRIM_SUB_F32X8: u64 = 89u64;
-public const PRIM_MUL_F32X8: u64 = 90u64;
-public const PRIM_FMA_F32X8: u64 = 91u64;
-public const PRIM_SPLAT_F32X8: u64 = 92u64;
-public const PRIM_HSUM_F32X8: u64 = 93u64;
-public const PRIM_MUL_HIGH_ROUND_SCALE_I16X8: u64 = 105u64;
-public const PRIM_CMP_EQ_U64X2: u64 = 132u64;
-public const PRIM_CMP_GT_I64X2: u64 = 133u64;
-public const PRIM_FMA_F64X2: u64 = 146u64;
-public const PRIM_ABS_I8X16: u64 = 147u64;
-public const PRIM_ABS_I32X4: u64 = 148u64;
-public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 153u64;
-public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 159u64;
-public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 165u64;
-public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 166u64;
-public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 167u64;
+public const PRIM_ADD_F32X8: u64 = 71u64;
+public const PRIM_SUB_F32X8: u64 = 72u64;
+public const PRIM_MUL_F32X8: u64 = 73u64;
+public const PRIM_FMA_F32X8: u64 = 74u64;
+public const PRIM_SPLAT_F32X8: u64 = 75u64;
+public const PRIM_HSUM_F32X8: u64 = 76u64;
+public const PRIM_MUL_HIGH_ROUND_SCALE_I16X8: u64 = 88u64;
+public const PRIM_CMP_EQ_U64X2: u64 = 115u64;
+public const PRIM_CMP_GT_I64X2: u64 = 116u64;
+public const PRIM_FMA_F64X2: u64 = 129u64;
+public const PRIM_ABS_I8X16: u64 = 130u64;
+public const PRIM_ABS_I32X4: u64 = 131u64;
+public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 138u64;
+public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 144u64;
+public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 167u64;
+public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 168u64;
+public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 169u64;
+
+public const PRIM_LOW_HALF_U8X32: u64 = 209u64;
+
+// Exact x86-64 and AArch64 feature masks in PackedIntegerPrimitive::ALL order.
+const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
+    [4u32, 1u32], // vpaddw
+    [4u32, 1u32], // vpsubw
+    [4u32, 1u32], // vpunpcklwd
+    [4u32, 1u32], // vpunpckhwd
+    [4u32, 1u32], // vpunpckldq
+    [4u32, 1u32], // vpunpckhdq
+    [4u32, 1u32], // vpunpcklqdq
+    [4u32, 1u32], // vpunpckhqdq
+    [4u32, 1u32], // vpsraw
+    [32u32, 1u32], // vpmovzxbw
+    [4u32, 1u32], // vpackuswb
+    [32u32, 1u32], // vpmovzxbw_low4
+    [4u32, 1u32], // vpackuswb_low4
+    [4u32, 1u32], // vmovq
+    [4u32, 1u32], // vpaddb
+    [4u32, 1u32], // vpminsw
+    [4u32, 1u32], // vpcmpgtw
+    [4u32, 1u32], // vpand
+    [4u32, 1u32], // vpandn
+    [16u32, 1u32], // vpabsw
+    [4u32, 1u32], // vpaddd
+    [32u32, 2u32], // vudot
+    [4u32, 1u32], // vpxor
+    [256u32, 4u32], // vclmul_step
+    [4u32, 1u32], // vaddps
+    [4u32, 1u32], // vsubps
+    [4u32, 1u32], // vmulps
+    [2u32, 1u32], // vfmaddps
+    [4u32, 1u32], // vpabsdiffw
+    [4u32, 1u32], // vpmullw
+    [16u32, 1u32], // vpshufb
+    [4u32, 1u32], // vpor
+    [4u32, 1u32], // vpaddd_i32
+    [32u32, 1u32], // vpmulld
+    [4u32, 1u32], // vpsrad
+    [32u32, 1u32], // vpmovsxwd_low4
+    [4u32, 1u32], // vpackssdw_low4
+    [4u32, 1u32], // vpsubd_i32
+    [4u32, 1u32], // vpackssdw_i16x8
+    [4u32, 1u32], // vdeinterleave3_u8x16
+    [4u32, 1u32], // vinterleave3_u8x16
+    [4u32, 1u32], // vconcat_u8x8
+    [4u32, 1u32], // vdeinterleave4_u8x16
+    [4u32, 1u32], // vinterleave4_u8x16
+    [4u32, 1u32], // vinterleave4_u8x8
+    [4u32, 1u32], // vpackuswb_u8x16
+    [32u32, 1u32], // vwiden_dup_u8x4_i16x8
+    [4u32, 1u32], // vsrshrd
+    [4u32, 1u32], // vwiden_low_i16x8
+    [4u32, 1u32], // vwiden_high_i16x8
+    [4u32, 1u32], // vpcmpeqb
+    [4u32, 1u32], // vpcmpgtb
+    [4u32, 1u32], // vpand_u8x16
+    [4u32, 1u32], // vpmovmskb
+    [4u32, 1u32], // vmovmskps
+    [4u32, 1u32], // vmovmskpd
+    [4u32, 1u32], // vpslld
+    [4u32, 1u32], // vpsrld
+    [4u32, 1u32], // vpand_u32x4
+    [4u32, 1u32], // vpandn_u32x4
+    [4u32, 1u32], // vpxor_u32x4
+    [4u32, 1u32], // vpor_u32x4
+    [4u32, 1u32], // vload_le_u32x4
+    [4u32, 1u32], // vpunpckldq_u32x4
+    [4u32, 1u32], // vpunpckhdq_u32x4
+    [4u32, 1u32], // vpunpcklqdq_u32x4
+    [4u32, 1u32], // vpunpckhqdq_u32x4
+    [4u32, 1u32], // vpunpckldq_i32x4
+    [4u32, 1u32], // vpunpckhdq_i32x4
+    [4u32, 1u32], // vpunpcklqdq_i32x4
+    [4u32, 1u32], // vpunpckhqdq_i32x4
+    [1u32, 1u32], // add_f32x8
+    [1u32, 1u32], // sub_f32x8
+    [1u32, 1u32], // mul_f32x8
+    [130u32, 1u32], // fma_f32x8
+    [1u32, 1u32], // splat_f32x8
+    [1u32, 1u32], // hsum_f32x8
+    [4u32, 1u32], // vpsubb
+    [4u32, 1u32], // vpminub
+    [4u32, 1u32], // vpmaxub
+    [4u32, 1u32], // vpcmpeqd
+    [4u32, 1u32], // vpcmpgtd
+    [4u32, 1u32], // vdivps
+    [4u32, 1u32], // vaddpd
+    [4u32, 1u32], // vsubpd
+    [4u32, 1u32], // vmulpd
+    [4u32, 1u32], // vdivpd
+    [4u32, 1u32], // vpmulhw
+    [16u32, 1u32], // vpmulhrsw
+    [4u32, 1u32], // vpaddq
+    [4u32, 1u32], // vpsubq
+    [4u32, 1u32], // vpmaxsw
+    [4u32, 1u32], // vpcmpeqw
+    [4u32, 1u32], // vpsubd
+    [4u32, 1u32], // vpaddusb
+    [4u32, 1u32], // vpsubusb
+    [4u32, 1u32], // vpaddsb
+    [4u32, 1u32], // vpsubsb
+    [4u32, 1u32], // vpaddsw
+    [4u32, 1u32], // vpsubsw
+    [4u32, 1u32], // vpaddusw
+    [4u32, 1u32], // vpsubusw
+    [32u32, 1u32], // vpminsb
+    [32u32, 1u32], // vpmaxsb
+    [32u32, 1u32], // vpminuw
+    [32u32, 1u32], // vpmaxuw
+    [32u32, 1u32], // vpminsd
+    [32u32, 1u32], // vpmaxsd
+    [32u32, 1u32], // vpminud
+    [32u32, 1u32], // vpmaxud
+    [4u32, 1u32], // vpavgb
+    [4u32, 1u32], // vpavgb_u8x8
+    [4u32, 1u32], // vpavgw
+    [4u32, 1u32], // vpmulhuw
+    [4u32, 1u32], // vpmaddwd
+    [32u32, 1u32], // vpcmpeqq
+    [64u32, 1u32], // vpcmpgtq
+    [4u32, 1u32], // vsqrtps
+    [4u32, 1u32], // vsqrtpd
+    [4u32, 1u32], // vpsllw
+    [4u32, 1u32], // vpsrlw
+    [4u32, 1u32], // vpsllq
+    [4u32, 1u32], // vpsrlq
+    [4u32, 1u32], // vcmpeqps
+    [4u32, 1u32], // vcmpltps
+    [4u32, 1u32], // vcmpleps
+    [4u32, 1u32], // vcmpeqpd
+    [4u32, 1u32], // vcmpltpd
+    [4u32, 1u32], // vcmplepd
+    [2u32, 1u32], // vfmaddpd
+    [16u32, 1u32], // vpabsb
+    [16u32, 1u32], // vpabsd
+    [4u32, 1u32], // vpslldq
+    [4u32, 1u32], // vpsrldq
+    [4u32, 1u32], // vcvtdq2ps
+    [8192u32, 1u32], // vcvtph2ps
+    [8192u32, 1u32], // vcvtps2ph
+    [4u32, 1u32], // vcvttps2dq
+    [16u32, 1u32], // vpalignr
+    [4u32, 1u32], // vpshufd
+    [4u32, 1u32], // vminps
+    [4u32, 1u32], // vmaxps
+    [4u32, 1u32], // vminpd
+    [4u32, 1u32], // vmaxpd
+    [16u32, 1u32], // vtbl2_u8x16
+    [4u32, 1u32], // vnegps
+    [4u32, 1u32], // vbslps
+    [4u32, 1u32], // vpand_i32x4
+    [4u32, 1u32], // vpandn_i32x4
+    [4u32, 1u32], // vpor_i32x4
+    [4u32, 1u32], // vpxor_i32x4
+    [4u32, 1u32], // vpor_i16x8
+    [4u32, 1u32], // vpxor_i16x8
+    [4u32, 1u32], // vpand_u16x8
+    [4u32, 1u32], // vpandn_u16x8
+    [4u32, 1u32], // vpor_u16x8
+    [4u32, 1u32], // vpxor_u16x8
+    [4u32, 1u32], // vpand_i8x16
+    [4u32, 1u32], // vpandn_i8x16
+    [4u32, 1u32], // vpor_i8x16
+    [4u32, 1u32], // vpxor_i8x16
+    [4u32, 1u32], // vpandn_u8x16
+    [4u32, 1u32], // vpslld_i32x4
+    [4u32, 1u32], // vpsrld_i32x4
+    [4u32, 1u32], // vpshufd_f32x4
+    [4u32, 1u32], // vpmuladdw
+    [4u32, 1u32], // vpmulsubw
+    [32u32, 1u32], // vuaddl_u8x8
+    [32u32, 1u32], // vuaddl_low_u8x16
+    [32u32, 1u32], // vuaddl_high_u8x16
+    [4u32, 1u32], // vumull_u8x8
+    [4u32, 1u32], // vumlal_u8x8
+    [4u32, 1u32], // vuqrshrn_u16x8
+    [128u32, 1u32], // vpaddw_i16x16
+    [128u32, 1u32], // vpsubw_i16x16
+    [128u32, 1u32], // vpmaddwd_i16x16
+    [128u32, 1u32], // vpaddd_i32x8
+    [128u32, 1u32], // vpsubd_i32x8
+    [128u32, 1u32], // vpmulld_i32x8
+    [128u32, 1u32], // vpackssdw_i32x8
+    [128u32, 1u32], // vpackuswb_i16x16
+    [128u32, 1u32], // vpsraw_i16x16
+    [128u32, 1u32], // vpsrad_i32x8
+    [128u32, 1u32], // vpmovzxbw_u8x16
+    [128u32, 1u32], // vpmovsxwd_i16x8
+    [128u32, 1u32], // vpaddb_u8x32
+    [128u32, 1u32], // vpsubb_u8x32
+    [128u32, 1u32], // vpxor_u8x32
+    [128u32, 1u32], // vpand_u8x32
+    [128u32, 1u32], // vpor_u8x32
+    [128u32, 1u32], // vpminub_u8x32
+    [128u32, 1u32], // vpshufb_u8x32
+    [128u32, 1u32], // vpmaxub_u8x32
+    [128u32, 1u32], // vpcmpeqb_u8x32
+    [128u32, 1u32], // vpunpcklwd_i16x16
+    [128u32, 1u32], // vpunpckhwd_i16x16
+    [128u32, 1u32], // vpackssdw_in_lanes_i32x8
+    [4u32, 1u32], // vudot_add
+    [4u32, 1u32], // vsdot_add
+    [1u32, 1u32], // vusdot_add
+    [128u32, 1u32], // vpunpckldq_i16x16
+    [128u32, 1u32], // vpunpckhdq_i16x16
+    [128u32, 1u32], // vpunpcklqdq_i16x16
+    [128u32, 1u32], // vpunpckhqdq_i16x16
+    [128u32, 1u32], // vpackuswb_in_lanes_i16x16
+    [128u32, 1u32], // vpbroadcastq_pair_i16x16
+    [128u32, 1u32], // vinserti128_u8x32
+    [128u32, 1u32], // vpunpcklbw_zero_u8x32
+    [128u32, 1u32], // vpunpckhbw_zero_u8x32
+    [128u32, 1u32], // vextracti128_low_u8x32
+    [128u32, 1u32], // vextracti128_high_u8x32
+    [4u32, 1u32], // vpcmpgeuw
+    [4u32, 1u32], // vpcmpgtuw
+    [4u32, 1u32], // vuhsubw
+    [4u32, 1u32], // vsshlw
+    [4u32, 1u32], // vushlw
+    [4u32, 1u32], // vsqrshrun_i16x8
+    [4u32, 1u32], // vaddv_u8x16
+    [4u32, 1u32], // vuminv_u8x16
+    [4u32, 1u32], // vumaxv_u8x16
+    [4u32, 1u32], // vaddv_i16x8
+    [4u32, 1u32], // vsminv_i16x8
+    [4u32, 1u32], // vsmaxv_i16x8
+    [4u32, 1u32], // vuminv_u16x8
+    [4u32, 1u32], // vumaxv_u16x8
+    [4u32, 1u32], // vaddv_i32x4
+    [4u32, 1u32], // vsminv_i32x4
+    [4u32, 1u32], // vsmaxv_i32x4
+    [4u32, 1u32], // vuminv_u32x4
+    [4u32, 1u32], // vumaxv_u32x4
+    [4u32, 1u32], // vload_le_i16x8
+    [4u32, 1u32], // vstore_le_i16x8
+    [4u32, 1u32], // vload_le_u16x8
+    [4u32, 1u32], // vstore_le_u16x8
+    [4u32, 1u32], // vload_le_i32x4
+    [4u32, 1u32], // vstore_le_i32x4
+    [4u32, 1u32], // vstore_le_u32x4
+    [4u32, 1u32], // vcast_u16x8_to_i16x8
+    [4u32, 1u32], // vcast_i16x8_to_u16x8
+    [4u32, 1u32], // vcast_u32x4_to_i32x4
+    [4u32, 1u32], // vcast_i32x4_to_u32x4
+    [4u32, 1u32], // vabsps
+    [4u32, 1u32], // vabspd
+    [4u32, 1u32], // vnegpd
+    [4u32, 1u32], // hsum_f32x4
+    [4u32, 1u32], // hmin_f32x4
+    [4u32, 1u32], // hmax_f32x4
+    [4u32, 1u32], // hsum_f64x2
+    [4u32, 1u32], // hmin_f64x2
+    [4u32, 1u32], // hmax_f64x2
+    [4u32, 1u32], // vload_le_f32x4
+    [4u32, 1u32], // vstore_le_f32x4
+    [4u32, 1u32], // vload_le_f64x2
+    [4u32, 1u32], // vstore_le_f64x2
+    [128u32, 1u32], // vpmullw_i16x16
+    [128u32, 1u32], // vpmulhrsw_i16x16
+    [128u32, 1u32], // vpunpckldq_i32x8
+    [128u32, 1u32], // vpunpckhdq_i32x8
+    [128u32, 1u32], // vpmovzxbd_u8x8
+    [128u32, 1u32], // vpunpcklbw_u8x32
+    [128u32, 1u32], // vpunpckhbw_u8x32
+    [128u32, 1u32], // vpunpcklwd_u8x32
+    [128u32, 1u32] // vpunpckhwd_u8x32
+];
 
 // TargetBaselineFeatures tags.
 public const BASELINE_KIND_NONE: u8 = 0u8;
@@ -108,79 +372,20 @@ public machine target_profile_baseline_features(
 public machine packed_primitive_features(
     prim_index: u64
 ) -> SimdTargetFeatureRequirement {
-    let sse2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE2);
-    let ssse3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSSE3);
-    let sse4_1: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE4_1);
-    let sse4_2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSE4_2);
-    let pclmul: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_PCLMULQDQ);
-    let avx: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX);
-    let avx2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2);
-    let fma3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_FMA3);
-    let avx2_fma: |xf|::X86FeatureSet = |xf|::x86_set_union(avx2, fma3);
-    let neon: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_NEON);
-    let dotprod: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_DOT_PROD);
-    let pmull: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_PMULL);
-
-    transition prim_index >= PACKED_PRIMITIVE_COUNT {
-        true -> SimdTargetFeatureRequirement {
+    transition prim_index < PACKED_PRIMITIVE_COUNT {
+        true -> {
+            let masks: [u32; 2] = PACKED_FEATURE_MASKS[prim_index];
+            SimdTargetFeatureRequirement {
+                valid: true,
+                x86_64: |xf|::X86FeatureSet { bits: masks[0u64] },
+                aarch64: |af|::Aarch64FeatureSet { bits: masks[1u64] }
+            }
+        },
+        _ -> SimdTargetFeatureRequirement {
                 valid: false,
                 x86_64: |xf|::x86_set_empty(),
                 aarch64: |af|::aarch64_set_empty()
-            },
-        _ -> {
-            let is_ssse3: bool = prim_index == 19u64 || prim_index == 30u64 || prim_index == 105u64 || prim_index == 147u64 || prim_index == 148u64
-                || prim_index == 153u64 || prim_index == 159u64;
-            let is_sse4_1: bool = prim_index == 9u64 || prim_index == 11u64 || prim_index == 33u64 || prim_index == 35u64 || prim_index == 46u64
-                || (prim_index >= 119u64 && prim_index <= 126u64) || prim_index == 132u64 || prim_index == 165u64 || prim_index == 166u64 || prim_index == 167u64;
-            let is_avx: bool = prim_index == 88u64 || prim_index == 89u64 || prim_index == 90u64 || prim_index == 92u64 || prim_index == 93u64;
-            let is_avx2: bool = (prim_index >= 171u64 && prim_index <= 193u64) || (prim_index >= 196u64 && prim_index <= 200u64);
-
-            transition is_ssse3 {
-                true -> SimdTargetFeatureRequirement { valid: true, x86_64: ssse3, aarch64: neon },
-                _ -> {
-                    transition is_sse4_1 {
-                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_1, aarch64: neon },
-                        _ -> {
-                            transition prim_index == 133u64 {
-                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_2, aarch64: neon },
-                                _ -> {
-                                    transition prim_index == 21u64 {
-                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: sse4_1, aarch64: dotprod },
-                                        _ -> {
-                                            transition prim_index == 23u64 {
-                                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: pclmul, aarch64: pmull },
-                                                _ -> {
-                                                    transition prim_index == 27u64 || prim_index == 146u64 {
-                                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: fma3, aarch64: neon },
-                                                        _ -> {
-                                                            transition is_avx {
-                                                                true -> SimdTargetFeatureRequirement { valid: true, x86_64: avx, aarch64: neon },
-                                                                _ -> {
-                                                                    transition prim_index == 91u64 {
-                                                                        true -> SimdTargetFeatureRequirement { valid: true, x86_64: avx2_fma, aarch64: neon },
-                                                                        _ -> {
-                                                                            transition is_avx2 {
-                                                                                true ->
-                                                                                    SimdTargetFeatureRequirement { valid: true, x86_64: avx2, aarch64: neon },
-                                                                                _ -> SimdTargetFeatureRequirement { valid: true, x86_64: sse2, aarch64: neon }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
-        }
     }
 }
 
@@ -205,7 +410,7 @@ public machine check_packed_primitive_for_profile_baseline(
     prim_index: u64
 ) -> bool {
     let base: TargetBaselineFeatures = target_profile_baseline_features(profile);
-    match base.kind {
+    prim_index < PACKED_PRIMITIVE_COUNT && match base.kind {
         1u8 -> |xf|::x86_set_is_empty(check_packed_primitive_missing_x86(prim_index, base.x86_64)),
         2u8 -> |af|::aarch64_set_is_empty(check_packed_primitive_missing_aarch64(prim_index, base.aarch64)),
         _ -> false

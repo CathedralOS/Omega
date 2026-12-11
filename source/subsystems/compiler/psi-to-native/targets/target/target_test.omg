@@ -691,6 +691,10 @@ machine test_simd_features(
     require_true(miss_fma.bits == fma3.bits);
     require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx2_fma)));
     require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx512)));
+    // vextracti128_low_u8x32 is a 256-bit AVX2 primitive even though its result is 128 bits.
+    require_true(!|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_LOW_HALF_U8X32, sse2)));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_LOW_HALF_U8X32, avx2)));
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_LINUX_X64, |sf|::PACKED_PRIMITIVE_COUNT));
     let miss_clmul: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_CLMUL_STEP_U64X2, avx512);
     require_true(miss_clmul.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_PCLMULQDQ));
 

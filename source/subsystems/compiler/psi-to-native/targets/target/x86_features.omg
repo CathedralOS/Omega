@@ -22,8 +22,10 @@ public const X86_FEAT_AVX512BW: u8 = 11u8;
 public const X86_FEAT_AVX512DQ: u8 = 12u8;
 public const X86_FEAT_AVX512VL: u8 = 13u8;
 
+public const X86_FEAT_F16C: u8 = 14u8;
+
 // Canonical iteration order matching `X86TargetFeature::ALL`.
-public const X86_ALL_FEATURES: [u8; 13] = [
+public const X86_ALL_FEATURES: [u8; 14] = [
     3u8,
     4u8,
     5u8,
@@ -36,7 +38,8 @@ public const X86_ALL_FEATURES: [u8; 13] = [
     10u8,
     11u8,
     12u8,
-    13u8
+    13u8,
+    14u8
 ];
 
 public const X86_SET_EMPTY_BITS: u32 = 0u32;
@@ -108,6 +111,7 @@ public machine x86_feature_name(
         11u8 -> "avx512bw",
         12u8 -> "avx512dq",
         13u8 -> "avx512vl",
+        14u8 -> "f16c",
         _ -> ""
     }
 }
@@ -115,7 +119,7 @@ public machine x86_feature_name(
 public machine x86_feature_bit(
     tag: u8
 ) -> u32 {
-    match tag >= 1u8 && tag <= 13u8 {
+    match tag >= 1u8 && tag <= 14u8 {
         true -> 1u32 << ((tag - 1u8) as u32),
         _ -> 0u32
     }
@@ -193,6 +197,7 @@ public machine x86_set_with_implied(
     let b_avx512_sub: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512VL);
     let b_avx512f: u32 = x86_feature_bit(X86_FEAT_AVX512F);
     let b_avx2: u32 = x86_feature_bit(X86_FEAT_AVX2);
+    let b_f16c: u32 = x86_feature_bit(X86_FEAT_F16C);
     let b_fma3: u32 = x86_feature_bit(X86_FEAT_FMA3);
     let b_avx: u32 = x86_feature_bit(X86_FEAT_AVX);
     let b_sse42: u32 = x86_feature_bit(X86_FEAT_SSE4_2);
@@ -210,7 +215,7 @@ public machine x86_set_with_implied(
         true -> s1 | b_avx2 | b_fma3,
         _ -> s1
     };
-    let s3: u32 = match (s2 & (b_avx2 | b_fma3)) != 0u32 {
+    let s3: u32 = match (s2 & (b_avx2 | b_fma3 | b_f16c)) != 0u32 {
         true -> s2 | b_avx,
         _ -> s2
     };

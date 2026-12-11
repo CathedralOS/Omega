@@ -446,6 +446,51 @@ mod tests {
     use language_core::sealed_intrinsics::PackedIntegerPrimitive;
 
     #[test]
+    fn omega_packed_catalog_matches_each_rust_mnemonic_and_feature_mask() {
+        let source = include_str!(
+            "../../../../../../../source/subsystems/compiler/psi-to-native/targets/target/simd_features.omg"
+        );
+        let count = format!(
+            "public const PACKED_PRIMITIVE_COUNT: u64 = {}u64;",
+            PackedIntegerPrimitive::ALL.len()
+        );
+        assert!(source.lines().any(|line| line == count));
+
+        for line in source
+            .lines()
+            .filter_map(|line| line.strip_prefix("public const PRIM_"))
+        {
+            let (name, index) = line.split_once(": u64 = ").unwrap();
+            let index: usize = index.trim_end_matches("u64;").parse().unwrap();
+            let primitive = PackedIntegerPrimitive::ALL[index];
+            assert_eq!(
+                name.replace('_', ""),
+                format!("{primitive:?}").to_uppercase()
+            );
+        }
+        let (_, table) = source.split_once("const PACKED_FEATURE_MASKS:").unwrap();
+        let (_, rows) = table.split_once("= [").unwrap();
+        let (rows, _) = rows.split_once("];").unwrap();
+        let mut rows = rows.lines().filter(|line| !line.trim().is_empty());
+        for primitive in PackedIntegerPrimitive::ALL {
+            let requirement = packed_primitive_features(primitive);
+            fn mask(tags: impl Iterator<Item = u8>) -> u32 {
+                tags.fold(0, |bits, tag| bits | (1 << (tag - 1)))
+            }
+            let x86 = mask(requirement.x86_64.iter().map(X86TargetFeature::tag));
+            let arm = mask(requirement.aarch64.iter().map(Aarch64TargetFeature::tag));
+            let (masks, mnemonic) = rows.next().unwrap().split_once("//").unwrap();
+            assert_eq!(mnemonic.trim(), primitive.mnemonic());
+            assert_eq!(
+                masks.trim().trim_end_matches(','),
+                format!("[{x86}u32, {arm}u32]"),
+                "{primitive:?}"
+            );
+        }
+        assert_eq!(rows.next(), None);
+    }
+
+    #[test]
     fn every_packed_primitive_declares_non_empty_x86_and_aarch64_requirements() {
         for primitive in PackedIntegerPrimitive::ALL {
             let req = packed_primitive_features(primitive);
