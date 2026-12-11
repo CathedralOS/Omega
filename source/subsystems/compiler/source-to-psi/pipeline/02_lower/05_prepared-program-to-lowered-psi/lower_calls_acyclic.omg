@@ -2184,6 +2184,8 @@ public machine lower_nested_inline_rec_by_did(
         let sum_did_nf: u64 = |psi|::data_decl_id(b_fty);
         let raw_val: |lcor|::ExprResult = match {
             !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
+            fi.type_id == |psi|::TY_ARRAY && vi < 4093 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_RBRACKET ->
+                |llfp|::lower_empty_array_member(prog, ts, fi.member_slot, vi, f_pos, ir),
             is_sl_lit -> |lidx|::lower_slice_arg(src, prog, ts, vi, m_elem, false, base, ir),
             is_sl_at_arg -> |lidx|::lower_slice_arg(src, prog, ts, vi, m_elem, vi + 1 < 4094 && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_MUTABLE, base, ir),
             is_sl_str -> |lidx|::lower_slice_arg(src, prog, ts, vi, |psi|::TY_U8, false, base, ir),
