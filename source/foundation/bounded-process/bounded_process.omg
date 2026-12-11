@@ -31,6 +31,11 @@ public const ROOT_ERR_CAPACITY: u8 = 2u8;
 public const ROOT_ERR_FILE_IS_PARENT: u8 = 3u8;
 public const ROOT_ERR_UNSORTED: u8 = 4u8;
 
+public const CAPTURE_OK: u8 = 0u8;
+public const CAPTURE_ERR_INVALID_LIMITS: u8 = 1u8;
+public const CAPTURE_ERR_OVERFLOW: u8 = 2u8;
+public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = 3u8;
+
 // --- Command preparation limits and ceilings ---
 
 public data BoundedProcessLimits [copy] {
@@ -259,19 +264,18 @@ machine checked_mul_u64(
 ) -> OptionU64
     reaches none
 {
-    step(a, b, 0u64, 64u64)
+    step(a, b, 0u64)
 
     machine step(
         x: u64,
         y: u64,
-        acc: u64,
-        rem_bits: u64
+        acc: u64
     ) -> OptionU64
-        terminates by rem_bits
+        terminates by y
     {
-        match y == 0u64 || rem_bits == 0u64 {
-            true -> some_u64(acc),
-            false -> {
+        transition y > 0u64 {
+            false -> some_u64(acc),
+            true -> {
                 let odd: bool = (y & 1u64) != 0u64;
                 let overflow_add: bool = odd && x > 18446744073709551615u64 - acc;
                 match overflow_add {
@@ -281,13 +285,13 @@ machine checked_mul_u64(
                             true -> acc + x,
                             false -> acc
                         };
-                        let next_y: u64 = y >> 1u64;
+                        let next_y: u64 = y / 2u64;
                         match next_y == 0u64 {
                             true -> some_u64(next_acc),
                             false ->
                                 match x > 9223372036854775807u64 {
                                     true -> none_u64(),
-                                    false -> step(x << 1u64, next_y, next_acc, rem_bits - 1u64)
+                                    false -> step(x << 1u64, next_y, next_acc)
                                 }
                         }
                     }
@@ -815,5 +819,133 @@ public machine validate_private_root_contents(
                 }
             }
         }
+    }
+}
+
+// --- Stream capture limits, cleanup reserve & chunk accounting (`bounded_process.rs`) ---
+
+public data BoundedCaptureLimits [copy] {
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    timeout_ns: u64;
+    cleanup_timeout_ns: u64;
+    poll_interval_ns: u64;
+}
+
+public data CaptureChunkOutcome [copy] {
+    status: u8;
+    new_len: u64;
+    kept_bytes: u64;
+    truncated: bool;
+}
+
+public machine validate_capture_limits(
+    limits: BoundedCaptureLimits
+) -> u8
+    reaches none
+{
+    match limits.timeout_ns == 0u64 || limits.cleanup_timeout_ns == 0u64 || limits.poll_interval_ns == 0u64 {
+        true -> CAPTURE_ERR_INVALID_LIMITS,
+        false -> CAPTURE_OK
+    }
+}
+
+// Mirrors `limits.cleanup_timeout.min(limits.timeout / 4)` in `capture_child_inner`.
+public machine compute_cleanup_reserve_ns(
+    limits: BoundedCaptureLimits
+) -> u64
+    reaches none
+{
+    min_u64(limits.cleanup_timeout_ns, limits.timeout_ns / 4u64)
+}
+
+// Mirrors `capture_stream` chunk accounting in both strict (`truncate == false`)
+// and truncating (`truncate == true`) modes.
+public machine capture_stream_chunk_step(
+    current_len: u64,
+    stream_limit: u64,
+    chunk_bytes: u64,
+    truncate: bool,
+    budget: @mutable BoundedCaptureBudget
+) -> CaptureChunkOutcome
+    reaches none
+{
+    match truncate {
+        true -> {
+            let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
+            match charged.ok {
+                false -> CaptureChunkOutcome {
+                        status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
+                        new_len: current_len,
+                        kept_bytes: 0u64,
+                        truncated: false
+                    },
+                true ->
+                    match stream_limit > current_len {
+                        false -> CaptureChunkOutcome {
+                                status: CAPTURE_OK,
+                                new_len: current_len,
+                                kept_bytes: 0u64,
+                                truncated: chunk_bytes > 0u64
+                            },
+                        true -> {
+                            let remaining: u64 = stream_limit - current_len;
+                            match chunk_bytes <= remaining {
+                                true ->
+                                    CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: current_len + chunk_bytes,
+                                        kept_bytes: chunk_bytes,
+                                        truncated: false
+                                    },
+                                false -> CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: stream_limit,
+                                        kept_bytes: remaining,
+                                        truncated: true
+                                    }
+                            }
+                        }
+                    }
+            }
+        },
+        false ->
+            match chunk_bytes > 18446744073709551615u64 - current_len {
+                true -> CaptureChunkOutcome {
+                        status: CAPTURE_ERR_OVERFLOW,
+                        new_len: current_len,
+                        kept_bytes: 0u64,
+                        truncated: false
+                    },
+                false -> {
+                    let next_len: u64 = current_len + chunk_bytes;
+                    match next_len > stream_limit {
+                        true -> CaptureChunkOutcome {
+                                status: CAPTURE_ERR_OVERFLOW,
+                                new_len: current_len,
+                                kept_bytes: 0u64,
+                                truncated: false
+                            },
+                        false -> {
+                            let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
+                            match charged.ok {
+                                false ->
+                                    CaptureChunkOutcome {
+                                        status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
+                                        new_len: current_len,
+                                        kept_bytes: 0u64,
+                                        truncated: false
+                                    },
+                                true -> CaptureChunkOutcome {
+                                        status: CAPTURE_OK,
+                                        new_len: next_len,
+                                        kept_bytes: chunk_bytes,
+                                        truncated: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }

@@ -219,13 +219,14 @@ fn capture_child_inner(
             let (stdout, stdout_truncated) = std::mem::take(stdout);
             let (stderr, stderr_truncated) = std::mem::take(stderr);
             let elapsed = started.elapsed();
-            let completion = child
+            let (status, resource_usage, limits_reached) = child
                 .finish()
-                .map_err(|error| BoundedProcessRunError::Finalize(error.to_string()))?;
+                .map_err(|error| BoundedProcessRunError::Finalize(error.to_string()))?
+                .into_parts();
             return Ok(BoundedProcessTruncatedOutput {
-                status: completion.status(),
-                resource_usage: completion.resource_usage().cloned(),
-                limits_reached: completion.limits_reached().to_vec(),
+                status,
+                resource_usage,
+                limits_reached,
                 stdout,
                 stderr,
                 stdout_truncated,
@@ -315,7 +316,7 @@ where
 {
     let sender = sender.clone();
     std::thread::Builder::new()
-        .name(format!("omega-bounded-{}", stream.name()))
+        .name(stream.worker_thread_name().to_owned())
         .spawn(move || {
             let result = capture_stream(reader, limit, &budget, truncate);
             let _ = sender.send(WorkerResult::Stream(StreamCapture { stream, result }));

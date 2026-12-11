@@ -159,19 +159,23 @@ public machine test_exit_status_rusage_and_private_root()
     require_true(!signaled_status.success && !signaled_status.has_code && signaled_status.has_unix_signal && signaled_status.unix_signal == 9i32
         && signaled_status.abnormal_termination);
 
-    // rusage timeval -> ns.
+    // rusage timeval -> ns (including overflow boundary).
     let positive_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
     require_true(positive_timeval.some && positive_timeval.value == 2000500000u64);
     let negative_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(-1i64, 0i64);
     require_true(!negative_timeval.some);
+    let overflow_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(19000000000i64, 0i64);
+    require_true(!overflow_timeval.some);
 
-    // rusage maxrss: Linux (KiB * 1024) vs macOS (bytes * 1).
+    // rusage maxrss: Linux (KiB * 1024) vs macOS (bytes * 1), plus overflow boundary.
     let linux_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, false);
     require_true(linux_maxrss.some && linux_maxrss.value == 524288u64);
     let macos_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, true);
     require_true(macos_maxrss.some && macos_maxrss.value == 512u64);
     let negative_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(-5i64, false);
     require_true(!negative_maxrss.some);
+    let overflow_linux_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(9223372036854775807i64, false);
+    require_true(!overflow_linux_maxrss.some);
 
     // Single-pass private relative path validation.
     require_true(|bp|::validate_private_relative_path("result"));
@@ -250,4 +254,45 @@ public machine test_exit_status_rusage_and_private_root()
     ];
     let capacity_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outputs[0u64..0u64], true);
     require_true(capacity_summary.status == |bp|::ROOT_ERR_CAPACITY);
+
+    // Capture limits validation, cleanup reserve clamping, and strict vs truncating chunk steps.
+    let good_cap: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+        stdout_bytes: 64u64,
+        stderr_bytes: 32u64,
+        timeout_ns: 4000u64,
+        cleanup_timeout_ns: 2000u64,
+        poll_interval_ns: 10u64
+    };
+    require_true(|bp|::validate_capture_limits(good_cap) == |bp|::CAPTURE_OK);
+    require_true(|bp|::compute_cleanup_reserve_ns(good_cap) == 1000u64);
+    let short_cleanup: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+        stdout_bytes: 64u64,
+        stderr_bytes: 32u64,
+        timeout_ns: 4000u64,
+        cleanup_timeout_ns: 250u64,
+        poll_interval_ns: 10u64
+    };
+    require_true(|bp|::compute_cleanup_reserve_ns(short_cleanup) == 250u64);
+    let zero_poll: |bp|::BoundedCaptureLimits = |bp|::BoundedCaptureLimits {
+        stdout_bytes: 64u64,
+        stderr_bytes: 32u64,
+        timeout_ns: 4000u64,
+        cleanup_timeout_ns: 250u64,
+        poll_interval_ns: 0u64
+    };
+    require_true(|bp|::validate_capture_limits(zero_poll) == |bp|::CAPTURE_ERR_INVALID_LIMITS);
+
+    // Strict mode checks stream limit BEFORE charging aggregate budget.
+    mutable strict_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(20u64);
+    let strict_over: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 5u64, false, @mutable strict_budget);
+    require_true(strict_over.status == |bp|::CAPTURE_ERR_OVERFLOW && strict_budget.observed == 0u64);
+    let strict_ok: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 4u64, false, @mutable strict_budget);
+    require_true(strict_ok.status == |bp|::CAPTURE_OK && strict_ok.new_len == 10u64 && strict_ok.kept_bytes == 4u64 && !strict_ok.truncated && strict_budget.observed == 4u64);
+
+    // Truncating mode charges full chunk against drain budget and clamps kept bytes to stream limit.
+    mutable trunc_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(15u64);
+    let trunc_ok: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(6u64, 10u64, 12u64, true, @mutable trunc_budget);
+    require_true(trunc_ok.status == |bp|::CAPTURE_OK && trunc_ok.new_len == 10u64 && trunc_ok.kept_bytes == 4u64 && trunc_ok.truncated && trunc_budget.observed == 12u64);
+    let trunc_agg_over: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(10u64, 10u64, 4u64, true, @mutable trunc_budget);
+    require_true(trunc_agg_over.status == |bp|::CAPTURE_ERR_AGGREGATE_OVERFLOW && trunc_budget.observed == 12u64);
 }
