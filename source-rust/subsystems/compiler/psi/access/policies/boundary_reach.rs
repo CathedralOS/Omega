@@ -27,12 +27,23 @@ impl record_storage::Record for BoundaryReach {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         let length = input.sequence::<BoundaryServiceReachId>()?;
-        let mut services = Vec::with_capacity(length);
+        let mut services: Vec<BoundaryServiceReachId> = Vec::with_capacity(length);
+        let mut needs_sort = false;
         for _ in 0..length {
             let service = BoundaryServiceReachId::read(input)?;
-            match services.binary_search(&service) {
-                Ok(_) => return Err(input.error("duplicate set entry")),
-                Err(slot) => services.insert(slot, service),
+            if let Some(&last) = services.last() {
+                match last.cmp(&service) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => return Err(input.error("duplicate set entry")),
+                    std::cmp::Ordering::Greater => needs_sort = true,
+                }
+            }
+            services.push(service);
+        }
+        if needs_sort {
+            services.sort_unstable();
+            if services.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(input.error("duplicate set entry"));
             }
         }
         Ok(Self { services })
@@ -56,8 +67,15 @@ impl BoundaryReach {
     }
 
     pub fn contains_all(&self, required: &Self) -> bool {
+        if required.services.len() > self.services.len() {
+            return false;
+        }
         let mut supplied_index = 0;
-        for &needed in &required.services {
+        for (req_index, &needed) in required.services.iter().enumerate() {
+            let remaining_needed = required.services.len() - req_index;
+            if self.services.len() - supplied_index < remaining_needed {
+                return false;
+            }
             while supplied_index < self.services.len() && self.services[supplied_index] < needed {
                 supplied_index += 1;
             }
@@ -131,5 +149,24 @@ mod tests {
         let dup_bytes = dup_writer.finish();
         let mut dup_reader = RecordReader::<()>::new(&dup_bytes, RecordLimits::default()).unwrap();
         assert!(BoundaryReach::read(&mut dup_reader).is_err());
+
+        // Unsorted wire payload sorts canonically and still rejects duplicates.
+        let mut unsorted_writer = RecordWriter::new(RecordLimits::default());
+        vec![service(9), service(2), service(5)]
+            .write(&mut unsorted_writer)
+            .unwrap();
+        let unsorted_bytes = unsorted_writer.finish();
+        let mut unsorted_reader =
+            RecordReader::<()>::new(&unsorted_bytes, RecordLimits::default()).unwrap();
+        assert_eq!(BoundaryReach::read(&mut unsorted_reader).unwrap(), left);
+
+        let mut unsorted_dup_writer = RecordWriter::new(RecordLimits::default());
+        vec![service(9), service(2), service(9)]
+            .write(&mut unsorted_dup_writer)
+            .unwrap();
+        let unsorted_dup_bytes = unsorted_dup_writer.finish();
+        let mut unsorted_dup_reader =
+            RecordReader::<()>::new(&unsorted_dup_bytes, RecordLimits::default()).unwrap();
+        assert!(BoundaryReach::read(&mut unsorted_dup_reader).is_err());
     }
 }
