@@ -2871,6 +2871,7 @@ public machine check_assume_inst(
     {
         record_embedded_sum_bound(ir, cv, idx, cs);
         |cbr|::tighten_branch(ir, cv, true, cs);
+        propagate_stripped_assumption(ir, cv, idx, cs);
         let nle: u64 = match cs.rel_le_count <= 16 {
             true -> cs.rel_le_count,
             _ -> 16
@@ -2894,6 +2895,105 @@ public machine check_assume_inst(
             }
         };
         true
+    }
+}
+
+// A qualifier strip changes the type but preserves the scalar value. Carry
+// the narrowed bounds back through the checked strips to an entry read.
+machine propagate_stripped_assumption(
+    ir: @|fir|::FlatIR,
+    cv: u64,
+    before: u64,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, cv, before);
+    match def > 0 && def < |fir|::MAX_INSTS {
+        true -> propagate_comparison(ir, ir.insts[def], def, cs),
+        _ -> {
+        }
+    };
+    machine propagate_comparison(
+        ir: @|fir|::FlatIR,
+        cmp: |fir|::Inst,
+        before: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        match cmp.op == |fir|::OP_CMP_LT || cmp.op == |fir|::OP_CMP_LE || cmp.op == |fir|::OP_CMP_EQ || cmp.op == |fir|::OP_CMP_NEQ {
+            true -> {
+                refine_operand(ir, cmp.arg0, before, cs);
+                refine_operand(ir, cmp.arg1, before, cs);
+            },
+            _ -> {
+            }
+        };
+    }
+    machine refine_operand(
+        ir: @|fir|::FlatIR,
+        value: u64,
+        before: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        match value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_STRIP_DOMAIN
+                && |fir|::int_bit_width(ir.vals[value].type_id) > 1 {
+            true -> {
+                let lo: |cint|::SmInt = |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]);
+                let hi: |cint|::SmInt = |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value]);
+                walk(ir, ir.insts[def].arg0, def, lo, hi, cs);
+            },
+            _ -> {
+            }
+        };
+    }
+    machine walk(
+        ir: @|fir|::FlatIR,
+        value: u64,
+        before: u64,
+        lo: |cint|::SmInt,
+        hi: |cint|::SmInt,
+        cs: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && def > 0 && def < |fir|::MAX_INSTS {
+            true -> refine_source(ir, value, ir.insts[def], def, lo, hi, cs),
+            _ -> {
+            }
+        }
+    }
+    machine refine_source(
+        ir: @|fir|::FlatIR,
+        value: u64,
+        ins: |fir|::Inst,
+        def: u64,
+        lo: |cint|::SmInt,
+        hi: |cint|::SmInt,
+        cs: @mutable |cst|::CheckState
+    )
+        requires value < |fir|::MAX_VALS
+        terminates?
+    {
+        let new_lo: |cint|::SmInt = |cint|::sm_max(lo, |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]));
+        let new_hi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value]));
+        let pid: u64 = ins.arg0;
+        _ = |cint|::set_val_bounds(value, new_lo, new_hi, cs);
+        transition {
+            !|cint|::sm_le(new_lo, new_hi) -> {
+                cs.blk_dead = 1;
+            },
+            ins.op == |fir|::OP_STRIP_DOMAIN -> walk(ir, pid, def, new_lo, new_hi, cs),
+            ins.op == |fir|::OP_READ && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 ->
+                |cown|::bind_read_place(ir, value, cs),
+            _ -> {
+            }
+        }
     }
 }
 
@@ -3191,7 +3291,8 @@ public machine check_assert_inst(
         let pid: u64 = ins.arg1;
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
         let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
-            || eq_ok || matches_entry_assume(ir, cs, cv) || |crel|::is_bool_tautology(ir, cs, cv) || proves_sum_of_squares(ir, cs, cv, idx);
+            || eq_ok || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv) || proves_sum_of_squares(ir, cs, cv, idx)
+            || proves_entry_identity(ir, cs, cv, idx) || proves_float_bits_round_trip(ir, cs, cv, idx);
 
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL;
@@ -3229,7 +3330,8 @@ public machine check_assert_inst(
     machine matches_entry_assume(
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState,
-        cv: u64
+        cv: u64,
+        before: u64
     ) -> bool
         requires cv < 1024
         terminates?
@@ -3246,7 +3348,16 @@ public machine check_assert_inst(
                     true -> b1_end0,
                     _ -> ir.inst_count
                 };
-                walk_ea(ir, cs, cv, b1_first, b1_end)
+                walk_ea(
+                    ir,
+                    cs,
+                    cv,
+                    b1_first,
+                    match b1_end < before {
+                        true -> b1_end,
+                        _ -> before
+                    }
+                )
             },
             _ -> false
         }
@@ -3276,12 +3387,22 @@ public machine check_assert_inst(
             terminates?
         {
             let ins: |fir|::Inst = ir.insts[k];
-            let hit: bool = ins.op == |fir|::OP_ASSUME && (ir.inst_flags[k] & |fir|::INST_ERASED) != 0 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
-                && assume_implies_2(ir, cs, cv, ins.arg0);
+            let hit: bool = ins.op == |fir|::OP_ASSUME && (ir.inst_flags[k] & |fir|::INST_ERASED) != 0 && (ir.inst_flags[k] & |fir|::INST_FIELD_ASSUMPTION) == 0
+                && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && assume_implies_2(ir, cs, cv, ins.arg0);
             transition hit {
                 true -> true,
                 _ -> walk_ea(ir, cs, cv, k + 1, end_k)
             }
+        }
+        machine known_false_arm(
+            ir: @|fir|::FlatIR,
+            cs: @|cst|::CheckState,
+            arm: u64
+        ) -> bool
+            terminates?
+        {
+            arm > 0 && arm < |fir|::MAX_VALS && ir.vals[arm].type_id == |fir|::TY_BOOL && cs.val_known[arm] == 1 && cs.val_lo_neg[arm] == 0 && cs.val_hi_neg[arm] == 0
+                && cs.val_lo[arm] == 0 && cs.val_hi[arm] == 0
         }
         machine assume_implies_0(
             ir: @|fir|::FlatIR,
@@ -3361,7 +3482,10 @@ public machine check_assert_inst(
                                     ci.arg0,
                                     ai.arg1
                                 ) && assume_implies_0(ir, cs, ci.arg1, ai.arg0)),
-                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT -> assume_implies_0(ir, cs, ci.arg0, ai.arg0),
+                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT -> assume_implies_0(ir, cs, ai.arg0, ci.arg0),
+                            ai.op == |fir|::OP_LOG_OR ->
+                                (known_false_arm(ir, cs, ai.arg0) || assume_implies_0(ir, cs, cv, ai.arg0)) && (known_false_arm(ir, cs, ai.arg1)
+                                    || assume_implies_0(ir, cs, cv, ai.arg1)),
                             _ -> assume_implies_0(ir, cs, cv, av)
                         }
                     },
@@ -3406,7 +3530,10 @@ public machine check_assert_inst(
                                     ci.arg0,
                                     ai.arg1
                                 ) && assume_implies_1(ir, cs, ci.arg1, ai.arg0)),
-                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT -> assume_implies_1(ir, cs, ci.arg0, ai.arg0),
+                            ci.op == |fir|::OP_LOG_NOT && ai.op == |fir|::OP_LOG_NOT -> assume_implies_1(ir, cs, ai.arg0, ci.arg0),
+                            ai.op == |fir|::OP_LOG_OR ->
+                                (known_false_arm(ir, cs, ai.arg0) || assume_implies_1(ir, cs, cv, ai.arg0)) && (known_false_arm(ir, cs, ai.arg1)
+                                    || assume_implies_1(ir, cs, cv, ai.arg1)),
                             _ -> assume_implies_1(ir, cs, cv, av)
                         }
                     },
@@ -5490,6 +5617,234 @@ machine proves_sum_of_squares(
     }
 }
 
+// The exact float bit conversions are inverses even for signaling NaNs.
+machine proves_float_bits_round_trip(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_CMP_EQ {
+        true -> (round_trip_side(ir, cs, ir.insts[def].arg0, ir.insts[def].arg1, def) || round_trip_side(ir, cs, ir.insts[def].arg1, ir.insts[def].arg0, def)),
+        _ -> false
+    }
+    machine round_trip_side(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        bits: u64,
+        expected: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, bits, before);
+        transition def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_FCVT && (ir.insts[def].imm >> 4) == |fir|::FCVT_TO_BITS {
+            true -> from_bits_source(ir, cs, ir.insts[def], expected, def),
+            _ -> false
+        }
+    }
+    machine from_bits_source(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        to: |fir|::Inst,
+        expected: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, to.arg0, before);
+        transition def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_FCVT && (ir.insts[def].imm >> 4) == |fir|::FCVT_FROM_BITS {
+            true -> same_bits(ir, cs, ir.insts[def], to.type_id, expected),
+            _ -> false
+        }
+    }
+    machine same_bits(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        from: |fir|::Inst,
+        carrier: u16,
+        expected: u64
+    ) -> bool
+        terminates?
+    {
+        let source: u64 = from.arg0;
+        ((from.type_id == |fir|::TY_F32 && carrier == |fir|::TY_U32) || (from.type_id == |fir|::TY_F64 && carrier == |fir|::TY_U64)) && source > 0
+            && source < |fir|::MAX_VALS && ir.vals[source].type_id == carrier && |cari|::same_integer_value(ir, cs, source, expected)
+    }
+}
+
+// Identity is symmetric and transitive. Use only equality premises already
+// executed in the entry block, where they dominate the goal.
+machine proves_entry_identity(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let goal: |fir|::Inst = erased_identity(ir, cs, value, before);
+    let first: u64 = ir.blocks[1].first_inst;
+    let count: u64 = ir.blocks[1].inst_count;
+    transition goal.dst > 0 && ir.block_count > 0 && first > 0 && first < |fir|::MAX_INSTS && count <= |fir|::MAX_INSTS - first {
+        true -> direct_edge(ir, cs, goal.arg0, goal.arg1, first, first, min_inst(before, first + count)),
+        _ -> false
+    }
+    machine min_inst(
+        a: u64,
+        b: u64
+    ) -> u64
+        terminates?
+    {
+        match a < b {
+            true -> a,
+            _ -> b
+        }
+    }
+    machine direct_edge(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end && i < |fir|::MAX_INSTS {
+            true -> test_edge(ir, cs, a, b, start, i, end),
+            _ -> false
+        }
+    }
+    machine test_edge(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        start: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let mid: u64 = entry_neighbor(ir, cs, a, i);
+        transition {
+            mid > 0 && same_entry_value(ir, cs, mid, b) -> true,
+            mid > 0 && second_edge(ir, cs, mid, b, start, end) -> true,
+            _ -> direct_edge(ir, cs, a, b, start, i + 1, end)
+        }
+    }
+    machine second_edge(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < end && i < |fir|::MAX_INSTS {
+            true -> test_second_edge(ir, cs, a, b, i, end),
+            _ -> false
+        }
+    }
+    machine test_second_edge(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        i: u64,
+        end: u64
+    ) -> bool
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let neighbor: u64 = entry_neighbor(ir, cs, a, i);
+        transition neighbor > 0 && same_entry_value(ir, cs, neighbor, b) {
+            true -> true,
+            _ -> second_edge(ir, cs, a, b, i + 1, end)
+        }
+    }
+    machine entry_neighbor(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        i: u64
+    ) -> u64
+        requires i < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[i];
+        let premise: u64 = match {
+            ins.op == |fir|::OP_PROOF_ASSUME -> ins.arg1,
+            ins.op == |fir|::OP_ASSUME && (ir.inst_flags[i] & |fir|::INST_ERASED) != 0 && (ir.inst_flags[i] & |fir|::INST_FIELD_ASSUMPTION) == 0 -> ins.arg0,
+            _ -> 0
+        };
+        let eq: |fir|::Inst = erased_identity(ir, cs, premise, i);
+        transition {
+            eq.dst > 0 && same_entry_value(ir, cs, a, eq.arg0) -> eq.arg1,
+            eq.dst > 0 && same_entry_value(ir, cs, a, eq.arg1) -> eq.arg0,
+            _ -> 0
+        }
+    }
+    machine erased_identity(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        value: u64,
+        before: u64
+    ) -> |fir|::Inst
+        terminates?
+    {
+        let def: u64 = |fir|::defining_inst(ir, value, before);
+        transition def > 0 && def < |fir|::MAX_INSTS && (ir.inst_flags[def] & |fir|::INST_ERASED) != 0 && ir.insts[def].op == |fir|::OP_CMP_EQ {
+            true -> typed_identity(ir, cs, ir.insts[def]),
+            _ -> |fir|::Inst { .. }
+        }
+    }
+    machine typed_identity(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        ins: |fir|::Inst
+    ) -> |fir|::Inst
+        terminates?
+    {
+        let a: u64 = ins.arg0;
+        let b: u64 = ins.arg1;
+        let ty: u16 = match a > 0 && a < |fir|::MAX_VALS {
+            true -> ir.vals[a].type_id,
+            _ -> |fir|::TY_NONE
+        };
+        transition a > 0 && a < |fir|::MAX_VALS && b > 0 && b < |fir|::MAX_VALS && cs.val_known[a] == 1 && cs.val_known[b] == 1 && ir.vals[b].type_id == ty
+                && (|fir|::is_data_type(ty) || |fir|::is_math_num_type(ty) || |fir|::int_bit_width(ty) > 0) {
+            true -> ins,
+            _ -> |fir|::Inst { .. }
+        }
+    }
+    machine same_entry_value(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64
+    ) -> bool
+        terminates?
+    {
+        let ax: u64 = |fir|::defining_inst(ir, a, |fir|::MAX_INSTS);
+        let bx: u64 = |fir|::defining_inst(ir, b, |fir|::MAX_INSTS);
+        let place: u64 = match ax > 0 && ax < |fir|::MAX_INSTS && ir.insts[ax].op == |fir|::OP_READ {
+            true -> ir.insts[ax].arg0,
+            _ -> 0
+        };
+        a == b || (bx > 0 && bx < |fir|::MAX_INSTS && ir.insts[bx].op == |fir|::OP_READ && ir.insts[bx].arg0 == place && place > 0 && place < |fir|::MAX_PLACES
+            && ir.places[place].kind == |fir|::PLACE_PARAM && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 && !|fir|::is_borrow_type(ir.places[place].type_id))
+    }
+}
+
 public machine check_proof_assert_inst(
     ir: @|fir|::FlatIR,
     ins: |fir|::Inst,
@@ -5505,7 +5860,12 @@ public machine check_proof_assert_inst(
         _ -> |cst|::CHK_THEOREM_UNPROVED
     };
     let val_ok: bool = ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && chk_bool_val(cs, ins.arg1);
-    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(ir, cs, ins.arg1, idx);
+    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(ir, cs, ins.arg1, idx) || proves_entry_identity(
+        ir,
+        cs,
+        ins.arg1,
+        idx
+    );
     transition ok {
         true -> true,
         _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)

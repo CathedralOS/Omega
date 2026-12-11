@@ -66,11 +66,11 @@ public machine invocation_crashes(
         _ -> 0
     };
     let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
-    let drop_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && call_proves_false(ir, first_arg, argc, guards.trap, cs) {
+    let drop_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && call_proves_false(prog, ir, first_arg, argc, guards.trap, cs) {
         true -> |arena|::CRASH_TRAP,
         _ -> 0
     };
-    let drop_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && call_proves_false(ir, first_arg, argc, guards.abort, cs) {
+    let drop_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && call_proves_false(prog, ir, first_arg, argc, guards.abort, cs) {
         true -> |arena|::CRASH_ABORT,
         _ -> 0
     };
@@ -78,6 +78,7 @@ public machine invocation_crashes(
 }
 
 machine call_proves_false(
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     first_arg: u64,
     argc: u64,
@@ -90,12 +91,13 @@ machine call_proves_false(
     transition {
         guard.operation == |ptab|::CRASH_GUARD_NEVER && p == 0 -> true,
         p > 0 && p <= argc && first_arg > 0 && first_arg < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) < |fir|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count ->
-            value_proves_false(ir, ir.call_args[first_arg + (p - 1)], guard, cs),
+            value_proves_false(prog, ir, ir.call_args[first_arg + (p - 1)], guard, cs),
         _ -> false
     }
 }
 
 machine value_proves_false(
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     v: u64,
     guard: |ptab|::CrashGuardSpan,
@@ -103,7 +105,7 @@ machine value_proves_false(
 ) -> bool
     terminates?
 {
-    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && ir.vals[v].type_id == guard.carrier {
+    transition v > 0 && v <= ir.val_count && v < |fir|::MAX_VALS && cs.val_known[v] == 1 && |fir|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
         true ->
             match |fir|::is_float_type(guard.carrier) {
                 true -> float_proves(guard, v, false, false, cs),
