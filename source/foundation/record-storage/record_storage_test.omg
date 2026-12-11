@@ -364,4 +364,19 @@ machine test_varint_wire_limits(
     require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..13]).status.code == |lim|::REC_ERR_OVERFLOW);
     require_true(|rd|::rr_init(@mutable bufs.reader, 9, limits).code == |lim|::REC_OK);
     require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..12]).status.code == |lim|::REC_ERR_TRUNCATED);
+
+    // Scratch reset preserves installed renumbering while clearing position, budgets, and shared identities.
+    let renum: [u32; 2] = [1u32, 0u32];
+    |wr|::rw_init_beside(@mutable bufs.writer, limits, 99u64, 700u64);
+    require_true(!|wr|::rw_is_renumbering(@bufs.writer));
+    require_true(|wr|::rw_install_renumbering(@mutable bufs.writer, 5u64, 11u64, @renum[..]).code == |lim|::REC_OK);
+    require_true(|wr|::rw_is_renumbering(@bufs.writer));
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 300u64).code == |lim|::REC_OK);
+    |wr|::rw_reset_scratch(@mutable bufs.writer);
+    require_true(bufs.writer.pos == 0u64 && bufs.writer.shared_count == 0u64 && !bufs.writer.has_external);
+    require_true(|wr|::rw_is_renumbering(@bufs.writer));
+    require_true(|wr|::rw_renumbered(@bufs.writer, 5u64, 0u64).mapped == 1u64);
+    |wr|::rw_clear_renumbering(@mutable bufs.writer);
+    require_true(!|wr|::rw_is_renumbering(@bufs.writer));
+    require_true(|wr|::rw_renumbered(@bufs.writer, 5u64, 0u64).mapped == 0u64);
 }

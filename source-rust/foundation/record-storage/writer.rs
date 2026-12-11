@@ -2,6 +2,115 @@ use crate::{Record, RecordError, RecordLimits};
 use std::any::TypeId;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::hash::{BuildHasher, Hasher};
+
+type SharedValueKey = (TypeId, usize, usize);
+
+const INLINE_SHARED_CAPACITY: usize = 8;
+
+#[derive(Default)]
+struct BuildSharedKeyHasher;
+
+impl BuildHasher for BuildSharedKeyHasher {
+    type Hasher = SharedKeyHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        SharedKeyHasher(0)
+    }
+}
+
+struct SharedKeyHasher(u64);
+
+impl SharedKeyHasher {
+    const MIX: u64 = 0x517c_c1b7_2722_0a95;
+
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::MIX);
+    }
+}
+
+impl Hasher for SharedKeyHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, tail) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            self.mix(u64::from_ne_bytes(chunk));
+        }
+        if !tail.is_empty() {
+            let mut last = 0u64;
+            for &byte in tail {
+                last = (last << 8) | u64::from(byte);
+            }
+            self.mix(last);
+        }
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.mix(value);
+    }
+
+    #[inline]
+    fn write_u128(&mut self, value: u128) {
+        self.mix(value as u64);
+        self.mix((value >> 64) as u64);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.mix(value as u64);
+    }
+}
+
+/// Inline-first shared-object table avoiding heap allocation and hashing for
+/// small records and `encode_beside`, spilling to a fast-hashed map past 8 entries.
+enum SharedValues {
+    Inline {
+        entries: [(SharedValueKey, u64); INLINE_SHARED_CAPACITY],
+        len: usize,
+    },
+    Map(HashMap<SharedValueKey, u64, BuildSharedKeyHasher>),
+}
+
+impl SharedValues {
+    #[inline]
+    fn new() -> Self {
+        Self::Inline {
+            entries: [((TypeId::of::<()>(), 0, 0), 0); INLINE_SHARED_CAPACITY],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn insert_external(&mut self, key: SharedValueKey) {
+        match self {
+            Self::Inline { entries, len } if *len < INLINE_SHARED_CAPACITY => {
+                entries[*len] = (key, 1);
+                *len += 1;
+            }
+            Self::Inline { .. } => unreachable!("fresh writer always fits external entry inline"),
+            Self::Map(map) => {
+                map.insert(key, 1);
+            }
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        match self {
+            Self::Inline { len, .. } => *len = 0,
+            Self::Map(map) => map.clear(),
+        }
+    }
+}
 
 /*
     We reserve shared object 1 for `external` and write only references to
@@ -31,7 +140,7 @@ pub fn encode_beside_with<T: Record, External: 'static>(
     let external_address = std::sync::Arc::as_ptr(external).cast::<()>() as usize;
     writer
         .shared_values
-        .insert((TypeId::of::<External>(), external_address, 0), 1);
+        .insert_external((TypeId::of::<External>(), external_address, 0));
     writer.external = Some((TypeId::of::<External>(), external_address));
     configure(&mut writer);
     value.write(&mut writer)?;
@@ -57,7 +166,7 @@ pub struct RecordWriter {
     limits: RecordLimits,
     remaining_elements: usize,
     remaining_depth: usize,
-    shared_values: HashMap<(TypeId, usize, usize), u64>,
+    shared_values: SharedValues,
     external: Option<(TypeId, usize)>, // The one value of its type the reader supplies instead of the bytes.
     renumberings: Vec<Renumbering>,
 }
@@ -90,7 +199,7 @@ impl RecordWriter {
             bytes: Vec::new(),
             remaining_elements: limits.elements,
             remaining_depth: limits.depth,
-            shared_values: HashMap::new(),
+            shared_values: SharedValues::new(),
             external: None,
             renumberings: Vec::new(),
             limits,
@@ -288,25 +397,73 @@ impl RecordWriter {
         pointer: *const T,
         length: usize,
     ) -> Result<(u64, bool), RecordError> {
-        let shared_value_key = (TypeId::of::<T>(), pointer.cast::<()>() as usize, length);
-        if let Some(existing_identity) = self.shared_values.get(&shared_value_key) {
-            return Ok((*existing_identity, false));
+        let value_type = TypeId::of::<T>();
+        let shared_value_key = (value_type, pointer.cast::<()>() as usize, length);
+        let position = self.bytes.len();
+        let make_error = |reason: &'static str| RecordError {
+            position,
+            reason: Cow::Borrowed(reason),
+        };
+        match &mut self.shared_values {
+            SharedValues::Inline { entries, len } => {
+                for &(existing_key, existing_identity) in &entries[..*len] {
+                    if existing_key == shared_value_key {
+                        return Ok((existing_identity, false));
+                    }
+                }
+                if self
+                    .external
+                    .is_some_and(|(external, _)| external == value_type)
+                {
+                    return Err(make_error("a second value of the externally supplied type"));
+                }
+                self.remaining_elements = self
+                    .remaining_elements
+                    .checked_sub(1)
+                    .ok_or_else(|| make_error("shared object limit exceeded"))?;
+                let new_identity = (*len as u64) + 1;
+                if *len < INLINE_SHARED_CAPACITY {
+                    entries[*len] = (shared_value_key, new_identity);
+                    *len += 1;
+                } else {
+                    let mut map = HashMap::with_capacity_and_hasher(
+                        INLINE_SHARED_CAPACITY * 2,
+                        BuildSharedKeyHasher,
+                    );
+                    for &(existing_key, existing_identity) in &entries[..*len] {
+                        map.insert(existing_key, existing_identity);
+                    }
+                    map.insert(shared_value_key, new_identity);
+                    self.shared_values = SharedValues::Map(map);
+                }
+                Ok((new_identity, true))
+            }
+            SharedValues::Map(map) => {
+                let current_len = map.len();
+                match map.entry(shared_value_key) {
+                    Entry::Occupied(existing) => Ok((*existing.get(), false)),
+                    Entry::Vacant(vacant) => {
+                        if self
+                            .external
+                            .is_some_and(|(external, _)| external == value_type)
+                        {
+                            return Err(make_error(
+                                "a second value of the externally supplied type",
+                            ));
+                        }
+                        self.remaining_elements = self
+                            .remaining_elements
+                            .checked_sub(1)
+                            .ok_or_else(|| make_error("shared object limit exceeded"))?;
+                        let new_identity = u64::try_from(current_len)
+                            .ok()
+                            .and_then(|value| value.checked_add(1))
+                            .ok_or_else(|| make_error("shared object identity overflow"))?;
+                        vacant.insert(new_identity);
+                        Ok((new_identity, true))
+                    }
+                }
+            }
         }
-        if self
-            .external
-            .is_some_and(|(external, _)| external == TypeId::of::<T>())
-        {
-            return Err(self.error("a second value of the externally supplied type"));
-        }
-        self.remaining_elements = self
-            .remaining_elements
-            .checked_sub(1)
-            .ok_or_else(|| self.error("shared object limit exceeded"))?;
-        let new_identity = u64::try_from(self.shared_values.len())
-            .ok()
-            .and_then(|value| value.checked_add(1))
-            .ok_or_else(|| self.error("shared object identity overflow"))?;
-        self.shared_values.insert(shared_value_key, new_identity);
-        Ok((new_identity, true))
     }
 }

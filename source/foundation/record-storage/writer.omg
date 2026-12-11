@@ -142,6 +142,34 @@ public machine rw_renumbered(
     }
 }
 
+// Mirrors `RecordWriter::reset_scratch_record` while preserving any installed renumbering.
+public machine rw_reset_scratch(
+    w: @mutable RecordWriter
+) {
+    w.pos = 0;
+    w.remaining_elements = w.limits.elements;
+    w.remaining_depth = w.limits.depth;
+    w.shared_count = 0;
+    w.has_external = false;
+    w.external_type_tag = 0;
+    w.external_ptr_id = 0;
+}
+
+public machine rw_is_renumbering(
+    w: @RecordWriter
+) -> bool {
+    w.has_renumber
+}
+
+public machine rw_clear_renumbering(
+    w: @mutable RecordWriter
+) {
+    w.has_renumber = false;
+    w.renumber_type_tag = 0;
+    w.renumber_owner = 0;
+    w.renumber_len = 0;
+}
+
 public machine rw_enter_record(
     w: @mutable RecordWriter
 ) -> |lim|::RecordStatus {

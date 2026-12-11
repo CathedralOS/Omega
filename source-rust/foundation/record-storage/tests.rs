@@ -588,3 +588,64 @@ fn bulk_byte_containers_preserve_wire_format_sharing_and_limits() {
         assert!(decode::<Arc<[u8]>>(&encoded_arc[..len], limits).is_err());
     }
 }
+
+#[test]
+fn shared_values_preserve_identity_across_inline_to_map_spill() {
+    use crate::{RecordWriter, decode_beside, encode_beside};
+
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct ExternalContext(u64);
+
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct ManyShared {
+        context: Arc<ExternalContext>,
+        items: Vec<Arc<String>>,
+        repeated: Vec<Arc<String>>,
+    }
+
+    let limits = RecordLimits::default();
+    let external = Arc::new(ExternalContext(42));
+    let distinct: Vec<Arc<String>> = (0..16)
+        .map(|index| Arc::new(format!("node-{index}")))
+        .collect();
+    let payload = ManyShared {
+        context: Arc::clone(&external),
+        items: distinct.clone(),
+        repeated: distinct.iter().rev().map(Arc::clone).collect(),
+    };
+
+    let encoded = encode_beside(&payload, &external, limits).unwrap();
+    let decoded: ManyShared = decode_beside(&encoded, Arc::clone(&external), limits).unwrap();
+    assert!(Arc::ptr_eq(&decoded.context, &external));
+    assert_eq!(decoded.items.len(), 16);
+    assert_eq!(decoded.repeated.len(), 16);
+    for index in 0..16 {
+        assert_eq!(decoded.items[index].as_str(), format!("node-{index}"));
+        assert!(Arc::ptr_eq(
+            &decoded.items[index],
+            &decoded.repeated[15 - index]
+        ));
+    }
+
+    // A second distinct allocation of the external type must still fail closed after spilling.
+    let rogue_external = ManyShared {
+        context: Arc::new(ExternalContext(99)),
+        items: distinct,
+        repeated: Vec::new(),
+    };
+    assert!(encode_beside(&rogue_external, &external, limits).is_err());
+
+    // Scratch reset reuses the writer cleanly across both inline and spilled states.
+    let mut writer = RecordWriter::new(limits);
+    for (index, item) in payload.items.iter().enumerate() {
+        let (identity, is_first) = writer.shared_identity(Arc::as_ptr(item), 0).unwrap();
+        assert_eq!(identity, (index as u64) + 1);
+        assert!(is_first);
+    }
+    writer.reset_scratch_record();
+    let (identity_after_reset, is_first_after_reset) = writer
+        .shared_identity(Arc::as_ptr(&payload.items[0]), 0)
+        .unwrap();
+    assert_eq!(identity_after_reset, 1);
+    assert!(is_first_after_reset);
+}
