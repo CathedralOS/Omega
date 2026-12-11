@@ -24,6 +24,10 @@
 pub(crate) mod cost_calibrator;
 #[cfg(test)]
 mod dag_tests;
+#[cfg(any(test, feature = "dag-profile"))]
+mod dag_oracle;
+#[cfg(feature = "dag-profile")]
+mod dag_profile;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 mod known_bits;
@@ -256,12 +260,16 @@ pub(crate) fn optimize_function_aegraph_with_model(
     let mut any_changed = false;
 
     for block_idx in 0..function.blocks.len() {
+        #[cfg(feature = "dag-profile")]
+        let mut profile = dag_profile::Block::default();
         if has_settlements
             && function
                 .boundary_settlements
                 .iter()
                 .any(|bs| bs.block == function.blocks[block_idx].id)
         {
+            #[cfg(feature = "dag-profile")]
+            eprintln!("DAG settlement {}", function.blocks[block_idx].instructions.len());
             continue;
         }
         let block_len = function.blocks[block_idx].instructions.len();
@@ -287,6 +295,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 )
             })
         else {
+            #[cfg(feature = "dag-profile")]
+            profile.report(&function.blocks[block_idx].instructions, &mem_inst_ids, &is_edge_transfer_arg, &def_count);
             continue;
         };
 
@@ -359,6 +369,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
             }
             let end = i;
 
+            #[cfg(feature = "dag-profile")]
+            profile.start(start..end);
             let region_slice = &function.blocks[block_idx].instructions[start..end];
             scratch.region_live_units.clear();
             for units in &live_implicit[start..end] {
@@ -400,7 +412,11 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut next_vreg_id,
                 &mut new_scratch_vregs,
                 scratch,
+                #[cfg(feature = "dag-profile")]
+                &mut profile,
             ) {
+                #[cfg(feature = "dag-profile")]
+                profile.emitted += 1;
                 let out = new_block_insts.get_or_insert_with(|| {
                     let mut v = Vec::with_capacity(block_len);
                     v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
@@ -412,6 +428,12 @@ pub(crate) fn optimize_function_aegraph_with_model(
             }
         }
 
+        #[cfg(feature = "dag-profile")]
+        if let Some(joined) = profile.report(&function.blocks[block_idx].instructions, &mem_inst_ids, &is_edge_transfer_arg, &def_count) {
+            // Private scratch and an early return before emission. The replay
+            // is solely a comparison of graph costs, never a legal schedule.
+            let _ = optimize_pure_region(&joined, None, vreg_cap, &total_uses, &known_consts, &entry_ranges, &is_vec128, &emit_rows, model, gpr64_class, &mut 0, &mut 0, &mut Vec::new(), &mut RegionScratch::new(vreg_cap), &mut profile);
+        }
         if let Some(insts) = new_block_insts {
             function.blocks[block_idx].instructions = insts;
             any_changed = true;
@@ -1141,6 +1163,7 @@ fn optimize_pure_region(
     next_vreg_id: &mut u32,
     new_scratch_vregs: &mut Vec<VirtualRegister>,
     scratch: &mut RegionScratch,
+    #[cfg(feature = "dag-profile")] profile: &mut dag_profile::Block,
 ) -> Option<Vec<SelectedInstruction>> {
     scratch.reset_touched();
 
@@ -1661,6 +1684,10 @@ fn optimize_pure_region(
     );
     let dp = DpExtraction::solve_roots(&eg, model, &scratch.root_classes);
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
+    #[cfg(feature = "dag-profile")]
+    if profile.record(&eg, model, &scratch.root_classes, &dp, &schedule) {
+        return None;
+    }
 
     // Check whether the extracted schedule is strictly better than the original
     // region (fewer cycles, fewer instructions, or lower peak live pressure).

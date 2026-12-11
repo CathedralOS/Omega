@@ -62,42 +62,7 @@ fn a_rejoined_diamond_emits_one_product_and_two_adds() {
 }
 
 fn optimum(graph: &AeGraph, model: &TargetCostModel, roots: &[EClassId]) -> u32 {
-    fn visit(graph: &AeGraph, model: &TargetCostModel, order: &[EClassId], needed: &[bool]) -> u32 {
-        let Some((&class, rest)) = order.split_last() else {
-            return 0;
-        };
-        if !needed[class.0 as usize] {
-            return visit(graph, model, rest, needed);
-        }
-        graph
-            .class_nodes(class)
-            .iter()
-            .map(|&node_id| {
-                let node = graph.node(node_id);
-                let (children, count) = node.children();
-                let mut next = needed.to_vec();
-                for &child in &children[..count] {
-                    next[graph.find_const(child).0 as usize] = true;
-                }
-                model.node_latency(node) + visit(graph, model, rest, &next)
-            })
-            .min()
-            .unwrap()
-    }
-    let order = graph.topological_order();
-    assert!(order.len() <= 32);
-    assert!(
-        order
-            .iter()
-            .try_fold(1usize, |choices, &class| choices
-                .checked_mul(graph.class_nodes(class).len()))
-            .is_some_and(|count| count <= 4096)
-    );
-    let mut needed = vec![false; graph.class_count()];
-    for &root in roots {
-        needed[graph.find_const(root).0 as usize] = true;
-    }
-    visit(graph, model, &order, &needed)
+    dag_oracle::optimum(graph, model, roots).expect("small fixture must stay within oracle bounds")
 }
 
 fn example(

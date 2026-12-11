@@ -7,6 +7,9 @@ version.workspace = true
 [lib]
 path = "optimize_selected_instructions.rs"
 
+[features]
+dag-profile = []
+
 [dependencies]
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
