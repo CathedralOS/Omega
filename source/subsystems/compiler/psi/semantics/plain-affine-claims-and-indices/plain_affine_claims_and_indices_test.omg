@@ -1,5 +1,6 @@
 use claims_state_and_bindings.omg as csb;
 use index_relations_and_transfers.omg as irt;
+use claims_plan_tables.omg as cpt;
 
 public trait PlainAffineClaimsAndIndicesTests {
     machine run()
@@ -158,4 +159,85 @@ public machine test_transferred_input_second_move_detection()
     };
     let r3: |irt|::SecondMoveResult = |irt|::find_second_explicit_move(@two_moves[..], @doms[..]);
     assert_true(!r3.found);
+}
+
+public machine test_claims_plan_sorted_tables_and_assigned_roster()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable plan: |cpt|::ClaimsPlanSiteTables;
+    |cpt|::plan_reset(@mutable plan);
+
+    let s_op10: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_OPERATION,
+        primary: 10u64,
+        action_ordinal: 0u32
+    };
+    let s_op2: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_OPERATION,
+        primary: 2u64,
+        action_ordinal: 0u32
+    };
+    let s_clean1: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_CLEANUP,
+        primary: 4u64,
+        action_ordinal: 1u32
+    };
+    let s_clean0: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_CLEANUP,
+        primary: 4u64,
+        action_ordinal: 0u32
+    };
+    let s_missing: |cpt|::InvocationSiteKey = |cpt|::InvocationSiteKey {
+        kind: |cpt|::SITE_EXTERNAL_COMPLETION,
+        primary: 99u64,
+        action_ordinal: 0u32
+    };
+
+    // Negative twin: empty tables return miss / false.
+    assert_true(!|cpt|::plan_call_frontier(@plan, s_op10).found);
+    assert_true(!|cpt|::plan_call_is_unreachable(@plan, s_op10));
+
+    // Out-of-order frontier inserts maintain sorted site order and allow overwrite.
+    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_clean1, 3u64, 11u64));
+    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op10, 1u64, 5u64));
+    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op2, 2u64, 7u64));
+    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_clean0, 4u64, 13u64));
+    assert_true(plan.frontier_len == 4u64);
+
+    // Overwrite existing site without duplicating row.
+    assert_true(|cpt|::plan_record_frontier(@mutable plan, s_op10, 6u64, 15u64));
+    assert_true(plan.frontier_len == 4u64);
+
+    let h_op10: |cpt|::FrontierHit = |cpt|::plan_call_frontier(@plan, s_op10);
+    assert_true(h_op10.found && h_op10.claim_count == 6u64 && h_op10.first_claim_id == 15u64);
+    let h_clean0: |cpt|::FrontierHit = |cpt|::plan_call_frontier(@plan, s_clean0);
+    assert_true(h_clean0.found && h_clean0.claim_count == 4u64 && h_clean0.first_claim_id == 13u64);
+    // Negative twin: unrecorded site misses.
+    assert_true(!|cpt|::plan_call_frontier(@plan, s_missing).found);
+
+    // Unreachable sites: out-of-order insert + idempotent duplicate insert + absent check.
+    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_clean1));
+    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_op2));
+    assert_true(|cpt|::plan_mark_unreachable(@mutable plan, s_op2));
+    assert_true(plan.unreachable_len == 2u64);
+    assert_true(|cpt|::plan_call_is_unreachable(@plan, s_op2));
+    assert_true(|cpt|::plan_call_is_unreachable(@plan, s_clean1));
+    assert_true(!|cpt|::plan_call_is_unreachable(@plan, s_missing));
+
+    // Assigned claim ID roster: sorted unique insert, next_id high-water, duplicate/overflow refusal.
+    mutable roster: |cpt|::AssignedClaimRoster;
+    |cpt|::roster_reset(@mutable roster);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 9u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 3u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_OK);
+    assert_true(roster.len == 3u64 && roster.next_id == 10u64);
+    assert_true(roster.ids[0u64] == 3u64 && roster.ids[1u64] == 5u64 && roster.ids[2u64] == 9u64);
+
+    // Negative twins: duplicate ID, zero ID, and u64::MAX overflow all fail closed.
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 5u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, 0u64) == |cpt|::ROSTER_ERR_ZERO);
+    assert_true(|cpt|::roster_check_and_insert(@mutable roster, |cpt|::U64_MAX_VAL) == |cpt|::ROSTER_ERR_OVERFLOW);
+    assert_true(roster.len == 3u64 && roster.next_id == 10u64);
 }

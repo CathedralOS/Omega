@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 #[cfg(test)]
 use std::collections::BTreeSet;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use arena::HandleKeyMap;
 use bignum::BigInt;

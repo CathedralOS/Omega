@@ -1,0 +1,436 @@
+/*
+Semantics/plain-affine-claims-and-indices/claims_plan_tables.omg:
+1:1 Omega port of flat sorted `ClaimsPlan` invocation-site tables
+(`frontiers`, `unreachable`, `call_frontier`, `call_is_unreachable`,
+`record_frontier`, `mark_unreachable`) and sorted unique `ClaimId`
+declaration roster (`check_id`) from
+`source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/claims.rs`.
+*/
+
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const SITE_EXTERNAL_COMPLETION: u8 = 2u8;
+public const SITE_CLEANUP: u8 = 3u8;
+
+public const PLAN_MAX_SITES: u64 = 32u64;
+public const ROSTER_MAX_IDS: u64 = 32u64;
+public const U64_MAX_VAL: u64 = 18446744073709551615u64;
+
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_ERR_ZERO: u8 = 1u8;
+public const ROSTER_ERR_OVERFLOW: u8 = 2u8;
+public const ROSTER_ERR_DUPLICATE: u8 = 3u8;
+public const ROSTER_ERR_FULL: u8 = 4u8;
+
+public data InvocationSiteKey [copy] {
+    kind: u8;
+    primary: u64;
+    action_ordinal: u32;
+}
+
+public data FrontierRow [copy] {
+    site: InvocationSiteKey;
+    claim_count: u64;
+    first_claim_id: u64;
+}
+
+public data FrontierHit [copy] {
+    found: bool;
+    claim_count: u64;
+    first_claim_id: u64;
+}
+
+public data ClaimsPlanSiteTables [copy] {
+    frontiers: [FrontierRow; 32];
+    frontier_len: u64;
+    unreachable: [InvocationSiteKey; 32];
+    unreachable_len: u64;
+}
+
+public data AssignedClaimRoster [copy] {
+    ids: [u64; 32];
+    len: u64;
+    next_id: u64;
+}
+
+public machine site_cmp(
+    a: InvocationSiteKey,
+    b: InvocationSiteKey
+) -> i8
+    reaches none
+{
+    transition a.kind < b.kind {
+        true -> -1i8,
+        _ -> {
+            transition a.kind > b.kind {
+                true -> 1i8,
+                _ -> {
+                    transition a.primary < b.primary {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.primary > b.primary {
+                                true -> 1i8,
+                                _ -> {
+                                    transition a.action_ordinal < b.action_ordinal {
+                                        true -> -1i8,
+                                        _ -> {
+                                            transition a.action_ordinal > b.action_ordinal {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_reset(
+    plan: @mutable ClaimsPlanSiteTables
+)
+    reaches none
+{
+    plan.frontier_len = 0u64;
+    plan.unreachable_len = 0u64;
+}
+
+machine frontier_lower_bound(
+    entries: @[FrontierRow],
+    lo: u64,
+    span: u64,
+    target: InvocationSiteKey
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match site_cmp(entries[mid].site, target) < 0i8 {
+                        true -> frontier_lower_bound(entries, mid + 1u64, span_m1 - half, target),
+                        false -> frontier_lower_bound(entries, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine frontier_shift_right(
+    plan: @mutable ClaimsPlanSiteTables,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PLAN_MAX_SITES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            plan.frontiers[cur] = plan.frontiers[cur - 1u64];
+            frontier_shift_right(plan, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::record_frontier`: binary search insert/overwrite.
+public machine plan_record_frontier(
+    plan: @mutable ClaimsPlanSiteTables,
+    site: InvocationSiteKey,
+    claim_count: u64,
+    first_claim_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = plan.frontier_len;
+    transition len <= PLAN_MAX_SITES {
+        true -> {
+            let pos: u64 = frontier_lower_bound(@plan.frontiers[0u64..len], 0u64, len, site);
+            let hit: bool = match pos < len {
+                true -> site_cmp(plan.frontiers[pos].site, site) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> {
+                    plan.frontiers[pos] = FrontierRow {
+                        site: site,
+                        claim_count: claim_count,
+                        first_claim_id: first_claim_id
+                    };
+                    true
+                },
+                _ -> {
+                    transition len < PLAN_MAX_SITES && pos <= len {
+                        true -> {
+                            frontier_shift_right(plan, pos, len);
+                            plan.frontiers[pos] = FrontierRow {
+                                site: site,
+                                claim_count: claim_count,
+                                first_claim_id: first_claim_id
+                            };
+                            plan.frontier_len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::call_frontier`: O(log N) lookup by sorted site.
+public machine plan_call_frontier(
+    plan: @ClaimsPlanSiteTables,
+    site: InvocationSiteKey
+) -> FrontierHit
+    reaches none
+{
+    let len: u64 = plan.frontier_len;
+    transition len > 0u64 && len <= PLAN_MAX_SITES {
+        true -> {
+            let pos: u64 = frontier_lower_bound(@plan.frontiers[0u64..len], 0u64, len, site);
+            transition pos < len {
+                true -> {
+                    let row: FrontierRow = plan.frontiers[pos];
+                    transition site_cmp(row.site, site) == 0i8 {
+                        true -> FrontierHit {
+                                found: true,
+                                claim_count: row.claim_count,
+                                first_claim_id: row.first_claim_id
+                            },
+                        _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
+                    }
+                },
+                _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
+            }
+        },
+        _ -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
+    }
+}
+
+machine unreachable_lower_bound(
+    entries: @[InvocationSiteKey],
+    lo: u64,
+    span: u64,
+    target: InvocationSiteKey
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match site_cmp(entries[mid], target) < 0i8 {
+                        true -> unreachable_lower_bound(entries, mid + 1u64, span_m1 - half, target),
+                        false -> unreachable_lower_bound(entries, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine unreachable_shift_right(
+    plan: @mutable ClaimsPlanSiteTables,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < PLAN_MAX_SITES
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            plan.unreachable[cur] = plan.unreachable[cur - 1u64];
+            unreachable_shift_right(plan, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::mark_unreachable`: sorted unique insertion.
+public machine plan_mark_unreachable(
+    plan: @mutable ClaimsPlanSiteTables,
+    site: InvocationSiteKey
+) -> bool
+    reaches none
+{
+    let len: u64 = plan.unreachable_len;
+    transition len <= PLAN_MAX_SITES {
+        true -> {
+            let pos: u64 = unreachable_lower_bound(@plan.unreachable[0u64..len], 0u64, len, site);
+            let hit: bool = match pos < len {
+                true -> site_cmp(plan.unreachable[pos], site) == 0i8,
+                _ -> false
+            };
+            transition hit {
+                true -> true,
+                _ -> {
+                    transition len < PLAN_MAX_SITES && pos <= len {
+                        true -> {
+                            unreachable_shift_right(plan, pos, len);
+                            plan.unreachable[pos] = site;
+                            plan.unreachable_len = len + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `ClaimsPlan::call_is_unreachable`: O(log N) membership query.
+public machine plan_call_is_unreachable(
+    plan: @ClaimsPlanSiteTables,
+    site: InvocationSiteKey
+) -> bool
+    reaches none
+{
+    let len: u64 = plan.unreachable_len;
+    transition len > 0u64 && len <= PLAN_MAX_SITES {
+        true -> {
+            let pos: u64 = unreachable_lower_bound(@plan.unreachable[0u64..len], 0u64, len, site);
+            match pos < len {
+                true -> site_cmp(plan.unreachable[pos], site) == 0i8,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine roster_reset(
+    roster: @mutable AssignedClaimRoster
+)
+    reaches none
+{
+    roster.len = 0u64;
+    roster.next_id = 1u64;
+}
+
+machine roster_lower_bound(
+    ids: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= ids.length && span <= ids.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < ids.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match ids[mid] < target {
+                        true -> roster_lower_bound(ids, mid + 1u64, span_m1 - half, target),
+                        false -> roster_lower_bound(ids, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine roster_shift_right(
+    roster: @mutable AssignedClaimRoster,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < ROSTER_MAX_IDS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            roster.ids[cur] = roster.ids[cur - 1u64];
+            roster_shift_right(roster, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors Rust `ClaimsChecker::new_indexed::check_id`: sorted unique insertion
+// with duplicate refusal and checked `next_id` high-water tracking.
+public machine roster_check_and_insert(
+    roster: @mutable AssignedClaimRoster,
+    id: u64
+) -> u8
+    reaches none
+{
+    transition id == 0u64 {
+        true -> ROSTER_ERR_ZERO,
+        _ -> {
+            transition id == U64_MAX_VAL {
+                true -> ROSTER_ERR_OVERFLOW,
+                _ -> {
+                    let len: u64 = roster.len;
+                    transition len <= ROSTER_MAX_IDS {
+                        true -> {
+                            let pos: u64 = roster_lower_bound(@roster.ids[0u64..len], 0u64, len, id);
+                            let hit: bool = match pos < len {
+                                true -> roster.ids[pos] == id,
+                                _ -> false
+                            };
+                            transition hit {
+                                true -> ROSTER_ERR_DUPLICATE,
+                                _ -> {
+                                    transition len < ROSTER_MAX_IDS && pos <= len {
+                                        true -> {
+                                            roster_shift_right(roster, pos, len);
+                                            roster.ids[pos] = id;
+                                            roster.len = len + 1u64;
+                                            let candidate_next: u64 = id + 1u64;
+                                            transition candidate_next > roster.next_id {
+                                                true -> {
+                                                    roster.next_id = candidate_next;
+                                                    ROSTER_OK
+                                                },
+                                                _ -> ROSTER_OK
+                                            }
+                                        },
+                                        _ -> ROSTER_ERR_FULL
+                                    }
+                                }
+                            }
+                        },
+                        _ -> ROSTER_ERR_FULL
+                    }
+                }
+            }
+        }
+    }
+}

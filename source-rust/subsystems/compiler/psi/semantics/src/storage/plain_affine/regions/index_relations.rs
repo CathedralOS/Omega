@@ -11,7 +11,6 @@ use semantic_vocabulary::{
     BlockId, IntegerMathTerm as Term, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
 };
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     OperationKind as Op, TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
 };
@@ -63,16 +62,16 @@ impl BoolFact {
 
 #[derive(Clone, Default)]
 pub(super) struct IndexBounds {
-    /// Representative map for atomic terms known equal (`alias -> rep`).
-    equal: BTreeMap<Term, Term>,
+    /// Representative map for atomic terms known equal (`alias -> rep`), sorted by alias.
+    equal: Vec<(Term, Term)>,
     /// Non-atomic equalities (`lhs == rhs`).
     equations: Vec<(Term, Term)>,
-    /// Weak order facts (`a <= b`).
-    weak: BTreeSet<(Term, Term)>,
-    /// Strict order facts (`a < b`).
-    strict: BTreeSet<(Term, Term)>,
-    /// Explicit disequality facts (`a != b`).
-    not_equal: BTreeSet<(Term, Term)>,
+    /// Weak order facts (`a <= b`), sorted unique.
+    weak: Vec<(Term, Term)>,
+    /// Strict order facts (`a < b`), sorted unique.
+    strict: Vec<(Term, Term)>,
+    /// Explicit disequality facts (`a != b`), sorted unique.
+    not_equal: Vec<(Term, Term)>,
 }
 
 const MAX_BOUND_FACTS: usize = 512;
@@ -130,7 +129,7 @@ impl IndexBounds {
     fn representative<'a>(&'a self, term: &'a Term) -> &'a Term {
         let mut current = term;
         for _ in 0..=self.equal.len() {
-            match self.equal.get(current) {
+            match sorted_get(&self.equal, current) {
                 Some(next) => current = next,
                 None => break,
             }
@@ -167,40 +166,40 @@ impl IndexBounds {
                     _ if left < right => (left, right),
                     _ => (right, left),
                 };
-                self.equal.insert(alias, rep);
+                sorted_set(&mut self.equal, alias, rep);
             }
         } else {
             self.equations.push((a.clone(), b.clone()));
         }
-        self.weak.insert((a.clone(), b.clone()));
-        self.weak.insert((b, a));
+        sorted_pair_insert(&mut self.weak, a.clone(), b.clone());
+        sorted_pair_insert(&mut self.weak, b, a);
     }
 
     fn add_weak(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) || a == b {
             return;
         }
-        if !self.weak.is_empty() && self.weak.contains(&(b.clone(), a.clone())) {
+        if !self.weak.is_empty() && sorted_pair_contains(&self.weak, &b, &a) {
             self.add_equal(a, b);
             return;
         }
-        self.weak.insert((a, b));
+        sorted_pair_insert(&mut self.weak, a, b);
     }
 
     fn add_strict(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
             return;
         }
-        self.strict.insert((a.clone(), b.clone()));
-        self.weak.insert((a.clone(), b.clone()));
-        self.not_equal.insert((a, b));
+        sorted_pair_insert(&mut self.strict, a.clone(), b.clone());
+        sorted_pair_insert(&mut self.weak, a.clone(), b.clone());
+        sorted_pair_insert(&mut self.not_equal, a, b);
     }
 
     fn add_not_equal(&mut self, a: Term, b: Term) {
         if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
             return;
         }
-        self.not_equal.insert((a, b));
+        sorted_pair_insert(&mut self.not_equal, a, b);
     }
 
     fn assume_proposition(&mut self, proposition: &Proposition, depth: usize) {
@@ -288,7 +287,7 @@ impl IndexBounds {
             strict.clear();
             strict.extend(self.strict.iter().cloned());
             for (a, b) in &weak {
-                if is_atom(a) && is_atom(b) && self.weak.contains(&(b.clone(), a.clone())) {
+                if is_atom(a) && is_atom(b) && sorted_pair_contains(&self.weak, b, a) {
                     let before = self.equal.len();
                     self.add_equal(a.clone(), b.clone());
                     changed |= self.equal.len() != before;
@@ -297,7 +296,8 @@ impl IndexBounds {
                     if self.fact_count() >= MAX_BOUND_FACTS {
                         return;
                     }
-                    if b == c && a != d && self.weak.insert((a.clone(), d.clone())) {
+                    if b == c && a != d && !sorted_pair_contains(&self.weak, a, d) {
+                        sorted_pair_insert(&mut self.weak, a.clone(), d.clone());
                         changed = true;
                     }
                 }
@@ -307,14 +307,16 @@ impl IndexBounds {
                     if self.fact_count() >= MAX_BOUND_FACTS {
                         return;
                     }
-                    if b == c && self.strict.insert((a.clone(), d.clone())) {
-                        self.not_equal.insert((a.clone(), d.clone()));
-                        self.weak.insert((a.clone(), d.clone()));
+                    if b == c && !sorted_pair_contains(&self.strict, a, d) {
+                        sorted_pair_insert(&mut self.strict, a.clone(), d.clone());
+                        sorted_pair_insert(&mut self.not_equal, a.clone(), d.clone());
+                        sorted_pair_insert(&mut self.weak, a.clone(), d.clone());
                         changed = true;
                     }
-                    if d == a && self.strict.insert((c.clone(), b.clone())) {
-                        self.not_equal.insert((c.clone(), b.clone()));
-                        self.weak.insert((c.clone(), b.clone()));
+                    if d == a && !sorted_pair_contains(&self.strict, c, b) {
+                        sorted_pair_insert(&mut self.strict, c.clone(), b.clone());
+                        sorted_pair_insert(&mut self.not_equal, c.clone(), b.clone());
+                        sorted_pair_insert(&mut self.weak, c.clone(), b.clone());
                         changed = true;
                     }
                 }
@@ -583,6 +585,21 @@ fn sorted_set<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
     match rows.binary_search_by_key(&&key, |(k, _)| k) {
         Ok(position) => rows[position].1 = value,
         Err(position) => rows.insert(position, (key, value)),
+    }
+}
+
+fn sorted_pair_contains<K: Ord>(rows: &[(K, K)], a: &K, b: &K) -> bool {
+    rows.binary_search_by(|(x, y)| x.cmp(a).then_with(|| y.cmp(b)))
+        .is_ok()
+}
+
+fn sorted_pair_insert<K: Ord>(rows: &mut Vec<(K, K)>, a: K, b: K) -> bool {
+    match rows.binary_search_by(|(x, y)| x.cmp(&a).then_with(|| y.cmp(&b))) {
+        Ok(_) => false,
+        Err(position) => {
+            rows.insert(position, (a, b));
+            true
+        }
     }
 }
 
