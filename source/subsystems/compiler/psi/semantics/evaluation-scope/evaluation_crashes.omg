@@ -50,7 +50,7 @@ machine scan_emitted_body_step(
 ) -> UniqueBodyLookup
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -86,7 +86,6 @@ public machine require_unique_emitted_body(
     root_decl: u32
 ) -> UniqueBodyLookup
     requires len <= rows.length
-    terminates?
 {
     scan_emitted_body_step(rows, 0u64, len, root_decl, 0u64, false, 0u64)
 }
@@ -101,7 +100,7 @@ machine check_alts_order_step(
 ) -> bool
     requires idx <= end
     requires end <= alts.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> true,
@@ -127,7 +126,7 @@ machine check_buckets_well_formed_step(
 ) -> bool
     requires idx <= len
     requires len <= buckets.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -160,7 +159,7 @@ machine check_operands_formed_alts_step(
 ) -> bool
     requires idx <= end
     requires end <= alts.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> true,
@@ -182,7 +181,7 @@ machine check_operands_formed_step(
 ) -> bool
     requires idx <= len
     requires len <= buckets.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -213,7 +212,7 @@ machine eval_alts_step(
 ) -> u8
     requires idx <= end
     requires end <= alts.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> CRASH_OK,
@@ -240,7 +239,7 @@ machine eval_buckets_step(
 ) -> u8
     requires idx <= len
     requires len <= buckets.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> CRASH_OK,
@@ -272,7 +271,6 @@ public machine exclude_failure_routes(
     alts: @[CrashRouteGuardRow]
 ) -> u8
     requires buckets_len <= buckets.length
-    terminates?
 {
     transition !check_buckets_well_formed_step(buckets, 0u64, buckets_len, alts, false, 0u8) {
         true -> CRASH_ERR_MALFORMED_SUMMARY,

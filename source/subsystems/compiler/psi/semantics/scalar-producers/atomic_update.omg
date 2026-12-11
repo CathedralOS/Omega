@@ -22,9 +22,7 @@ public data AtomicUpdateResult [copy] {
 }
 
 machine invalid_result(
-) -> AtomicUpdateResult
-    terminates?
-{
+) -> AtomicUpdateResult {
     AtomicUpdateResult {
         ok: false,
         value: AtomicScalarValue {
@@ -39,9 +37,7 @@ machine invalid_result(
 
 machine width_mask(
     bit_width: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition bit_width == 8u8 {
         true -> 255u64,
         false -> {
@@ -60,18 +56,14 @@ machine width_mask(
 
 machine is_supported_width(
     bit_width: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8 || bit_width == 64u8
 }
 
 machine wrapping_add_u64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let room: u64 = MAX_U64 - b;
     transition a <= room {
         true -> {
@@ -92,9 +84,7 @@ machine wrapping_add_u64(
 machine wrapping_sub_u64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition a >= b {
         true -> {
             a - b
@@ -116,9 +106,7 @@ machine eval_atomic_op(
     op: u8,
     prior_bits: u64,
     operand_bits: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition op == ATOMIC_FETCH_ADD {
         true -> wrapping_add_u64(prior_bits, operand_bits),
         false -> {
@@ -151,9 +139,7 @@ public machine atomic_read_modify_write(
     op: u8,
     prior: AtomicScalarValue,
     operand: AtomicScalarValue
-) -> AtomicUpdateResult
-    terminates?
-{
+) -> AtomicUpdateResult {
     let both_int: bool = prior.is_integer && operand.is_integer;
     let same_type: bool = prior.is_address == operand.is_address && prior.is_signed == operand.is_signed && prior.bit_width == operand.bit_width;
     let valid_op: bool = op <= ATOMIC_FETCH_XOR;

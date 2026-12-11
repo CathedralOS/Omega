@@ -51,16 +51,12 @@ const FRAME_FIELDS: u8 = 1u8;
 const FRAME_ARRAY: u8 = 2u8;
 
 public machine empty_snapshot_entry(
-) -> SnapshotEntry
-    terminates?
-{
+) -> SnapshotEntry {
     SnapshotEntry { root: 0u64, path_depth: 0u64, scalar_type: 0u8 }
 }
 
 public machine empty_snapshot_frame(
-) -> SnapshotFrame
-    terminates?
-{
+) -> SnapshotFrame {
     SnapshotFrame {
         kind: FRAME_VISIT,
         type_idx: 0u64,
@@ -78,7 +74,7 @@ machine ancestors_contains_loop(
 ) -> bool
     requires count <= ancestors.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -95,7 +91,6 @@ machine dec_or_zero(
     n: u64
 ) -> u64
     ensures result <= n
-    terminates?
 {
     transition n > 0u64 {
         true -> {
@@ -120,7 +115,7 @@ machine walk_snapshots_loop(
     requires sp <= stack.length
     requires anc_len <= ancestors.length
     requires out_len <= out.length
-    terminates?
+    terminates by remaining
 {
     transition sp == 0u64 {
         true -> SnapshotWalkResult { ok: true, count: out_len },
@@ -419,9 +414,7 @@ public machine collect_parameter_entry_snapshots(
     ancestors: @mutable [u64],
     out: @mutable [SnapshotEntry],
     budget: u64
-) -> SnapshotWalkResult
-    terminates?
-{
+) -> SnapshotWalkResult {
     transition access != ACCESS_OWNED {
         true -> SnapshotWalkResult { ok: true, count: 0u64 },
         false -> {

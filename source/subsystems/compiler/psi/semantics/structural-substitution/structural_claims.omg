@@ -28,9 +28,7 @@ public data ReturnSlice [copy] {
 machine seg_eq(
     a: ClaimPathSeg,
     b: ClaimPathSeg
-) -> bool
-    terminates?
-{
+) -> bool {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -42,7 +40,7 @@ machine segs_prefix_step(
     prefix_len: u64
 ) -> bool
     requires offset <= prefix_len
-    terminates?
+    terminates by prefix_len - offset
 {
     transition offset == prefix_len {
         true -> true,
@@ -74,9 +72,7 @@ public machine path_starts_with(
     segs: @[ClaimPathSeg],
     full: PathSlice,
     prefix: PathSlice
-) -> bool
-    terminates?
-{
+) -> bool {
     transition prefix.len <= full.len {
         false -> false,
         true -> segs_prefix_step(segs, full.start, prefix.start, 0u64, prefix.len)
@@ -87,9 +83,7 @@ public machine path_equals(
     segs: @[ClaimPathSeg],
     a: PathSlice,
     b: PathSlice
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.len == b.len {
         false -> false,
         true -> segs_prefix_step(segs, a.start, b.start, 0u64, a.len)
@@ -101,9 +95,7 @@ public machine paths_may_overlap(
     segs: @[ClaimPathSeg],
     left: PathSlice,
     right: PathSlice
-) -> bool
-    terminates?
-{
+) -> bool {
     path_starts_with(segs, left, right) || path_starts_with(segs, right, left)
 }
 
@@ -115,7 +107,7 @@ machine overlap_inner_step(
 ) -> bool
     requires i < paths.length
     requires j <= paths.length
-    terminates?
+    terminates by paths.length - j
 {
     transition j == paths.length {
         true -> false,
@@ -134,7 +126,7 @@ machine overlap_outer_step(
     i: u64
 ) -> bool
     requires i <= paths.length
-    terminates?
+    terminates by paths.length - i
 {
     transition i == paths.length {
         true -> false,
@@ -151,9 +143,7 @@ machine overlap_outer_step(
 public machine catalogue_has_overlap(
     paths: @[PathSlice],
     segs: @[ClaimPathSeg]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition paths.length <= 1u64 {
         true -> false,
         false -> overlap_outer_step(paths, segs, 0u64)
@@ -165,7 +155,7 @@ machine strictly_increasing_u32_step(
     idx: u64
 ) -> bool
     requires idx < ids.length
-    terminates?
+    terminates by ids.length - idx
 {
     transition idx + 1u64 == ids.length {
         true -> true,
@@ -180,9 +170,7 @@ machine strictly_increasing_u32_step(
 
 public machine validate_strictly_increasing_ids(
     ids: @[u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ids.length <= 1u64 {
         true -> true,
         false -> strictly_increasing_u32_step(ids, 0u64)
@@ -196,7 +184,7 @@ machine path_has_case_step(
     len: u64
 ) -> bool
     requires offset <= len
-    terminates?
+    terminates by len - offset
 {
     transition offset == len {
         true -> false,
@@ -222,9 +210,7 @@ machine path_has_case_step(
 public machine path_is_unconditional(
     segs: @[ClaimPathSeg],
     p: PathSlice
-) -> bool
-    terminates?
-{
+) -> bool {
     !path_has_case_step(segs, p.start, 0u64, p.len)
 }
 
@@ -235,7 +221,7 @@ machine find_catalogue_path_step(
     target: PathSlice
 ) -> u64
     requires idx <= cat_paths.length
-    terminates?
+    terminates by cat_paths.length - idx
 {
     transition idx == cat_paths.length {
         true -> cat_paths.length,
@@ -256,7 +242,7 @@ machine check_catalogue_unique_and_count(
 ) -> u64
     requires idx <= cat_paths.length
     requires cat_paths.length < 64u64
-    terminates?
+    terminates by cat_paths.length - idx
 {
     transition idx == cat_paths.length {
         true -> uncond_acc,
@@ -293,7 +279,6 @@ machine binding_order_ok(
 ) -> bool
     requires start <= bindings.length
     requires offset < bindings.length - start
-    terminates?
 {
     transition offset == 0u64 {
         true -> true,
@@ -315,7 +300,7 @@ machine check_return_bindings_step(
     expected_uncond: u64
 ) -> bool
     requires offset <= len
-    terminates?
+    terminates by len - offset
 {
     transition offset == len {
         true -> {
@@ -396,7 +381,7 @@ machine check_all_returns_empty_step(
     idx: u64
 ) -> bool
     requires idx <= returns.length
-    terminates?
+    terminates by returns.length - idx
 {
     transition idx == returns.length {
         true -> true,
@@ -418,7 +403,7 @@ machine check_all_returns_step(
     expected_uncond: u64
 ) -> bool
     requires idx <= returns.length
-    terminates?
+    terminates by returns.length - idx
 {
     transition idx == returns.length {
         true -> true,
@@ -443,9 +428,7 @@ public machine matches_claim_paths(
     segs: @[ClaimPathSeg],
     returns: @[ReturnSlice],
     bindings: @[ReturnClaimBinding]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition cat_paths.length == 0u64 {
         true -> check_all_returns_empty_step(returns, 0u64),
         false -> {

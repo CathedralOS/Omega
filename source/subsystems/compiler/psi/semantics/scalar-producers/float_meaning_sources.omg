@@ -75,9 +75,7 @@ public data FloatSourceLookupResult [copy] {
 }
 
 public machine empty_float_source(
-) -> FloatMeaningSourceRow
-    terminates?
-{
+) -> FloatMeaningSourceRow {
     FloatMeaningSourceRow {
         kind: SRC_NONE,
         owner_id: 0u32,
@@ -91,9 +89,7 @@ public machine empty_float_source(
 public machine float_source_eq(
     a: FloatMeaningSourceRow,
     b: FloatMeaningSourceRow
-) -> bool
-    terminates?
-{
+) -> bool {
     a.kind == b.kind && a.owner_id == b.owner_id && a.block_or_op_id == b.block_or_op_id && a.value_id == b.value_id && a.float_format == b.float_format
         && a.literal_bits == b.literal_bits
 }
@@ -109,7 +105,7 @@ machine params_match_step(
     requires len <= machine_params.length
     requires block_start <= block_params.length
     requires len <= block_params.length - block_start
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -132,7 +128,6 @@ machine is_entry_header_repeat(
     block_params: @[ScalarParamRow]
 ) -> bool
     requires machine_params_len <= machine_params.length
-    terminates?
 {
     transition block.block_id == entry_block_id && block.params_len == machine_params_len {
         false -> false,
@@ -161,7 +156,7 @@ machine collect_machine_params_step(
     requires idx <= len
     requires len <= machine_params.length
     requires out_len <= out.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
@@ -202,7 +197,7 @@ machine collect_one_block_params_step(
     requires idx <= end
     requires end <= block_params.length
     requires out_len <= out.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
@@ -248,7 +243,7 @@ machine collect_blocks_step(
     blocks.length
     requires machine_params_len <= machine_params.length
     requires out_len <= out.length
-    terminates?
+    terminates by blocks_len - idx
 {
     transition idx == blocks_len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
@@ -351,7 +346,7 @@ machine collect_ops_step(
     requires idx <= ops_len
     requires ops_len <= ops.length
     requires out_len <= out.length
-    terminates?
+    terminates by ops_len - idx
 {
     transition idx == ops_len {
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
@@ -395,7 +390,7 @@ machine insert_sorted_step(
     key: FloatMeaningSourceRow
 ) -> bool
     requires pos < out.length
-    terminates?
+    terminates by pos
 {
     transition pos == 0u64 {
         true -> {
@@ -430,7 +425,7 @@ machine sort_and_check_unique_step(
 ) -> bool
     requires idx <= len
     requires len <= out.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -462,7 +457,6 @@ public machine build_float_meaning_sources(
     requires blocks_len <=
     blocks.length
     requires ops_len <= ops.length
-    terminates?
 {
     let r1: FloatSourceBuildResult = collect_machine_params_step(owner_id, machine_params, 0u64, machine_params_len, out, 0u64);
     transition r1.status != FMS_OK {
@@ -522,29 +516,37 @@ public machine build_float_meaning_sources(
 machine bsearch_value_step(
     sources: @[FloatMeaningSourceRow],
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u32
 ) -> u64
-    requires lo <= hi
-    requires hi <= sources.length
-    terminates?
+    terminates by span
 {
-    transition lo == hi {
+    transition span == 0u64 {
         true -> sources.length,
         false -> {
-            let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition half < span {
+            transition half < span && half <= 18446744073709551615u64 - lo {
                 false -> sources.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let row: FloatMeaningSourceRow = sources[mid];
-                    transition row.value_id == target {
-                        true -> mid,
-                        false -> {
-                            transition row.value_id < target {
-                                true -> bsearch_value_step(sources, mid + 1u64, hi, target),
-                                false -> bsearch_value_step(sources, lo, mid, target)
+                    let rem: u64 = span - half;
+                    transition mid < sources.length {
+                        false -> sources.length,
+                        true -> {
+                            let row: FloatMeaningSourceRow = sources[mid];
+                            transition row.value_id == target {
+                                true -> mid,
+                                false -> {
+                                    transition row.value_id < target {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> bsearch_value_step(sources, mid + 1u64, rem - 1u64, target),
+                                                false -> sources.length
+                                            }
+                                        },
+                                        false -> bsearch_value_step(sources, lo, half, target)
+                                    }
+                                }
                             }
                         }
                     }
@@ -561,7 +563,6 @@ public machine resolve_float_source(
     query: ScalarTermQuery
 ) -> FloatSourceLookupResult
     requires sources_len <= sources.length
-    terminates?
 {
     transition query.kind == TERM_F32_LIT {
         true ->
@@ -632,7 +633,6 @@ public machine validate_float_source(
     claimed: FloatMeaningSourceRow
 ) -> u8
     requires sources_len <= sources.length
-    terminates?
 {
     let res: FloatSourceLookupResult = resolve_float_source(sources, sources_len, query);
     transition res.status != FMS_OK {
