@@ -1,0 +1,306 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/private_filesystem.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/operations.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/src/private_filesystem/paths.rs
+//
+// O(1) free-list slot recycling, 64 MiB tmpfs capacity accounting, lseek offset
+// computation, BSD flock conflict resolution, utimens timestamp decoding, and
+// directory rename ancestry cycle detection.
+
+public const FS_OK: i64 = 0i64;
+public const FS_EAGAIN: i64 = 11i64;
+public const FS_EINVAL: i64 = 22i64;
+public const FS_EFBIG: i64 = 27i64;
+public const FS_ENOSPC: i64 = 28i64;
+public const FS_EDEADLK: i64 = 35i64;
+
+public const TMPFS_CAPACITY_BYTES: u64 = 67108864u64;
+
+public const SEEK_SET: i64 = 0i64;
+public const SEEK_CUR: i64 = 1i64;
+public const SEEK_END: i64 = 2i64;
+
+public const LOCK_KIND_NONE: u8 = 0u8;
+public const LOCK_KIND_SHARED: u8 = 1u8;
+public const LOCK_KIND_EXCLUSIVE: u8 = 2u8;
+
+public const LOCK_OP_SH: i64 = 1i64;
+public const LOCK_OP_EX: i64 = 2i64;
+public const LOCK_OP_NB: i64 = 4i64;
+public const LOCK_OP_UN: i64 = 8i64;
+
+public const UTIME_NOW: i64 = 1073741823i64;
+public const UTIME_OMIT: i64 = 1073741822i64;
+
+public const UTIME_DECISION_OMIT: u8 = 0u8;
+public const UTIME_DECISION_SET_NOW: u8 = 1u8;
+public const UTIME_DECISION_SET_EXPLICIT: u8 = 2u8;
+public const UTIME_DECISION_INVALID: u8 = 3u8;
+
+public const SLOT_ALLOC_FAILED: u64 = 18446744073709551615u64;
+
+public data FreeListState [copy] {
+    allocated_slot_count: u64;
+    free_count: u64;
+}
+
+public data SlotAllocationResult [copy] {
+    slot_index: u64;
+    state: FreeListState;
+}
+
+public data ResizeResult [copy] {
+    errno: i64;
+    next_stored_bytes: u64;
+}
+
+public data SeekResult [copy] {
+    errno: i64;
+    next_offset: i64;
+}
+
+public data FlockDecision [copy] {
+    errno: i64;
+    next_lock_kind: u8;
+}
+
+public data DirectoryParentEntry [copy] {
+    is_directory: bool;
+    parent_node_id: u64;
+}
+
+public machine allocate_slot_from_free_list(
+    state: FreeListState,
+    free_stack: @[u64],
+    maximum_slots: u64
+) -> SlotAllocationResult
+    terminates?
+{
+    match state.free_count > free_stack.length {
+        true -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
+        false ->
+            match state.free_count > 0u64 {
+                true -> {
+                    let next_free_count: u64 = state.free_count - 1u64;
+                    let recycled_slot: u64 = free_stack[next_free_count];
+                    SlotAllocationResult {
+                        slot_index: recycled_slot,
+                        state: FreeListState {
+                            allocated_slot_count: state.allocated_slot_count,
+                            free_count: next_free_count
+                        }
+                    }
+                },
+                false ->
+                    match state.allocated_slot_count < maximum_slots {
+                        false -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
+                        true ->
+                            SlotAllocationResult {
+                                slot_index: state.allocated_slot_count,
+                                state: FreeListState {
+                                    allocated_slot_count: state.allocated_slot_count + 1u64,
+                                    free_count: 0u64
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine recycle_slot_to_free_list(
+    state: FreeListState,
+    free_stack: @mutable [u64],
+    freed_slot_index: u64
+) -> FreeListState
+    terminates?
+{
+    match state.free_count < free_stack.length {
+        false -> state,
+        true -> {
+            free_stack[state.free_count] = freed_slot_index;
+            FreeListState {
+                allocated_slot_count: state.allocated_slot_count,
+                free_count: state.free_count + 1u64
+            }
+        }
+    }
+}
+
+public machine evaluate_file_resize(
+    total_stored_bytes: u64,
+    current_file_bytes: u64,
+    requested_file_bytes: u64
+) -> ResizeResult
+    terminates?
+{
+    match requested_file_bytes > TMPFS_CAPACITY_BYTES {
+        true -> ResizeResult { errno: FS_EFBIG, next_stored_bytes: total_stored_bytes },
+        false -> {
+            let base_stored: u64 = match total_stored_bytes >= current_file_bytes {
+                true -> total_stored_bytes - current_file_bytes,
+                false -> 0u64
+            };
+            match base_stored > TMPFS_CAPACITY_BYTES || requested_file_bytes >(TMPFS_CAPACITY_BYTES - base_stored) {
+                true -> ResizeResult { errno: FS_ENOSPC, next_stored_bytes: total_stored_bytes },
+                false -> ResizeResult {
+                        errno: FS_OK,
+                        next_stored_bytes: base_stored + requested_file_bytes
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_lseek_offset(
+    current_offset: i64,
+    file_byte_length: i64,
+    delta_offset: i64,
+    whence: i64
+) -> SeekResult
+    terminates?
+{
+    let valid_whence: bool = (whence == SEEK_SET) || (whence == SEEK_CUR) || (whence == SEEK_END);
+    match valid_whence {
+        false -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
+        true -> {
+            let base: i64 = match whence == SEEK_SET {
+                true -> 0i64,
+                false ->
+                    match whence == SEEK_CUR {
+                        true -> current_offset,
+                        false -> file_byte_length
+                    }
+            };
+            let max_i64: i64 = 9223372036854775807i64;
+            match base < 0i64 {
+                true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
+                false ->
+                    match delta_offset >= 0i64 {
+                        true ->
+                            match delta_offset >(max_i64 - base) {
+                                true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
+                                false -> SeekResult { errno: FS_OK, next_offset: base + delta_offset }
+                            },
+                        false -> {
+                            let min_i64: i64 = -9223372036854775807i64 - 1i64;
+                            match delta_offset == min_i64 {
+                                true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
+                                false -> {
+                                    let magnitude: i64 = 0i64 - delta_offset;
+                                    match magnitude > base {
+                                        true -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
+                                        false -> SeekResult { errno: FS_OK, next_offset: base - magnitude }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine evaluate_flock_request(
+    current_lock_kind: u8,
+    has_other_holders: bool,
+    operation: i64
+) -> FlockDecision
+    terminates?
+{
+    let nonblocking: bool = (operation & LOCK_OP_NB) != 0i64;
+    let base_op: i64 = operation & (0i64 - 1i64 - LOCK_OP_NB);
+    match base_op == LOCK_OP_UN {
+        true ->
+            FlockDecision {
+                errno: FS_OK,
+                next_lock_kind: match has_other_holders {
+                    true -> current_lock_kind,
+                    false -> LOCK_KIND_NONE
+                }
+            },
+        false -> {
+            let is_shared: bool = base_op == LOCK_OP_SH;
+            let is_exclusive: bool = base_op == LOCK_OP_EX;
+            match is_shared || is_exclusive {
+                false -> FlockDecision { errno: FS_EINVAL, next_lock_kind: current_lock_kind },
+                true -> {
+                    let requested_kind: u8 = match is_shared {
+                        true -> LOCK_KIND_SHARED,
+                        false -> LOCK_KIND_EXCLUSIVE
+                    };
+                    let conflicts: bool = has_other_holders && ((current_lock_kind == LOCK_KIND_EXCLUSIVE) || (requested_kind == LOCK_KIND_EXCLUSIVE));
+                    match conflicts {
+                        true ->
+                            FlockDecision {
+                                errno: match nonblocking {
+                                    true -> FS_EAGAIN,
+                                    false -> FS_EDEADLK
+                                },
+                                next_lock_kind: current_lock_kind
+                            },
+                        false -> FlockDecision { errno: FS_OK, next_lock_kind: requested_kind }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_utimens_entry(
+    nanoseconds: i64
+) -> u8
+    terminates?
+{
+    match nanoseconds == UTIME_OMIT {
+        true -> UTIME_DECISION_OMIT,
+        false ->
+            match nanoseconds == UTIME_NOW {
+                true -> UTIME_DECISION_SET_NOW,
+                false ->
+                    match nanoseconds >= 0i64 && nanoseconds <= 999999999i64 {
+                        true -> UTIME_DECISION_SET_EXPLICIT,
+                        false -> UTIME_DECISION_INVALID
+                    }
+            }
+    }
+}
+
+machine directory_ancestry_loop(
+    nodes: @[DirectoryParentEntry],
+    node_count: u64,
+    moving_node_id: u64,
+    current_ancestor_id: u64,
+    remaining_steps: u64
+) -> bool
+    requires node_count <= nodes.length
+    terminates?
+{
+    match current_ancestor_id == moving_node_id {
+        true -> true,
+        false ->
+            match remaining_steps == 0u64 || current_ancestor_id >= node_count {
+                true -> false,
+                false -> {
+                    let entry: DirectoryParentEntry = nodes[current_ancestor_id];
+                    match !entry.is_directory || current_ancestor_id == 0u64 {
+                        true -> false,
+                        false -> directory_ancestry_loop(nodes, node_count, moving_node_id, entry.parent_node_id, remaining_steps - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine directory_is_ancestor_of(
+    nodes: @[DirectoryParentEntry],
+    node_count: u64,
+    moving_node_id: u64,
+    destination_parent_id: u64
+) -> bool
+    terminates?
+{
+    match node_count > nodes.length {
+        true -> false,
+        false -> directory_ancestry_loop(nodes, node_count, moving_node_id, destination_parent_id, node_count)
+    }
+}

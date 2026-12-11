@@ -37,7 +37,7 @@ impl PrivateLinuxFilesystem {
             offset: 0,
             references: 1,
         };
-        let index = if let Some(free) = self.descriptions.iter().position(Option::is_none) {
+        let index = if let Some(free) = self.free_descriptions.pop() {
             self.descriptions[free] = Some(description);
             free
         } else {
@@ -61,6 +61,7 @@ impl PrivateLinuxFilesystem {
         }
         let node = open.node;
         self.descriptions[description] = None;
+        self.free_descriptions.push(description);
         if let Ok(entry) = self.node_mut(node) {
             entry.descriptions -= 1;
             if let Some((_, holders)) = &mut entry.flock {
@@ -172,12 +173,12 @@ impl PrivateLinuxFilesystem {
 
     pub(super) fn lseek(&mut self, guest: i32, offset: i64, whence: i64) -> Result<i64, i64> {
         let description = self.description_of(guest)?;
-        let node = self.descriptions[description].as_ref().ok_or(EBADF)?.node;
+        let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
+        let (node, current) = (open.node, open.offset as i64);
         let end = match &self.node(node)?.contents {
             Contents::File(bytes) => bytes.len() as i64,
             _ => 0,
         };
-        let current = self.descriptions[description].as_ref().ok_or(EBADF)?.offset as i64;
         let base = match whence {
             0 => 0,
             1 => current,
