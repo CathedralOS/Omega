@@ -1350,25 +1350,15 @@ public machine check_store_inst(
         };
         let vlid: u8 = cs.val_loan_id[vid];
         let is_erased_store: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
-        let shared_recast: bool = bty == |psi|::TY_BORROW && sdi > 0 && sdi < |psi|::MAX_INSTS && ir.insts[sdi].op == |psi|::OP_RECAST && ir.insts[sdi].imm == |psi|::ACCESS_SHARED;
-        match vlid > 0 && vlid < 32 {
+        match !is_erased_store && vlid > 0 && (vlid as u64) < 32 {
             true -> {
-                let loan: u64 = vlid as u64;
-                let erased_temporary: bool = shared_recast && p.kind == |psi|::PLACE_LOCAL && p.name_len == 0 && (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0
-                    && cs.loan_carrier[loan] == 0 && is_fresh_proof_loan(ir, sdi, loan, cs);
-                match !is_erased_store || erased_temporary {
+                bind_loan(pid, vlid as u64, cs);
+                match cs.val_recast_hi[vid] > cs.val_recast_lo[vid] {
                     true -> {
-                        bind_loan(pid, loan, cs);
-                        match cs.val_recast_hi[vid] > cs.val_recast_lo[vid] {
-                            true -> {
-                                cs.loan_byte_lo[loan] = cs.val_recast_lo[vid];
-                                cs.loan_byte_hi[loan] = cs.val_recast_hi[vid];
-                            },
-                            _ -> remember_full_slice_extent(prog, ir, sdi, loan, cs)
-                        };
+                        cs.loan_byte_lo[vlid as u64] = cs.val_recast_lo[vid];
+                        cs.loan_byte_hi[vlid as u64] = cs.val_recast_hi[vid];
                     },
-                    _ -> {
-                    }
+                    _ -> remember_full_slice_extent(prog, ir, sdi, vlid as u64, cs)
                 };
             },
             _ -> {
@@ -1596,22 +1586,6 @@ public machine check_store_inst(
             true -> (projection.imm & 4294967295),
             _ -> |cint|::U64_MAX
         }
-    }
-
-    machine is_fresh_proof_loan(
-        ir: @|psi|::TerminalMachine,
-        recast: u64,
-        loan: u64,
-        cs: @|cst|::CheckState
-    ) -> bool
-        requires loan < 32
-        terminates?
-    {
-        let source: u64 = cs.loan_val[loan] as u64;
-        let definition: u64 = |psi|::defining_inst(ir, source, recast);
-        recast > 0 && recast < |psi|::MAX_INSTS && ir.insts[recast].arg0 == source && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8)
-            && definition > 0 && definition < |psi|::MAX_INSTS && (ir.inst_flags[definition] & |psi|::INST_ERASED) != 0 && (ir.insts[definition].op == |psi|::OP_BORROW
-            || ir.insts[definition].op == |psi|::OP_BORROW_FIELD || ir.insts[definition].op == |psi|::OP_REBORROW)
     }
 
     machine bind_loan(
@@ -4245,11 +4219,16 @@ public machine check_deref_read_inst(
         let pty: u16 = |psi|::strip_domains(prog, ir.places[pid].type_id);
         let ety: u16 = ir.places[pid].elem_type;
         let raw_lid: u64 = cs.place_loan_id[pid] as u64;
-        let lid: u64 = match raw_lid > 0 && raw_lid < 32 {
-            true -> raw_lid,
+        let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let proof_loan: u64 = match erased && raw_lid == 0 && pty == |psi|::TY_BORROW {
+            true -> erased_shared_view_loan(ir, pid, idx, cs),
+            _ -> 0
+        };
+        let lid: u64 = match {
+            raw_lid > 0 && raw_lid < 32 -> raw_lid,
+            proof_loan > 0 -> proof_loan,
             _ -> |crel|::find_post_call_obs_loan(ir, idx, pid, cs)
         };
-        let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let is_acc: bool = ir.place_is_accessor[pid] != 0;
         let dom_m: u64 = |psi|::type_domain_mask(prog, ety) | (
             match is_acc && ir.place_acc_dom[pid] >= 4 && ir.place_acc_dom[pid] < 64 {
@@ -4288,6 +4267,42 @@ public machine check_deref_read_inst(
             lid == 0 && raw_lid == 0 && pty == |psi|::TY_BORROW && ety == ins.type_id && !is_acc && (eff_op == |psi|::ACC_OP_DIRECT || eff_op == |psi|::ACC_OP_READ) && incoming_shared_field(prog, ir, cs, pid, idx, ety) ->
                 |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, ety), |cint|::carrier_max_sm_p(prog, ety), cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
+        }
+    }
+
+    // The erased store leaves the runtime carrier alone. A dereference can
+    // use its exact descriptor while the original shared loan is live.
+    machine erased_shared_view_loan(
+        ir: @|psi|::TerminalMachine,
+        place: u64,
+        before: u64,
+        state: @|cst|::CheckState
+    ) -> u64
+        requires place < |psi|::MAX_PLACES
+        terminates?
+    {
+        let descriptor: u64 = |cint|::shared_view_binding(ir, state, place, before);
+        let recast: u64 = |psi|::defining_inst(ir, descriptor, before);
+        transition ir.places[place].name_len == 0 && before > 1 && before < |psi|::MAX_INSTS && (ir.inst_flags[before - 1] & |psi|::INST_ERASED) != 0
+                && descriptor > 0 && descriptor < |psi|::MAX_VALS && recast > 0 && recast < |psi|::MAX_INSTS && ir.insts[recast].op == |psi|::OP_RECAST
+                && ir.insts[recast].imm == |psi|::ACCESS_SHARED {
+            true -> checked_source_loan(state, descriptor, ir.insts[recast].arg0),
+            _ -> 0
+        }
+    }
+    machine checked_source_loan(
+        state: @|cst|::CheckState,
+        descriptor: u64,
+        source: u64
+    ) -> u64
+        requires descriptor < |psi|::MAX_VALS
+        terminates?
+    {
+        let loan: u64 = state.val_loan_id[descriptor] as u64;
+        transition loan > 0 && loan < 32 && source > 0 && (state.loan_val[loan] as u64) == source && state.loan_active[loan] == |cst|::LOAN_ACTIVE
+                && state.loan_kind[loan] == (|psi|::ACCESS_SHARED as u8) {
+            true -> loan,
+            _ -> 0
         }
     }
 
