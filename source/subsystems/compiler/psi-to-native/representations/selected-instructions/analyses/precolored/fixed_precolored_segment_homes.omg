@@ -55,8 +55,8 @@ machine count_unassigned_degree(
     other_idx: u64,
     acc: u64
 ) -> u64
-    requires acc <= other_idx
-    terminates?
+    requires other_idx <= dom_len && acc <= other_idx
+    terminates by dom_len - other_idx
 {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || target_idx >= domains.length) {
         true -> acc,
@@ -81,8 +81,8 @@ machine count_viable_views(
     c_offset: u64,
     acc: u64
 ) -> u64
-    requires acc <= c_offset
-    terminates?
+    requires c_offset <= cand_pool.length && acc <= c_offset
+    terminates by cand_pool.length - c_offset
 {
     transition (dom_idx >= domains.length) {
         true -> acc,
@@ -130,7 +130,8 @@ machine view_conflicts_assigned(
     view: u16,
     other_idx: u64
 ) -> bool
-    terminates?
+    requires other_idx <= dom_len
+    terminates by dom_len - other_idx
 {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || other_idx >= assigned_views.length
             || dom_idx >= domains.length) {
@@ -201,7 +202,8 @@ machine select_next_domain_loop(
     idx: u64,
     best: SelectBest
 ) -> SelectBest
-    terminates?
+    requires idx <= dom_len
+    terminates by dom_len - idx
 {
     transition (idx >= dom_len || idx >= domains.length || idx >= assigned_flags.length) {
         true -> best,
@@ -250,8 +252,8 @@ machine count_guaranteed_affinities(
     assigned_views: @[u16],
     acc: u64
 ) -> u64
-    requires acc <= idx
-    terminates?
+    requires idx <= edge_len && acc <= idx
+    terminates by edge_len - idx
 {
     transition (idx >= edge_len || idx >= edges.length) {
         true -> acc,
@@ -293,7 +295,8 @@ machine neighbor_would_strand(
     cand_view: u16,
     other_idx: u64
 ) -> bool
-    terminates?
+    requires other_idx <= dom_len
+    terminates by dom_len - other_idx
 {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || dom_idx >= domains.length) {
         true -> false,
@@ -337,8 +340,8 @@ machine count_viable_excluding_view(
     c_offset: u64,
     acc: u64
 ) -> u64
-    requires acc <= c_offset
-    terminates?
+    requires c_offset <= cand_pool.length && acc <= c_offset
+    terminates by cand_pool.length - c_offset
 {
     transition (dom_idx >= domains.length) {
         true -> acc,
@@ -430,7 +433,8 @@ machine choose_best_view_loop(
     c_offset: u64,
     best: ViewChoice
 ) -> ViewChoice
-    terminates?
+    requires c_offset <= cand_pool.length
+    terminates by cand_pool.length - c_offset
 {
     transition (dom_idx >= domains.length) {
         true -> best,
@@ -516,7 +520,8 @@ machine clear_flags_loop(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= flags.length) {
         true -> {
@@ -539,7 +544,7 @@ machine assign_domains_loop(
     assigned_views: @mutable [u16],
     remaining: u64
 ) -> AssignResult
-    terminates?
+    terminates by remaining
 {
     transition (remaining == 0u64) {
         true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
@@ -613,9 +618,7 @@ public machine assign_segment_homes(
     edge_len: u64,
     assigned_flags: @mutable [bool],
     assigned_views: @mutable [u16]
-) -> AssignResult
-    terminates?
-{
+) -> AssignResult {
     clear_flags_loop(assigned_flags, dom_len, 0u64);
     assign_domains_loop(domains, dom_len, cand_pool, view_masks, edges, edge_len, assigned_flags, assigned_views, dom_len)
 }
@@ -627,8 +630,6 @@ public machine domain_has_nonempty_candidate(
     right: @[u16],
     r_start: u64,
     r_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     |fpsr|::has_nonempty_intersection(left, l_start, l_len, 0u64, right, r_start, r_len)
 }

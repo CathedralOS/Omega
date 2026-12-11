@@ -33,15 +33,13 @@ public trait AdmissionTests {
     machine run(
         bufs: @mutable AdmissionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AdmissionTestFn = machine(bufs: @mutable AdmissionTestBufs) crashes? Trap terminates?;
+public data AdmissionTestFn = machine(bufs: @mutable AdmissionTestBufs) crashes? Trap;
 
 public machine with_admission_bufs<const Test: AdmissionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: AdmissionTestBufs;
     Test(@mutable bufs);
@@ -66,7 +64,6 @@ public machine test_allocator_availability_materialization_and_allowlist(
 )
     satisfies AdmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
@@ -191,7 +188,6 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
 )
     satisfies AdmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.constraints[0u64] = |fv|::VirtualFixedConstraint {
         site_kind: |fv|::SITE_ENTRY,
@@ -282,7 +278,6 @@ public machine test_allocation_legality_spans_reuse_and_counts(
 )
     satisfies AdmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;
@@ -396,7 +391,6 @@ public machine test_legality_policies_caller_saved_and_custody(
 )
     satisfies AdmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.all_units[0u64] = 0u16;
     bufs.all_units[1u64] = 1u16;

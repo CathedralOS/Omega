@@ -2,8 +2,7 @@ use liveness_flow.omg as lf;
 
 public trait LivenessFlowTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -33,7 +32,6 @@ machine require_ok(
 public machine test_multiword_loop_and_edge_substitution()
     satisfies LivenessFlowTests::run
     crashes? Trap
-    terminates?
 {
     let edge_offsets: [u32; 4] = [0u32, 1u32, 3u32, 3u32];
     let edge_targets: [u32; 3] = [1u32, 1u32, 2u32];
@@ -117,7 +115,6 @@ public machine test_multiword_loop_and_edge_substitution()
 public machine test_invalid_live_register_rejected()
     satisfies LivenessFlowTests::run
     crashes? Trap
-    terminates?
 {
     let edge_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let edge_targets: [u32; 1] = [1u32];
@@ -186,7 +183,6 @@ public machine test_invalid_live_register_rejected()
 public machine test_sorted_unit_union_diff_and_incoming_arg()
     satisfies LivenessFlowTests::run
     crashes? Trap
-    terminates?
 {
     let exit_units: [u16; 4] = [10u16, 130u16, 140u16, 200u16];
     let kills: [u16; 2] = [130u16, 190u16];

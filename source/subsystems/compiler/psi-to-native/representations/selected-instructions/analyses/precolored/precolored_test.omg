@@ -24,15 +24,13 @@ public trait PrecoloredTests {
     machine run(
         bufs: @mutable PrecoloredTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PrecoloredTestFn = machine(bufs: @mutable PrecoloredTestBufs) crashes? Trap terminates?;
+public data PrecoloredTestFn = machine(bufs: @mutable PrecoloredTestBufs) crashes? Trap;
 
 public machine with_precolored_bufs<const Test: PrecoloredTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PrecoloredTestBufs;
     Test(@mutable bufs);
@@ -57,7 +55,6 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
 )
     satisfies PrecoloredTests::run
     crashes? Trap
-    terminates?
 {
     bufs.frags[0u64] = |fpi|::LiveFragmentRow { virtual_register: 1u32, block: 0u32, start: 0u32, end: 10u32 };
     bufs.cand_pool[0u64] = 3u16;
@@ -164,7 +161,6 @@ public machine test_split_requirements_partition_and_unique_transition(
 )
     satisfies PrecoloredTests::run
     crashes? Trap
-    terminates?
 {
     // Span 0: [0, 4) -> [1, 2]; Span 1: [4, 7) -> [2]; Span 2: [7, 10) -> [3] (cut at 7!)
     bufs.cand_pool[0u64] = 1u16;
@@ -271,7 +267,6 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
 )
     satisfies PrecoloredTests::run
     crashes? Trap
-    terminates?
 {
     // 3 views with disjoint footprints
     bufs.view_masks[0u64] = 1u64;

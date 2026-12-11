@@ -85,7 +85,8 @@ machine has_early_clobber_loop(
     operand: u16,
     vreg: u32
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= early.length) {
         true -> false,
@@ -103,9 +104,7 @@ public machine reject_early_clobber_fixed(
     c: FixedConstraintRow,
     early: @[EarlyClobberRow],
     early_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (c.site_tag == SITE_OPERAND && c.access == ACCESS_DEF) {
         true -> has_early_clobber_loop(early, early_len, 0u64, c.instruction, c.operand, c.virtual_register),
         false -> false
@@ -118,7 +117,8 @@ machine first_fragment_start_for_vreg(
     idx: u64,
     vreg: u32
 ) -> ResolvedPoint
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= frags.length) {
         true -> ResolvedPoint {
@@ -145,7 +145,8 @@ machine find_unique_fragment_block(
     found_count: u64,
     found_block: u32
 ) -> ResolvedPoint
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= frags.length) {
         true -> {
@@ -181,9 +182,7 @@ public machine resolve_point(
     c: FixedConstraintRow,
     frags: @[LiveFragmentRow],
     frag_len: u64
-) -> ResolvedPoint
-    terminates?
-{
+) -> ResolvedPoint {
     transition (c.site_tag == SITE_ENTRY) {
         true -> {
             let first: ResolvedPoint = first_fragment_start_for_vreg(frags, frag_len, 0u64, c.virtual_register);
@@ -208,7 +207,8 @@ machine require_view_loop(
     found_count: u64,
     found_idx: u64
 ) -> u8
-    terminates?
+    requires idx <= span_len
+    terminates by span_len - idx
 {
     transition (idx >= span_len || idx >= spans.length) {
         true -> {
@@ -246,9 +246,7 @@ public machine require_view(
     block: u32,
     point: u32,
     view: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     require_view_loop(spans, span_len, cand_pool, 0u64, vreg, block, point, view, 0u64, 0u64)
 }
 
@@ -304,7 +302,7 @@ machine insert_interval_step(
     pos: u64
 )
     requires pos < rows.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -331,7 +329,7 @@ machine sort_intervals_loop(
     idx: u64
 )
     requires len <= rows.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -357,7 +355,8 @@ machine derive_intervals_loop(
     out: @mutable [FixedPrecoloredInterval],
     out_len: u64
 ) -> DeriveIntervalsResult
-    terminates?
+    requires idx <= c_len
+    terminates by c_len - idx
 {
     transition (idx >= c_len || idx >= constraints.length) {
         true -> {
@@ -487,8 +486,6 @@ public machine derive_fixed_precolored_intervals(
     early: @[EarlyClobberRow],
     early_len: u64,
     out: @mutable [FixedPrecoloredInterval]
-) -> DeriveIntervalsResult
-    terminates?
-{
+) -> DeriveIntervalsResult {
     derive_intervals_loop(constraints, c_len, 0u64, frags, frag_len, spans, span_len, cand_pool, early, early_len, out, 0u64)
 }

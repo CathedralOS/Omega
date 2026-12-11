@@ -26,9 +26,7 @@ public data CustodyReceipt [copy] {
 public machine build_unit_bitset128(
     units: @[u16],
     len: u64
-) -> UnitBitset128
-    terminates?
-{
+) -> UnitBitset128 {
     build_unit_bitset128_loop(units, len, 0u64, UnitBitset128 { lo: 0u64, hi: 0u64 })
 }
 
@@ -64,7 +62,8 @@ machine build_unit_bitset128_loop(
     idx: u64,
     acc: UnitBitset128
 ) -> UnitBitset128
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || idx >= units.length) {
         true -> acc,
@@ -79,9 +78,7 @@ public machine unit_in_bitset128(
     units: @[u16],
     len: u64,
     unit: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (unit < 64u16) {
         true -> {
             (bits.lo & bit_u64(unit)) != 0u64
@@ -106,7 +103,8 @@ machine all_units_in_caller_saved(
     sorted_caller_saved: @[u16],
     cs_len: u64
 ) -> bool
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     transition (offset >= len) {
         true -> true,
@@ -131,9 +129,7 @@ public machine select_frameless_leaf_caller_saved_views(
     sorted_caller_saved: @[u16],
     cs_len: u64,
     out_views: @mutable [u16]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let bits: UnitBitset128 = build_unit_bitset128(sorted_caller_saved, cs_len);
     select_caller_saved_loop(views, view_len, 0u64, all_units, bits, sorted_caller_saved, cs_len, out_views, 0u64)
 }
@@ -149,7 +145,8 @@ machine select_caller_saved_loop(
     out_views: @mutable [u16],
     out_len: u64
 ) -> u64
-    terminates?
+    requires idx <= view_len
+    terminates by view_len - idx
 {
     transition (idx >= view_len || idx >= views.length) {
         true -> out_len,
@@ -175,7 +172,8 @@ machine slice_contains_u16(
     offset: u64,
     needle: u16
 ) -> bool
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     transition (offset >= len || start > buf.length || offset >= buf.length - start) {
         true -> false,
@@ -199,7 +197,8 @@ machine units_disjoint_from_reserved_and_owner(
     owner_u_start: u64,
     owner_u_len: u64
 ) -> bool
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     transition (offset >= len) {
         true -> true,
@@ -238,9 +237,7 @@ public machine select_views_withholding_owner(
     owner_u_start: u64,
     owner_u_len: u64,
     out_views: @mutable [u16]
-) -> u64
-    terminates?
-{
+) -> u64 {
     select_withholding_owner_loop(views, view_len, 0u64, all_units, reserved, reserved_len, owner_u_start, owner_u_len, out_views, 0u64)
 }
 
@@ -256,7 +253,8 @@ machine select_withholding_owner_loop(
     out_views: @mutable [u16],
     out_len: u64
 ) -> u64
-    terminates?
+    requires idx <= view_len
+    terminates by view_len - idx
 {
     transition (idx >= view_len || idx >= views.length) {
         true -> out_len,

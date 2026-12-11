@@ -54,39 +54,38 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
-        false -> binary_search_u16_slice_loop(buf, start, 0u64, len, needle)
+        false -> binary_search_u16_slice_loop(buf, start, start + len, needle, len)
     }
 }
 
 machine binary_search_u16_slice_loop(
     buf: @[u16],
-    start: u64,
     lo: u64,
     hi: u64,
-    needle: u16
+    needle: u16,
+    remaining: u64
 ) -> bool
-    terminates?
+    requires lo <= hi && hi <= buf.length
+    terminates by remaining
 {
-    transition (lo >= hi || start > buf.length || hi > buf.length - start) {
-        true -> false,
-        false -> {
+    transition (lo < hi && remaining > 0u64) {
+        true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let val: u16 = buf[start + mid];
+            let val: u16 = buf[mid];
             transition (val == needle) {
                 true -> true,
                 false -> {
                     transition (val < needle) {
-                        true -> binary_search_u16_slice_loop(buf, start, mid + 1u64, hi, needle),
-                        false -> binary_search_u16_slice_loop(buf, start, lo, mid, needle)
+                        true -> binary_search_u16_slice_loop(buf, mid + 1u64, hi, needle, remaining - 1u64),
+                        false -> binary_search_u16_slice_loop(buf, lo, mid, needle, remaining - 1u64)
                     }
                 }
             }
-        }
+        },
+        false -> false
     }
 }
 
@@ -99,8 +98,8 @@ machine find_cut_interval_loop(
     found_count: u64,
     found_idx: u64
 ) -> CutBoundaryResult
-    requires found_count <= idx
-    terminates?
+    requires idx <= fixed_len && found_count <= idx
+    terminates by fixed_len - idx
 {
     transition (idx >= fixed_len || idx >= fixed.length) {
         true -> {
@@ -137,9 +136,7 @@ public machine check_cut_boundary(
     fixed_len: u64,
     span: |fpi|::LegalitySpanRow,
     cand_pool: @[u16]
-) -> CutBoundaryResult
-    terminates?
-{
+) -> CutBoundaryResult {
     let found: CutBoundaryResult = find_cut_interval_loop(fixed, fixed_len, 0u64, span.block, span.start, 0u64, 0u64);
     transition (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
         true -> found,
@@ -190,8 +187,8 @@ machine count_matching_transitions_loop(
     dest_view: u16,
     matches: u64
 ) -> u64
-    requires matches <= idx
-    terminates?
+    requires idx <= t_len && matches <= idx
+    terminates by t_len - idx
 {
     transition (idx >= t_len || idx >= transitions.length) {
         true -> matches,
@@ -215,9 +212,7 @@ public machine require_unique_transition(
     src_len: u64,
     target: |fpi|::FixedPrecoloredInterval,
     dest_view: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     count_matching_transitions_loop(transitions, t_len, 0u64, source_views, src_start, src_len, target, dest_view, 0u64) == 1u64
 }
 
@@ -229,15 +224,31 @@ public machine has_nonempty_intersection(
     right: @[u16],
     r_start: u64,
     r_len: u64
-) -> bool
-    terminates?
-{
-    transition (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {
-        true -> false,
-        false -> {
-            transition (binary_search_u16_slice(right, r_start, r_len, left[l_start + offset])) {
-                true -> true,
-                false -> has_nonempty_intersection(left, l_start, l_len, offset + 1u64, right, r_start, r_len)
+) -> bool {
+    transition (offset < l_len) {
+        true -> has_nonempty_intersection_loop(left, l_start, l_len, offset, right, r_start, r_len),
+        false -> false
+    }
+
+    machine has_nonempty_intersection_loop(
+        left: @[u16],
+        l_start: u64,
+        l_len: u64,
+        offset: u64,
+        right: @[u16],
+        r_start: u64,
+        r_len: u64
+    ) -> bool
+        requires offset <= l_len
+        terminates by l_len - offset
+    {
+        transition (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {
+            true -> false,
+            false -> {
+                transition (binary_search_u16_slice(right, r_start, r_len, left[l_start + offset])) {
+                    true -> true,
+                    false -> has_nonempty_intersection_loop(left, l_start, l_len, offset + 1u64, right, r_start, r_len)
+                }
             }
         }
     }
@@ -252,8 +263,8 @@ machine retain_intersection_loop(
     r_start: u64,
     r_len: u64
 ) -> u64
-    requires write_idx <= read_idx && shared_len <= shared.length
-    terminates?
+    requires read_idx <= shared_len && write_idx <= read_idx && shared_len <= shared.length
+    terminates by shared_len - read_idx
 {
     transition (read_idx >= shared_len) {
         true -> write_idx,
@@ -291,7 +302,8 @@ machine copy_u16_slice_loop(
     dst: @mutable [u16],
     dst_start: u64
 ) -> u64
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     transition (offset >= len || src_start > src.length || offset >= src.length - src_start || dst_start > dst.length || offset >= dst.length - dst_start) {
         true -> offset,
@@ -315,9 +327,7 @@ public machine partition_fragment_spans(
     shared_scratch: @mutable [u16],
     out_segments: @mutable [SourceSegment],
     out_pool: @mutable [u16]
-) -> PartitionResult
-    terminates?
-{
+) -> PartitionResult {
     transition (span_len == 0u64 || span_start >= spans.length) {
         true -> PartitionResult {
                 status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
@@ -376,7 +386,8 @@ machine partition_spans_loop(
     out_pool: @mutable [u16],
     pool_len: u64
 ) -> PartitionResult
-    terminates?
+    requires offset <= span_len
+    terminates by span_len - offset
 {
     transition (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
         true -> {

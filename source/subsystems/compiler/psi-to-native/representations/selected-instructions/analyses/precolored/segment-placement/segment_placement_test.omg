@@ -2,8 +2,7 @@ use segment_placement.omg as sp;
 
 public trait SegmentPlacementTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -26,7 +25,6 @@ machine require_ok(
 public machine test_propagate_forced_detects_stranding_chain()
     satisfies SegmentPlacementTests::run
     crashes? Trap
-    terminates?
 {
     let conflicts: [|sp|::ConflictEntry; 2] = [
         |sp|::ConflictEntry {
@@ -83,7 +81,6 @@ public machine test_propagate_forced_detects_stranding_chain()
 public machine test_clique_hall_bound_detection()
     satisfies SegmentPlacementTests::run
     crashes? Trap
-    terminates?
 {
     // Mutual conflicts among 0, 1, 2:
     let conflict_masks: [u64; 3] = [6u64, 5u64, 3u64];
@@ -102,7 +99,6 @@ public machine test_clique_hall_bound_detection()
 public machine test_coalescing_stolen_view_tiebreak()
     satisfies SegmentPlacementTests::run
     crashes? Trap
-    terminates?
 {
     let edges: [|sp|::AffinityEdge; 1] = [|sp|::AffinityEdge { lower: 1u32, upper: 2u32 }];
     let conflict_masks: [u64; 3] = [2u64, 1u64, 0u64];

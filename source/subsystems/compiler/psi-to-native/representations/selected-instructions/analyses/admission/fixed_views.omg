@@ -46,39 +46,38 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
-        false -> binary_search_u16_slice_loop(buf, start, 0u64, len, needle)
+        false -> binary_search_u16_slice_loop(buf, start, start + len, needle, len)
     }
 }
 
 machine binary_search_u16_slice_loop(
     buf: @[u16],
-    start: u64,
     lo: u64,
     hi: u64,
-    needle: u16
+    needle: u16,
+    remaining: u64
 ) -> bool
-    terminates?
+    requires lo <= hi && hi <= buf.length
+    terminates by remaining
 {
-    transition (lo >= hi || start > buf.length || hi > buf.length - start) {
-        true -> false,
-        false -> {
+    transition (lo < hi && remaining > 0u64) {
+        true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let val: u16 = buf[start + mid];
+            let val: u16 = buf[mid];
             transition (val == needle) {
                 true -> true,
                 false -> {
                     transition (val < needle) {
-                        true -> binary_search_u16_slice_loop(buf, start, mid + 1u64, hi, needle),
-                        false -> binary_search_u16_slice_loop(buf, start, lo, mid, needle)
+                        true -> binary_search_u16_slice_loop(buf, mid + 1u64, hi, needle, remaining - 1u64),
+                        false -> binary_search_u16_slice_loop(buf, lo, mid, needle, remaining - 1u64)
                     }
                 }
             }
-        }
+        },
+        false -> false
     }
 }
 
@@ -90,7 +89,8 @@ machine scan_pinned_owner(
     owner: u16,
     has_entry: bool
 ) -> bool
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     transition (offset >= len) {
         true -> has_entry,
@@ -121,9 +121,7 @@ public machine pinned_execution_owner(
     constraints: @[VirtualFixedConstraint],
     c_start: u64,
     c_len: u64
-) -> FixedViewResult
-    terminates?
-{
+) -> FixedViewResult {
     transition (!has_owner || c_len == 0u64) {
         true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
         false -> {
@@ -171,9 +169,7 @@ public machine for_early_clobber(
     c_start: u64,
     c_len: u64,
     early: EarlyClobberDesc
-) -> FixedViewResult
-    terminates?
-{
+) -> FixedViewResult {
     for_early_clobber_loop(constraints, c_start, c_len, 0u64, early, FixedViewResult { status: FIXED_NONE, view: 0u16 })
 }
 
@@ -185,7 +181,8 @@ machine for_early_clobber_loop(
     early: EarlyClobberDesc,
     acc: FixedViewResult
 ) -> FixedViewResult
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len) {
         true -> acc,
@@ -215,9 +212,7 @@ public machine at_live_point(
     has_entry: bool,
     entry_block: u32,
     entry_point: u32
-) -> FixedViewResult
-    terminates?
-{
+) -> FixedViewResult {
     transition (c_len == 0u64) {
         true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
         false ->
@@ -248,7 +243,8 @@ machine at_live_point_loop(
     entry_point: u32,
     acc: FixedViewResult
 ) -> FixedViewResult
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len) {
         true -> acc,
@@ -286,7 +282,7 @@ machine shift_right_u16(
     pos: u64,
     stop: u64
 )
-    terminates?
+    terminates by pos
 {
     transition (pos <= stop || pos >= buf.length) {
         true -> {
@@ -304,8 +300,8 @@ machine insert_sorted_find(
     idx: u64,
     val: u16
 ) -> u64
-    requires len < buf.length
-    terminates?
+    requires idx <= len && len < buf.length
+    terminates by len - idx
 {
     transition (idx >= len || idx >= buf.length) {
         true -> {
@@ -340,9 +336,7 @@ machine insert_sorted_unique_u16(
     buf: @mutable [u16],
     len: u64,
     val: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (len >= buf.length) {
         true -> len,
         false -> insert_sorted_find(buf, len, 0u64, val)
@@ -357,7 +351,8 @@ machine collect_distinct_views(
     scratch: @mutable [u16],
     count: u64
 ) -> u64
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len) {
         true -> count,
@@ -381,7 +376,8 @@ machine emit_transitions_for_constraint(
     out: @mutable [EntryFixedViewTransition],
     out_len: u64
 ) -> u64
-    terminates?
+    requires p_idx <= pinned_len
+    terminates by pinned_len - p_idx
 {
     transition (p_idx >= pinned_len || p_idx >= pinned.length) {
         true -> out_len,
@@ -415,7 +411,8 @@ machine emit_transitions_loop(
     out: @mutable [EntryFixedViewTransition],
     out_len: u64
 ) -> u64
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len) {
         true -> out_len,
@@ -444,7 +441,8 @@ machine has_two_distinct_views(
     offset: u64,
     first_view: u16
 ) -> bool
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len) {
         true -> false,
@@ -468,9 +466,7 @@ public machine entry_transitions(
     c_len: u64,
     pinned_scratch: @mutable [u16],
     out: @mutable [EntryFixedViewTransition]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (c_len < 2u64 || c_start >= constraints.length) {
         true -> 0u64,
         false -> {

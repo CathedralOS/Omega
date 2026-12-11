@@ -75,7 +75,7 @@ machine insert_home_step(
     pos: u64
 )
     requires pos < homes.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -102,7 +102,7 @@ machine sort_homes_loop(
     idx: u64
 )
     requires len <= homes.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -120,7 +120,7 @@ machine has_duplicate_home_loop(
     idx: u64
 ) -> bool
     requires len <= homes.length && idx >= 1u64 && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -138,7 +138,6 @@ public machine build_sorted_home_index(
     len: u64
 ) -> u32
     requires len <= homes.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> RW_OK,
@@ -159,7 +158,7 @@ machine find_home_loop(
     idx: u64
 ) -> u64
     requires len <= homes.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> len,
@@ -177,7 +176,7 @@ public machine popcount_u64_loop(
     acc: u64
 ) -> u64
     requires acc <= 64u64
-    terminates?
+    terminates by 64u64 - acc
 {
     transition (bits == 0u64 || acc >= 64u64) {
         true -> acc,
@@ -197,7 +196,7 @@ machine scan_operands_loop(
     state: TraversalCounters
 ) -> TraversalCounters
     requires op_count <= operands.length && home_count <= homes.length && view_count <= views.length && idx <= op_count
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count || state.status != RW_OK) {
         true -> state,
@@ -345,7 +344,7 @@ machine scan_implicits_loop(
     state: TraversalCounters
 ) -> TraversalCounters
     requires inst_count <= implicits.length && idx <= inst_count
-    terminates?
+    terminates by inst_count - idx
 {
     transition (idx >= inst_count || state.status != RW_OK) {
         true -> state,
@@ -407,7 +406,6 @@ public machine walk_function_writes(
     callee_saved_mask: u64
 ) -> TraversalCounters
     requires op_count <= operands.length && inst_count <= implicits.length && home_count <= homes.length && view_count <= views.length
-    terminates?
 {
     transition (function_machine != homes_machine) {
         true ->
@@ -481,9 +479,7 @@ public machine walk_function_writes(
 
 public machine traversal_usage(
     state: TraversalCounters
-) -> |wa|::WorkOutcome
-    terminates?
-{
+) -> |wa|::WorkOutcome {
     let mod_units: u64 = popcount_u64_loop(state.modified_units_mask, 0u64);
     let s1: |wa|::CheckedU64 = |wa|::checked_add_u64(state.function_count, state.block_count);
     let s2: |wa|::CheckedU64 = |wa|::checked_add_u64(s1.value, state.instruction_count);
