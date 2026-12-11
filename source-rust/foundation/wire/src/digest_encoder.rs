@@ -18,8 +18,8 @@ impl DomainDigestEncoder {
         self.0.update(&[value]);
     }
 
-    pub fn len(&mut self, value: usize) {
-        self.0.update(&(value as u64).to_le_bytes());
+    pub fn len(&mut self, field_length: usize) {
+        self.0.update(&(field_length as u64).to_le_bytes());
     }
 
     pub fn u16(&mut self, value: u16) {
@@ -53,10 +53,10 @@ impl DomainDigestEncoder {
         self.bytes(value.as_bytes());
     }
 
-    pub fn strings(&mut self, values: &[String]) {
-        self.len(values.len());
-        for value in values {
-            self.string(value);
+    pub fn strings(&mut self, strings: &[String]) {
+        self.len(strings.len());
+        for string in strings {
+            self.string(string);
         }
     }
 
@@ -88,10 +88,10 @@ pub fn content_identity(content: &[u8]) -> [u8; 32] {
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = Vec::with_capacity(bytes.len() * 2);
+    let mut hex_bytes = Vec::with_capacity(bytes.len() * 2);
     for &byte in bytes {
-        out.push(DIGITS[(byte >> 4) as usize]);
-        out.push(DIGITS[(byte & 0xf) as usize]);
+        hex_bytes.push(DIGITS[(byte >> 4) as usize]);
+        hex_bytes.push(DIGITS[(byte & 0xf) as usize]);
     }
-    String::from_utf8(out).expect("hex digest is valid ASCII")
+    String::from_utf8(hex_bytes).expect("hex digest is valid ASCII")
 }
