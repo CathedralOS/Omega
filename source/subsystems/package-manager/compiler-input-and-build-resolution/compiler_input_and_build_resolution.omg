@@ -54,7 +54,9 @@ public machine resolve_scope_root_role(
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -66,12 +68,13 @@ machine relax_edges_loop(
     count: u64,
     idx: u64,
     scope_root_id: u64,
-    visited_mask: u64,
-    rem: u64
+    visited_mask: u64
 ) -> u64
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> visited_mask,
         false -> {
             let e: ScopeEdge = edges[idx];
@@ -80,8 +83,8 @@ machine relax_edges_loop(
             let req_visited: bool = (visited_mask & req_bit) != 0u64;
             let visible: bool = edge_visible_in_scope(e.is_product, e.requester, scope_root_id);
             transition (req_visited && visible) {
-                true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit, rem - 1u64),
-                false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask, rem - 1u64)
+                true -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask | tgt_bit),
+                false -> relax_edges_loop(edges, count, idx + 1u64, scope_root_id, visited_mask)
             }
         }
     }
@@ -92,17 +95,19 @@ machine reachability_fixpoint_loop(
     count: u64,
     scope_root_id: u64,
     visited_mask: u64,
-    rem: u64
+    round: u64
 ) -> u64
-    terminates by rem
+    requires count <= 8u64
+    requires round <= 8u64
+    terminates by 8u64 - round
 {
-    transition (rem == 0u64) {
+    transition (round >= 8u64) {
         true -> visited_mask,
         false -> {
-            let next_mask: u64 = relax_edges_loop(edges, count, 0u64, scope_root_id, visited_mask, 8u64);
+            let next_mask: u64 = relax_edges_loop(edges, count, 0u64, scope_root_id, visited_mask);
             transition (next_mask == visited_mask) {
                 true -> visited_mask,
-                false -> reachability_fixpoint_loop(edges, count, scope_root_id, next_mask, rem - 1u64)
+                false -> reachability_fixpoint_loop(edges, count, scope_root_id, next_mask, round + 1u64)
             }
         }
     }
@@ -115,7 +120,7 @@ public machine compute_reachable_scope(
 ) -> u64 {
     let count: u64 = cap_u64(raw_count, 8u64);
     let init_mask: u64 = 1u64 << (scope_root_id & 7u64);
-    reachability_fixpoint_loop(edges, count, scope_root_id, init_mask, 8u64)
+    reachability_fixpoint_loop(edges, count, scope_root_id, init_mask, 0u64)
 }
 
 public machine plan_root_binding_reuse(

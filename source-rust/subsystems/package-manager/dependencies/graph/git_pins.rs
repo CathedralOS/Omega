@@ -87,7 +87,7 @@ impl<'a> GitDependencyPins<'a> {
         acquisition: GitExactRevisionAcquisition,
     ) -> Result<Self, GitDependencyPinsError> {
         let mut updates_strictly_ascending = true;
-        let mut seen_updates: Option<std::collections::BTreeSet<&PackageKey>> = None;
+        let mut seen_updates: Option<Vec<&PackageKey>> = None;
         for (index, package) in updates.iter().enumerate() {
             if !accepted
                 .execution_source_graphs()
@@ -170,7 +170,7 @@ fn is_duplicate_package<'a, K: Ord>(
     items: &'a [K],
     index: usize,
     strictly_ascending: &mut bool,
-    seen: &mut Option<std::collections::BTreeSet<&'a K>>,
+    seen: &mut Option<Vec<&'a K>>,
 ) -> bool {
     if index == 0 {
         return false;
@@ -185,8 +185,15 @@ fn is_duplicate_package<'a, K: Ord>(
     }
     *strictly_ascending = false;
     if items.len() > 16 {
-        let key_set = seen.get_or_insert_with(|| items[..index].iter().collect());
-        !key_set.insert(current)
+        // `items[..index]` is strictly ascending when `seen` is first populated.
+        let sorted = seen.get_or_insert_with(|| items[..index].iter().collect());
+        match sorted.binary_search(&current) {
+            Ok(_) => true,
+            Err(pos) => {
+                sorted.insert(pos, current);
+                false
+            }
+        }
     } else {
         items[..index].contains(current)
     }

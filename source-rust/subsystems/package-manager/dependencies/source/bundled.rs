@@ -30,59 +30,7 @@ impl BundledPackages {
             .tree()
             .read_to_string(Path::new(toolchain_library::PACKAGE_CATALOG))
             .map_err(|error| format!("cannot read installed package catalog: {error}"))?;
-        let mut directories: Vec<(PackageName, SourceRelativePath)> = Vec::new();
-        let mut out_of_order_directories: Option<
-            std::collections::BTreeMap<PackageName, SourceRelativePath>,
-        > = None;
-        let mut seen_paths: std::collections::HashSet<std::borrow::Cow<'_, str>> =
-            std::collections::HashSet::new();
-        for (row_index, line) in text.lines().enumerate() {
-            let (raw_name, raw_directory) = line
-                .split_once('\t')
-                .ok_or_else(|| format!("invalid bundled package catalog row {}", row_index + 1))?;
-            let name = PackageName::parse(raw_name)?;
-            let directory =
-                SourceRelativePath::parse(raw_directory).map_err(|error| error.to_string())?;
-            let path_key = if directory.as_str() == raw_directory {
-                std::borrow::Cow::Borrowed(raw_directory)
-            } else {
-                std::borrow::Cow::Owned(directory.as_str().to_owned())
-            };
-            if !seen_paths.insert(path_key) {
-                return Err(format!(
-                    "duplicate directory or name in bundled package catalog row {}",
-                    row_index + 1
-                ));
-            }
-            if let Some(directory_map) = out_of_order_directories.as_mut() {
-                if directory_map.insert(name, directory).is_some() {
-                    return Err(format!(
-                        "duplicate directory or name in bundled package catalog row {}",
-                        row_index + 1
-                    ));
-                }
-            } else if directories.last().is_none_or(|(last, _)| last < &name) {
-                directories.push((name, directory));
-            } else if directories.last().is_some_and(|(last, _)| last == &name) {
-                return Err(format!(
-                    "duplicate directory or name in bundled package catalog row {}",
-                    row_index + 1
-                ));
-            } else {
-                let mut directory_map: std::collections::BTreeMap<_, _> =
-                    directories.drain(..).collect();
-                if directory_map.insert(name, directory).is_some() {
-                    return Err(format!(
-                        "duplicate directory or name in bundled package catalog row {}",
-                        row_index + 1
-                    ));
-                }
-                out_of_order_directories = Some(directory_map);
-            }
-        }
-        if let Some(directory_map) = out_of_order_directories {
-            directories = directory_map.into_iter().collect();
-        }
+        let directories = parse_bundled_catalog(&text)?;
         Ok(Self {
             capture,
             library,
@@ -204,5 +152,82 @@ impl AcquiredBuildSource {
         }
         self.limits = limits;
         Ok(())
+    }
+}
+
+fn parse_bundled_catalog(text: &str) -> Result<Vec<(PackageName, SourceRelativePath)>, String> {
+    let mut directories: Vec<(PackageName, SourceRelativePath)> = Vec::new();
+    let mut seen_paths: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+    for (row_index, line) in text.lines().enumerate() {
+        let (raw_name, raw_directory) = line
+            .split_once('\t')
+            .ok_or_else(|| format!("invalid bundled package catalog row {}", row_index + 1))?;
+        let name = PackageName::parse(raw_name)?;
+        let directory =
+            SourceRelativePath::parse(raw_directory).map_err(|error| error.to_string())?;
+        let path_key = if directory.as_str() == raw_directory {
+            std::borrow::Cow::Borrowed(raw_directory)
+        } else {
+            std::borrow::Cow::Owned(directory.as_str().to_owned())
+        };
+        if seen_paths
+            .last()
+            .is_none_or(|last| last.as_ref() < path_key.as_ref())
+        {
+            seen_paths.push(path_key);
+        } else {
+            match seen_paths.binary_search_by(|candidate| candidate.as_ref().cmp(path_key.as_ref()))
+            {
+                Ok(_) => {
+                    return Err(format!(
+                        "duplicate directory or name in bundled package catalog row {}",
+                        row_index + 1
+                    ));
+                }
+                Err(pos) => seen_paths.insert(pos, path_key),
+            }
+        }
+        if directories.last().is_none_or(|(last, _)| last < &name) {
+            directories.push((name, directory));
+        } else {
+            match directories.binary_search_by(|(candidate, _)| candidate.cmp(&name)) {
+                Ok(_) => {
+                    return Err(format!(
+                        "duplicate directory or name in bundled package catalog row {}",
+                        row_index + 1
+                    ));
+                }
+                Err(pos) => directories.insert(pos, (name, directory)),
+            }
+        }
+    }
+    Ok(directories)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_bundled_catalog;
+
+    #[test]
+    fn parse_bundled_catalog_sorts_out_of_order_rows_and_rejects_duplicates() {
+        let sorted = parse_bundled_catalog("alpha\tpackages/alpha\nbeta\tpackages/beta\n").unwrap();
+        assert_eq!(sorted.len(), 2);
+        assert_eq!(sorted[0].0.as_str(), "alpha");
+        assert_eq!(sorted[1].0.as_str(), "beta");
+
+        let reordered =
+            parse_bundled_catalog("zeta\tpackages/zeta\nalpha\tpackages/alpha\n").unwrap();
+        assert_eq!(reordered.len(), 2);
+        assert_eq!(reordered[0].0.as_str(), "alpha");
+        assert_eq!(reordered[1].0.as_str(), "zeta");
+
+        let dup_name =
+            parse_bundled_catalog("beta\tpackages/b1\nalpha\tpackages/a\nbeta\tpackages/b2\n")
+                .unwrap_err();
+        assert!(dup_name.contains("row 3"), "{dup_name}");
+
+        let dup_dir =
+            parse_bundled_catalog("alpha\tpackages/shared\nbeta\tpackages/shared\n").unwrap_err();
+        assert!(dup_dir.contains("row 2"), "{dup_dir}");
     }
 }
