@@ -1339,6 +1339,7 @@ pub fn x86_64_register_constraint_catalog(
             .clobbers
             .extend(view(name).units.iter().copied());
     }
+    streaming_copy.clobbers = sorted_units(streaming_copy.clobbers);
     constraints.push(streaming_copy);
     constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),
