@@ -1,0 +1,342 @@
+use {omega}/language/core/math/nat.omg;
+
+// Punctuation classes for bare-binding terminators, membership connectors,
+// and static-argument terminators.
+public const PUNCTUATION_OTHER: u64 = 0u64;
+public const PUNCTUATION_COMMA: u64 = 1u64;
+public const PUNCTUATION_RIGHT_PAREN: u64 = 2u64;
+public const PUNCTUATION_AMPERSAND: u64 = 3u64;
+public const PUNCTUATION_PIPE: u64 = 4u64;
+public const PUNCTUATION_GREATER: u64 = 5u64;
+
+// Word classes excluded from bare-binding pattern heads.
+public const HEAD_WORD_IDENTIFIER: u64 = 0u64;
+public const HEAD_WORD_WILDCARD: u64 = 1u64;
+public const HEAD_WORD_TRUE: u64 = 2u64;
+public const HEAD_WORD_FALSE: u64 = 3u64;
+
+// Membership connector binary operators matching `expressions/membership.rs`.
+public const MEMBERSHIP_CONNECTOR_NONE: u64 = 0u64;
+public const MEMBERSHIP_CONNECTOR_AND: u64 = 1u64;
+public const MEMBERSHIP_CONNECTOR_OR: u64 = 2u64;
+
+// Binding duplicate-check verdicts matching `patterns/rows.rs`.
+public const BINDING_CHECK_VALID: u64 = 0u64;
+public const BINDING_CHECK_DUPLICATE_IN_ARM: u64 = 1u64;
+public const BINDING_CHECK_DUPLICATE_PROOF_SELECTOR: u64 = 2u64;
+public const BINDING_CHECK_DUPLICATE_ACROSS_TUPLE_SUBJECTS: u64 = 3u64;
+
+public data TupleBindingRecord [copy] {
+    subject_index: u64;
+    binding_name_hash: u64;
+}
+
+public machine is_bare_binding_pattern_head(
+    path_member_count: u64,
+    after_path_is_empty: bool,
+    after_path_is_if_keyword: bool,
+    after_path_punctuation: u64,
+    starts_with_identifier: bool,
+    head_word_kind: u64
+) -> bool {
+    let valid_terminator: bool = after_path_is_empty || after_path_is_if_keyword || match after_path_punctuation {
+        // PUNCTUATION_COMMA | PUNCTUATION_RIGHT_PAREN
+        1u64 -> true,
+        2u64 -> true,
+        _ -> false
+    };
+    let excluded_word: bool = match head_word_kind {
+        // HEAD_WORD_WILDCARD | HEAD_WORD_TRUE | HEAD_WORD_FALSE
+        1u64 -> true,
+        2u64 -> true,
+        3u64 -> true,
+        _ -> false
+    };
+    path_member_count == 1u64 && valid_terminator && starts_with_identifier && !excluded_word
+}
+
+public machine classify_membership_connector(
+    punctuation_kind: u64
+) -> u64 {
+    match punctuation_kind {
+        // PUNCTUATION_AMPERSAND
+        3u64 -> MEMBERSHIP_CONNECTOR_AND,
+        // PUNCTUATION_PIPE
+        4u64 -> MEMBERSHIP_CONNECTOR_OR,
+        _ -> MEMBERSHIP_CONNECTOR_NONE
+    }
+}
+
+public machine is_static_argument_terminator(
+    punctuation_kind: u64
+) -> bool {
+    match punctuation_kind {
+        // PUNCTUATION_COMMA | PUNCTUATION_GREATER
+        1u64 -> true,
+        5u64 -> true,
+        _ -> false
+    }
+}
+
+// Validate that all field bindings introduced by a single destructure arm are
+// distinct from one another and from any outcome proof selector bindings.
+public machine validate_arm_bindings(
+    field_binding_hashes: [u64; 12],
+    field_binding_count: u64,
+    selector_binding_hashes: [u64; 6],
+    selector_binding_count: u64
+) -> u64
+    requires field_binding_count <= 12u64
+    requires selector_binding_count <= 6u64
+{
+    transition field_binding_count == 0u64 {
+        true -> {
+            BINDING_CHECK_VALID
+        },
+        false -> {
+            scan_field(field_binding_hashes, field_binding_count, selector_binding_hashes, selector_binding_count, 0u64)
+        }
+    }
+
+    machine scan_field(
+        field_hashes: [u64; 12],
+        field_count: u64,
+        selector_hashes: [u64; 6],
+        selector_count: u64,
+        field_index: u64
+    ) -> u64
+        requires field_count <= 12u64
+        requires selector_count <= 6u64
+        requires field_index <= field_count
+        terminates by (field_count - field_index) -> |nat|::Nat::Descending
+    {
+        transition field_index == field_count {
+            true -> {
+                BINDING_CHECK_VALID
+            },
+            false -> {
+                let current_hash: u64 = field_hashes[field_index];
+                let duplicate_field: bool = contains_hash_in_prefix(field_hashes, field_index, current_hash, 0u64);
+                transition duplicate_field {
+                    true -> {
+                        BINDING_CHECK_DUPLICATE_IN_ARM
+                    },
+                    false -> {
+                        let duplicate_selector: bool = contains_selector_hash(selector_hashes, selector_count, current_hash, 0u64);
+                        transition duplicate_selector {
+                            true -> {
+                                BINDING_CHECK_DUPLICATE_PROOF_SELECTOR
+                            },
+                            false -> {
+                                scan_field(field_hashes, field_count, selector_hashes, selector_count, field_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_hash_in_prefix(
+        field_hashes: [u64; 12],
+        prefix_limit: u64,
+        needle_hash: u64,
+        earlier_index: u64
+    ) -> bool
+        requires prefix_limit <= 12u64
+        requires earlier_index <= prefix_limit
+        terminates by (prefix_limit - earlier_index) -> |nat|::Nat::Descending
+    {
+        transition earlier_index == prefix_limit {
+            true -> {
+                false
+            },
+            false -> {
+                transition field_hashes[earlier_index] == needle_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        contains_hash_in_prefix(field_hashes, prefix_limit, needle_hash, earlier_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_selector_hash(
+        selector_hashes: [u64; 6],
+        selector_count: u64,
+        needle_hash: u64,
+        selector_index: u64
+    ) -> bool
+        requires selector_count <= 6u64
+        requires selector_index <= selector_count
+        terminates by (selector_count - selector_index) -> |nat|::Nat::Descending
+    {
+        transition selector_index == selector_count {
+            true -> {
+                false
+            },
+            false -> {
+                transition selector_hashes[selector_index] == needle_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        contains_selector_hash(selector_hashes, selector_count, needle_hash, selector_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate tuple destructure bindings across multiple subjects with a
+// single-subject fast path matching `parse_tuple_pattern_arm`.
+public machine validate_tuple_destructure_bindings(
+    records: [TupleBindingRecord; 12],
+    record_count: u64,
+    bound_subject_count: u64
+) -> u64
+    requires record_count <= 12u64
+{
+    transition bound_subject_count <= 1u64 || record_count <= 1u64 {
+        true -> {
+            BINDING_CHECK_VALID
+        },
+        false -> {
+            scan_outer(records, record_count, 0u64)
+        }
+    }
+
+    machine scan_outer(
+        entries: [TupleBindingRecord; 12],
+        count: u64,
+        outer_index: u64
+    ) -> u64
+        requires count <= 12u64
+        requires outer_index <= count
+        terminates by (count - outer_index) -> |nat|::Nat::Descending
+    {
+        transition outer_index == count {
+            true -> {
+                BINDING_CHECK_VALID
+            },
+            false -> {
+                let outer_record: TupleBindingRecord = entries[outer_index];
+                let conflict: bool = scan_inner(entries, count, outer_record.subject_index, outer_record.binding_name_hash, outer_index + 1u64);
+                transition conflict {
+                    true -> {
+                        BINDING_CHECK_DUPLICATE_ACROSS_TUPLE_SUBJECTS
+                    },
+                    false -> {
+                        scan_outer(entries, count, outer_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_inner(
+        entries: [TupleBindingRecord; 12],
+        count: u64,
+        outer_subject_index: u64,
+        needle_hash: u64,
+        inner_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires inner_index <= count
+        terminates by (count - inner_index) -> |nat|::Nat::Descending
+    {
+        transition inner_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                let inner_record: TupleBindingRecord = entries[inner_index];
+                transition inner_record.binding_name_hash == needle_hash && inner_record.subject_index != outer_subject_index {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        scan_inner(entries, count, outer_subject_index, needle_hash, inner_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Count how many outer destructure bindings survive shadowing by an inner
+// pattern or block-local `let` binding, without allocating intermediate copies.
+public machine count_unshadowed_bindings(
+    outer_binding_hashes: [u64; 12],
+    outer_binding_count: u64,
+    inner_shadow_hashes: [u64; 6],
+    inner_shadow_count: u64
+) -> u64
+    requires outer_binding_count <= 12u64
+    requires inner_shadow_count <= 6u64
+{
+    scan_outer(outer_binding_hashes, outer_binding_count, inner_shadow_hashes, inner_shadow_count, 0u64, 0u64)
+
+    machine scan_outer(
+        outer_hashes: [u64; 12],
+        outer_count: u64,
+        shadow_hashes: [u64; 6],
+        shadow_count: u64,
+        outer_index: u64,
+        remaining_count: u64
+    ) -> u64
+        requires outer_count <= 12u64
+        requires shadow_count <= 6u64
+        requires outer_index <= outer_count
+        requires remaining_count <= outer_index
+        terminates by (outer_count - outer_index) -> |nat|::Nat::Descending
+    {
+        transition outer_index == outer_count {
+            true -> {
+                remaining_count
+            },
+            false -> {
+                let shadowed: bool = is_shadowed(shadow_hashes, shadow_count, outer_hashes[outer_index], 0u64);
+                transition shadowed {
+                    true -> {
+                        scan_outer(outer_hashes, outer_count, shadow_hashes, shadow_count, outer_index + 1u64, remaining_count)
+                    },
+                    false -> {
+                        scan_outer(outer_hashes, outer_count, shadow_hashes, shadow_count, outer_index + 1u64, remaining_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_shadowed(
+        shadow_hashes: [u64; 6],
+        shadow_count: u64,
+        needle_hash: u64,
+        shadow_index: u64
+    ) -> bool
+        requires shadow_count <= 6u64
+        requires shadow_index <= shadow_count
+        terminates by (shadow_count - shadow_index) -> |nat|::Nat::Descending
+    {
+        transition shadow_index == shadow_count {
+            true -> {
+                false
+            },
+            false -> {
+                transition shadow_hashes[shadow_index] == needle_hash {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        is_shadowed(shadow_hashes, shadow_count, needle_hash, shadow_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

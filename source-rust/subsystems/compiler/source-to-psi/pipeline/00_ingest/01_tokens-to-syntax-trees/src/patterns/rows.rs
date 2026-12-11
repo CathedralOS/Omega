@@ -251,18 +251,20 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         )));
     }
 
-    let mut binding_subjects: Vec<(&str, usize)> = Vec::new();
-    for (subject, bindings) in all_bindings.iter().enumerate() {
-        for field in &bindings.fields {
-            let name = field.binding.as_str(syntax_trees);
-            match binding_subjects.binary_search_by_key(&name, |&(existing, _)| existing) {
-                Ok(slot) if binding_subjects[slot].1 != subject => {
-                    return Err(input.error_here(format!(
-                        "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
-                    )));
+    if all_bindings.len() > 1 {
+        let mut binding_subjects: Vec<(&str, usize)> = Vec::new();
+        for (subject, bindings) in all_bindings.iter().enumerate() {
+            for field in &bindings.fields {
+                let name = field.binding.as_str(syntax_trees);
+                match binding_subjects.binary_search_by_key(&name, |&(existing, _)| existing) {
+                    Ok(slot) if binding_subjects[slot].1 != subject => {
+                        return Err(input.error_here(format!(
+                            "tuple destructure binding `{name}` is introduced by more than one subject; rename one binding with `as`"
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(slot) => binding_subjects.insert(slot, (name, subject)),
                 }
-                Ok(_) => {}
-                Err(slot) => binding_subjects.insert(slot, (name, subject)),
             }
         }
     }
@@ -435,12 +437,15 @@ fn parse_decomposition<'tokens, 'source>(
     if path.count() == 1
         && (after_path.is_empty()
             || after_path.at_keyword(KeywordKind::If)
-            || after_path.at_punctuation(PunctuationKind::Comma)
-            || after_path.at_punctuation(PunctuationKind::RightParen))
+            || matches!(
+                after_path.first_punctuation(),
+                Some(PunctuationKind::Comma | PunctuationKind::RightParen)
+            ))
         && pattern_input.at_identifier()
-        && !pattern_input.at_contextual("_")
-        && !pattern_input.at_contextual("true")
-        && !pattern_input.at_contextual("false")
+        && !matches!(
+            pattern_input.current_word_spelling(),
+            Some("_" | "true" | "false")
+        )
     {
         let binding = syntax_trees.expressions.identifier_path_members(path)[0].clone();
         let name = syntax_trees.expressions.insert(ExpressionNode::Name {

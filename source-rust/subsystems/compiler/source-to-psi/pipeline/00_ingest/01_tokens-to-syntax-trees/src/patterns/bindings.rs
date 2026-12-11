@@ -4,8 +4,7 @@ use syntax_trees::expression::{
     ExpressionHandle, ExpressionNode, MatchSubjectCapture, StaticMachineArgument,
     TableAtomicExpression, TableBinaryExpression, TableBlockExpression, TableBorrowExpression,
     TableCastExpression, TableIndexedExpression, TableMemberExpression, TableMembershipExpression,
-    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableStructLiteralField,
-    TableUnaryExpression,
+    TableRangeExpression, TableSavedSubject, TableStructLiteral, TableUnaryExpression,
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -92,6 +91,35 @@ fn rewrite_expression(
     fields: &[BoundField<'_>],
     captures: &mut SubjectCopies,
 ) -> ExpressionHandle {
+    match syntax_trees.expressions.expression(expression) {
+        ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::ZeroValue(_) => return expression,
+        ExpressionNode::SavedSubject(saved) => {
+            let remapped = captures
+                .iter()
+                .rev()
+                .find_map(|(source, copied)| (*source == saved.capture).then_some(*copied));
+            if remapped.is_none() {
+                return expression;
+            }
+        }
+        ExpressionNode::Name {
+            members: path,
+            application: path_application,
+        } if path_application.is_some()
+            || single_destructured_field_name(syntax_trees, *path, fields).is_none() =>
+        {
+            return expression;
+        }
+        _ => {}
+    }
+
     let rewritten = match syntax_trees.expressions.expression(expression).clone() {
         ExpressionNode::Match(dispatch) => {
             use syntax_trees::expression::{MatchFieldAction, MatchPattern, TableMatchExpression};
@@ -179,12 +207,15 @@ fn rewrite_expression(
             result_custody: atomic.result_custody,
         }),
         ExpressionNode::ArrayLiteral(values) => {
-            let source_values = syntax_trees.expressions.expression_handles(values).to_vec();
-            let values = source_values
-                .iter()
-                .map(|value| rewrite_expression(syntax_trees, *value, fields, captures))
-                .collect::<Vec<_>>();
-            ExpressionNode::ArrayLiteral(syntax_trees.expressions.insert_expression_handles(values))
+            let mut rewritten_values = syntax_trees.expressions.expression_handles(values).to_vec();
+            for value in &mut rewritten_values {
+                *value = rewrite_expression(syntax_trees, *value, fields, captures);
+            }
+            ExpressionNode::ArrayLiteral(
+                syntax_trees
+                    .expressions
+                    .insert_expression_handles(rewritten_values),
+            )
         }
         ExpressionNode::Binary(binary) => ExpressionNode::Binary(TableBinaryExpression {
             policy: binary.policy,
@@ -268,10 +299,7 @@ fn rewrite_expression(
                     }
                 }
             } else {
-                ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                }
+                unreachable!("unmatched Name returns early before cloning")
             }
         }
         ExpressionNode::Range(range) => ExpressionNode::Range(TableRangeExpression {
@@ -280,18 +308,13 @@ fn rewrite_expression(
             end_inclusive: range.end_inclusive,
         }),
         ExpressionNode::StructLiteral(struct_literal) => {
-            let source_fields = syntax_trees
+            let mut struct_fields = syntax_trees
                 .expressions
                 .struct_fields(struct_literal.fields)
                 .to_vec();
-            let struct_fields = source_fields
-                .iter()
-                .map(|field| TableStructLiteralField {
-                    qualifier: field.qualifier.clone(),
-                    name: field.name.clone(),
-                    value: rewrite_expression(syntax_trees, field.value, fields, captures),
-                })
-                .collect::<Vec<_>>();
+            for field in &mut struct_fields {
+                field.value = rewrite_expression(syntax_trees, field.value, fields, captures);
+            }
             ExpressionNode::StructLiteral(TableStructLiteral {
                 zero_omitted_fields: struct_literal.zero_omitted_fields,
                 application_type: struct_literal.application_type,
@@ -310,7 +333,9 @@ fn rewrite_expression(
         | ExpressionNode::String(_)
         | ExpressionNode::TypeExpression(_)
         | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::ZeroValue(_) => syntax_trees.expressions.expression(expression).clone(),
+        | ExpressionNode::ZeroValue(_) => {
+            unreachable!("leaf expressions return early before cloning")
+        }
     };
 
     let source_span = syntax_trees.expressions.source_span(expression);
@@ -348,7 +373,7 @@ fn rewrite_block_statements(
                     &visible,
                     captures,
                 );
-                let name = local.name.as_str(syntax_trees).to_owned();
+                let name = local.name.as_str(syntax_trees);
                 visible.retain(|(_, field)| field.binding.as_str(syntax_trees) != name);
                 StatementNode::LocalData(local)
             }
@@ -393,13 +418,14 @@ fn rewrite_dispatch_statement(
         DispatchArm, DispatchPattern, TableDispatch, TransitionGuardNode, TransitionTargetNode,
     };
     let original = syntax_trees.statements.dispatch(dispatch).clone();
-    let subjects = syntax_trees
+    let mut subjects = syntax_trees
         .statements
         .expression_handles(original.subjects)
-        .to_vec()
-        .into_iter()
-        .map(|expr| rewrite_expression(syntax_trees, expr, fields, captures))
-        .collect::<Vec<_>>();
+        .to_vec();
+    for subject_expression in &mut subjects {
+        *subject_expression =
+            rewrite_expression(syntax_trees, *subject_expression, fields, captures);
+    }
     let subjects = syntax_trees.statements.insert_expression_handles(subjects);
     let mut arms = Vec::with_capacity(original.arms.len());
     for arm in original.arms.iter() {
@@ -411,21 +437,16 @@ fn rewrite_dispatch_statement(
                     MatchPattern::Value(rewrite_expression(syntax_trees, value, &visible, captures))
                 }
                 MatchPattern::Destructure(mut destructure) => {
-                    let bound = syntax_trees
-                        .expressions
-                        .match_fields(destructure.fields)
-                        .iter()
-                        .filter_map(|field| match &field.action {
-                            MatchFieldAction::Bind(name) => {
-                                Some(name.as_str(syntax_trees).to_owned())
-                            }
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
+                    let match_fields = syntax_trees.expressions.match_fields(destructure.fields);
                     visible.retain(|(_, field)| {
-                        !bound
-                            .iter()
-                            .any(|name| name == field.binding.as_str(syntax_trees))
+                        let outer_name = field.binding.as_str(syntax_trees);
+                        !match_fields.iter().any(|inner| {
+                            matches!(
+                                &inner.action,
+                                MatchFieldAction::Bind(name)
+                                    if name.as_str(syntax_trees) == outer_name
+                            )
+                        })
                     });
                     destructure.guard = rewrite_optional_expression(
                         syntax_trees,
@@ -505,17 +526,19 @@ fn rewrite_expression_span(
     fields: &[BoundField<'_>],
     captures: &mut SubjectCopies,
 ) -> HandleSpan<ExpressionHandle> {
-    let source_expressions = syntax_trees
+    if expressions.is_empty() {
+        return expressions;
+    }
+    let mut rewritten = syntax_trees
         .expressions
         .expression_handles(expressions)
         .to_vec();
-    let expressions = source_expressions
-        .iter()
-        .map(|expression| rewrite_expression(syntax_trees, *expression, fields, captures))
-        .collect::<Vec<_>>();
+    for expression in &mut rewritten {
+        *expression = rewrite_expression(syntax_trees, *expression, fields, captures);
+    }
     syntax_trees
         .expressions
-        .insert_expression_handles(expressions)
+        .insert_expression_handles(rewritten)
 }
 
 fn single_destructured_field_name<'fields>(

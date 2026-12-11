@@ -20,19 +20,15 @@ pub(crate) fn extend_membership<'tokens, 'source>(
         let subject = expression;
         (expression, input) = parse_test(syntax_trees, subject, input)?;
 
-        while input.at_punctuation(PunctuationKind::Ampersand)
-            || input.at_punctuation(PunctuationKind::Pipe)
-        {
-            let (operator, after_operator) = if input.at_punctuation(PunctuationKind::Ampersand) {
-                (
-                    BinaryOperator::And,
-                    input.take_punctuation(PunctuationKind::Ampersand, "&")?,
-                )
-            } else {
-                (
-                    BinaryOperator::Or,
-                    input.take_punctuation(PunctuationKind::Pipe, "|")?,
-                )
+        while let Some(operator) = match input.first_punctuation() {
+            Some(PunctuationKind::Ampersand) => Some(BinaryOperator::And),
+            Some(PunctuationKind::Pipe) => Some(BinaryOperator::Or),
+            _ => None,
+        } {
+            let after_operator = match operator {
+                BinaryOperator::And => input.take_punctuation(PunctuationKind::Ampersand, "&")?,
+                BinaryOperator::Or => input.take_punctuation(PunctuationKind::Pipe, "|")?,
+                _ => unreachable!("membership connector is only `&` or `|`"),
             };
             let (right, rest) = parse_test(syntax_trees, subject, after_operator)?;
             input = rest;

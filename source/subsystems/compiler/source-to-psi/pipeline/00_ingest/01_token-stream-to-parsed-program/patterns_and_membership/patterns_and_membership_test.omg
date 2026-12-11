@@ -1,0 +1,216 @@
+use pattern_row_and_bindings.omg;
+
+public trait Stage01PatternsAndMembershipTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_bare_binding_and_membership_dispatch()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        1u64,
+        true,
+        false,
+        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
+    ));
+    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        1u64,
+        false,
+        true,
+        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
+    ));
+    assert_true(|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        1u64,
+        false,
+        false,
+        |pattern_row_and_bindings|::PUNCTUATION_COMMA,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
+    ));
+    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        1u64,
+        true,
+        false,
+        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_TRUE
+    ));
+    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        1u64,
+        true,
+        false,
+        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_WILDCARD
+    ));
+    assert_true(!|pattern_row_and_bindings|::is_bare_binding_pattern_head(
+        2u64,
+        true,
+        false,
+        |pattern_row_and_bindings|::PUNCTUATION_OTHER,
+        true,
+        |pattern_row_and_bindings|::HEAD_WORD_IDENTIFIER
+    ));
+
+    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_AMPERSAND) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_AND);
+    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_PIPE) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_OR);
+    assert_true(|pattern_row_and_bindings|::classify_membership_connector(|pattern_row_and_bindings|::PUNCTUATION_COMMA) == |pattern_row_and_bindings|::MEMBERSHIP_CONNECTOR_NONE);
+
+    assert_true(|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_COMMA));
+    assert_true(|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_GREATER));
+    assert_true(!|pattern_row_and_bindings|::is_static_argument_terminator(|pattern_row_and_bindings|::PUNCTUATION_PIPE));
+}
+
+machine test_arm_binding_and_selector_duplicates()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    let unique_fields: [u64; 12] = [
+        10u64,
+        20u64,
+        30u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let distinct_selectors: [u64; 6] = [40u64, 50u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|pattern_row_and_bindings|::validate_arm_bindings(unique_fields, 3u64, distinct_selectors, 2u64) == |pattern_row_and_bindings|::BINDING_CHECK_VALID);
+
+    let duplicate_fields: [u64; 12] = [
+        10u64,
+        20u64,
+        10u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|pattern_row_and_bindings|::validate_arm_bindings(duplicate_fields, 3u64, distinct_selectors, 2u64) == |pattern_row_and_bindings|::BINDING_CHECK_DUPLICATE_IN_ARM);
+
+    let colliding_selectors: [u64; 6] = [40u64, 20u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|pattern_row_and_bindings|::validate_arm_bindings(unique_fields, 3u64, colliding_selectors, 2u64) == |pattern_row_and_bindings|::BINDING_CHECK_DUPLICATE_PROOF_SELECTOR);
+}
+
+machine test_tuple_destructure_cross_subject_validation()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    let empty_record: |pattern_row_and_bindings|::TupleBindingRecord = |pattern_row_and_bindings|::TupleBindingRecord {
+        subject_index: 0u64,
+        binding_name_hash: 0u64
+    };
+    let subject_zero_a: |pattern_row_and_bindings|::TupleBindingRecord = |pattern_row_and_bindings|::TupleBindingRecord {
+        subject_index: 0u64,
+        binding_name_hash: 101u64
+    };
+    let subject_one_b: |pattern_row_and_bindings|::TupleBindingRecord = |pattern_row_and_bindings|::TupleBindingRecord {
+        subject_index: 1u64,
+        binding_name_hash: 202u64
+    };
+    let subject_one_a: |pattern_row_and_bindings|::TupleBindingRecord = |pattern_row_and_bindings|::TupleBindingRecord {
+        subject_index: 1u64,
+        binding_name_hash: 101u64
+    };
+
+    let valid_tuple: [|pattern_row_and_bindings|::TupleBindingRecord; 12] = [
+        subject_zero_a,
+        subject_one_b,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record
+    ];
+    assert_true(|pattern_row_and_bindings|::validate_tuple_destructure_bindings(valid_tuple, 2u64, 2u64) == |pattern_row_and_bindings|::BINDING_CHECK_VALID);
+
+    let single_subject_fast_path: [|pattern_row_and_bindings|::TupleBindingRecord; 12] = [
+        subject_zero_a,
+        subject_zero_a,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record
+    ];
+    assert_true(|pattern_row_and_bindings|::validate_tuple_destructure_bindings(single_subject_fast_path, 2u64, 1u64) == |pattern_row_and_bindings|::BINDING_CHECK_VALID);
+
+    let colliding_tuple: [|pattern_row_and_bindings|::TupleBindingRecord; 12] = [
+        subject_zero_a,
+        subject_one_a,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record,
+        empty_record
+    ];
+    assert_true(|pattern_row_and_bindings|::validate_tuple_destructure_bindings(colliding_tuple, 2u64, 2u64) == |pattern_row_and_bindings|::BINDING_CHECK_DUPLICATE_ACROSS_TUPLE_SUBJECTS);
+}
+
+machine test_binding_shadow_retention_count()
+    satisfies Stage01PatternsAndMembershipTests::run
+    crashes? Trap
+{
+    let outer_bindings: [u64; 12] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let inner_shadows: [u64; 6] = [20u64, 40u64, 99u64, 0u64, 0u64, 0u64];
+    assert_true(|pattern_row_and_bindings|::count_unshadowed_bindings(outer_bindings, 4u64, inner_shadows, 3u64) == 2u64);
+    assert_true(|pattern_row_and_bindings|::count_unshadowed_bindings(outer_bindings, 4u64, inner_shadows, 0u64) == 4u64);
+}

@@ -1,0 +1,8 @@
+use patterns_and_membership_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_patterns_and_membership" };
+    _ = builder.tests.group::<|patterns_and_membership_test|::Stage01PatternsAndMembershipTests::run>();
+}
