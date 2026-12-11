@@ -112,9 +112,11 @@ pub(super) fn selected_sampler(
         ));
     }
     let same = |selected: TypeReferenceHandle, declared: TypeReferenceHandle| {
-        let actual = signature_scope.type_identity(typed, selected);
-        let expected = signature_scope.type_identity(typed, declared);
-        selected.is_valid() && declared.is_valid() && actual == expected
+        selected.is_valid()
+            && declared.is_valid()
+            && (selected == declared
+                || signature_scope.type_identity(typed, selected)
+                    == signature_scope.type_identity(typed, declared))
     };
     let owner = match typed.symbols.get(symbol).kind {
         symbols::SymbolKind::Machine => symbol,
@@ -213,10 +215,12 @@ pub(super) fn selected_sampler(
     if clauses.len() != machine.contracts.len() || entry_clauses.len() != entry.contracts.len() {
         return Err(Malformed("record machine argument lost its contracts"));
     }
-    if clauses.iter().chain(entry_clauses).any(|clause| {
-        clause.kind == crate::source_state::signature::SignatureContractKind::Requires
-            && (!clause.facts.is_empty() || clause.binding.is_some())
-    }) {
+    if (!clauses.is_empty() || !entry_clauses.is_empty())
+        && clauses.iter().chain(entry_clauses).any(|clause| {
+            clause.kind == crate::source_state::signature::SignatureContractKind::Requires
+                && (!clause.facts.is_empty() || clause.binding.is_some())
+        })
+    {
         return Err(Unserved("record machine argument with an unproved premise"));
     }
     Ok(machine.symbol)
