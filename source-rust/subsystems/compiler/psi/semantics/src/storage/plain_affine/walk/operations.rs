@@ -1,10 +1,27 @@
 use super::*;
 
 impl<'a> Analysis<'a> {
+    #[cfg(test)]
     pub(super) fn operation(
         &mut self,
         state: &mut State,
         operation: &terminal_psi::Operation,
+        settled: bool,
+    ) -> Result<(), Error> {
+        let stable_accessor = if self.placed_transfers {
+            self.module
+                .and_then(|module| placed::stable_accessor(module, &operation.kind))
+        } else {
+            None
+        };
+        self.operation_with_accessor(state, operation, stable_accessor, settled)
+    }
+
+    pub(super) fn operation_with_accessor(
+        &mut self,
+        state: &mut State,
+        operation: &terminal_psi::Operation,
+        stable_accessor: Option<placed::StableAccessor>,
         settled: bool,
     ) -> Result<(), Error> {
         use terminal_psi::OperationKind as Op;
@@ -118,10 +135,7 @@ impl<'a> Analysis<'a> {
             }
             region.partition(&affine);
         }
-        if self.placed_transfers
-            && let Some(accessor) = self
-                .module
-                .and_then(|module| placed::stable_accessor(module, &operation.kind))
+        if let Some(accessor) = stable_accessor
             && self.placed_operation(state, operation, accessor, settled)?
         {
             if let Some(result) = operation.result.as_structural() {
@@ -1218,14 +1232,26 @@ impl<'a> Analysis<'a> {
             if let Some(fields) = protected_fields {
                 // A selected cleanup receives its whole subject, including any
                 // qualified descendants. A sibling's cleanup cannot settle them.
-                let mut delegated = BTreeSet::new();
+                let mut delegated: Vec<Vec<Segment>> = Vec::new();
                 for action in &actions {
                     if let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
-                        delegated.insert(self.canonical(place, &cleanup.subject.path)?);
+                        delegated.push(self.canonical(place, &cleanup.subject.path)?);
                     }
                 }
+                if delegated.len() > 1 {
+                    delegated.sort_unstable();
+                    delegated.dedup();
+                }
                 for field in fields.iter() {
-                    if (0..=field.len()).any(|end| delegated.contains(&field[..end])) {
+                    if !delegated.is_empty()
+                        && (0..=field.len()).any(|prefix_length| {
+                            delegated
+                                .binary_search_by(|entry| {
+                                    entry.as_slice().cmp(&field[..prefix_length])
+                                })
+                                .is_ok()
+                        })
+                    {
                         continue;
                     }
                     let survives = region.qualification_survives(field, |prefix| {
