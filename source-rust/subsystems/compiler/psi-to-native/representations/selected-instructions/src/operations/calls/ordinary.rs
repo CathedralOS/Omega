@@ -113,101 +113,101 @@ impl LocalStorageSlotId {
     pub fn encode_identity(self, bytes: &mut Vec<u8>) {
         match self {
             Self::InvocationResult { edge } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 8;
-                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 8;
+                encoded_slot_identity[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::InvocationArgument {
                 edge,
                 argument_index,
             } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 9;
-                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
-                buf[9..13].copy_from_slice(&argument_index.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 13];
+                encoded_slot_identity[0] = 9;
+                encoded_slot_identity[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                encoded_slot_identity[9..13].copy_from_slice(&argument_index.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::EdgeSnapshot {
                 edge,
                 binding_index,
             } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 6;
-                buf[1..9].copy_from_slice(&edge.get().to_le_bytes());
-                buf[9..13].copy_from_slice(&binding_index.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 13];
+                encoded_slot_identity[0] = 6;
+                encoded_slot_identity[1..9].copy_from_slice(&edge.get().to_le_bytes());
+                encoded_slot_identity[9..13].copy_from_slice(&binding_index.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::StructuralCallArgument {
                 operation,
                 argument_index,
             } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 5;
-                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
-                buf[9..13].copy_from_slice(&argument_index.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 13];
+                encoded_slot_identity[0] = 5;
+                encoded_slot_identity[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                encoded_slot_identity[9..13].copy_from_slice(&argument_index.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::StructuralParameter { place } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 4;
-                buf[1..9].copy_from_slice(&place.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 4;
+                encoded_slot_identity[1..9].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::StructuralBlockParameter { block, place } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 3;
-                buf[1..9].copy_from_slice(&block.get().to_le_bytes());
-                buf[9..17].copy_from_slice(&place.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 17];
+                encoded_slot_identity[0] = 3;
+                encoded_slot_identity[1..9].copy_from_slice(&block.get().to_le_bytes());
+                encoded_slot_identity[9..17].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::Spill { register } => {
-                let mut buf = [0u8; 5];
-                buf[0] = 2;
-                buf[1..5].copy_from_slice(&register.0.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 5];
+                encoded_slot_identity[0] = 2;
+                encoded_slot_identity[1..5].copy_from_slice(&register.0.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::Structural { operation, place } => {
-                let mut buf = [0u8; 17];
-                buf[0] = 0;
-                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
-                buf[9..17].copy_from_slice(&place.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 17];
+                encoded_slot_identity[0] = 0;
+                encoded_slot_identity[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                encoded_slot_identity[9..17].copy_from_slice(&place.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::BoundaryResult { operation } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 7;
-                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 7;
+                encoded_slot_identity[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::Boundary { operation } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 1;
-                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 1;
+                encoded_slot_identity[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::Inlined {
                 call_site,
                 slot_index,
             } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 10;
-                buf[1..5].copy_from_slice(&call_site.to_le_bytes());
-                buf[5..9].copy_from_slice(&slot_index.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 10;
+                encoded_slot_identity[1..5].copy_from_slice(&call_site.to_le_bytes());
+                encoded_slot_identity[5..9].copy_from_slice(&slot_index.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::WideScalar { value } => {
-                let mut buf = [0u8; 9];
-                buf[0] = 11;
-                buf[1..9].copy_from_slice(&value.get().to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 9];
+                encoded_slot_identity[0] = 11;
+                encoded_slot_identity[1..9].copy_from_slice(&value.get().to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
             Self::WideScratch { operation, slot } => {
-                let mut buf = [0u8; 13];
-                buf[0] = 12;
-                buf[1..9].copy_from_slice(&operation.get().to_le_bytes());
-                buf[9..13].copy_from_slice(&slot.to_le_bytes());
-                bytes.extend_from_slice(&buf);
+                let mut encoded_slot_identity = [0u8; 13];
+                encoded_slot_identity[0] = 12;
+                encoded_slot_identity[1..9].copy_from_slice(&operation.get().to_le_bytes());
+                encoded_slot_identity[9..13].copy_from_slice(&slot.to_le_bytes());
+                bytes.extend_from_slice(&encoded_slot_identity);
             }
         }
     }
