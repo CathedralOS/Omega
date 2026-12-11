@@ -1035,14 +1035,14 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         context: ExpressionContext,
     ) -> StepResult<'tokens, 'source> {
         if context.allows_type_expression() && starts_lifetime_reference_type(input) {
-            let start = input;
-            let (reference, rest) = parse_type_reference_handle(syntax_trees, input)?;
+            let reference_start = input;
+            let (reference, after_reference) = parse_type_reference_handle(syntax_trees, input)?;
             let expression = spanned(
                 syntax_trees,
                 ExpressionNode::TypeExpression(reference),
-                start.source_span_until(rest),
+                reference_start.source_span_until(after_reference),
             );
-            return Ok(Step::Value(expression, rest));
+            return Ok(Step::Value(expression, after_reference));
         }
         if input.at_keyword(KeywordKind::True) {
             let source_span = input
@@ -1153,10 +1153,10 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         }
 
         if input.at_contextual("utf16") && input.at_contextual_then_string("utf16") {
-            let start = input;
+            let literal_start = input;
             let input = input.take_contextual("utf16")?;
-            let (value, input) = input.take_string()?;
-            let units: Vec<_> = value
+            let (literal_text, input) = input.take_string()?;
+            let utf16_units: Vec<_> = literal_text
                 .encode_utf16()
                 .map(|unit| {
                     syntax_trees.expressions.insert(ExpressionNode::Integer(
@@ -1164,13 +1164,15 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     ))
                 })
                 .collect();
-            let units = syntax_trees.expressions.insert_expression_handles(units);
+            let utf16_units = syntax_trees
+                .expressions
+                .insert_expression_handles(utf16_units);
             let expression = syntax_trees
                 .expressions
-                .insert(ExpressionNode::ArrayLiteral(units));
+                .insert(ExpressionNode::ArrayLiteral(utf16_units));
             syntax_trees
                 .expressions
-                .set_source_span(expression, start.source_span_until(input));
+                .set_source_span(expression, literal_start.source_span_until(input));
             return Ok(Step::Value(expression, input));
         }
 
@@ -1192,14 +1194,14 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
 
         if input.at_punctuation(PunctuationKind::LeftBracket) {
             if context.allows_type_expression() && starts_fixed_array_type(input) {
-                let start = input;
+                let array_type_start = input;
                 let (type_reference, input) = parse_type_reference_handle(syntax_trees, input)?;
                 let expression = syntax_trees
                     .expressions
                     .insert(ExpressionNode::TypeExpression(type_reference));
                 syntax_trees
                     .expressions
-                    .set_source_span(expression, start.source_span_until(input));
+                    .set_source_span(expression, array_type_start.source_span_until(input));
                 return Ok(Step::Value(expression, input));
             }
             let start = input;
