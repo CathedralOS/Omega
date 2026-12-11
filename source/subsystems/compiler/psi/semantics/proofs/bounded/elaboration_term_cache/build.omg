@@ -1,0 +1,8 @@
+use elaboration_term_cache_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_elaboration_term_cache" };
+    _ = builder.tests.group::<|elaboration_term_cache_test|::ElaborationTermCacheTests::run, |elaboration_term_cache_test|::with_elaboration_cache_workspace>();
+}
