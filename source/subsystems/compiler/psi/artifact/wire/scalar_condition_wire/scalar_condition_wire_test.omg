@@ -1,0 +1,103 @@
+use scalar_condition_wire.omg as scw;
+
+public trait ScalarConditionWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bigint_round_trip_and_noncanonical_rejection()
+    satisfies ScalarConditionWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    let words_ok: [u64; 2] = [0u64, 42u64];
+    let w_ok: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @words_ok[..]);
+    assert_eq_u32(w_ok.code, |scw|::OK);
+    let r_ok: |scw|::DecodeBigInt = |scw|::decode_bigint(@buf[..], 0u64);
+    assert_eq_u32(r_ok.code, |scw|::OK);
+    assert_eq_u64(r_ok.word_count, 2u64);
+    assert_eq_u64(r_ok.offset, w_ok.offset);
+
+    // Negative zero (-0 with empty words) rejects.
+    let empty_words: [u64; 0] = [];
+    let w_neg0: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @empty_words[..]);
+    assert_eq_u32(w_neg0.code, |scw|::OK);
+    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
+
+    // Trailing zero word [9, 0] rejects.
+    let trailing_zero: [u64; 2] = [9u64, 0u64];
+    let w_tz: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, false, @trailing_zero[..]);
+    assert_eq_u32(w_tz.code, |scw|::OK);
+    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_NONCANONICAL_BIGINT);
+
+    // Huge count exceeding remaining bytes rejects with ERR_UNEXPECTED_END.
+    let _c0: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], 0u64, 0u8);
+    let _c1: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], 1u64, 4294967295u32);
+    assert_eq_u32(|scw|::decode_bigint(@buf[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
+}
+
+public machine test_range_condition_frame_and_tag_validation()
+    satisfies ScalarConditionWireTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|scw|::validate_role_tag(|scw|::ROLE_PREREQUISITE), |scw|::OK);
+    assert_eq_u32(|scw|::validate_role_tag(|scw|::ROLE_RESULT), |scw|::OK);
+    assert_eq_u32(|scw|::validate_role_tag(0u8), |scw|::ERR_INVALID_ROLE_TAG);
+    assert_eq_u32(|scw|::validate_role_tag(3u8), |scw|::ERR_INVALID_ROLE_TAG);
+
+    // Encode a valid range condition frame:
+    // Subject::Declaration(7) + Role::Prerequisite + Req::AddressModel + 2 steps (Obs::Application(3), Add).
+    mutable buf: [u8; 64];
+    let c0: |scw|::DecodeCursor = |scw|::encode_subject(@mutable buf[..], 0u64, |scw|::SUBJECT_DECLARATION, 7u64);
+    let c1: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, |scw|::ROLE_PREREQUISITE);
+    let c2: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c1.offset, |scw|::REQ_ADDRESS_MODEL);
+    let c3: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], c2.offset, 2u32);
+    let c4: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c3.offset, |scw|::STEP_OBSERVATION);
+    let c5: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c4.offset, |scw|::OBS_APPLICATION);
+    let c6: |scw|::DecodeCursor = |scw|::write_u64_le(@mutable buf[..], c5.offset, 3u64);
+    let c7: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c6.offset, |scw|::STEP_ADD);
+    assert_eq_u32(c7.code, |scw|::OK);
+
+    let dec: |scw|::DecodeCursor = |scw|::decode_range_condition_frame(@buf[..], 0u64);
+    assert_eq_u32(dec.code, |scw|::OK);
+    assert_eq_u64(dec.offset, c7.offset);
+
+    // Corrupt role tag rejects with ERR_INVALID_ROLE_TAG.
+    let _c_corrupt: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, 99u8);
+    assert_eq_u32(|scw|::decode_range_condition_frame(@buf[..], 0u64).code, |scw|::ERR_INVALID_ROLE_TAG);
+
+    // Restore role, corrupt step count to huge value -> ERR_UNEXPECTED_END.
+    let _c_restore: |scw|::DecodeCursor = |scw|::write_u8(@mutable buf[..], c0.offset, |scw|::ROLE_RESULT);
+    let _c_bad: |scw|::DecodeCursor = |scw|::write_u32_le(@mutable buf[..], c2.offset, 1000000u32);
+    assert_eq_u32(|scw|::decode_range_condition_frame(@buf[..], 0u64).code, |scw|::ERR_UNEXPECTED_END);
+}

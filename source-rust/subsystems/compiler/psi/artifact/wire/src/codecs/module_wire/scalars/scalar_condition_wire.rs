@@ -192,12 +192,20 @@ pub(crate) fn encode(writer: &mut Writer, conditions: &ScalarConditions) -> Resu
 
 pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarConditions, CodecError> {
     let mut conditions = ScalarConditions::default();
-    for _ in 0..reader.count()? {
+    let range_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+    if range_count > reader.remaining() {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    for _ in 0..range_count {
         let subject = Subject::read(reader)?;
         let role = Role::read(reader)?;
         let requirement = RangeReq::read(reader)?;
-        let mut steps = Vec::new();
-        for _ in 0..reader.count()? {
+        let step_count = usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+        if step_count > reader.remaining() {
+            return Err(CodecError::UnexpectedEnd);
+        }
+        let mut steps = Vec::with_capacity(step_count);
+        for _ in 0..step_count {
             steps.push(match reader.u8()? {
                 1 => IntegerBoundStep::Bounds {
                     low: BigIntField::read(reader)?,
@@ -220,7 +228,12 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ScalarConditions, CodecE
             .map_err(CodecError::MalformedStructuralFoundation)?;
     }
     super::super::scalar_predicate_wire::decode(reader, &mut conditions)?;
-    for _ in 0..reader.count()? {
+    let completion_count =
+        usize::try_from(reader.count()?).map_err(|_| CodecError::UnexpectedEnd)?;
+    if completion_count > reader.remaining() {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    for _ in 0..completion_count {
         let subject = Subject::read(reader)?;
         let application = Id::read(reader)?;
         conditions.retain_completion(subject, application);
