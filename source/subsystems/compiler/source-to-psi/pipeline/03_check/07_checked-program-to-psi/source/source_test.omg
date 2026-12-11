@@ -1,0 +1,412 @@
+// Tests for Stage 07 (`07_checked-program-to-psi`) source entry and selections passes.
+use entry.omg as ent;
+use selections.omg as sel;
+
+public data Trap {}
+
+public trait Stage07SourceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail_if(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_issue_entry_metadata_ok_and_dedup()
+    satisfies Stage07SourceTests::run
+    crashes? Trap
+{
+    let contracts: [|ent|::EntryContract; 4] = [
+        |ent|::EntryContract { schema_declaration: 10u64 },
+        |ent|::EntryContract { schema_declaration: 10u64 },
+        |ent|::EntryContract { schema_declaration: 20u64 },
+        |ent|::EntryContract { schema_declaration: 30u64 }
+    ];
+    let present: [u64; 2] = [10u64, 30u64];
+    let calling_reqs: [|ent|::CallingPolicyRequest; 5] = [
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 50u64 },
+        |ent|::CallingPolicyRequest { is_ok: false, declaration: 99u64 },
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 10u64 },
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 50u64 },
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 30u64 }
+    ];
+    let owner_rows: [|ent|::OwnerRequesterRow; 3] = [
+        |ent|::OwnerRequesterRow {
+            declaration: 10u64,
+            has_entry_requester: true,
+            entry_requester: 101u64,
+            has_calling_requester: true,
+            calling_requester: 201u64
+        },
+        |ent|::OwnerRequesterRow {
+            declaration: 30u64,
+            has_entry_requester: false,
+            entry_requester: 0u64,
+            has_calling_requester: true,
+            calling_requester: 203u64
+        },
+        |ent|::OwnerRequesterRow {
+            declaration: 50u64,
+            has_entry_requester: false,
+            entry_requester: 0u64,
+            has_calling_requester: false,
+            calling_requester: 0u64
+        }
+    ];
+    let z_entry: |ent|::EntryCustodyOut = |ent|::EntryCustodyOut { declaration: 0u64, status: 0u64, requester: 0u64 };
+    mutable out_entries: [|ent|::EntryCustodyOut; 4] = [z_entry, z_entry, z_entry, z_entry];
+    mutable scratch_decls: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let z_call: |ent|::CallingCustodyOut = |ent|::CallingCustodyOut { declaration: 0u64, ok: false, requester: 0u64 };
+    mutable out_calling: [|ent|::CallingCustodyOut; 5] = [z_call, z_call, z_call, z_call, z_call];
+
+    let res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
+        @contracts[..],
+        4u64,
+        @present[..],
+        2u64,
+        @calling_reqs[..],
+        5u64,
+        |ent|::OWNERS_OK,
+        @owner_rows[..],
+        3u64,
+        @mutable out_entries[..],
+        @mutable scratch_decls[..],
+        @mutable out_calling[..]
+    );
+
+    fail_if(res.entry_count != 3u64);
+    fail_if(out_entries[0u64].declaration != 10u64);
+    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_OK);
+    fail_if(out_entries[0u64].requester != 101u64);
+    fail_if(out_entries[1u64].declaration != 20u64);
+    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_LOST_IDENTITY);
+    fail_if(out_entries[2u64].declaration != 30u64);
+    fail_if(out_entries[2u64].status != |ent|::ENTRY_CUSTODY_LOOKUP_ERR);
+
+    fail_if(res.calling_status != |ent|::CALLING_CUSTODY_OK);
+    fail_if(res.calling_count != 3u64);
+    fail_if(out_calling[0u64].declaration != 10u64 || !out_calling[0u64].ok || out_calling[0u64].requester != 201u64);
+    fail_if(out_calling[1u64].declaration != 30u64 || !out_calling[1u64].ok || out_calling[1u64].requester != 203u64);
+    fail_if(out_calling[2u64].declaration != 50u64 || out_calling[2u64].ok);
+}
+
+public machine test_issue_entry_metadata_error_fast_paths()
+    satisfies Stage07SourceTests::run
+    crashes? Trap
+{
+    let contracts: [|ent|::EntryContract; 2] = [
+        |ent|::EntryContract { schema_declaration: 7u64 },
+        |ent|::EntryContract { schema_declaration: 8u64 }
+    ];
+    let present: [u64; 1] = [7u64];
+    let calling_reqs: [|ent|::CallingPolicyRequest; 2] = [
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 99u64 },
+        |ent|::CallingPolicyRequest { is_ok: true, declaration: 11u64 }
+    ];
+    let owner_rows: [|ent|::OwnerRequesterRow; 1] = [|ent|::OwnerRequesterRow { declaration: 7u64, has_entry_requester: true, entry_requester: 5u64, has_calling_requester: true, calling_requester: 6u64 }];
+    let z_entry: |ent|::EntryCustodyOut = |ent|::EntryCustodyOut { declaration: 0u64, status: 0u64, requester: 0u64 };
+    mutable out_entries: [|ent|::EntryCustodyOut; 2] = [z_entry, z_entry];
+    mutable scratch_decls: [u64; 2] = [777u64, 888u64];
+    let z_call: |ent|::CallingCustodyOut = |ent|::CallingCustodyOut { declaration: 0u64, ok: false, requester: 0u64 };
+    mutable out_calling: [|ent|::CallingCustodyOut; 2] = [z_call, z_call];
+
+    let none_res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
+        @contracts[..],
+        2u64,
+        @present[..],
+        1u64,
+        @calling_reqs[..],
+        2u64,
+        |ent|::OWNERS_NONE,
+        @owner_rows[..],
+        1u64,
+        @mutable out_entries[..],
+        @mutable scratch_decls[..],
+        @mutable out_calling[..]
+    );
+    fail_if(none_res.entry_count != 2u64);
+    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_NO_OWNER);
+    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_NO_OWNER);
+    fail_if(none_res.calling_status != |ent|::CALLING_CUSTODY_NO_OWNER);
+    fail_if(none_res.calling_count != 0u64);
+    // Calling scratch must stay untouched on the OWNERS_NONE fast path.
+    fail_if(scratch_decls[0u64] != 777u64);
+
+    let err_res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
+        @contracts[..],
+        2u64,
+        @present[..],
+        1u64,
+        @calling_reqs[..],
+        2u64,
+        |ent|::OWNERS_ERR,
+        @owner_rows[..],
+        1u64,
+        @mutable out_entries[..],
+        @mutable scratch_decls[..],
+        @mutable out_calling[..]
+    );
+    fail_if(err_res.entry_count != 2u64);
+    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_OWNER_ERR);
+    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_LOST_IDENTITY);
+    fail_if(err_res.calling_status != |ent|::CALLING_CUSTODY_OWNER_ERR);
+    fail_if(err_res.calling_count != 0u64);
+    fail_if(scratch_decls[0u64] != 777u64);
+}
+
+public machine test_admit_captured_execution_single_and_multi_call()
+    satisfies Stage07SourceTests::run
+    crashes? Trap
+{
+    let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+        custody_lo: 111u64,
+        custody_hi: 222u64,
+        has_captured_entry: true,
+        captured_entry: 1u64
+    };
+    let joins: [|sel|::SelectionJoinRow; 3] = [
+        |sel|::SelectionJoinRow {
+            kind: |sel|::JOIN_INVOCATION,
+            question: 5u64,
+            machine: 1u64,
+            has_site: true,
+            site: 10u64,
+            target_or_descriptor: 42u64
+        },
+        |sel|::SelectionJoinRow {
+            kind: |sel|::JOIN_DESCRIPTOR,
+            question: 9u64,
+            machine: 2u64,
+            has_site: false,
+            site: 0u64,
+            target_or_descriptor: 3u64
+        },
+        |sel|::SelectionJoinRow {
+            kind: |sel|::JOIN_OTHER,
+            question: 12u64,
+            machine: 0u64,
+            has_site: false,
+            site: 0u64,
+            target_or_descriptor: 0u64
+        }
+    ];
+    let descriptors: [|sel|::DescriptorEntry; 1] = [|sel|::DescriptorEntry { descriptor: 3u64, machine: 77u64 }];
+    let questions: [|sel|::QuestionRow; 2] = [
+        |sel|::QuestionRow {
+            id: 5u64,
+            ref_kind: |sel|::SEL_REF_DECLARATION,
+            target_decl: 100u64
+        },
+        |sel|::QuestionRow {
+            id: 9u64,
+            ref_kind: |sel|::SEL_REF_DECLARATION,
+            target_decl: 200u64
+        }
+    ];
+    let consent: [u64; 2] = [5u64, 9u64];
+    let calls: [|sel|::CapturedCall; 2] = [
+        |sel|::CapturedCall { caller: 2u64, has_site: false, site: 0u64, target: 77u64 },
+        |sel|::CapturedCall { caller: 1u64, has_site: true, site: 10u64, target: 42u64 }
+    ];
+    let bad_calls: [|sel|::CapturedCall; 1] = [|sel|::CapturedCall { caller: 1u64, has_site: true, site: 10u64, target: 99u64 }];
+    let sentinel: |sel|::CapturedCall = |sel|::CapturedCall { caller: 999u64, has_site: false, site: 0u64, target: 0u64 };
+    mutable scratch: [|sel|::CapturedCall; 4] = [sentinel, sentinel, sentinel, sentinel];
+
+    // Wrong custody identity fails immediately.
+    let wrong_id: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        223u64,
+        true,
+        1u64,
+        false,
+        0u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        1u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @calls[..],
+        0u64,
+        @mutable scratch[..]
+    );
+    fail_if(wrong_id != |sel|::ADMIT_ERR_WRONG_INVOCATION);
+
+    // Mismatched requested entry fails.
+    let bad_entry: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        222u64,
+        true,
+        1u64,
+        true,
+        2u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        1u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @calls[..],
+        0u64,
+        @mutable scratch[..]
+    );
+    fail_if(bad_entry != |sel|::ADMIT_ERR_ENTRY_NO_CONSENT);
+
+    // Single-call fast path succeeds without writing `scratch`.
+    let single_ok: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        222u64,
+        true,
+        1u64,
+        true,
+        1u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        1u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @calls[..],
+        1u64,
+        @mutable scratch[..]
+    );
+    fail_if(single_ok != |sel|::ADMIT_OK);
+    fail_if(scratch[0u64].caller != 999u64);
+
+    // Single-call miss rejects cleanly.
+    let single_miss: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        222u64,
+        true,
+        1u64,
+        true,
+        1u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        1u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @bad_calls[..],
+        1u64,
+        @mutable scratch[..]
+    );
+    fail_if(single_miss != |sel|::ADMIT_ERR_CALL_NO_CONSENT);
+
+    // Multi-call path sorts and verifies both invocation and descriptor joins.
+    let multi_ok: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        222u64,
+        true,
+        1u64,
+        true,
+        1u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        1u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @calls[..],
+        2u64,
+        @mutable scratch[..]
+    );
+    fail_if(multi_ok != |sel|::ADMIT_OK);
+
+    // Missing descriptor is reported before consent failure.
+    let missing_desc: u64 = |sel|::admit_captured_execution(
+        meta,
+        111u64,
+        222u64,
+        true,
+        1u64,
+        false,
+        0u64,
+        @joins[..],
+        3u64,
+        @descriptors[..],
+        0u64,
+        @questions[..],
+        2u64,
+        @consent[..],
+        2u64,
+        @calls[..],
+        1u64,
+        @mutable scratch[..]
+    );
+    fail_if(missing_desc != |sel|::ADMIT_ERR_MISSING_DESCRIPTOR);
+}
+
+public machine test_invocation_consent_and_supplied_library()
+    satisfies Stage07SourceTests::run
+    crashes? Trap
+{
+    let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
+        custody_lo: 17u64,
+        custody_hi: 29u64,
+        has_captured_entry: false,
+        captured_entry: 0u64
+    };
+    let consent: [u64; 3] = [2u64, 7u64, 15u64];
+    let questions: [|sel|::QuestionRow; 3] = [
+        |sel|::QuestionRow {
+            id: 2u64,
+            ref_kind: |sel|::SEL_REF_DECLARATION,
+            target_decl: 10u64
+        },
+        |sel|::QuestionRow {
+            id: 7u64,
+            ref_kind: |sel|::SEL_REF_DECLARATION,
+            target_decl: 11u64
+        },
+        |sel|::QuestionRow {
+            id: 15u64,
+            ref_kind: |sel|::SEL_REF_OTHER,
+            target_decl: 10u64
+        }
+    ];
+    let decls: [|sel|::DeclarationRow; 2] = [
+        |sel|::DeclarationRow { id: 10u64, custody_kind: |sel|::CUSTODY_PACKAGE },
+        |sel|::DeclarationRow { id: 11u64, custody_kind: |sel|::CUSTODY_OTHER }
+    ];
+
+    fail_if(!|sel|::allows_question(meta, 17u64, 29u64, @consent[..], 3u64, 7u64));
+    fail_if(|sel|::allows_question(meta, 17u64, 29u64, @consent[..], 3u64, 8u64));
+    fail_if(|sel|::allows_question(meta, 17u64, 30u64, @consent[..], 3u64, 7u64));
+
+    // Package declaration with matching packet & consent is allowed.
+    fail_if(!|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 2u64));
+    // Non-package custody is denied.
+    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 7u64));
+    // Non-declaration selection reference is denied.
+    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, true, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 15u64));
+    // Different packet identity is denied.
+    fail_if(|sel|::allows_supplied_library(meta, 17u64, 29u64, false, @consent[..], 3u64, @questions[..], 3u64, @decls[..], 2u64, 2u64));
+}
