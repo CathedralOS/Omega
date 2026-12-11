@@ -303,6 +303,26 @@ machine build(plan: @mutable BuildPlan) {
                 .unwrap();
             assert!(psi.status.success(), "Psi failed: {}", show(&psi));
             assert_eq!(psi.stdout, native.stdout);
+
+            let saved = scratch.path().join("vm-run.psi");
+            let emitted = Command::new(omega_bin())
+                .current_dir(&app_dir)
+                .env("OMEGA_LIBRARY_ROOT", library_root())
+                .stdin(Stdio::null())
+                .args(["build", "--target", target, "--emit-psi"])
+                .arg(&saved)
+                .arg("build.omg")
+                .output()
+                .unwrap();
+            assert!(emitted.status.success(), "{}", show(&emitted));
+
+            let reopened = Command::new(omega_bin())
+                .args(["psi", "inspect", "--artifact"])
+                .arg(saved)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(reopened.status.success(), "{}", show(&reopened));
         }
     }
 
