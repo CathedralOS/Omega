@@ -1306,78 +1306,87 @@ fn check_dashboard_js(js_path: &Path) -> Result<(), String> {
 
 pub(crate) fn validate_data_dir(data_dir: &Path) -> Result<usize, String> {
     let index_path = data_dir.join("index.json");
-    let raw = fs::read_to_string(&index_path)
+    let index_text = fs::read_to_string(&index_path)
         .map_err(|e| format!("read {}: {e}", index_path.display()))?;
-    let idx: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", index_path.display()))?;
-    let targets = idx
+    let dashboard_index: Value = serde_json::from_str(&index_text)
+        .map_err(|e| format!("parse {}: {e}", index_path.display()))?;
+    let targets = dashboard_index
         .get("targets")
         .and_then(Value::as_array)
         .ok_or_else(|| format!("{}: missing `targets` array", index_path.display()))?;
 
     let mut seen_files = BTreeSet::new();
-    let mut validated = 0usize;
-    for t in targets {
-        let target_id = t
+    let mut validated_host_count = 0usize;
+    for target_entry in targets {
+        let target_id = target_entry
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{}: target entry missing string `id`", index_path.display()))?;
-        let machines = t.get("machines").and_then(Value::as_array).ok_or_else(|| {
-            format!(
-                "{}: target `{target_id}` missing `machines` array",
-                index_path.display()
-            )
-        })?;
-        for m in machines {
-            let mid = m.get("id").and_then(Value::as_str).ok_or_else(|| {
+        let machines = target_entry
+            .get("machines")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
                 format!(
-                    "{}: machine under `{target_id}` missing string `id`",
+                    "{}: target `{target_id}` missing `machines` array",
                     index_path.display()
                 )
             })?;
-            let file = m.get("file").and_then(Value::as_str).ok_or_else(|| {
-                format!(
-                    "{}: machine `{target_id}/{mid}` missing string `file`",
-                    index_path.display()
-                )
-            })?;
-            if !seen_files.insert(file.to_owned()) {
+        for machine_entry in machines {
+            let machine_id = machine_entry
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: machine under `{target_id}` missing string `id`",
+                        index_path.display()
+                    )
+                })?;
+            let relative_host_path = machine_entry
+                .get("file")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: machine `{target_id}/{machine_id}` missing string `file`",
+                        index_path.display()
+                    )
+                })?;
+            if !seen_files.insert(relative_host_path.to_owned()) {
                 return Err(format!(
-                    "{}: duplicate host data file `{file}`",
+                    "{}: duplicate host data file `{relative_host_path}`",
                     index_path.display()
                 ));
             }
-            let host_path = data_dir.join(file);
-            let host_doc = validate_host_json(&host_path)?;
-            if host_doc.get("target").and_then(Value::as_str) != Some(target_id) {
+            let host_path = data_dir.join(relative_host_path);
+            let host_document = validate_host_json(&host_path)?;
+            if host_document.get("target").and_then(Value::as_str) != Some(target_id) {
                 return Err(format!(
                     "{}: `target` does not match index.json `{target_id}`",
                     host_path.display()
                 ));
             }
-            if host_doc.get("machine_id").and_then(Value::as_str) != Some(mid) {
+            if host_document.get("machine_id").and_then(Value::as_str) != Some(machine_id) {
                 return Err(format!(
-                    "{}: `machine_id` does not match index.json `{mid}`",
+                    "{}: `machine_id` does not match index.json `{machine_id}`",
                     host_path.display()
                 ));
             }
-            validated += 1;
+            validated_host_count += 1;
         }
     }
-    Ok(validated)
+    Ok(validated_host_count)
 }
 
 fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn check_non_neg(v: &Value, ctx: &str) -> Result<(), String> {
-    let n = v
+fn check_non_neg(field_value: &Value, field_context: &str) -> Result<(), String> {
+    let number = field_value
         .as_f64()
-        .ok_or_else(|| format!("{ctx}: expected number, got {v}"))?;
-    if !n.is_finite() || n < 0.0 {
+        .ok_or_else(|| format!("{field_context}: expected number, got {field_value}"))?;
+    if !number.is_finite() || number < 0.0 {
         return Err(format!(
-            "{ctx}: expected finite non-negative number, got {n}"
+            "{field_context}: expected finite non-negative number, got {number}"
         ));
     }
     Ok(())
