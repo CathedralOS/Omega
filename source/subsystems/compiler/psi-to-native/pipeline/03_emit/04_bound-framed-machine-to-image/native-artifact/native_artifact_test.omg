@@ -13,11 +13,10 @@ public data NaTestBufs {
     seals: |pi|::SealedProviderTable;
 }
 
-public data NaTestFn = machine(bufs: @mutable NaTestBufs) crashes? Trap terminates?;
+public data NaTestFn = machine(bufs: @mutable NaTestBufs) crashes? Trap;
 
 public machine with_na_bufs<const Test: NaTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: NaTestBufs;
     Test(@mutable bufs);
@@ -27,8 +26,7 @@ public trait NativeArtifactTests {
     machine run(
         bufs: @mutable NaTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -68,7 +66,6 @@ public machine test_publication_digests_and_occurrence_identities(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap
-    terminates?
 {
     let c_bytes_a: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     let c_bytes_b: [u8; 4] = [127u8, 69u8, 76u8, 71u8];
@@ -116,7 +113,6 @@ public machine test_runtime_code_layout_decoding_and_uniqueness(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap
-    terminates?
 {
     // Text at [0x10000, 0x10400), Data at 0x20000. Descriptor at offset 8 -> regions at 0x20020.
     // Header: entry=0x10040, region_addr=0x20020, count=2
@@ -168,7 +164,6 @@ public machine test_sealed_provider_classification(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap
-    terminates?
 {
     mutable d1: [u8; 32];
     mutable d2: [u8; 32];
@@ -198,7 +193,6 @@ public machine test_physical_evidence_custody_and_bijection(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap
-    terminates?
 {
     let occs: [|ev|::SettlementKey; 2] = [
         |ev|::SettlementKey {
@@ -289,7 +283,6 @@ public machine test_provider_execution_report_validation(
 )
     satisfies NativeArtifactTests::run
     crashes? Trap
-    terminates?
 {
     let plans: [|ev|::SelectedPlanRow; 2] = [
         |ev|::SelectedPlanRow { report_identity: 7u64, req_id: 10u64 },

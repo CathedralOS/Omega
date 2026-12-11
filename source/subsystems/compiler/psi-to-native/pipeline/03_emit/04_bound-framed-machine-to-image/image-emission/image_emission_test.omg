@@ -11,11 +11,10 @@ public data IeTestBufs {
     scratch_bytes: [u8; 192];
 }
 
-public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap terminates?;
+public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap;
 
 public machine with_ie_bufs<const Test: IeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IeTestBufs;
     Test(@mutable bufs);
@@ -25,8 +24,7 @@ public trait ImageEmissionTests {
     machine run(
         bufs: @mutable IeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -48,7 +46,6 @@ public machine test_callback_stack_composition_diamond_and_cycle(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap
-    terminates?
 {
     let raw_edges: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
     let dedup_len: u64 = |cs|::dedup_callbacks(@raw_edges[..], @mutable bufs.dedup_out[..]);
@@ -143,7 +140,6 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.attr_rows[0u64] = |ar|::SemanticAttributionRow {
         site_kind: 0u32,
@@ -206,7 +202,6 @@ public machine test_branch_anchor_between_contiguous_edge_spans(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.attr_rows[0] = edge(3u32, 7u64, 1u64);
     bufs.attr_rows[1] = edge(4u32, 8u64, 0u64);
@@ -237,7 +232,6 @@ public machine test_completion_receipts_and_published_entry_bytes(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.ws.states[0u64] <= 255u8);
     let args: [|ar|::StructuralArg; 2] = [
@@ -345,7 +339,6 @@ public machine test_final_image_validation_and_unwind_check(
 )
     satisfies ImageEmissionTests::run
     crashes? Trap
-    terminates?
 {
     // 1. x86-64 relative target decoder (positive and negative displacements).
     // text_address = 0x401000, offset = 4, rip_end = 0x401008, disp = +0x100 -> 0x401108

@@ -130,12 +130,13 @@ fn describe_decoded_component_facts(
             let mut requirement_identities: Vec<String> = plan
                 .rows
                 .iter()
-                .map(|row| plan.identities.text(row.requirement_identity).to_owned())
+                .map(|row| plan.identities.text(row.requirement_identity))
                 .filter(|requirement| {
                     component_references_requirement(module, &inventory, plan, requirement)
                 })
+                .map(str::to_owned)
                 .collect();
-            requirement_identities.sort();
+            requirement_identities.sort_unstable();
             requirement_identities.dedup();
             RetainedProvider {
                 report_identity: plan.report_fingerprint(),
@@ -146,7 +147,11 @@ fn describe_decoded_component_facts(
         })
         .collect();
 
-    let mut sealed: Vec<(&str, [u8; 32])> = Vec::new();
+    let sealed_capacity: usize = providers
+        .iter()
+        .map(|provider| provider.requirement_identities.len())
+        .sum();
+    let mut sealed: Vec<(&str, [u8; 32])> = Vec::with_capacity(sealed_capacity);
     for provider in &providers {
         for requirement in &provider.requirement_identities {
             sealed.push((requirement.as_str(), provider.plan_digest));
@@ -156,9 +161,17 @@ fn describe_decoded_component_facts(
     sealed.dedup_by_key(|(requirement, _)| *requirement);
 
     let mut imports = Vec::new();
-    let mut outgoing = Vec::new();
-    let mut assumptions = Vec::new();
-    let mut obligations = Vec::new();
+    let mut outgoing = Vec::with_capacity(
+        inventory.called_requirement_identities.len()
+            + inventory.port_writes.len()
+            + inventory.register_accesses.len()
+            + inventory.concrete_service_reach.len(),
+    );
+    let mut assumptions =
+        Vec::with_capacity(inventory.port_writes.len() + inventory.register_accesses.len());
+    let mut obligations = Vec::with_capacity(
+        usize::from(facts.stack_demand.is_some()) + providers.len() + inventory.custody.len(),
+    );
 
     for requirement_identity in &inventory.called_requirement_identities {
         let sealed_digest = sealed
@@ -245,11 +258,11 @@ fn describe_decoded_component_facts(
         }
     }
 
-    assumptions.sort();
+    assumptions.sort_unstable();
     assumptions.dedup();
-    imports.sort();
-    outgoing.sort();
-    obligations.sort();
+    imports.sort_unstable();
+    outgoing.sort_unstable();
+    obligations.sort_unstable();
     obligations.dedup();
 
     Ok(ComponentDescription {
