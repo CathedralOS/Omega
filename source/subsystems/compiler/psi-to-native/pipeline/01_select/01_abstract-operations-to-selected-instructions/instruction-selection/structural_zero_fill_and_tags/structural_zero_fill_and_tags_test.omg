@@ -1,0 +1,91 @@
+use structural_zero_fill_and_tags.omg as zt;
+
+public trait StructuralZeroFillAndTagsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_zero_fill_chunks_and_single_pass_flags()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    assert_true(|zt|::vector_zero_max_width(true, true, true) == 32u64);
+    assert_true(|zt|::vector_zero_max_width(true, false, true) == 16u64);
+    assert_true(|zt|::vector_zero_max_width(false, true, true) == 8u64);
+
+    let z: |zt|::ZeroChunk = |zt|::ZeroChunk { offset: 0u64, width: 0u64 };
+    mutable chunks: [|zt|::ZeroChunk; 20] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+
+    // 52 bytes with max_width=32 => 32 + 16 + 4 (needs vec256, vec128, and gpr!).
+    let p52: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(52u64, 32u64, @mutable chunks[..]);
+    assert_true(p52.mode == |zt|::ZERO_MODE_INLINE);
+    assert_true(p52.chunk_count == 3u64);
+    assert_true(p52.needs_vec256 && p52.needs_vec128 && p52.needs_gpr);
+    assert_true(chunks[0u64].offset == 0u64 && chunks[0u64].width == 32u64);
+    assert_true(chunks[1u64].offset == 32u64 && chunks[1u64].width == 16u64);
+    assert_true(chunks[2u64].offset == 48u64 && chunks[2u64].width == 4u64);
+
+    // Worst-case 255 bytes with max_width=16 => 15*16 + 8 + 4 + 2 + 1 = 19 chunks (fits in 20!).
+    let p255: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(255u64, 16u64, @mutable chunks[..]);
+    assert_true(p255.mode == |zt|::ZERO_MODE_INLINE);
+    assert_true(p255.chunk_count == 19u64);
+    assert_true(!p255.needs_vec256 && p255.needs_vec128 && p255.needs_gpr);
+
+    // 257 bytes switches to bulk ZeroBytes; 65 bytes with max_width=8 switches to bulk.
+    assert_true(|zt|::plan_whole_home_zero_fill(257u64, 32u64, @mutable chunks[..]).mode == |zt|::ZERO_MODE_BULK);
+    assert_true(|zt|::plan_whole_home_zero_fill(65u64, 8u64, @mutable chunks[..]).mode == |zt|::ZERO_MODE_BULK);
+    assert_true(|zt|::plan_whole_home_zero_fill(0u64, 32u64, @mutable chunks[..]).mode == |zt|::ZERO_MODE_NONE);
+}
+
+public machine test_tag_chunks_membership_and_indirect_results()
+    satisfies StructuralZeroFillAndTagsTests::run
+    crashes? Trap
+{
+    let z: |zt|::ZeroChunk = |zt|::ZeroChunk { offset: 0u64, width: 0u64 };
+    mutable tchunks: [|zt|::ZeroChunk; 4] = [z, z, z, z];
+    // 7-byte tag splits into (0, 4), (4, 2), (6, 1).
+    let n7: u64 = |zt|::plan_tag_chunks(7u64, @mutable tchunks[..]);
+    assert_true(n7 == 3u64);
+    assert_true(tchunks[0u64].offset == 0u64 && tchunks[0u64].width == 4u64);
+    assert_true(tchunks[1u64].offset == 4u64 && tchunks[1u64].width == 2u64);
+    assert_true(tchunks[2u64].offset == 6u64 && tchunks[2u64].width == 1u64);
+
+    let lb3: |zt|::TagLowBitsPlan = |zt|::classify_tag_low_bits(3u64);
+    assert_true(lb3.kind == |zt|::LOW_BITS_MASK && lb3.mask == 16777215u64);
+    assert_true(|zt|::classify_tag_low_bits(4u64).kind == |zt|::LOW_BITS_ZEXT32);
+    assert_true(|zt|::classify_tag_low_bits(8u64).kind == |zt|::LOW_BITS_COPY64);
+
+    // Extract little-endian chunk words from 0x112233445566 (2004318071u64 = 0x77777777).
+    assert_true(|zt|::extract_tag_chunk_word(1122867u64, 0u64, 2u64) == 8755u64);
+    assert_true(|zt|::extract_tag_chunk_word(1122867u64, 2u64, 1u64) == 17u64);
+
+    // Case membership encodings.
+    assert_true(|zt|::plan_case_membership_cmp(|zt|::DISC_TAGGED, 5u64) == |zt|::CMP_OP_EQ_TAG);
+    assert_true(|zt|::plan_case_membership_cmp(|zt|::DISC_ZERO_SENTINEL, 0u64) == |zt|::CMP_OP_EQ_ZERO);
+    assert_true(|zt|::plan_case_membership_cmp(|zt|::DISC_ZERO_SENTINEL, 1u64) == |zt|::CMP_OP_ZERO_ULT_TAG);
+    assert_true(|zt|::plan_case_membership_cmp(|zt|::DISC_ZERO_SENTINEL, 2u64) == |zt|::CMP_OP_INVALID);
+
+    // Indirect result entry & return.
+    assert_true(|zt|::plan_indirect_result_entry(true, 24u64, 8u64, true) == |zt|::ENTRY_IND_STRUCTURAL);
+    assert_true(|zt|::plan_indirect_result_entry(false, 16u64, 8u64, false) == |zt|::ENTRY_IND_WIDE_SCALAR);
+    assert_true(|zt|::plan_indirect_result_entry(false, 12u64, 8u64, false) == |zt|::ENTRY_IND_INVALID);
+
+    let ret_x86: |zt|::IndirectReturnPlan = |zt|::plan_indirect_result_return(false, true);
+    assert_true(ret_x86.needs_copy && ret_x86.returns_scalar_pointer);
+    let ret_arm_inplace: |zt|::IndirectReturnPlan = |zt|::plan_indirect_result_return(true, false);
+    assert_true(!ret_arm_inplace.needs_copy && !ret_arm_inplace.returns_scalar_pointer);
+}

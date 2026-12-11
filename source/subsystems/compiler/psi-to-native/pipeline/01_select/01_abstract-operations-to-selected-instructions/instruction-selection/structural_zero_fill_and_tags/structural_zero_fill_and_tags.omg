@@ -1,0 +1,334 @@
+// 1:1 port of instruction-selection structural zero-fill, tag storage, case membership,
+// and indirect result ABI lowering
+// (`selection/structural/aggregates/{zero_fill,tag_storage,case_membership,scalar_case,indirect_results}.rs`).
+
+public const INLINE_HOME_MAX_BYTES: u64 = 256u64;
+public const INLINE_SCALAR_MAX_BYTES: u64 = 64u64;
+
+public const ZERO_MODE_NONE: u64 = 0u64;
+public const ZERO_MODE_INLINE: u64 = 1u64;
+public const ZERO_MODE_BULK: u64 = 2u64;
+
+public const LOW_BITS_INVALID: u64 = 0u64;
+public const LOW_BITS_ZEXT8: u64 = 1u64;
+public const LOW_BITS_ZEXT16: u64 = 2u64;
+public const LOW_BITS_ZEXT32: u64 = 3u64;
+public const LOW_BITS_COPY64: u64 = 4u64;
+public const LOW_BITS_MASK: u64 = 5u64;
+
+public const DISC_TAGGED: u64 = 0u64;
+public const DISC_ZERO_SENTINEL: u64 = 1u64;
+
+public const CMP_OP_INVALID: u64 = 0u64;
+public const CMP_OP_EQ_TAG: u64 = 1u64;
+public const CMP_OP_EQ_ZERO: u64 = 2u64;
+public const CMP_OP_ZERO_ULT_TAG: u64 = 3u64;
+
+public const ENTRY_IND_INVALID: u64 = 0u64;
+public const ENTRY_IND_STRUCTURAL: u64 = 1u64;
+public const ENTRY_IND_WIDE_SCALAR: u64 = 2u64;
+
+public data ZeroChunk [copy] {
+    offset: u64;
+    width: u64;
+}
+
+public data ZeroFillPlan [copy] {
+    mode: u64;
+    chunk_count: u64;
+    needs_vec256: bool;
+    needs_vec128: bool;
+    needs_gpr: bool;
+}
+
+public data TagLowBitsPlan [copy] {
+    kind: u64;
+    mask: u64;
+}
+
+public data IndirectReturnPlan [copy] {
+    needs_copy: bool;
+    returns_scalar_pointer: bool;
+}
+
+public machine vector_zero_max_width(
+    allow_vec128: bool,
+    has_vec256_keys: bool,
+    has_vec128_keys: bool
+) -> u64 {
+    match allow_vec128 && has_vec256_keys {
+        true -> 32u64,
+        false ->
+            match allow_vec128 && has_vec128_keys {
+                true -> 16u64,
+                false -> 8u64
+            }
+    }
+}
+
+data ChunkScanState [copy] {
+    chunk_count: u64;
+    needs_vec256: bool;
+    needs_vec128: bool;
+    needs_gpr: bool;
+}
+
+machine emit_zero_chunks_loop(
+    byte_size: u64,
+    max_width: u64,
+    offset: u64,
+    out_chunks: @mutable [ZeroChunk],
+    out_len: u64,
+    needs_256: bool,
+    needs_128: bool,
+    needs_gpr: bool
+) -> ChunkScanState
+    requires offset <= byte_size
+    requires byte_size <= INLINE_HOME_MAX_BYTES
+    requires out_len <= out_chunks.length
+    terminates by byte_size - offset
+{
+    match offset >= byte_size {
+        true -> ChunkScanState {
+                chunk_count: out_len,
+                needs_vec256: needs_256,
+                needs_vec128: needs_128,
+                needs_gpr: needs_gpr
+            },
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
+                true -> 32u64,
+                false ->
+                    match max_width >= 16u64 && rem >= 16u64 {
+                        true -> 16u64,
+                        false ->
+                            match rem >= 8u64 {
+                                true -> 8u64,
+                                false ->
+                                    match rem >= 4u64 {
+                                        true -> 4u64,
+                                        false ->
+                                            match rem >= 2u64 {
+                                                true -> 2u64,
+                                                false -> 1u64
+                                            }
+                                    }
+                            }
+                    }
+            };
+            let next_len: u64 = match out_len < out_chunks.length {
+                true -> {
+                    out_chunks[out_len] = ZeroChunk { offset: offset, width: w };
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            emit_zero_chunks_loop(
+                byte_size,
+                max_width,
+                offset + w,
+                out_chunks,
+                next_len,
+                needs_256 || w == 32u64,
+                needs_128 || w == 16u64,
+                needs_gpr || w < 16u64
+            )
+        }
+    }
+}
+
+public machine plan_whole_home_zero_fill(
+    byte_size: u64,
+    max_width: u64,
+    out_chunks: @mutable [ZeroChunk]
+) -> ZeroFillPlan {
+    match byte_size == 0u64 {
+        true -> ZeroFillPlan {
+                mode: ZERO_MODE_NONE,
+                chunk_count: 0u64,
+                needs_vec256: false,
+                needs_vec128: false,
+                needs_gpr: false
+            },
+        false ->
+            match max_width >= 16u64 && byte_size <= INLINE_HOME_MAX_BYTES {
+                true -> {
+                    let st: ChunkScanState = emit_zero_chunks_loop(byte_size, max_width, 0u64, out_chunks, 0u64, false, false, false);
+                    ZeroFillPlan {
+                        mode: ZERO_MODE_INLINE,
+                        chunk_count: st.chunk_count,
+                        needs_vec256: st.needs_vec256,
+                        needs_vec128: st.needs_vec128,
+                        needs_gpr: st.needs_gpr
+                    }
+                },
+                false ->
+                    match byte_size <= INLINE_SCALAR_MAX_BYTES {
+                        true -> {
+                            let st: ChunkScanState = emit_zero_chunks_loop(byte_size, 8u64, 0u64, out_chunks, 0u64, false, false, false);
+                            ZeroFillPlan {
+                                mode: ZERO_MODE_INLINE,
+                                chunk_count: st.chunk_count,
+                                needs_vec256: st.needs_vec256,
+                                needs_vec128: st.needs_vec128,
+                                needs_gpr: st.needs_gpr
+                            }
+                        },
+                        false -> ZeroFillPlan {
+                                mode: ZERO_MODE_BULK,
+                                chunk_count: 0u64,
+                                needs_vec256: false,
+                                needs_vec128: false,
+                                needs_gpr: false
+                            }
+                    }
+            }
+    }
+}
+
+machine plan_tag_chunks_loop(
+    width: u64,
+    start: u64,
+    out_chunks: @mutable [ZeroChunk],
+    out_len: u64
+) -> u64
+    requires width <= 8u64
+    requires start <= width
+    requires out_len <= out_chunks.length
+    terminates by width - start
+{
+    match start >= width {
+        true -> out_len,
+        false -> {
+            let rem: u64 = width - start;
+            let count: u64 = match rem >= 8u64 {
+                true -> 8u64,
+                false ->
+                    match rem >= 4u64 {
+                        true -> 4u64,
+                        false ->
+                            match rem >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            let next_len: u64 = match out_len < out_chunks.length {
+                true -> {
+                    out_chunks[out_len] = ZeroChunk { offset: start, width: count };
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            plan_tag_chunks_loop(width, start + count, out_chunks, next_len)
+        }
+    }
+}
+
+public machine plan_tag_chunks(
+    width: u64,
+    out_chunks: @mutable [ZeroChunk]
+) -> u64 {
+    match width == 0u64 || width > 8u64 {
+        true -> 0u64,
+        false -> plan_tag_chunks_loop(width, 0u64, out_chunks, 0u64)
+    }
+}
+
+public machine classify_tag_low_bits(
+    width: u64
+) -> TagLowBitsPlan {
+    match width == 1u64 {
+        true -> TagLowBitsPlan { kind: LOW_BITS_ZEXT8, mask: 255u64 },
+        false ->
+            match width == 2u64 {
+                true -> TagLowBitsPlan { kind: LOW_BITS_ZEXT16, mask: 65535u64 },
+                false ->
+                    match width == 4u64 {
+                        true -> TagLowBitsPlan { kind: LOW_BITS_ZEXT32, mask: 4294967295u64 },
+                        false ->
+                            match width == 8u64 {
+                                true -> TagLowBitsPlan { kind: LOW_BITS_COPY64, mask: 18446744073709551615u64 },
+                                false ->
+                                    match width == 3u64 || width == 5u64 || width == 6u64 || width == 7u64 {
+                                        true -> {
+                                            let shift: u64 = width * 8u64;
+                                            let p: u64 = 1u64 << shift;
+                                            let mask: u64 = p - 1u64;
+                                            TagLowBitsPlan { kind: LOW_BITS_MASK, mask: mask }
+                                        },
+                                        false -> TagLowBitsPlan { kind: LOW_BITS_INVALID, mask: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_case_membership_cmp(
+    discriminant: u64,
+    case_tag: u64
+) -> u64 {
+    match discriminant == DISC_TAGGED {
+        true -> CMP_OP_EQ_TAG,
+        false ->
+            match discriminant == DISC_ZERO_SENTINEL {
+                true ->
+                    match case_tag == 0u64 {
+                        true -> CMP_OP_EQ_ZERO,
+                        false ->
+                            match case_tag == 1u64 {
+                                true -> CMP_OP_ZERO_ULT_TAG,
+                                false -> CMP_OP_INVALID
+                            }
+                    },
+                false -> CMP_OP_INVALID
+            }
+    }
+}
+
+public machine extract_tag_chunk_word(
+    selector: u64,
+    start_byte: u64,
+    width_bytes: u64
+) -> u64 {
+    match start_byte >= 8u64 || width_bytes == 0u64 || width_bytes > 8u64 {
+        true -> 0u64,
+        false -> {
+            let shifted: u64 = selector >>(start_byte * 8u64);
+            let mask: u64 = 18446744073709551615u64 >>(64u64 - width_bytes * 8u64);
+            shifted & mask
+        }
+    }
+}
+
+public machine plan_indirect_result_entry(
+    has_structural_result: bool,
+    shape_bytes: u64,
+    shape_align: u64,
+    shape_matches_structural: bool
+) -> u64 {
+    match has_structural_result {
+        true ->
+            match shape_matches_structural {
+                true -> ENTRY_IND_STRUCTURAL,
+                false -> ENTRY_IND_INVALID
+            },
+        false ->
+            match shape_bytes > 8u64 && (shape_bytes % 8u64) == 0u64 && shape_align == 8u64 {
+                true -> ENTRY_IND_WIDE_SCALAR,
+                false -> ENTRY_IND_INVALID
+            }
+    }
+}
+
+public machine plan_indirect_result_return(
+    input_matches_pointer: bool,
+    returns_pointer_in_abi: bool
+) -> IndirectReturnPlan {
+    IndirectReturnPlan {
+        needs_copy: !input_matches_pointer,
+        returns_scalar_pointer: returns_pointer_in_abi
+    }
+}

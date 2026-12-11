@@ -27,24 +27,11 @@ pub(crate) fn entry(
     {
         return Err(invalid());
     }
-    let Some(signature) = source.structural.as_ref() else {
-        if placement.shape.byte_size > 8
-            && placement.shape.byte_size.is_multiple_of(8)
-            && placement.shape.alignment == 8
-        {
-            let fixed = environment
-                .fixed_register_view(register)
-                .ok_or_else(|| invalid())?;
-            let input = crate::instruction_selection::selection::construction::scalar_graph::wide_integer::scratch_u64_reg(builder, 0)?;
-            builder.registers[input.0 as usize].entry_fixed_view = Some(fixed);
-            let retained = crate::instruction_selection::selection::construction::scalar_graph::wide_integer::scratch_u64_reg(builder, 1)?;
-            builder.emit_copy_i64(input, retained, Default::default())?;
-            builder.transport.result_pointer = Some(retained);
-            return Ok(());
-        }
-        return Err(invalid());
-    };
-    let Some(result) = signature.result.as_ref() else {
+    let Some(result) = source
+        .structural
+        .as_ref()
+        .and_then(|signature| signature.result.as_ref())
+    else {
         if placement.shape.byte_size > 8
             && placement.shape.byte_size.is_multiple_of(8)
             && placement.shape.alignment == 8
