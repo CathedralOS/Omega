@@ -17,11 +17,19 @@ CONTROLS = ['exhausted', 'null_root', 'stale', 'duplicate_register',
             'duplicate_complete', 'release_live', 'null_output',
             'duplicate_release', 'stale_pending']
 
-def build_commands(compiler, system, provider, executable, library):
+def select_compiler(compiler, system):
+    if compiler:
+        return compiler
+    if system == 'Windows':
+        return 'clang' if shutil.which('clang') else 'cl'
+    return 'cc'
+
+
+def build_commands(compiler, system, provider, executable, library, test_define):
     if system == 'Windows' and Path(compiler).stem.lower() == 'cl':
         common = [compiler, '/nologo', '/std:c11', '/W4', '/WX', '/O2']
         return [
-            common + ['/DRETENTION_FIXTURE_TEST', f'/Fo{executable.with_suffix(".obj")}',
+            common + [f'/D{test_define}', f'/Fo{executable.with_suffix(".obj")}',
                       f'/Fe{executable}', str(provider)],
             common + ['/LD', f'/Fo{library.with_suffix(".obj")}', f'/Fe{library}',
                       str(provider), '/link', f'/IMPLIB:{library.with_suffix(".lib")}'],
@@ -36,7 +44,7 @@ def build_commands(compiler, system, provider, executable, library):
     else:
         shared = ['-shared']
     return [
-        common + ['-DRETENTION_FIXTURE_TEST', str(provider), '-o', str(executable)],
+        common + [f'-D{test_define}', str(provider), '-o', str(executable)],
         common + shared + [str(provider), '-o', str(library)],
     ]
 
@@ -50,15 +58,14 @@ def prepare_fixture(fixture, library_stem, output_directory):
     if system not in LIBRARY_NAMES or machine not in ('x86_64', 'amd64', 'aarch64', 'arm64'):
         parser.error('the fixture supports the six hosted x86-64/ARM64 profiles')
 
-    compiler = arguments.cc
-    if not compiler:
-        compiler = ('clang' if shutil.which('clang') else 'cl') if system == 'Windows' else 'cc'
+    compiler = select_compiler(arguments.cc, system)
     output = (arguments.output or fixture.parents[4] / 'build' / output_directory).resolve()
     output.mkdir(parents=True, exist_ok=True)
     provider = fixture / 'provider.c'
     executable = output / ('provider-test.exe' if system == 'Windows' else 'provider-test')
     library = output / LIBRARY_NAMES[system].format(library_stem)
-    commands = build_commands(compiler, system, provider, executable, library)
+    commands = build_commands(compiler, system, provider, executable, library,
+                              'RETENTION_FIXTURE_TEST')
     commands.append([str(executable)])
     for command in commands:
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)

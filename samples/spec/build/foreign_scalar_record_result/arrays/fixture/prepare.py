@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
 
 LIBRARIES = {
     'Linux': 'libomega_arraydiv_fixture.so',
@@ -16,36 +17,25 @@ LIBRARIES = {
 
 
 def main():
+    fixture = Path(__file__).resolve().parent
+    sys.path.insert(0, str(fixture.parents[2] / 'foreign_nested_record_backing' / 'fixture'))
+    from prepare import build_commands, select_compiler
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--cc', default=os.environ.get('CC') or
-                        ('clang' if platform.system() == 'Windows' else 'cc'))
+    parser.add_argument('--cc', default=os.environ.get('CC'))
     arguments = parser.parse_args()
     system, machine = platform.system(), platform.machine().lower()
     if system not in LIBRARIES or machine not in ('x86_64', 'amd64', 'aarch64', 'arm64'):
-        parser.error('the fixture supports the four hosted x86-64/ARM64 profiles')
-    if system == 'Windows' and machine not in ('x86_64', 'amd64'):
-        parser.error('the Windows fixture requires x86-64')
-    if system == 'Darwin' and machine not in ('arm64', 'aarch64'):
-        parser.error('the macOS fixture requires ARM64')
-    fixture = Path(__file__).resolve().parent
+        parser.error('the fixture supports the six hosted x86-64/ARM64 profiles')
+    compiler = select_compiler(arguments.cc, system)
     output = (arguments.output or fixture.parents[5] / 'build/foreign_owned_array_division_fixture').resolve()
     output.mkdir(parents=True, exist_ok=True)
     executable = output / ('provider-test.exe' if system == 'Windows' else 'provider-test')
     library = output / LIBRARIES[system]
-    common = [arguments.cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2']
-    if system == 'Linux':
-        shared = ['-fPIC', '-shared',
-                  '-Wl,--version-script=' + str(fixture / 'provider.map')]
-    elif system == 'Darwin':
-        shared = ['-dynamiclib', '-Wl,-install_name,' + library.name]
-    else:
-        shared = ['-shared']
-    commands = [
-        common + ['-DARRAY_DIVISION_FIXTURE_TEST', str(fixture / 'provider.c'), '-o', str(executable)],
-        common + shared + [str(fixture / 'provider.c'), '-o', str(library)],
-        [str(executable)],
-    ]
+    commands = build_commands(compiler, system, fixture / 'provider.c',
+                              executable, library, 'ARRAY_DIVISION_FIXTURE_TEST')
+    commands.append([str(executable)])
     for command in commands:
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)
         if result.returncode:
