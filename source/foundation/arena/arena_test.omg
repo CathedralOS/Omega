@@ -568,6 +568,8 @@ public machine test_retained_arena_and_rows(
 
     let bs: |rrows|::SearchResult = |rrows|::roster_binary_search(@records[..], @order_a[..], len_a, 30u64);
     require_true(bs.found && bs.index == 2u64);
+    require_true(|rrows|::roster_partition_point(@records[..], @order_a[..], len_a, 25u64) == 2u64);
+    require_true(|rrows|::roster_partition_point(@records[..], @order_a[..], len_a, 50u64) == 4u64);
 
     mutable cmp_count: u64 = 0u64;
     require_true(|rrows|::roster_starts_with_shared(
@@ -584,6 +586,24 @@ public machine test_retained_arena_and_rows(
         @mutable cmp_count
     ));
     require_true(cmp_count == 0u64);
+    // Empty prefix & eq_shared checks.
+    require_true(|rrows|::roster_starts_with_shared(
+        1u64,
+        10u64,
+        @records[..],
+        @order_a[..],
+        len_a,
+        9u64,
+        99u64,
+        @records[..],
+        @order_b[..],
+        0u64,
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 0u64);
+    require_true(|rrows|::roster_eq_shared(2u64, 10u64, @records[..], @order_b[..], 3u64, 2u64, 10u64, @records[..], @order_b[..], 3u64, @mutable cmp_count));
+    require_true(cmp_count == 0u64);
+    require_true(!|rrows|::roster_eq_shared(1u64, 10u64, @records[..], @order_a[..], len_a, 2u64, 10u64, @records[..], @order_b[..], 3u64, @mutable cmp_count));
 
     mutable removed: [|h|::Handle; 4];
     let ret_res: |rrows|::RetainResult = |rrows|::roster_retain_excluding(
