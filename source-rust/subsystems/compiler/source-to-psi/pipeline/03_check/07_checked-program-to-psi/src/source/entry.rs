@@ -10,7 +10,8 @@ pub(crate) fn issue(
     )>,
 ) -> psi_publication_records::PublishedEntryMetadata {
     let module = artifact.semantic_module();
-    let mut entry_custody = Vec::new();
+    let view = artifact.view().into();
+    let mut entry_custody = Vec::with_capacity(module.interfaces.program_entry_contracts.len());
     for entry in &module.interfaces.program_entry_contracts {
         let declaration = entry.schema_declaration;
         if entry_custody.iter().any(|(known, _)| *known == declaration) {
@@ -22,26 +23,34 @@ pub(crate) fn issue(
                 Err("entry schema lost its canonical declaration identity".into())
             }
             Some(Err(reason)) => Err(reason.clone()),
-            Some(Ok(owners)) => owners.entry_requester(artifact.view().into(), declaration),
+            Some(Ok(owners)) => owners.entry_requester(view, declaration),
         };
         entry_custody.push((declaration, custody));
     }
 
-    let mut calling: Vec<_> = module
-        .interfaces
-        .calling_policy_requests
-        .iter()
-        .filter_map(|request| request.declaration.as_ref().ok().copied())
-        .collect();
-    calling.sort_unstable();
-    calling.dedup();
     let calling_custody = match owners {
         None => Err("provider policies lost their source selection custody".into()),
         Some(Err(reason)) => Err(reason.clone()),
-        Some(Ok(owners)) => Ok(calling
-            .into_iter()
-            .map(|id| (id, owners.requester(artifact.view().into(), id)))
-            .collect()),
+        Some(Ok(owners)) => {
+            if module.interfaces.calling_policy_requests.is_empty() {
+                Ok(Vec::new())
+            } else {
+                let mut calling: Vec<_> = module
+                    .interfaces
+                    .calling_policy_requests
+                    .iter()
+                    .filter_map(|request| request.declaration.as_ref().ok().copied())
+                    .collect();
+                if calling.len() > 1 {
+                    calling.sort_unstable();
+                    calling.dedup();
+                }
+                Ok(calling
+                    .into_iter()
+                    .map(|id| (id, owners.requester(view, id)))
+                    .collect())
+            }
+        }
     };
     psi_publication_records::PublishedEntryMetadata::new(
         provenance,

@@ -35,22 +35,24 @@ impl AcceptedTerminalSource {
                 return Ok(Default::default());
             }
             let mut declared = declared.iter().collect::<Vec<_>>();
-            let key = |row: &&DeclaredBoundaryRequirement| {
-                (
-                    row.slot.arena_index(),
-                    row.slot.generation(),
-                    row.requirement.arena_index(),
-                    row.requirement.generation(),
-                )
-            };
-            declared.sort_unstable_by_key(key);
-            if declared
-                .windows(2)
-                .any(|pair| key(&pair[0]) == key(&pair[1]))
-            {
-                return Err(unavailable(
-                    "one accepted declaration for a native requirement",
-                ));
+            if declared.len() > 1 {
+                let key = |row: &&DeclaredBoundaryRequirement| {
+                    (
+                        row.slot.arena_index(),
+                        row.slot.generation(),
+                        row.requirement.arena_index(),
+                        row.requirement.generation(),
+                    )
+                };
+                declared.sort_unstable_by_key(key);
+                if declared
+                    .windows(2)
+                    .any(|pair| key(&pair[0]) == key(&pair[1]))
+                {
+                    return Err(unavailable(
+                        "one accepted declaration for a native requirement",
+                    ));
+                }
             }
             let mut bindings = source_provider_publication::SourceNativeBindingInventory::default();
             let typed = self.source();
@@ -105,10 +107,7 @@ impl AcceptedTerminalSource {
                         bindings.unused_generic_imports.push(materialization);
                         continue;
                     }
-                    let name = self
-                        .source()
-                        .symbols
-                        .display_path(selection.requirement, "::");
+                    let name = typed.symbols.display_path(selection.requirement, "::");
                     let diagnostic = Diagnostic::error(format!(
                         "no accepted application of native requirement `{name}` for `{target}` during package review"
                     ))
