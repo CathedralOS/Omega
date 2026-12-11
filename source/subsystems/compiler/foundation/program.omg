@@ -3218,7 +3218,10 @@ public machine stream_decl_record_batch(
     {
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & |ptab|::STREAM_DECL_BUCKETS_MASK;
-        let is_arr_const: bool = d.kind == |ptab|::DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
+        let has_array_initializer: bool = d.kind == |ptab|::DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length;
+        let is_quoted_array: bool = has_array_initializer && d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 91
+            && src[d.alias_type_start] == 34;
+        let is_arr_const: bool = is_quoted_array || (has_array_initializer && src[d.alias_type_start] == 91);
         let raw_rty_base: u16 = match is_arr_const {
             true -> 6,
             _ ->
@@ -3342,8 +3345,14 @@ public machine stream_decl_record_batch(
         sidx.entries[slot] = |ptab|::StreamDeclSummary {
             name_hash: nh,
             const_val: cval,
-            ret_lo: ret_tgt,
-            ret_dom_hash: ret_dhash,
+            ret_lo: match is_quoted_array {
+                true -> d.ret_type_start,
+                _ -> ret_tgt
+            },
+            ret_dom_hash: match is_quoted_array {
+                true -> d.ret_type_len,
+                _ -> ret_dhash
+            },
             file_path_hash: fhash,
             first_sub: fsub,
             sub_count: scnt,

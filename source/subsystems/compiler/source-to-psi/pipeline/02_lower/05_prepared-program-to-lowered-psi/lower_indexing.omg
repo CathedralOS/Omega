@@ -5938,7 +5938,7 @@ public machine lower_index_read(
         let d: |ptab|::Decl = prog.decls[cid];
         let es0: u64 = d.alias_type_start;
         let el0: u64 = d.alias_type_len;
-        let cid1: u64 = match el0 > 0 && es0 < src.length && src[es0] != 91 {
+        let cid1: u64 = match el0 > 0 && es0 < src.length && src[es0] != 91 && src[es0] != 34 {
             true -> |lcor|::lookup_const_decl(src, prog, es0, el0),
             _ -> 0
         };
@@ -5974,8 +5974,8 @@ public machine lower_index_read(
         requires i < 4093, rs < re, re <= src.length, es < ee, ee <= src.length
         terminates?
     {
-        transition src[rs] == 91 && src[es] == 91 {
-            true -> scan_ty_s(src, prog, ts, i, rs + 1, re, es + 1, ee, a_pos, a_len, expected_ty, base, ir),
+        transition src[rs] == 91 {
+            true -> scan_ty_s(src, prog, ts, i, rs + 1, re, es, ee, a_pos, a_len, expected_ty, base, ir),
             _ -> |lcor|::err_expr_d(ir, 162, a_pos)
         }
         machine scan_ty_s(
@@ -5985,7 +5985,7 @@ public machine lower_index_read(
             i: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             a_pos: u64,
             a_len: u64,
@@ -5997,7 +5997,7 @@ public machine lower_index_read(
             terminates?
         {
             transition p < re {
-                true -> chk_ty_s(src, prog, ts, i, p, re, es1, ee, a_pos, a_len, expected_ty, base, ir),
+                true -> chk_ty_s(src, prog, ts, i, p, re, initializer_start, ee, a_pos, a_len, expected_ty, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 162, a_pos)
             }
         }
@@ -6008,7 +6008,7 @@ public machine lower_index_read(
             i: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             a_pos: u64,
             a_len: u64,
@@ -6021,8 +6021,8 @@ public machine lower_index_read(
         {
             let b: u8 = src[p];
             transition b == 32 || b == 9 {
-                true -> scan_ty_s(src, prog, ts, i, p + 1, re, es1, ee, a_pos, a_len, expected_ty, base, ir),
-                _ -> scan_ty_e(src, prog, ts, i, p, p, re, es1, ee, a_pos, a_len, expected_ty, base, ir)
+                true -> scan_ty_s(src, prog, ts, i, p + 1, re, initializer_start, ee, a_pos, a_len, expected_ty, base, ir),
+                _ -> scan_ty_e(src, prog, ts, i, p, p, re, initializer_start, ee, a_pos, a_len, expected_ty, base, ir)
             }
         }
         machine scan_ty_e(
@@ -6033,7 +6033,7 @@ public machine lower_index_read(
             ts_s: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             a_pos: u64,
             a_len: u64,
@@ -6045,7 +6045,7 @@ public machine lower_index_read(
             terminates?
         {
             transition p < re {
-                true -> chk_ty_e(src, prog, ts, i, ts_s, p, re, es1, ee, a_pos, a_len, expected_ty, base, ir),
+                true -> chk_ty_e(src, prog, ts, i, ts_s, p, re, initializer_start, ee, a_pos, a_len, expected_ty, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 162, a_pos)
             }
         }
@@ -6057,7 +6057,7 @@ public machine lower_index_read(
             ts_s: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             a_pos: u64,
             a_len: u64,
@@ -6073,11 +6073,11 @@ public machine lower_index_read(
                 true -> {
                     let ety: u16 = |lcor|::resolve_builtin_type(src, ts_s, p - ts_s);
                     match ety != |psi|::TY_NONE {
-                        true -> scan_len_s(src, prog, ts, i, p, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                        true -> scan_len_s(src, prog, ts, i, p, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
                         _ -> |lcor|::err_expr_d(ir, 162, a_pos)
                     }
                 },
-                _ -> scan_ty_e(src, prog, ts, i, ts_s, p + 1, re, es1, ee, a_pos, a_len, expected_ty, base, ir)
+                _ -> scan_ty_e(src, prog, ts, i, ts_s, p + 1, re, initializer_start, ee, a_pos, a_len, expected_ty, base, ir)
             }
         }
         machine scan_len_s(
@@ -6087,7 +6087,7 @@ public machine lower_index_read(
             i: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             ety: u16,
             a_pos: u64,
@@ -6100,7 +6100,7 @@ public machine lower_index_read(
             terminates?
         {
             transition p < re {
-                true -> chk_len_s(src, prog, ts, i, p, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                true -> chk_len_s(src, prog, ts, i, p, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 162, a_pos)
             }
         }
@@ -6111,7 +6111,7 @@ public machine lower_index_read(
             i: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             ety: u16,
             a_pos: u64,
@@ -6125,8 +6125,8 @@ public machine lower_index_read(
         {
             let b: u8 = src[p];
             transition {
-                b == 59 || b == 32 || b == 9 -> scan_len_s(src, prog, ts, i, p + 1, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
-                b >= 48 && b <= 57 -> scan_len_e(src, prog, ts, i, p, p + 1, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                b == 59 || b == 32 || b == 9 -> scan_len_s(src, prog, ts, i, p + 1, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                b >= 48 && b <= 57 -> scan_len_e(src, prog, ts, i, p, p + 1, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 162, a_pos)
             }
         }
@@ -6138,7 +6138,7 @@ public machine lower_index_read(
             ls: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             ety: u16,
             a_pos: u64,
@@ -6151,8 +6151,8 @@ public machine lower_index_read(
             terminates?
         {
             transition p < re {
-                true -> chk_len_e(src, prog, ts, i, ls, p, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
-                _ -> alloc_carr(src, prog, ts, i, ls, p, es1, ee, ety, a_pos, a_len, expected_ty, base, ir)
+                true -> chk_len_e(src, prog, ts, i, ls, p, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                _ -> alloc_carr(src, prog, ts, i, ls, p, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir)
             }
         }
         machine chk_len_e(
@@ -6163,7 +6163,7 @@ public machine lower_index_read(
             ls: u64,
             p: u64,
             re: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             ety: u16,
             a_pos: u64,
@@ -6177,8 +6177,8 @@ public machine lower_index_read(
         {
             let b: u8 = src[p];
             transition b >= 48 && b <= 57 {
-                true -> scan_len_e(src, prog, ts, i, ls, p + 1, re, es1, ee, ety, a_pos, a_len, expected_ty, base, ir),
-                _ -> alloc_carr(src, prog, ts, i, ls, p, es1, ee, ety, a_pos, a_len, expected_ty, base, ir)
+                true -> scan_len_e(src, prog, ts, i, ls, p + 1, re, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir),
+                _ -> alloc_carr(src, prog, ts, i, ls, p, initializer_start, ee, ety, a_pos, a_len, expected_ty, base, ir)
             }
         }
         machine alloc_carr(
@@ -6188,7 +6188,7 @@ public machine lower_index_read(
             i: u64,
             ls: u64,
             le: u64,
-            es1: u64,
+            initializer_start: u64,
             ee: u64,
             ety: u16,
             a_pos: u64,
@@ -6201,9 +6201,34 @@ public machine lower_index_read(
             terminates?
         {
             let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, ls, le - ls);
-            transition pi.ok && pi.val > 0 && pi.val <= 128 {
-                true -> do_alloc_c(src, prog, ts, i, es1, ee, ety, pi.val, a_pos, a_len, expected_ty, base, ir),
+            transition {
+                pi.ok && initializer_start < ee && src[initializer_start] == 34 && ety == |psi|::TY_U8 ->
+                    read_quoted_array(src, prog, ts, i, initializer_start, ee, pi.val, a_pos, expected_ty, base, ir),
+                pi.ok && pi.val > 0 && pi.val <= 128 && initializer_start < ee && src[initializer_start] == 91 ->
+                    do_alloc_c(src, prog, ts, i, initializer_start + 1, ee, ety, pi.val, a_pos, a_len, expected_ty, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 162, a_pos)
+            }
+        }
+        machine read_quoted_array(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::TokenStream,
+            index_owner: u64,
+            initializer_start: u64,
+            initializer_end: u64,
+            declared_length: u64,
+            position: u64,
+            expected_type: u16,
+            base: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            requires index_owner < 4093, initializer_start < initializer_end
+            terminates?
+        {
+            let place: u64 = |llfp|::literal_byte_array(src, initializer_start, initializer_end - initializer_start, ir);
+            transition place > 0 && place < |psi|::MAX_PLACES && ir.places[place].field_count == declared_length {
+                true -> eval_idx(src, prog, ts, index_owner + 2, position, place, expected_type, base, ir),
+                _ -> |lcor|::err_expr_d(ir, 162, position)
             }
         }
         machine do_alloc_c(

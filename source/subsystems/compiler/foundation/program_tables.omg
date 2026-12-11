@@ -2319,8 +2319,8 @@ public const MAX_STREAM_PARAMS: u64 = 32768;
 public data StreamDeclSummary [copy] {
     name_hash: u64; // 64-bit FNV-1a of declaration name.
     const_val: u64; // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
-    ret_lo: u64; // Cross-batch return summary lower bound magnitude (when ret_valid != 0).
-    ret_dom_hash: u64; // 64-bit FNV-1a of return domain leaf name when `-> Type in Domain` (0 if none).
+    ret_lo: u64; // Return lower bound or retained type span start for a quoted array constant.
+    ret_dom_hash: u64; // Return domain name hash or retained type span length for a quoted array constant.
     file_path_hash: u32; // Low 32 bits of FNV-1a of canonical relative file path.
     first_sub: u16; // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
     sub_count: u16; // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).

@@ -16,7 +16,8 @@ public machine pool_append(
     terminates?
 {
     let start: u64 = pool.meta_len;
-    transition start <= |pl_pool|::META_CAP && src.length <= |pl_pool|::META_CAP - start {
+    let limit: u64 = |pl_pool|::metadata_limit(pool);
+    transition start <= |pl_pool|::META_CAP && src.length <= |pl_pool|::META_CAP - start && start <= limit && src.length <= limit - start {
         true -> do_copy(pool, start, src),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);
@@ -3254,8 +3255,14 @@ public machine materialize_stream_stubs_for_file_ex(
                 param_count: pcnt,
                 first_member: fm,
                 member_count: mc,
-                ret_type_start: 0,
-                ret_type_len: 0,
+                ret_type_start: match is_arr_c {
+                    true -> e.ret_lo,
+                    _ -> 0
+                },
+                ret_type_len: match is_arr_c {
+                    true -> e.ret_dom_hash,
+                    _ -> 0
+                },
                 first_req: 0,
                 req_count: 0,
                 first_contract: 0,
