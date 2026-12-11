@@ -1,0 +1,380 @@
+// Flat sorted `DescriptorLoanChoice::nodes` table with O(log N) lookup,
+// sorted insertion, `take_root`, incoming-descriptor detection, and direct
+// inductive grounding without allocating a separate `keys` vector.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/loan_choices.rs` 1:1.
+
+use loan_choices.omg as lc;
+
+public const FLAT_NODE_INSERTED: u8 = 0u8;
+public const FLAT_NODE_EXISTS: u8 = 1u8;
+public const FLAT_NODE_FULL: u8 = 2u8;
+
+public data LoanChoiceKey [copy] {
+    block_id: u64;
+    step_index: u64;
+    place_id: u64;
+}
+
+public data FlatLoanChoiceEntry [copy] {
+    key: LoanChoiceKey;
+    node_kind: u8;
+    obligation_id: u64;
+    arrival_start: u64;
+    arrival_count: u64;
+}
+
+public data FlatLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data FlatInsertResult [copy] {
+    status: u8;
+    new_len: u64;
+    index: u64;
+}
+
+public data FlatTakeRootResult [copy] {
+    found: bool;
+    entry: FlatLoanChoiceEntry;
+    new_len: u64;
+}
+
+public machine compare_loan_choice_keys(
+    a: LoanChoiceKey,
+    b: LoanChoiceKey
+) -> i8 {
+    match a.block_id < b.block_id {
+        true -> -1i8,
+        false ->
+            match a.block_id > b.block_id {
+                true -> 1i8,
+                false ->
+                    match a.step_index < b.step_index {
+                        true -> -1i8,
+                        false ->
+                            match a.step_index > b.step_index {
+                                true -> 1i8,
+                                false ->
+                                    match a.place_id < b.place_id {
+                                        true -> -1i8,
+                                        false ->
+                                            match a.place_id > b.place_id {
+                                                true -> 1i8,
+                                                false -> 0i8
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `DescriptorLoanChoice::get` via O(log N) binary search over flat sorted `nodes`.
+public machine lookup_loan_choice(
+    nodes: @[FlatLoanChoiceEntry],
+    len: u64,
+    target: LoanChoiceKey
+) -> FlatLookupResult
+    requires len <= nodes.length
+{
+    search(nodes, target, 0u64, len)
+
+    machine search(
+        xs: @[FlatLoanChoiceEntry],
+        key: LoanChoiceKey,
+        lo: u64,
+        span: u64
+    ) -> FlatLookupResult
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> FlatLookupResult { found: false, index: lo },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let ord: i8 = compare_loan_choice_keys(xs[mid].key, key);
+                        match ord == 0i8 {
+                            true -> FlatLookupResult { found: true, index: mid },
+                            false ->
+                                match ord < 0i8 {
+                                    true -> search(xs, key, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, key, lo, half)
+                                }
+                        }
+                    },
+                    false -> FlatLookupResult { found: false, index: lo }
+                }
+            }
+        }
+    }
+}
+
+machine shift_entries_right(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    insert_at: u64,
+    cursor: u64
+)
+    reaches none
+    requires insert_at <= cursor
+    requires cursor < nodes.length
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            nodes[cursor] = nodes[prev];
+            shift_entries_right(nodes, insert_at, prev)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Insert a node in sorted key order into flat `nodes[0..len]` if absent.
+public machine insert_loan_choice(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    len: u64,
+    entry: FlatLoanChoiceEntry
+) -> FlatInsertResult
+    requires len <= nodes.length
+{
+    let lk: FlatLookupResult = lookup_loan_choice(nodes, len, entry.key);
+    match lk.found {
+        true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: len, index: lk.index },
+        false ->
+            match len >= nodes.length {
+                true -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: lk.index },
+                false ->
+                    match lk.index <= len {
+                        true -> {
+                            shift_entries_right(nodes, lk.index, len);
+                            nodes[lk.index] = entry;
+                            FlatInsertResult {
+                                status: FLAT_NODE_INSERTED,
+                                new_len: len + 1u64,
+                                index: lk.index
+                            }
+                        },
+                        false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len }
+                    }
+            }
+    }
+}
+
+// Mirrors `DescriptorLoanChoice::take_root` (binary search + swap_remove).
+public machine take_root_loan_choice(
+    nodes: @mutable [FlatLoanChoiceEntry],
+    len: u64,
+    root: LoanChoiceKey
+) -> FlatTakeRootResult
+    requires len <= nodes.length
+{
+    let empty_entry: FlatLoanChoiceEntry = FlatLoanChoiceEntry {
+        key: LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 0u64 },
+        node_kind: 0u8,
+        obligation_id: 0u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+    let lk: FlatLookupResult = lookup_loan_choice(nodes, len, root);
+    match lk.found && len > 0u64 && lk.index < len {
+        true -> {
+            let taken: FlatLoanChoiceEntry = nodes[lk.index];
+            let last: u64 = len - 1u64;
+            nodes[lk.index] = nodes[last];
+            FlatTakeRootResult { found: true, entry: taken, new_len: last }
+        },
+        false -> FlatTakeRootResult { found: false, entry: empty_entry, new_len: len }
+    }
+}
+
+// Mirrors `DescriptorLoanChoice::includes_incoming` linear scan over flat `nodes[0..len]`.
+public machine flat_includes_incoming(
+    nodes: @[FlatLoanChoiceEntry],
+    len: u64
+) -> bool
+    requires len <= nodes.length
+{
+    scan(nodes, len, 0u64)
+
+    machine scan(
+        xs: @[FlatLoanChoiceEntry],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= xs.length
+        requires idx <= n
+        terminates by n - idx
+    {
+        match idx < n {
+            true ->
+                match xs[idx].node_kind == |lc|::NODE_KIND_INCOMING {
+                    true -> true,
+                    false -> scan(xs, n, idx + 1u64)
+                },
+            false -> false
+        }
+    }
+}
+
+// Mirrors direct inductive grounding over flat sorted `nodes[0..len]` using
+// binary search over `nodes` directly (no separate `keys` vector).
+public machine verify_flat_inductive_grounding(
+    nodes: @[FlatLoanChoiceEntry],
+    len: u64,
+    arrival_sources: @[LoanChoiceKey],
+    grounded: @mutable [bool]
+) -> bool
+    requires len <= nodes.length
+    requires len <= grounded.length
+{
+    init_base(nodes, len, grounded, 0u64);
+    propagate(nodes, len, arrival_sources, grounded, len);
+    all_grounded(grounded, len, 0u64)
+
+    machine init_base(
+        xs: @[FlatLoanChoiceEntry],
+        n: u64,
+        flags: @mutable [bool],
+        idx: u64
+    )
+        reaches none
+        requires n <= xs.length
+        requires n <= flags.length
+        requires idx <= n
+        terminates by n - idx
+    {
+        match idx < n {
+            true -> {
+                let k: u8 = xs[idx].node_kind;
+                flags[idx] = k == |lc|::NODE_KIND_LOAN || k == |lc|::NODE_KIND_INCOMING;
+                init_base(xs, n, flags, idx + 1u64)
+            },
+            false -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine any_arrival_grounded(
+        xs: @[FlatLoanChoiceEntry],
+        n: u64,
+        slice: @[LoanChoiceKey],
+        flags: @[bool],
+        idx: u64
+    ) -> bool
+        requires n <= xs.length
+        requires n <= flags.length
+        requires idx <= slice.length
+        terminates by slice.length - idx
+    {
+        match idx < slice.length {
+            true -> {
+                let lk: FlatLookupResult = lookup_loan_choice(xs, n, slice[idx]);
+                match lk.found && lk.index < n && flags[lk.index] {
+                    true -> true,
+                    false -> any_arrival_grounded(xs, n, slice, flags, idx + 1u64)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine relax_pass(
+        xs: @[FlatLoanChoiceEntry],
+        n: u64,
+        srcs: @[LoanChoiceKey],
+        flags: @mutable [bool],
+        idx: u64,
+        changed: bool
+    ) -> bool
+        requires n <= xs.length
+        requires n <= flags.length
+        requires idx <= n
+        terminates by n - idx
+    {
+        match idx < n {
+            true -> {
+                let step_changed: bool = match !flags[idx] && xs[idx].node_kind == |lc|::NODE_KIND_ARRIVALS {
+                    true -> {
+                        let s: u64 = xs[idx].arrival_start;
+                        let c: u64 = xs[idx].arrival_count;
+                        match s <= srcs.length {
+                            true -> {
+                                let tail: @[LoanChoiceKey] = @srcs[s..];
+                                match c <= tail.length {
+                                    true ->
+                                        match any_arrival_grounded(xs, n, @tail[0u64..c], flags, 0u64) {
+                                            true -> {
+                                                flags[idx] = true;
+                                                true
+                                            },
+                                            false -> false
+                                        },
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                };
+                relax_pass(xs, n, srcs, flags, idx + 1u64, changed || step_changed)
+            },
+            false -> changed
+        }
+    }
+
+    machine propagate(
+        xs: @[FlatLoanChoiceEntry],
+        n: u64,
+        srcs: @[LoanChoiceKey],
+        flags: @mutable [bool],
+        rounds: u64
+    )
+        reaches none
+        requires n <= xs.length
+        requires n <= flags.length
+        terminates by rounds
+    {
+        match rounds == 0u64 {
+            true -> done(),
+            false ->
+                match relax_pass(xs, n, srcs, flags, 0u64, false) {
+                    true -> propagate(xs, n, srcs, flags, rounds - 1u64),
+                    false -> done()
+                }
+        }
+
+        machine done() {
+        }
+    }
+
+    machine all_grounded(
+        flags: @[bool],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= flags.length
+        requires idx <= n
+        terminates by n - idx
+    {
+        match idx < n {
+            true ->
+                match flags[idx] {
+                    true -> all_grounded(flags, n, idx + 1u64),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}

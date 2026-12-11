@@ -15,7 +15,7 @@ pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescriptorLoanChoice {
     pub root: LoanChoiceLocation,
-    pub nodes: BTreeMap<LoanChoiceLocation, LoanChoice>,
+    pub nodes: Vec<(LoanChoiceLocation, LoanChoice)>,
 }
 
 impl DescriptorLoanChoice {
@@ -64,13 +64,13 @@ impl DescriptorLoanChoice {
             loans.push(id);
         }
         Some(Self {
-            nodes: BTreeMap::from([(
+            nodes: vec![(
                 root.clone(),
                 LoanChoice::CallResult {
                     leaf: family.leaf.clone(),
                     loans,
                 },
-            )]),
+            )],
             root,
         })
     }
@@ -80,26 +80,41 @@ impl DescriptorLoanChoice {
         loans.sort_unstable();
         loans.dedup();
         Self {
-            nodes: BTreeMap::from([(root.clone(), LoanChoice::Elements(loans))]),
+            nodes: vec![(root.clone(), LoanChoice::Elements(loans))],
             root,
         }
     }
 
+    pub fn get(&self, location: &LoanChoiceLocation) -> Option<&LoanChoice> {
+        self.nodes
+            .binary_search_by(|(key, _)| key.cmp(location))
+            .ok()
+            .map(|index| &self.nodes[index].1)
+    }
+
+    pub fn take_root(mut self) -> Option<LoanChoice> {
+        let index = self
+            .nodes
+            .binary_search_by(|(key, _)| key.cmp(&self.root))
+            .ok()?;
+        Some(self.nodes.swap_remove(index).1)
+    }
+
     pub fn includes_incoming(&self) -> bool {
         self.nodes
-            .values()
-            .any(|node| matches!(node, LoanChoice::Incoming(_)))
+            .iter()
+            .any(|(_, node)| matches!(node, LoanChoice::Incoming(_)))
     }
 
     pub fn incoming_descriptors(&self) -> impl Iterator<Item = &DescriptorLocation> + '_ {
-        self.nodes.values().filter_map(|node| match node {
+        self.nodes.iter().filter_map(|(_, node)| match node {
             LoanChoice::Incoming(descriptor) => Some(descriptor),
             _ => None,
         })
     }
 
     pub fn loans(&self) -> impl Iterator<Item = ObligationId> + '_ {
-        self.nodes.values().flat_map(|node| {
+        self.nodes.iter().flat_map(|(_, node)| {
             let loans: &[ObligationId] = match node {
                 LoanChoice::Loan(parent) => std::slice::from_ref(parent),
                 LoanChoice::CallResult { loans, .. } | LoanChoice::Elements(loans) => loans,
@@ -181,7 +196,7 @@ pub(crate) fn joined_loan_authority(
         {
             let choice = materialize_loan_choice(first_source, incoming)?;
             return Some(DescriptorLoanChoice {
-                nodes: BTreeMap::from([(location.clone(), choice)]),
+                nodes: vec![(location.clone(), choice)],
                 root: location,
             });
         }
@@ -217,13 +232,13 @@ pub(crate) fn joined_loan_authority(
     }
 
     let mut pending = vec![location.clone()];
-    let mut nodes = BTreeMap::new();
+    let mut nodes: Vec<(LoanChoiceLocation, LoanChoice)> = Vec::new();
     let mut names = Vec::new();
     let mut single_before = BTreeSet::new();
     while let Some(requested) = pending.pop() {
-        if nodes.contains_key(&requested) {
+        let Err(insert_index) = nodes.binary_search_by(|(key, _)| key.cmp(&requested)) else {
             continue;
-        }
+        };
 
         let (at, descriptor) = &requested;
         let mut reaching = candidate_sources(candidates, incoming).filter(|(_, lifetime)| {
@@ -241,7 +256,7 @@ pub(crate) fn joined_loan_authority(
                 .is_some_and(|authorized_names| authorized_names.contains(descriptor))
         {
             let identity = materialize_loan_choice(first_source, incoming)?;
-            nodes.insert(requested, identity);
+            nodes.insert(insert_index, (requested, identity));
             continue;
         }
 
@@ -311,12 +326,11 @@ pub(crate) fn joined_loan_authority(
             return None;
         }
         pending.extend(arrivals.iter().map(|arrival| arrival.source.clone()));
-        nodes.insert(requested, LoanChoice::Arrivals(arrivals));
+        nodes.insert(insert_index, (requested, LoanChoice::Arrivals(arrivals)));
     }
     // Every arrival node must be inductively grounded by a base-case `Loan` or
     // `Incoming` node; a self-supporting cycle without one proves no ownership.
     let node_count = nodes.len();
-    let keys: Vec<&LoanChoiceLocation> = nodes.keys().collect();
     let mut reverse_counts = vec![0usize; node_count];
     let mut edge_pairs = Vec::new();
     let mut grounded = vec![false; node_count];
@@ -329,7 +343,9 @@ pub(crate) fn joined_loan_authority(
             }
             LoanChoice::Arrivals(arrivals) => {
                 for arrival in arrivals {
-                    if let Ok(source_index) = keys.binary_search(&&arrival.source) {
+                    if let Ok(source_index) =
+                        nodes.binary_search_by(|(key, _)| key.cmp(&arrival.source))
+                    {
                         reverse_counts[source_index] += 1;
                         edge_pairs.push((source_index, node_index));
                     }

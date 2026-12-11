@@ -145,8 +145,8 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
     };
     let found = choice(&steps).unwrap();
     assert_eq!(
-        found.nodes[&found.root],
-        LoanChoice::Arrivals(vec![
+        found.get(&found.root),
+        Some(&LoanChoice::Arrivals(vec![
             LoanChoiceArrival {
                 edge: Some(left_edge),
                 source: (from, root(1))
@@ -155,10 +155,10 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
                 edge: Some(right_edge),
                 source: (from, root(2))
             },
-        ])
+        ]))
     );
-    assert_eq!(found.nodes[&(from, root(1))], LoanChoice::Loan(left));
-    assert_eq!(found.nodes[&(from, root(2))], LoanChoice::Loan(right));
+    assert_eq!(found.get(&(from, root(1))), Some(&LoanChoice::Loan(left)));
+    assert_eq!(found.get(&(from, root(2))), Some(&LoanChoice::Loan(right)));
 
     let from_caller = |steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>| {
         let incoming = descriptor_entry_lifetime(steps, from, &root(1));
@@ -171,8 +171,11 @@ fn every_edge_selects_its_actual_parent_even_with_the_same_target() {
         )
     };
     let mixed = from_caller(&steps).unwrap();
-    assert_eq!(mixed.nodes[&(from, root(1))], LoanChoice::Incoming(root(1)));
-    assert_eq!(mixed.nodes[&(from, root(2))], LoanChoice::Loan(right));
+    assert_eq!(
+        mixed.get(&(from, root(1))),
+        Some(&LoanChoice::Incoming(root(1)))
+    );
+    assert_eq!(mixed.get(&(from, root(2))), Some(&LoanChoice::Loan(right)));
 
     steps.get_mut(&from).unwrap().successors[1].bindings.clear();
     assert!(choice(&steps).is_none());
@@ -244,8 +247,8 @@ fn joined_loan_authority_accepts_grounded_loop_cycle_and_refuses_ungrounded_cycl
         None,
     )
     .expect("loop back-edge grounded by left/right entry loans should succeed");
-    assert_eq!(found.nodes[&(from, root(1))], LoanChoice::Loan(left));
-    assert_eq!(found.nodes[&(from, root(2))], LoanChoice::Loan(right));
+    assert_eq!(found.get(&(from, root(1))), Some(&LoanChoice::Loan(left)));
+    assert_eq!(found.get(&(from, root(2))), Some(&LoanChoice::Loan(right)));
 
     // Negative twin: removing the grounding entries leaves an ungrounded cycle.
     steps.get_mut(&from).unwrap().successors.clear();

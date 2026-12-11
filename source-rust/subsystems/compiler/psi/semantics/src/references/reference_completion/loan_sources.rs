@@ -373,8 +373,8 @@ impl BorrowedLoanSources {
     /// Returning a descriptor passes on the whole choice made by its
     /// producing call. Each possible loan must pass normal return cleanup.
     pub fn returned_loans(self) -> Result<Vec<semantic_vocabulary::ObligationId>, &'static str> {
-        if let Self::Selected(mut choice) = self {
-            return match choice.nodes.remove(&choice.root) {
+        if let Self::Selected(choice) = self {
+            return match choice.take_root() {
                 Some(crate::descriptor_lifetimes::LoanChoice::CallResult { loans, .. }) => {
                     Ok(loans)
                 }

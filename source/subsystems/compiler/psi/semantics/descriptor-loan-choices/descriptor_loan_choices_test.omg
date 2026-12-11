@@ -1,4 +1,5 @@
 use loan_choices.omg;
+use flat_loan_choice_nodes.omg as flcn;
 
 public trait PsiSemanticsDescriptorLoanChoicesTests {
     machine run()
@@ -185,4 +186,89 @@ public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles(
     let cycle_edges: [u64; 2] = [2u64, 1u64];
     mutable cycle_flags: [bool; 3] = [false, false, false];
     require_true(!|loan_choices|::verify_inductive_grounding(@ungrounded_nodes[..], @cycle_edges[..], @mutable cycle_flags[..]));
+}
+
+public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    let k_from_1: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 1u64 };
+    let k_from_2: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 2u64 };
+    let k_header: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 1u64, step_index: 0u64, place_id: 3u64 };
+    let k_body: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 2u64, step_index: 0u64, place_id: 3u64 };
+    let k_absent: |flcn|::LoanChoiceKey = |flcn|::LoanChoiceKey { block_id: 9u64, step_index: 0u64, place_id: 1u64 };
+
+    let empty_entry: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_1,
+        node_kind: |loan_choices|::NODE_KIND_LOAN,
+        obligation_id: 0u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+    mutable nodes: [|flcn|::FlatLoanChoiceEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+
+    // Insert out of order: body, from_2, header, from_1 -> sorted order is from_1, from_2, header, body.
+    let e_body: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_body,
+        node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        obligation_id: 0u64,
+        arrival_start: 0u64,
+        arrival_count: 1u64
+    };
+    let e_from_2: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_2,
+        node_kind: |loan_choices|::NODE_KIND_INCOMING,
+        obligation_id: 0u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+    let e_header: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_header,
+        node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+        obligation_id: 0u64,
+        arrival_start: 1u64,
+        arrival_count: 3u64
+    };
+    let e_from_1: |flcn|::FlatLoanChoiceEntry = |flcn|::FlatLoanChoiceEntry {
+        key: k_from_1,
+        node_kind: |loan_choices|::NODE_KIND_LOAN,
+        obligation_id: 11u64,
+        arrival_start: 0u64,
+        arrival_count: 0u64
+    };
+
+    let i0: |flcn|::FlatInsertResult = |flcn|::insert_loan_choice(@mutable nodes[..], 0u64, e_body);
+    require_true(i0.status == |flcn|::FLAT_NODE_INSERTED && i0.new_len == 1u64);
+    let i1: |flcn|::FlatInsertResult = |flcn|::insert_loan_choice(@mutable nodes[..], 1u64, e_from_2);
+    require_true(i1.status == |flcn|::FLAT_NODE_INSERTED && i1.new_len == 2u64);
+    let i2: |flcn|::FlatInsertResult = |flcn|::insert_loan_choice(@mutable nodes[..], 2u64, e_header);
+    require_true(i2.status == |flcn|::FLAT_NODE_INSERTED && i2.new_len == 3u64);
+    let i3: |flcn|::FlatInsertResult = |flcn|::insert_loan_choice(@mutable nodes[..], 3u64, e_from_1);
+    require_true(i3.status == |flcn|::FLAT_NODE_INSERTED && i3.new_len == 4u64);
+
+    // Duplicate insertion reports FLAT_NODE_EXISTS without mutating length.
+    let i_dup: |flcn|::FlatInsertResult = |flcn|::insert_loan_choice(@mutable nodes[..], 4u64, e_header);
+    require_true(i_dup.status == |flcn|::FLAT_NODE_EXISTS && i_dup.new_len == 4u64 && i_dup.index == 2u64);
+
+    // O(log N) lookup hits sorted positions and rejects absent key.
+    let lk_h: |flcn|::FlatLookupResult = |flcn|::lookup_loan_choice(@nodes[..], 4u64, k_header);
+    require_true(lk_h.found && lk_h.index == 2u64);
+    let lk_a: |flcn|::FlatLookupResult = |flcn|::lookup_loan_choice(@nodes[..], 4u64, k_absent);
+    require_true(!lk_a.found);
+
+    // Incoming detection & grounded loop verification directly over flat sorted table.
+    require_true(|flcn|::flat_includes_incoming(@nodes[..], 4u64));
+    let grounded_srcs: [|flcn|::LoanChoiceKey; 4] = [k_header, k_from_1, k_from_2, k_body];
+    mutable g_flags: [bool; 4] = [false, false, false, false];
+    require_true(|flcn|::verify_flat_inductive_grounding(@nodes[..], 4u64, @grounded_srcs[..], @mutable g_flags[..]));
+
+    // Negative twin: replace header arrivals so header <-> body form an ungrounded cycle.
+    let ungrounded_srcs: [|flcn|::LoanChoiceKey; 4] = [k_header, k_body, k_body, k_body];
+    require_true(!|flcn|::verify_flat_inductive_grounding(@nodes[..], 4u64, @ungrounded_srcs[..], @mutable g_flags[..]));
+
+    // take_root extracts exact entry and decrements length (and misses absent root).
+    let miss_root: |flcn|::FlatTakeRootResult = |flcn|::take_root_loan_choice(@mutable nodes[..], 4u64, k_absent);
+    require_true(!miss_root.found && miss_root.new_len == 4u64);
+    let ok_root: |flcn|::FlatTakeRootResult = |flcn|::take_root_loan_choice(@mutable nodes[..], 4u64, k_from_1);
+    require_true(ok_root.found && ok_root.new_len == 3u64 && ok_root.entry.obligation_id == 11u64);
 }
