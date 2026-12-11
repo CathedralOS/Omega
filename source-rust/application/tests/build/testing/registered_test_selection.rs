@@ -1,7 +1,13 @@
 use super::project;
 use std::process::Output;
 
+const PRODUCT: &str = include_str!("../../fixtures/build/run/registered_test_selection/main.omg");
+
 fn invoke(options: &[&str]) -> Output {
+    invoke_with_product(options, PRODUCT)
+}
+
+fn invoke_with_product(options: &[&str], product: &str) -> Output {
     let scratch = project::stage(
         "registered-test-selection",
         &[
@@ -9,16 +15,28 @@ fn invoke(options: &[&str]) -> Output {
                 "build.omg",
                 include_str!("../../fixtures/build/run/registered_test_selection/build.omg"),
             ),
-            (
-                "main.omg",
-                include_str!("../../fixtures/build/run/registered_test_selection/main.omg"),
-            ),
+            ("main.omg", product),
         ],
     );
     project::omega(
         scratch.path(),
         &[options, &["--target", "linux_x86_64", "build.omg"]].concat(),
     )
+}
+
+#[test]
+fn a_default_build_checks_registered_bodies_called_by_the_product() {
+    let product = PRODUCT.replace(
+        "machine main() {",
+        "machine main() {\n    checks_recursive();",
+    );
+    let (success, report) = project::status(&invoke_with_product(&["build"], &product));
+    assert!(!success, "{report}");
+    assert!(
+        report.contains("recursive machine-call cycle has no ordinary termination proof"),
+        "{report}"
+    );
+    assert!(!report.contains("test plan"), "{report}");
 }
 
 #[test]

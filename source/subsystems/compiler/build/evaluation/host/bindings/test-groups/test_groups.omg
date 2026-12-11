@@ -1,7 +1,7 @@
 // Build host test-group tag validation, engine configuration decoding, and sorted target upsert.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_groups.rs` 1:1.
 
-use {omega}/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public machine valid_test_group_tag(
     tag: @[u8]

@@ -237,6 +237,11 @@ pub(super) fn prepare_targets<'a>(
     plans: Option<&'a OpenedProduct>,
     targets: &CompilationTargets<'a>,
 ) -> Vec<TargetResult<'a>> {
+    let all_tests = compiler::TestSelection::default();
+    let test_selection = request
+        .test_selection
+        .as_ref()
+        .or(request.compare_tests.then_some(&all_tests));
     let mut prepared: Vec<_> = targets.profiles.iter().map(|_| None).collect();
     let mut products = Vec::<ProductOutputs<'_>>::new();
     for (index, (&profile, lease)) in targets.profiles.iter().zip(targets.leases).enumerate() {
@@ -298,10 +303,8 @@ pub(super) fn prepare_targets<'a>(
         };
         for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
-                let mut tests = if let Some(selection) = request
-                    .test_selection
-                    .as_ref()
-                    .filter(|_| matches!(request.mode, ProjectBuildMode::Build))
+                let mut tests = if let Some(selection) =
+                    test_selection.filter(|_| matches!(request.mode, ProjectBuildMode::Build))
                 {
                     let execution = if request.compare_tests {
                         TestExecution::Compare

@@ -74,8 +74,16 @@ fn independent_groups_keep_their_last_evaluated_settings() {
 }
 
 #[test]
-fn a_disabled_group_still_checks_its_test_source() {
-    let (success, output) = build(&PRODUCT.replace("crash Trap;", "absent_machine();"), BUILD);
+fn a_disabled_group_defers_its_bodies_until_enabled() {
+    let product = PRODUCT.replace("crash Trap;", "absent_machine();");
+    let (success, output) = build(&product, BUILD);
+    assert!(success, "{output}");
+    assert!(
+        output.contains("group `Checks::muted` (target `linux_x86_64`): disabled"),
+        "{output}"
+    );
+
+    let (success, output) = build(&product, &BUILD.replace("== 5u32", "== 6u32"));
     assert!(!success, "{output}");
     assert!(
         output.contains("this call has no visible declaration in its source scope"),
@@ -153,6 +161,7 @@ machine build(builder: @mutable BuildPlan) {
         package.path(),
         &[
             "run",
+            "--tests",
             "--target",
             "linux_x86_64",
             "--outputs",
@@ -162,7 +171,7 @@ machine build(builder: @mutable BuildPlan) {
     ));
     assert!(!success, "{output}");
     assert!(
-        output.contains("use `omega build` for required native test execution"),
+        output.contains("use `omega build --tests` for required native test execution"),
         "{output}"
     );
     assert!(output.contains("passed on Psi interpreter"), "{output}");

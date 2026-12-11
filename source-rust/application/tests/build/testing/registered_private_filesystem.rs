@@ -481,7 +481,7 @@ machine main() {}
                 r#"expect_file(group, "note.txt", "Z")"#,
                 r#"expect_file(group, "note.txt", "X")"#,
             );
-        let wrong = run_windows_private(&negative, &[]);
+        let wrong = run_windows_private(&negative, &["--tests"]);
         let wrong_report = String::from_utf8_lossy(&wrong.stderr);
         assert!(!wrong.status.success(), "{wrong_report}");
         for test in ["first_file", "second_file"] {
@@ -796,10 +796,8 @@ terminates?
 
     #[test]
     fn system_private_filesystem_exercises_canonicalize_metadata_directories_and_io() {
-        let system_path = repository_root()
-            .join("source/library/system")
-            .to_string_lossy()
-            .into_owned();
+        let system_path =
+            crate::project::omega_path_literal(&repository_root().join("source/library/system"));
         let host = host_target();
 
         // Exercise all three POSIX hosted targets in Psi:

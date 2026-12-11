@@ -588,7 +588,7 @@ fn explicit_process_exit_is_observed_on_both_engines_and_never_passes_the_test()
 
     // All three failures have the same cause. The ordinary concise report must
     // still name each test and preserve the exact status supplied by Psi.
-    let report = failing_registered_fixture("registered_process_exit", host, &[]);
+    let report = failing_registered_fixture("registered_process_exit", host, &["--tests"]);
     for (name, code) in [
         ("exits_with_zero", 0),
         ("exits_with_23", 23),
