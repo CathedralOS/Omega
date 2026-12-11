@@ -41,6 +41,8 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
     }
     let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
     let mut requirements_strictly_ascending = true;
+    let mut seen_requirements: Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>> =
+        None;
     for (requirement_index, requirement) in value.requirements.iter().enumerate() {
         owned_pair(&value.identity, &requirement.identity)?;
         if requirement_index > 0 {
@@ -51,7 +53,17 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
                 return Err("public trait repeats an exact requirement");
             } else {
                 requirements_strictly_ascending = false;
-                if value.requirements[..requirement_index]
+                if value.requirements.len() > 16 {
+                    let seen = seen_requirements.get_or_insert_with(|| {
+                        value.requirements[..requirement_index]
+                            .iter()
+                            .map(|prior| &prior.identity)
+                            .collect()
+                    });
+                    if !seen.insert(&requirement.identity) {
+                        return Err("public trait repeats an exact requirement");
+                    }
+                } else if value.requirements[..requirement_index]
                     .iter()
                     .any(|prior| prior.identity == requirement.identity)
                 {
@@ -443,6 +455,14 @@ fn evidence(
         local_owner,
     )?;
     let mut requirements_strictly_ascending = true;
+    let mut seen_requirements: Option<
+        std::collections::BTreeSet<&crate::record::PackageReviewEvidenceRequirement>,
+    > = None;
+    let mut cached_declaring_trait: Option<(
+        &PackagePolicyTraitShape,
+        bool,
+        Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>>,
+    )> = None;
     for (requirement_index, requirement) in value.requirements.iter().enumerate() {
         if requirement_index > 0 {
             let previous_requirement = &value.requirements[requirement_index - 1];
@@ -452,7 +472,14 @@ fn evidence(
                 return Err("public evidence repeats an exact inherited requirement");
             } else {
                 requirements_strictly_ascending = false;
-                if value.requirements[..requirement_index]
+                if value.requirements.len() > 16 {
+                    let seen = seen_requirements.get_or_insert_with(|| {
+                        value.requirements[..requirement_index].iter().collect()
+                    });
+                    if !seen.insert(requirement) {
+                        return Err("public evidence repeats an exact inherited requirement");
+                    }
+                } else if value.requirements[..requirement_index]
                     .iter()
                     .any(|prior| prior == requirement)
                 {
@@ -468,16 +495,178 @@ fn evidence(
             api,
             local_owner,
         )?;
-        if let Some(declaration) = declaring_trait
-            && !declaration
-                .requirements
-                .iter()
-                .any(|value| value.identity == requirement.requirement)
-        {
-            return Err(
-                "internal compiler error: public evidence requirement is missing from its saved declaring trait",
-            );
+        if let Some(declaration) = declaring_trait {
+            let (_, sorted, requirement_set) = match cached_declaring_trait {
+                Some((cached, _, _)) if std::ptr::eq(cached, declaration) => {
+                    cached_declaring_trait.as_ref().unwrap()
+                }
+                _ => {
+                    let sorted = declaration
+                        .requirements
+                        .windows(2)
+                        .all(|pair| pair[0].identity < pair[1].identity);
+                    let requirement_set = if !sorted
+                        && declaration.requirements.len() > 16
+                        && value.requirements.len() > 2
+                    {
+                        Some(
+                            declaration
+                                .requirements
+                                .iter()
+                                .map(|entry| &entry.identity)
+                                .collect(),
+                        )
+                    } else {
+                        None
+                    };
+                    cached_declaring_trait.insert((declaration, sorted, requirement_set))
+                }
+            };
+            let present = if *sorted {
+                declaration
+                    .requirements
+                    .binary_search_by(|entry| entry.identity.cmp(&requirement.requirement))
+                    .is_ok()
+            } else if let Some(set) = requirement_set {
+                set.contains(&requirement.requirement)
+            } else {
+                declaration
+                    .requirements
+                    .iter()
+                    .any(|entry| entry.identity == requirement.requirement)
+            };
+            if !present {
+                return Err(
+                    "internal compiler error: public evidence requirement is missing from its saved declaring trait",
+                );
+            }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{
+        PackagePolicyTermination, PackagePolicyTraitRequirement, PackageReviewEvidenceRequirement,
+    };
+    use semantic_vocabulary::PackageKeyIdentity;
+
+    fn owner() -> PackageReviewNominalOwner {
+        PackageReviewNominalOwner::Package(
+            PackageKeyIdentity::from_digest([7; 32]).expect("non-zero package digest"),
+        )
+    }
+
+    fn nominal(path: &str) -> PackageReviewNominalIdentity {
+        PackageReviewNominalIdentity {
+            owner: owner(),
+            path: path.to_string(),
+        }
+    }
+
+    fn requirement_shape(path: &str) -> PackagePolicyTraitRequirement {
+        PackagePolicyTraitRequirement {
+            identity: nominal(path),
+            spelling: None,
+            native_callback_parameters: vec![],
+            suspends: false,
+            blocks: false,
+            has_default_realization: false,
+            admitted_same_stack_bytes: 0,
+            type_parameters: vec![],
+            lifetime_parameter_count: 0,
+            conformance_bounds: vec![],
+            parameters: vec![],
+            return_type: None,
+            structural_parameter_positions: None,
+            returned_borrow_origins: vec![],
+            parameter_qualification_preconditions: vec![],
+            contracts: vec![],
+            published_crash: None,
+            service_reach: None,
+            service_reach_is_installation_bound: false,
+            synchronous_invocations: vec![],
+            termination: PackagePolicyTermination::NoGuarantee,
+        }
+    }
+
+    fn empty_api(traits: Vec<PackagePolicyTraitShape>) -> PackagePolicyPublicApi {
+        PackagePolicyPublicApi {
+            traits,
+            conformances: vec![],
+            propositions: vec![],
+            consts: vec![],
+            data: vec![],
+            type_aliases: Some(vec![]),
+            mathematical_definitions: vec![],
+            domains: vec![],
+            operators: vec![],
+        }
+    }
+
+    #[test]
+    fn trait_and_evidence_validation_handle_large_sorted_and_unsorted_requirements() {
+        let trait_id = nominal("pkg::BigTrait");
+        // 20 requirements (> 16 threshold), reversed to exercise unsorted BTreeSet paths.
+        let mut reqs: Vec<_> = (0..20)
+            .rev()
+            .map(|i| requirement_shape(&format!("pkg::BigTrait::op_{i:02}")))
+            .collect();
+        let big_trait = PackagePolicyTraitShape {
+            identity: trait_id.clone(),
+            is_boundary: false,
+            type_parameters: vec![],
+            lifetime_parameter_count: 0,
+            conformance_bounds: vec![],
+            parents: vec![],
+            requirements: reqs.clone(),
+        };
+        let api = empty_api(vec![big_trait.clone()]);
+        assert!(trait_shape(&big_trait, &api).is_ok());
+
+        // Non-adjacent duplicate in >16 unsorted trait requirements must be rejected.
+        let mut dup_trait = big_trait.clone();
+        dup_trait.requirements.push(reqs[0].clone());
+        assert!(trait_shape(&dup_trait, &api).is_err());
+
+        // Valid evidence referencing all 20 requirements (in unsorted order).
+        let ev_reqs: Vec<_> = (0..20)
+            .rev()
+            .map(|i| PackageReviewEvidenceRequirement {
+                declaring_trait: trait_id.clone(),
+                declaring_trait_lifetime_arguments: vec![],
+                declaring_trait_arguments: vec![],
+                requirement: nominal(&format!("pkg::BigTrait::op_{i:02}")),
+            })
+            .collect();
+        let ev = PackageReviewEvidenceInterface {
+            trait_identity: trait_id.clone(),
+            lifetime_arguments: vec![],
+            arguments: vec![],
+            requirements: ev_reqs.clone(),
+        };
+        let scope = super::super::scope(&[], 0);
+        assert!(evidence(&ev, &scope, &api, &owner()).is_ok());
+
+        // Sorted trait requirements hit the binary-search fast path.
+        reqs.sort_by(|a, b| a.identity.cmp(&b.identity));
+        let sorted_api = empty_api(vec![PackagePolicyTraitShape {
+            requirements: reqs,
+            ..big_trait
+        }]);
+        assert!(evidence(&ev, &scope, &sorted_api, &owner()).is_ok());
+
+        // Missing requirement must be rejected in both sorted and unsorted trait paths.
+        let mut missing_ev = ev.clone();
+        missing_ev.requirements[10].requirement = nominal("pkg::BigTrait::op_missing");
+        assert!(evidence(&missing_ev, &scope, &api, &owner()).is_err());
+        assert!(evidence(&missing_ev, &scope, &sorted_api, &owner()).is_err());
+
+        // Non-adjacent duplicate evidence requirement (>16 unsorted) must be rejected.
+        let mut dup_ev = ev;
+        dup_ev.requirements.push(ev_reqs[0].clone());
+        assert!(evidence(&dup_ev, &scope, &sorted_api, &owner()).is_err());
+    }
 }
