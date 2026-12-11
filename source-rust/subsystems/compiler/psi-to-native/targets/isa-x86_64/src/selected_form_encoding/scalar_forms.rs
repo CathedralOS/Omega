@@ -680,6 +680,7 @@ pub(crate) fn encode_unchecked(
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
             let (src, dst) = (regs[0], regs[1]);
             let is_64 = matches!(kind, Kind::TrailingZerosU64);
+            bytes.push(0xf3);
             if is_64 {
                 bytes.extend([rex64(dst, 0, src), 0x0f, 0xbc, modrm(3, dst, src)]);
             } else {
@@ -689,18 +690,11 @@ pub(crate) fn encode_unchecked(
                 }
                 bytes.extend([0x0f, 0xbc, modrm(3, dst, src)]);
             }
-            let mov_len: u8 = if dst >= 8 { 6 } else { 5 };
-            bytes.extend([0x75, mov_len]); // jnz +mov_len
-            if dst >= 8 {
-                bytes.push(0x41);
-            }
-            let zero_result: u32 = if is_64 { 64 } else { 32 };
-            bytes.push(0xb8 + (dst & 7));
-            bytes.extend(zero_result.to_le_bytes());
         }
         Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
             let (src, dst) = (regs[0], regs[1]);
             let is_64 = matches!(kind, Kind::LeadingZerosU64);
+            bytes.push(0xf3);
             if is_64 {
                 bytes.extend([rex64(dst, 0, src), 0x0f, 0xbd, modrm(3, dst, src)]);
             } else {
@@ -710,19 +704,6 @@ pub(crate) fn encode_unchecked(
                 }
                 bytes.extend([0x0f, 0xbd, modrm(3, dst, src)]);
             }
-            let mov_len: u8 = if dst >= 8 { 6 } else { 5 };
-            bytes.extend([0x75, mov_len]); // jnz +mov_len
-            if dst >= 8 {
-                bytes.push(0x41);
-            }
-            let zero_sentinel: u32 = if is_64 { 127 } else { 63 };
-            bytes.push(0xb8 + (dst & 7));
-            bytes.extend(zero_sentinel.to_le_bytes());
-            if dst >= 8 {
-                bytes.push(0x41);
-            }
-            let xor_mask: u8 = if is_64 { 63 } else { 31 };
-            bytes.extend([0x83, modrm(3, 6, dst), xor_mask]);
         }
         Kind::SwapBytesU64 => {
             let (src, dst) = (regs[0], regs[1]);
