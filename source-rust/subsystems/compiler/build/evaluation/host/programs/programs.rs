@@ -276,15 +276,8 @@ impl ProgramInstallation {
             return shape.finish(RunStatus::StartFailed);
         };
         let initial: Vec<_> = match &grant.files {
-            Some(files) => files
-                .initial
-                .iter()
-                .map(|(path, bytes)| (path.clone(), std::sync::Arc::clone(bytes)))
-                .collect(),
-            None => filesystem
-                .initial_program_files(&grant.meaning.readable)?
-                .into_iter()
-                .collect(),
+            Some(files) => files.initial.clone(),
+            None => filesystem.initial_program_files(&grant.meaning.readable)?,
         };
         let files = bounded_process::PrivateFilesystemFiles {
             initial,

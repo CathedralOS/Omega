@@ -3,7 +3,6 @@
 //! Each grant maps a Build logical path (such as `"/tools/packer"`) to a
 //! captured executable, its readable/writable paths, and a timeout.
 use std::{
-    collections::BTreeMap,
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -306,15 +305,23 @@ impl ProgramOutputBacking {
 }
 
 pub struct ForwardedProgramFiles {
-    pub initial: BTreeMap<Vec<u8>, Arc<[u8]>>,
+    pub initial: Vec<(Vec<u8>, Arc<[u8]>)>,
     pub output: Option<ProgramOutputBacking>,
     pub storage: build_model::accounting::EvaluationStorageLease,
 }
 
 impl std::fmt::Debug for ForwardedProgramFiles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        struct InputPaths<'a>(&'a [(Vec<u8>, Arc<[u8]>)]);
+        impl std::fmt::Debug for InputPaths<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_list()
+                    .entries(self.0.iter().map(|(path, _)| path))
+                    .finish()
+            }
+        }
         f.debug_struct("ForwardedProgramFiles")
-            .field("inputs", &self.initial.keys())
+            .field("inputs", &InputPaths(&self.initial))
             .field("has_output", &self.output.is_some())
             .finish()
     }
