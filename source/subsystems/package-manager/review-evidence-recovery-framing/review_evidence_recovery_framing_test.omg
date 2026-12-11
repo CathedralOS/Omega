@@ -1,0 +1,164 @@
+// Functional tests for `pm_review_evidence_recovery_framing`.
+
+use review_evidence_recovery_framing.omg as framing;
+
+public data Bufs {
+    bin_out: [u8; 512];
+    input: [u8; 256];
+}
+
+public trait ReviewEvidenceRecoveryFramingTests {
+    machine run(
+        bufs: @mutable Bufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
+
+public machine with_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: Bufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_binary_reader_and_identity(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceRecoveryFramingTests::run
+    crashes? Trap
+{
+    // Binary stream:
+    // magic "OMG1" (4B) + u16(34) (2B) + bool(true) (1B) + seq(2, min=1, elem=8) (8B)
+    // + service(applied=2, package=0, nonzero 32B digest, path="a", app="T")
+    // + target_context(1, "x86")
+    bufs.input[0] = 79;
+    bufs.input[1] = 77;
+    bufs.input[2] = 71;
+    bufs.input[3] = 49;
+    bufs.input[4] = 34;
+    bufs.input[5] = 0;
+    bufs.input[6] = 1;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[7..15], 2);
+    bufs.input[15] = 2;
+    bufs.input[16] = 0;
+    bufs.input[17] = 171;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[49..57], 1);
+    bufs.input[57] = 97;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[58..66], 1);
+    bufs.input[66] = 84;
+    bufs.input[67] = 1;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[68..76], 3);
+    bufs.input[76] = 120;
+    bufs.input[77] = 56;
+    bufs.input[78] = 54;
+    let total_len: u64 = 79;
+
+    mutable r: |framing|::RecoveryReader = |framing|::RecoveryReader {
+        applied_services: true,
+        applied_providers: true,
+        cursor: 0,
+        input_len: 0,
+        limits: |framing|::default_limits(),
+        remaining_elements: 0,
+        remaining_owned_bytes: 0,
+        depth: 0
+    };
+    let lim: |framing|::RecoveryLimits = |framing|::RecoveryLimits {
+        maximum_bytes: 128,
+        maximum_field_bytes: 64,
+        maximum_sequence_elements: 10,
+        maximum_owned_bytes: 128,
+        maximum_depth: 2
+    };
+    require_true(|framing|::reader_init(total_len, lim, @mutable r) == |framing|::ERR_OK);
+    require_true(|framing|::reader_literal(@mutable r, @bufs.input[..], "OMG1") == |framing|::ERR_OK);
+    let ver: |framing|::U64Result = |framing|::reader_u16(@mutable r, @bufs.input[..]);
+    require_true(ver.status == |framing|::ERR_OK && ver.value == 34);
+    let flag: |framing|::BoolResult = |framing|::reader_boolean(@mutable r, @bufs.input[..]);
+    require_true(flag.status == |framing|::ERR_OK && flag.value);
+    let seq: |framing|::U64Result = |framing|::reader_sequence_header(@mutable r, @bufs.input[..], 1, 8);
+    require_true(seq.status == |framing|::ERR_OK && seq.value == 2);
+    let svc: |framing|::ServiceHeaderResult = |framing|::read_service_header(@mutable r, @bufs.input[..]);
+    require_true(svc.status == |framing|::ERR_OK && svc.has_application && svc.owner_kind == |framing|::OWNER_PACKAGE && svc.digest[0] == 171
+        && svc.path_len == 1 && svc.app_len == 1);
+    let tc: |framing|::TargetContextResult = |framing|::read_target_context(@mutable r, @bufs.input[..]);
+    require_true(tc.status == |framing|::ERR_OK && tc.kind == |framing|::TARGET_MEMBER && tc.target_len == 3);
+    require_true(|framing|::reader_finish(r) == |framing|::ERR_OK);
+    let usage: |framing|::RecoveryUsage = |framing|::reader_usage(r);
+    require_true(usage.owned_bytes == 16 && usage.sequence_elements == 2);
+
+    // Nesting limit enforcement (max_depth = 2)
+    require_true(|framing|::reader_nested_enter(@mutable r) == |framing|::ERR_OK);
+    require_true(|framing|::reader_nested_enter(@mutable r) == |framing|::ERR_OK);
+    require_true(|framing|::reader_nested_enter(@mutable r) == |framing|::ERR_NESTING_LIMIT_EXCEEDED);
+    require_true(|framing|::reader_nested_exit(@mutable r) == |framing|::ERR_OK);
+    require_true(|framing|::reader_nested_exit(@mutable r) == |framing|::ERR_OK);
+    require_true(|framing|::reader_nested_exit(@mutable r) == |framing|::ERR_INVALID_VALUE);
+
+    // Applied service rejected when applied_services = false
+    mutable r2: |framing|::RecoveryReader = r;
+    require_true(|framing|::reader_init(total_len, lim, @mutable r2) == |framing|::ERR_OK);
+    r2.cursor = 15;
+    r2.applied_services = false;
+    require_true(|framing|::read_service_header(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_IDENTITY);
+
+    // InputTooLarge rejected
+    require_true(|framing|::reader_init(200, lim, @mutable r2) == |framing|::ERR_INPUT_TOO_LARGE);
+
+    // Empty target member name rejected
+    bufs.input[100] = 1;
+    _ = |framing|::emit_le_u64_slice(@mutable bufs.input[101..109], 0);
+    require_true(|framing|::reader_init(109, lim, @mutable r2) == |framing|::ERR_OK);
+    r2.cursor = 100;
+    require_true(|framing|::read_target_context(@mutable r2, @bufs.input[..]).status == |framing|::ERR_INVALID_IDENTITY);
+}
+
+machine test_text_to_binary_framing(
+    bufs: @mutable Bufs
+)
+    satisfies ReviewEvidenceRecoveryFramingTests::run
+    crashes? Trap
+{
+    let text: @[u8] = "omega_package_policy_text 1\nrecord pkg {\n  field magic {\n    fixed \"OMG1\"\n  }\n  field ver {\n    u16 34\n  }\n  field neg {\n    i64 -2\n  }\n  field flag {\n    bool true\n  }\n  field opt {\n    option none\n  }\n  field esc {\n    string \"a\\\"\\\\\\x0ab\"\n  }\n  field items {\n    sequence 1 {\n      item {\n        tag kind 7\n      }\n    }\n  }\n  field hash {\n    digest 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\n  }\n}\n";
+    let lim: |framing|::RecoveryLimits = |framing|::RecoveryLimits {
+        maximum_bytes: 512,
+        maximum_field_bytes: 64,
+        maximum_sequence_elements: 16,
+        maximum_owned_bytes: 512,
+        maximum_depth: 16
+    };
+    let res: |framing|::TextBinaryResult = |framing|::text_to_binary(text, lim, @mutable bufs.bin_out[..]);
+    require_true(res.status == |framing|::ERR_OK && res.out_len == 70 && res.reserved == 128);
+    require_true(bufs.bin_out[0] == 79 && bufs.bin_out[3] == 49);
+    require_true(bufs.bin_out[4] == 34 && bufs.bin_out[5] == 0);
+    require_true(bufs.bin_out[6] == 254 && bufs.bin_out[13] == 255);
+    require_true(bufs.bin_out[14] == 1 && bufs.bin_out[15] == 0);
+    require_true(bufs.bin_out[16] == 5 && bufs.bin_out[24] == 97 && bufs.bin_out[25] == 34);
+    require_true(bufs.bin_out[26] == 92 && bufs.bin_out[27] == 10 && bufs.bin_out[28] == 98);
+    require_true(bufs.bin_out[29] == 1 && bufs.bin_out[37] == 7);
+    require_true(bufs.bin_out[38] == 1 && bufs.bin_out[69] == 32);
+
+    // Error cases
+    require_true(|framing|::text_to_binary("wrong 1\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_UNSUPPORTED_VERSION);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\nrecord pkg {\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_UNEXPECTED_END);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\n}\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_VALUE);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\ndigest 0102\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_IDENTITY);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\nsequence 99 {\n}\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_ELEMENT_LIMIT_EXCEEDED);
+    require_true(|framing|::text_to_binary("omega_package_policy_text 1\nstring \"\\q\"\n", lim, @mutable bufs.bin_out[..]).status == |framing|::ERR_INVALID_VALUE);
+}

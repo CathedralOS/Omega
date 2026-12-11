@@ -1,0 +1,8 @@
+use review_evidence_recovery_framing_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_review_evidence_recovery_framing" };
+    _ = builder.tests.group::<|test|::ReviewEvidenceRecoveryFramingTests::run, |test|::with_bufs>();
+}
