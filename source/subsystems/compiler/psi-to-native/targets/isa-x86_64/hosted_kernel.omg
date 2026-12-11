@@ -192,9 +192,7 @@ public machine encode_linux_read_byte_to_stack(
 public machine encode_linux_write_line_literal(
     literal: @[u8],
     out: @mutable [u8]
-) -> WriteLineEncoded
-    terminates?
-{
+) -> WriteLineEncoded {
     // payload_len = literal.length + 1; skip_rel = payload_len + 2 <= i32::MAX => literal.length <= 2147483644.
     transition literal.length <= 2147483644u64 && out.length >= LINUX_WRITE_LINE_HEADER_BYTES + literal.length + 1u64 {
         true -> {

@@ -33,15 +33,13 @@ public trait IsaX86Tests {
     machine run(
         bufs: @mutable IsaX86Bufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data IsaX86TestFn = machine(bufs: @mutable IsaX86Bufs) crashes? Trap terminates?;
+public data IsaX86TestFn = machine(bufs: @mutable IsaX86Bufs) crashes? Trap;
 
 public machine with_isa_x86_bufs<const Test: IsaX86TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IsaX86Bufs;
     Test(@mutable bufs);
@@ -72,7 +70,6 @@ machine test_mxcsr_and_hosted_kernel(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // IEEE float MXCSR encodings: 0, 4, 127, 128, 0x1234, and 0x8000_0000 reject.
     assert_true(|ifl|::OMEGA_CANONICAL_MXCSR == 8064u32);
@@ -113,7 +110,6 @@ machine test_frame_protocol_and_memory_encoders(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     let id_ok: [u8; 32] = |af|::digest32_zero();
     mutable id_bad: [u8; 32] = id_ok;
@@ -210,7 +206,6 @@ machine test_selected_emit_and_control(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Base displacement: RAX+0 (1B), RBP+0 (2B disp8=0), RSP+0 (2B SIB), RSP+127 (3B), R12-129 (6B).
     let d0: |sfe|::AppendResult = |sfe|::append_base_displacement(@mutable bufs.sel_buf[..], 0u64, 0u8, 0u8, 0i32);
@@ -308,7 +303,6 @@ machine test_selected_system_hosted_float_calls(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Memory fences: LFENCE, SFENCE, MFENCE.
     let fl: |sfe|::SmallForm = |sfe|::encode_memory_fence(|sfe|::FENCE_LOAD);
@@ -440,7 +434,6 @@ machine test_memory_forms(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Ordinary memory: Load8/16/32/64, Store8 (with REX for RSI=6), Store16 (0x66), LEA.
     let l8: |sfe|::AppendResult = |mbl|::encode_ordinary_memory(|mbl|::MEM_LOAD, 1u8, 7u8, 0u8, 0i32, @mutable bufs.sel_buf[..]);
@@ -495,7 +488,6 @@ machine test_byte_loops(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // zero_bytes (54B) and copy_bytes (60B).
     let zb: [u8; 54] = |mbl|::encode_zero_bytes(7u8, 6u8, 1u8);
@@ -531,7 +523,6 @@ machine test_scalar_integer_forms(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // MaterializeI64: self-clear zero (2B), u32 imm (5B low / 6B high), full 64-bit movabs (10B), bad self-clear reject.
     let m0: |sfe|::AppendResult = |sff|::encode_materialize_i64(0u8, 0u64, true, @mutable bufs.sel_buf[..]);
@@ -597,7 +588,6 @@ machine test_scalar_float_reg_forms(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // CopyFloat64: identity elision (0B), low regs (4B C5 vmovaps), high rm (5B C4 vmovaps).
     let cf0: |sfe|::AppendResult = |sff|::encode_copy_float64(2u8, 2u8, @mutable bufs.sel_buf[..]);
@@ -638,7 +628,6 @@ machine test_scalar_calls_and_ieee_float_arithmetic(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Direct scalar call (e8 00 00 00 00) & tail call (e9 00 00 00 00) templates + validation.
     let sc: |ifac|::ScalarCallTemplate = |ifac|::encode_scalar_call_template(77u64, false);
@@ -781,7 +770,6 @@ machine test_system_registers_and_installed_tables(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // Immediate port write (PIC EOI 0x20 -> 0x20, 27B) + validation.
     let pw: [u8; 27] = |sr|::encode_immediate_port_write(32u16, 32u8);
@@ -868,7 +856,6 @@ machine test_packed_simd_and_avx2(
 )
     satisfies IsaX86Tests::run
     crashes? Trap
-    terminates?
 {
     // 2-byte C5 VEX (vpaddw xmm0, xmm1, xmm2) & 3-byte C4 VEX (vpaddw ymm9, ymm10, ymm11) + immediate rejection.
     let v2: |ps|::VexEncoded = |ps|::encode_vex_fixed(|ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 253u8, 0u8, 1u8, 2u8));
