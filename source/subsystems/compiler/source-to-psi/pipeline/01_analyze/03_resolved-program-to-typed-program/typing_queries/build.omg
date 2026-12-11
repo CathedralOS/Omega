@@ -1,0 +1,8 @@
+use typing_queries_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_typing_queries" };
+    _ = builder.tests.group::<|typing_queries_test|::Stage03TypingQueriesTests::run>();
+}

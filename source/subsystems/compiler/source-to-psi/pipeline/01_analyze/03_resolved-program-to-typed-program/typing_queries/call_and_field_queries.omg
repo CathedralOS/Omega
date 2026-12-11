@@ -1,0 +1,221 @@
+// Stage 03 call-target parameter owner selection, owned fixed byte-array literal
+// landing checks, static namespace classification, and scoped name-source routing.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/{fields.rs,literals.rs}.
+
+public const QUERY_ABSENT: u32 = 4294967295u32;
+
+public const PARAMETER_OWNER_NONE: u32 = 0u32;
+public const PARAMETER_OWNER_CLOSED_REQUIREMENT: u32 = 1u32;
+public const PARAMETER_OWNER_STATE: u32 = 2u32;
+public const PARAMETER_OWNER_MACHINE_ENTRY_STATE: u32 = 3u32;
+public const PARAMETER_OWNER_MACHINE_PARAMETER: u32 = 4u32;
+public const PARAMETER_OWNER_PROOF_PARAMETER: u32 = 5u32;
+public const PARAMETER_OWNER_OPERATOR: u32 = 6u32;
+public const PARAMETER_OWNER_UNIQUE_TRAIT_SIGNATURE: u32 = 7u32;
+public const PARAMETER_OWNER_EVIDENCE_REQUIREMENT: u32 = 8u32;
+
+public const BYTE_LITERAL_NO_OP: u32 = 0u32;
+public const BYTE_LITERAL_LANDED: u32 = 1u32;
+public const BYTE_LITERAL_INVALID_ELEMENT_TYPE: u32 = 2u32;
+public const BYTE_LITERAL_UNKNOWN_WIDTH: u32 = 3u32;
+public const BYTE_LITERAL_LENGTH_MISMATCH: u32 = 4u32;
+
+public const TYPE_CARRIER_CONSTRAINED: u32 = 0u32;
+public const TYPE_CARRIER_FIXED_ARRAY: u32 = 1u32;
+public const TYPE_CARRIER_PRIMITIVE_U8: u32 = 2u32;
+public const TYPE_CARRIER_OTHER: u32 = 3u32;
+
+public const SCOPED_NAME_NONE: u32 = 0u32;
+public const SCOPED_NAME_RESERVED_RESULT: u32 = 1u32;
+public const SCOPED_NAME_STATE_DECLARED_PLACE: u32 = 2u32;
+public const SCOPED_NAME_SIGNATURE_PARAMETER: u32 = 3u32;
+public const SCOPED_NAME_CONST_DECLARATION: u32 = 4u32;
+public const SCOPED_NAME_NAMED_VALUE_FALLBACK: u32 = 5u32;
+
+public const SYMBOL_KIND_MODULE: u32 = 0u32;
+public const SYMBOL_KIND_BUILTIN_TYPE: u32 = 1u32;
+public const SYMBOL_KIND_DATA: u32 = 2u32;
+public const SYMBOL_KIND_DOMAIN: u32 = 3u32;
+public const SYMBOL_KIND_TYPE_ALIAS: u32 = 4u32;
+public const SYMBOL_KIND_MACHINE: u32 = 5u32;
+public const SYMBOL_KIND_TRAIT: u32 = 6u32;
+public const SYMBOL_KIND_CONFORMANCE: u32 = 7u32;
+public const SYMBOL_KIND_VALUE_OTHER: u32 = 8u32;
+
+public data CallTargetLookupFlags [copy] {
+    target_valid: bool;
+    has_closed_requirement: bool;
+    has_state: bool;
+    has_machine_with_state: bool;
+    has_machine_parameter: bool;
+    has_proof_parameter: bool;
+    has_operator: bool;
+    trait_signature_indexed: bool;
+    trait_signature_unique: bool;
+    has_evidence_requirement: bool;
+}
+
+public data ByteArrayCarrierNode [copy] {
+    node_kind: u32;
+    inner_type_node: u32;
+    has_closed_width: bool;
+    closed_width: u64;
+}
+
+public data ScopedNameInput [copy] {
+    is_reserved_result: bool;
+    has_valid_result_type: bool;
+    has_state_scope: bool;
+    is_local_or_parameter: bool;
+    matches_signature_parameter: bool;
+    has_const_declaration: bool;
+}
+
+// Select the owning parameter source for a call target in exact Stage 03 precedence,
+// gating the trait-signature uniqueness check behind the O(1) indexed-position bit.
+public machine select_call_target_parameter_owner(
+    flags: CallTargetLookupFlags
+) -> u32 {
+    match flags.target_valid {
+        false -> PARAMETER_OWNER_NONE,
+        true ->
+            match flags.has_closed_requirement {
+                true -> PARAMETER_OWNER_CLOSED_REQUIREMENT,
+                false ->
+                    match flags.has_state {
+                        true -> PARAMETER_OWNER_STATE,
+                        false ->
+                            match flags.has_machine_with_state {
+                                true -> PARAMETER_OWNER_MACHINE_ENTRY_STATE,
+                                false ->
+                                    match flags.has_machine_parameter {
+                                        true -> PARAMETER_OWNER_MACHINE_PARAMETER,
+                                        false ->
+                                            match flags.has_proof_parameter {
+                                                true -> PARAMETER_OWNER_PROOF_PARAMETER,
+                                                false ->
+                                                    match flags.has_operator {
+                                                        true -> PARAMETER_OWNER_OPERATOR,
+                                                        false ->
+                                                            match flags.trait_signature_indexed && flags.trait_signature_unique {
+                                                                true -> PARAMETER_OWNER_UNIQUE_TRAIT_SIGNATURE,
+                                                                false ->
+                                                                    match flags.has_evidence_requirement {
+                                                                        true -> PARAMETER_OWNER_EVIDENCE_REQUIREMENT,
+                                                                        false -> PARAMETER_OWNER_NONE
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine peel_constrained_carrier(
+    carriers: @[ByteArrayCarrierNode],
+    current_node: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (current_node as u64) >= carriers.length {
+        true -> QUERY_ABSENT,
+        false -> {
+            let node: ByteArrayCarrierNode = carriers[current_node as u64];
+            match node.node_kind == TYPE_CARRIER_CONSTRAINED {
+                true -> peel_constrained_carrier(carriers, node.inner_type_node, remaining_steps - 1u32),
+                false -> current_node
+            }
+        }
+    }
+}
+
+// Validate landing a quoted string literal into an owned fixed byte array `[u8; N]`.
+public machine validate_byte_array_literal_landing(
+    expression_is_string: bool,
+    string_byte_count: u64,
+    carriers: @[ByteArrayCarrierNode],
+    destination_node: u32
+) -> u32
+    terminates?
+{
+    match expression_is_string {
+        false -> BYTE_LITERAL_NO_OP,
+        true -> {
+            let peeled_node: u32 = peel_constrained_carrier(carriers, destination_node, 32u32);
+            let peeled_slot: u64 = peeled_node as u64;
+            transition peeled_slot >= carriers.length {
+                true -> BYTE_LITERAL_NO_OP,
+                false -> {
+                    let carrier: ByteArrayCarrierNode = carriers[peeled_slot];
+                    match carrier.node_kind == TYPE_CARRIER_FIXED_ARRAY {
+                        false -> BYTE_LITERAL_NO_OP,
+                        true -> {
+                            let element_slot: u64 = carrier.inner_type_node as u64;
+                            transition element_slot >= carriers.length {
+                                true -> BYTE_LITERAL_INVALID_ELEMENT_TYPE,
+                                false ->
+                                    match carriers[element_slot].node_kind == TYPE_CARRIER_PRIMITIVE_U8 {
+                                        false -> BYTE_LITERAL_INVALID_ELEMENT_TYPE,
+                                        true ->
+                                            match carrier.has_closed_width {
+                                                false -> BYTE_LITERAL_UNKNOWN_WIDTH,
+                                                true ->
+                                                    match string_byte_count == carrier.closed_width {
+                                                        true -> BYTE_LITERAL_LANDED,
+                                                        false -> BYTE_LITERAL_LENGTH_MISMATCH
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify whether a resolved symbol kind denotes a static namespace rather than a value.
+public machine is_static_namespace_symbol_kind(
+    symbol_kind: u32
+) -> bool {
+    symbol_kind <= SYMBOL_KIND_CONFORMANCE
+}
+
+// Route a scoped name-expression type query using a single `is_local_or_parameter` check.
+public machine route_scoped_name_type_source(
+    input: ScopedNameInput
+) -> u32 {
+    match input.is_reserved_result {
+        true ->
+            match input.has_valid_result_type {
+                true -> SCOPED_NAME_RESERVED_RESULT,
+                false -> SCOPED_NAME_NONE
+            },
+        false ->
+            match input.is_local_or_parameter {
+                true ->
+                    match input.has_state_scope {
+                        true -> SCOPED_NAME_STATE_DECLARED_PLACE,
+                        false ->
+                            match input.matches_signature_parameter {
+                                true -> SCOPED_NAME_SIGNATURE_PARAMETER,
+                                false -> SCOPED_NAME_NONE
+                            }
+                    },
+                false ->
+                    match input.matches_signature_parameter {
+                        true -> SCOPED_NAME_SIGNATURE_PARAMETER,
+                        false ->
+                            match input.has_const_declaration {
+                                true -> SCOPED_NAME_CONST_DECLARATION,
+                                false -> SCOPED_NAME_NAMED_VALUE_FALLBACK
+                            }
+                    }
+            }
+    }
+}

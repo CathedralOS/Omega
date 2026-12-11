@@ -48,15 +48,17 @@ pub(crate) fn call_target_parameters(
     if let Some(operator) = program.operator_definition_by_symbol(target) {
         return Ok(Some(program.operator_parameters(operator)));
     }
-    let mut signatures = program
-        .traits()
-        .iter()
-        .flat_map(|declaration| program.trait_machine_signatures(declaration))
-        .filter(|signature| signature.symbol == target);
-    if let Some(signature) = signatures.next()
-        && signatures.next().is_none()
-    {
-        return Ok(Some(program.state_signature_parameters(signature)));
+    if program.trait_signature_position(target).is_some() {
+        let mut signatures = program
+            .traits()
+            .iter()
+            .flat_map(|declaration| program.trait_machine_signatures(declaration))
+            .filter(|signature| signature.symbol == target);
+        if let Some(signature) = signatures.next()
+            && signatures.next().is_none()
+        {
+            return Ok(Some(program.state_signature_parameters(signature)));
+        }
     }
     if let Some(signature) = program
         .evidence_requirement_declaration(target)
