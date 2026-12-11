@@ -1,0 +1,322 @@
+use bfs_paths_and_role_change.omg as bpr;
+
+public trait ReviewComparePathsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_edge(
+) -> |bpr|::EdgeRow {
+    |bpr|::EdgeRow {
+        requester_key: 0u64,
+        purpose: 0u64,
+        dep_index: 0u64,
+        alias_id: 0u64,
+        selected_key: 0u64
+    }
+}
+
+public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
+    satisfies ReviewComparePathsTests::run
+    crashes? Trap
+    terminates?
+{
+    let e0: |bpr|::EdgeRow = empty_edge();
+    let pkgs: [u64; 16] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // 1. Empty-edges fast path skips BFS queue pops completely.
+    let empty_edges: [|bpr|::EdgeRow; 32] = [
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    let t_empty: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 1u64, @empty_edges, 0u64, 10u64);
+    assert_true(t_empty.status == |bpr|::PATH_OK && t_empty.bfs_pops == 0u64);
+    let p_root: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(t_empty, @pkgs, @empty_edges, 0u64, 10u64, 16u64);
+    assert_true(p_root.status == |bpr|::PATH_OK && p_root.step_count == 0u64 && p_root.identity_hashes == 0u64);
+
+    // 2. Diamond graph sorted by requester_key: 10->20 (alias 1), 10->30 (alias 2), 20->40 (alias 3), 30->40 (alias 4).
+    // Canonical BFS selects 10 -> 20 -> 40 (aliases 1, 3) with only 2 identity hashes!
+    let diamond: [|bpr|::EdgeRow; 32] = [
+        |bpr|::EdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dep_index: 0u64,
+            alias_id: 1u64,
+            selected_key: 20u64
+        },
+        |bpr|::EdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dep_index: 1u64,
+            alias_id: 2u64,
+            selected_key: 30u64
+        },
+        |bpr|::EdgeRow {
+            requester_key: 20u64,
+            purpose: 0u64,
+            dep_index: 0u64,
+            alias_id: 3u64,
+            selected_key: 40u64
+        },
+        |bpr|::EdgeRow {
+            requester_key: 30u64,
+            purpose: 0u64,
+            dep_index: 0u64,
+            alias_id: 4u64,
+            selected_key: 40u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    let td: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 4u64, @diamond, 4u64, 10u64);
+    assert_true(td.status == |bpr|::PATH_OK && td.bfs_pops == 4u64);
+
+    let p40: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(td, @pkgs, @diamond, 4u64, 40u64, 16u64);
+    assert_true(p40.status == |bpr|::PATH_OK);
+    assert_true(p40.step_count == 2u64);
+    assert_true(p40.identity_hashes == 2u64);
+    assert_true(p40.steps[0].alias_id == 1u64 && p40.steps[1].alias_id == 3u64);
+    assert_true(p40.steps[0].requester_identity == td.root_identity);
+    assert_true(p40.steps[0].target_identity == p40.steps[1].requester_identity);
+}
+
+public machine test_path_limits_unreachable_and_step_reversal()
+    satisfies ReviewComparePathsTests::run
+    crashes? Trap
+    terminates?
+{
+    let e0: |bpr|::EdgeRow = empty_edge();
+    let pkgs: [u64; 16] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        50u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    // 3-hop chain 10 -> 20 -> 30 -> 40; pkg 50 is unreachable.
+    let chain: [|bpr|::EdgeRow; 32] = [
+        |bpr|::EdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dep_index: 0u64,
+            alias_id: 11u64,
+            selected_key: 20u64
+        },
+        |bpr|::EdgeRow {
+            requester_key: 20u64,
+            purpose: 0u64,
+            dep_index: 0u64,
+            alias_id: 22u64,
+            selected_key: 30u64
+        },
+        |bpr|::EdgeRow {
+            requester_key: 30u64,
+            purpose: 1u64,
+            dep_index: 2u64,
+            alias_id: 33u64,
+            selected_key: 40u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    let tc: |bpr|::BfsTable = |bpr|::build_bfs_parents(@pkgs, 5u64, @chain, 3u64, 10u64);
+    assert_true(tc.status == |bpr|::PATH_OK);
+
+    // 3-hop chain succeeds with max_steps=3 and reverses into exact order [11, 22, 33].
+    let p40: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 40u64, 3u64);
+    assert_true(p40.status == |bpr|::PATH_OK && p40.step_count == 3u64 && p40.identity_hashes == 3u64);
+    assert_true(p40.steps[0].alias_id == 11u64 && p40.steps[1].alias_id == 22u64 && p40.steps[2].alias_id == 33u64);
+
+    // Tight max_steps=2 rejected with ERR_STEP_LIMIT_EXCEEDED.
+    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 40u64, 2u64).status == |bpr|::ERR_STEP_LIMIT_EXCEEDED);
+    // Unreachable pkg 50 rejected with ERR_INVALID_SOURCE_PATH.
+    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 50u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+    // Unknown key 99 rejected with ERR_INVALID_SOURCE_PATH.
+    assert_true(|bpr|::reconstruct_shortest_path(tc, @pkgs, @chain, 3u64, 99u64, 16u64).status == |bpr|::ERR_INVALID_SOURCE_PATH);
+}
+
+public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
+    satisfies ReviewComparePathsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Same fingerprint -> O(1) fast path skips deep same_source_graph check!
+    let same: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_PACKAGE,
+        |bpr|::ROLE_PACKAGE,
+        777u64,
+        777u64,
+        false
+    );
+    assert_true(!same.root_changed && !same.source_subject_changed && same.deep_graph_checks == 0u64 && same.broken_contract == |bpr|::CONTRACT_NONE);
+
+    // Same root key, Package -> Application breaks DependencyCompatibility.
+    let pkg_to_app: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_PACKAGE,
+        |bpr|::ROLE_APPLICATION,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(!pkg_to_app.root_key_changed && pkg_to_app.root_changed && pkg_to_app.source_subject_changed);
+    assert_true(pkg_to_app.broken_contract == |bpr|::CONTRACT_DEPENDENCY_COMPATIBILITY && pkg_to_app.deep_graph_checks == 1u64);
+
+    // Same root key, Application -> Package breaks ApplicationActivation.
+    let app_to_pkg: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        10u64,
+        |bpr|::ROLE_APPLICATION,
+        |bpr|::ROLE_PACKAGE,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(app_to_pkg.broken_contract == |bpr|::CONTRACT_APPLICATION_ACTIVATION);
+
+    // Different root key -> NO role contract break even if roles differ.
+    let diff_root: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
+        true,
+        10u64,
+        20u64,
+        |bpr|::ROLE_PACKAGE,
+        |bpr|::ROLE_APPLICATION,
+        777u64,
+        888u64,
+        false
+    );
+    assert_true(diff_root.root_key_changed && diff_root.root_changed && diff_root.broken_contract == |bpr|::CONTRACT_NONE);
+}

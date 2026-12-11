@@ -1,0 +1,8 @@
+use review_compare_paths_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_review_compare_paths" };
+    _ = builder.tests.group::<|tests|::ReviewComparePathsTests::run>();
+}

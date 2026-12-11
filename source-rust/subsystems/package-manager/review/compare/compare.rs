@@ -40,12 +40,12 @@ use crate::resolution::graph::{
 };
 use crate::review::CompilerIssuedPackageReviewSet;
 use crate::review::timings;
+use build_consent::source_acquisition::ImmutableSourceResolution;
 use limits::Budget;
 use package_compilation::build_execution::RestrictedBuildRequest;
 use review_evidence::encoding::PackageReviewEncodingError;
 use review_evidence::record::PackagePolicyRowKind;
 use semantic_vocabulary::PackageKeyIdentity;
-use build_consent::source_acquisition::ImmutableSourceResolution;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -184,16 +184,22 @@ pub(crate) fn compare_package_policy_changes(
     for package in &mut packages {
         fingerprints::finish_package(fingerprint, package);
     }
-    let root_changed = accepted.is_some_and(|old| {
-        old.source().root().selected().key() != source.root().selected().key()
-            || old.source().root_role() != source.root_role()
+    let root_key_changed = accepted
+        .is_some_and(|old| old.source().root().selected().key() != source.root().selected().key());
+    let root_changed = root_key_changed
+        || accepted.is_some_and(|old| old.source().root_role() != source.root_role());
+    let source_subject_changed = accepted.is_some_and(|old| {
+        old.source().fingerprint() != source.fingerprint()
+            && !old.source().same_source_graph(&source)
     });
-    let source_subject_changed =
-        accepted.is_some_and(|old| !old.source().same_source_graph(&source));
-    let root_role_change = accepted
-        .map(|old| role_change(old.source(), &source, &mut budget))
-        .transpose()?
-        .flatten();
+    let root_role_change = if root_key_changed {
+        None
+    } else {
+        accepted
+            .map(|old| role_change(old.source(), &source, &mut budget))
+            .transpose()?
+            .flatten()
+    };
     let source_replacements = replacements::compare(
         accepted.map(PackageLockTarget::source),
         &source,
