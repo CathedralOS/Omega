@@ -135,6 +135,23 @@ pub(crate) fn native_calling_results(
         by_binding: Vec::with_capacity(bindings.len()),
         applications: Vec::with_capacity(bindings.len()),
     };
+    if bindings.is_empty() {
+        return Ok(result);
+    }
+    let signatures_by_boundary =
+        if bindings.len() > 1 && module.interfaces.calling_signatures.len() > 8 {
+            let mut indexed: Vec<_> = module
+                .interfaces
+                .calling_signatures
+                .iter()
+                .enumerate()
+                .map(|(index, signature)| (signature.boundary, index))
+                .collect();
+            indexed.sort_unstable_by_key(|&(boundary, _)| boundary);
+            Some(indexed)
+        } else {
+            None
+        };
     for supplied in bindings {
         let origin = (
             supplied.boundary,
@@ -168,24 +185,38 @@ pub(crate) fn native_calling_results(
             .ok_or_else(|| {
                 failure("native calling application lost its exact callable identity".into())
             })?;
-        let name = application_identity::type_identity::callable_display_path(requirement);
-        let signature = module
-            .interfaces
-            .calling_signatures
-            .iter()
-            .find(|signature| signature.boundary == supplied.boundary)
-            .ok_or_else(|| {
-                failure(format!(
-                    "native boundary `{name}` has no calling declaration"
-                ))
-            })?;
+        let display_name =
+            || application_identity::type_identity::callable_display_path(requirement);
+        let signature = match &signatures_by_boundary {
+            Some(indexed) => {
+                let first = indexed.partition_point(|&(boundary, _)| boundary < supplied.boundary);
+                indexed
+                    .get(first)
+                    .filter(|&&(boundary, _)| boundary == supplied.boundary)
+                    .map(|&(_, index)| &module.interfaces.calling_signatures[index])
+            }
+            None => module
+                .interfaces
+                .calling_signatures
+                .iter()
+                .find(|signature| signature.boundary == supplied.boundary),
+        }
+        .ok_or_else(|| {
+            failure(format!(
+                "native boundary `{}` has no calling declaration",
+                display_name(),
+            ))
+        })?;
         let application = *signature
             .application
             .as_ref()
             .map_err(|reason| failure(reason.clone()))?;
-        let abi = module
-            .calling_abi_signature(application)
-            .ok_or_else(|| failure(format!("native boundary `{name}` lost its declaration ABI")))?;
+        let abi = module.calling_abi_signature(application).ok_or_else(|| {
+            failure(format!(
+                "native boundary `{}` lost its declaration ABI",
+                display_name(),
+            ))
+        })?;
         abi.physical_owner
             .as_ref()
             .map_err(|reason| failure(reason.clone()))?;
@@ -195,14 +226,15 @@ pub(crate) fn native_calling_results(
             .map_err(failure)?
         {
             return Err(failure(format!(
-                "native boundary `{name}` has another declaration's calling ABI"
+                "native boundary `{}` has another declaration's calling ABI",
+                display_name(),
             )));
         }
         if let Some(application) = selected.iter().find(|application| {
             application.abi == key && application.target == profile.native_target()
         }) {
-            check_binding_entry_control(&supplied.binding, profile, application, &name).map_err(
-                |reason| {
+            check_binding_entry_control(&supplied.binding, profile, application, requirement)
+                .map_err(|reason| {
                     let calling_declaration = module
                         .interfaces
                         .calling_policy_requests
@@ -228,14 +260,14 @@ pub(crate) fn native_calling_results(
                         }
                         None => failure(reason),
                     }
-                },
-            )?;
+                })?;
             result.retain(origin, application.clone());
             continue;
         }
         if !default_abi_eligible(abi) {
             return Err(failure(format!(
-                "native boundary `{name}` needs its selected custom calling policy"
+                "native boundary `{}` needs its selected custom calling policy",
+                display_name(),
             )));
         }
         let policy = calling_conventions::CallingPolicy::native_for_target(profile.native_target());
@@ -248,10 +280,11 @@ pub(crate) fn native_calling_results(
         )
         .map_err(|reason| {
             failure(format!(
-                "cannot prepare native calling plan for `{name}`: {reason}"
+                "cannot prepare native calling plan for `{}`: {reason}",
+                display_name(),
             ))
         })? {
-            check_binding_entry_control(&supplied.binding, profile, &application, &name)
+            check_binding_entry_control(&supplied.binding, profile, &application, requirement)
                 .map_err(failure)?;
             result.retain(origin, application);
         }
@@ -263,13 +296,14 @@ fn check_binding_entry_control(
     binding: &build_providers::plans::EvaluatedNativeBinding,
     profile: target::TargetProfile,
     application: &calling_conventions::BoundaryCallingApplication,
-    name: &str,
+    requirement: &str,
 ) -> Result<(), String> {
     let entry_control = application.plan.plan().call.entry_control;
     match binding {
         build_providers::plans::EvaluatedNativeBinding::Import(_)
         | build_providers::plans::EvaluatedNativeBinding::FunctionField(_) => {
             if entry_control != calling_conventions::EntryControl::CallReturn {
+                let name = application_identity::type_identity::callable_display_path(requirement);
                 return Err(format!(
                     "native import binding for `{name}` requires CallReturn entry control"
                 ));
@@ -281,6 +315,8 @@ fn check_binding_entry_control(
                 target::Architecture::X86_64 => calling_conventions::MachineRegister::X86Rax,
                 target::Architecture::Aarch64 => calling_conventions::MachineRegister::Aarch64X(8),
                 target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    let name =
+                        application_identity::type_identity::callable_display_path(requirement);
                     return Err(format!(
                         "native syscall binding for `{name}` is not supported on WebAssembly targets"
                     ));
@@ -292,6 +328,7 @@ fn check_binding_entry_control(
                     immediate: 0,
                 })
             {
+                let name = application_identity::type_identity::callable_display_path(requirement);
                 return Err(format!(
                     "native syscall binding for `{name}` requires a calling policy with target SupervisorCall entry control"
                 ));
@@ -345,7 +382,7 @@ impl NativeCallingResults {
         if self
             .by_binding
             .last()
-            .is_some_and(|&(last, _)| last < origin)
+            .is_none_or(|&(last, _)| last < origin)
         {
             self.by_binding.push((origin, index));
             return;

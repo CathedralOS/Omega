@@ -1,0 +1,338 @@
+use calling_policy_selection.omg;
+
+public trait AdmitCallingPolicySelectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_shape_node(
+) -> |calling_policy_selection|::BoundaryShapeNode {
+    |calling_policy_selection|::BoundaryShapeNode {
+        shape_class: 0u64,
+        element_or_first_field: 0u64,
+        field_count: 0u64
+    }
+}
+
+machine empty_shape_field(
+) -> |calling_policy_selection|::BoundaryShapeField {
+    |calling_policy_selection|::BoundaryShapeField { child_shape_index: 0u64 }
+}
+
+machine empty_native_mapping(
+) -> |calling_policy_selection|::NativeParameterMapping {
+    |calling_policy_selection|::NativeParameterMapping {
+        is_semantic_formal: false,
+        formal_ordinal: 0u64,
+        semantic_shape_root: 0u64,
+        native_ordinal: 0u64
+    }
+}
+
+machine empty_policy_request(
+) -> |calling_policy_selection|::CallingPolicyRequestSummary {
+    |calling_policy_selection|::CallingPolicyRequestSummary {
+        has_declaration: false,
+        declaration_identifier: 0u64,
+        instance_count: 0u64
+    }
+}
+
+machine empty_policy_instance(
+) -> |calling_policy_selection|::CallingPolicyInstanceRecord {
+    |calling_policy_selection|::CallingPolicyInstanceRecord { declaring_application_identifier: 0u64 }
+}
+
+machine empty_settled_application(
+) -> |calling_policy_selection|::SettledCallingApplicationRecord {
+    |calling_policy_selection|::SettledCallingApplicationRecord {
+        abi_identifier: 0u64,
+        target_identifier: 0u64,
+        owner_application_identifier: 0u64,
+        application_identifier: 0u64
+    }
+}
+
+machine test_opaque_shape_path_and_movement()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    // Postorder shape graph:
+    // 0: scalar (target opaque node)
+    // 1: scalar (other field)
+    // 2: fixed array of [0]
+    // 3: record { field 0 -> 1, field 1 -> 2 }
+    let empty_node: |calling_policy_selection|::BoundaryShapeNode = empty_shape_node();
+    let shapes: [|calling_policy_selection|::BoundaryShapeNode; 8] = [
+        |calling_policy_selection|::BoundaryShapeNode {
+            shape_class: |calling_policy_selection|::SHAPE_CLASS_SCALAR,
+            element_or_first_field: 0u64,
+            field_count: 0u64
+        },
+        |calling_policy_selection|::BoundaryShapeNode {
+            shape_class: |calling_policy_selection|::SHAPE_CLASS_SCALAR,
+            element_or_first_field: 0u64,
+            field_count: 0u64
+        },
+        |calling_policy_selection|::BoundaryShapeNode {
+            shape_class: |calling_policy_selection|::SHAPE_CLASS_FIXED_ARRAY,
+            element_or_first_field: 0u64,
+            field_count: 0u64
+        },
+        |calling_policy_selection|::BoundaryShapeNode {
+            shape_class: |calling_policy_selection|::SHAPE_CLASS_RECORD,
+            element_or_first_field: 0u64,
+            field_count: 2u64
+        },
+        empty_node,
+        empty_node,
+        empty_node,
+        empty_node
+    ];
+    let empty_field: |calling_policy_selection|::BoundaryShapeField = empty_shape_field();
+    let fields: [|calling_policy_selection|::BoundaryShapeField; 8] = [
+        |calling_policy_selection|::BoundaryShapeField { child_shape_index: 1u64 },
+        |calling_policy_selection|::BoundaryShapeField { child_shape_index: 2u64 },
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field
+    ];
+    let path_found: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path(shapes, 4u64, fields, 2u64, 3u64, 0u64);
+    assert_true(path_found.status_code == |calling_policy_selection|::SHAPE_PATH_FOUND);
+    assert_true(path_found.path_depth == 2u64);
+    assert_true(path_found.first_step_ordinal == 1u64);
+
+    // Negative twin: opaque node reachable through two fields of the same record is refused.
+    let duplicate_fields: [|calling_policy_selection|::BoundaryShapeField; 8] = [
+        |calling_policy_selection|::BoundaryShapeField { child_shape_index: 0u64 },
+        |calling_policy_selection|::BoundaryShapeField { child_shape_index: 2u64 },
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field,
+        empty_field
+    ];
+    let duplicate_path: |calling_policy_selection|::ShapePathSummary = |calling_policy_selection|::resolve_shape_path(
+        shapes,
+        4u64,
+        duplicate_fields,
+        2u64,
+        3u64,
+        0u64
+    );
+    assert_true(duplicate_path.status_code == |calling_policy_selection|::SHAPE_PATH_MULTIPLE_RECORD_FIELDS);
+
+    // Movement resolution maps formal 1 (root shape 3) to native ordinal 2 (skipping private callback lane 1).
+    let parameter_roots: [u64; 8] = [1u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_mapping: |calling_policy_selection|::NativeParameterMapping = empty_native_mapping();
+    let native_parameters: [|calling_policy_selection|::NativeParameterMapping; 8] = [
+        |calling_policy_selection|::NativeParameterMapping {
+            is_semantic_formal: true,
+            formal_ordinal: 0u64,
+            semantic_shape_root: 1u64,
+            native_ordinal: 0u64
+        },
+        |calling_policy_selection|::NativeParameterMapping {
+            is_semantic_formal: false,
+            formal_ordinal: 0u64,
+            semantic_shape_root: 0u64,
+            native_ordinal: 1u64
+        },
+        |calling_policy_selection|::NativeParameterMapping {
+            is_semantic_formal: true,
+            formal_ordinal: 1u64,
+            semantic_shape_root: 3u64,
+            native_ordinal: 2u64
+        },
+        empty_mapping,
+        empty_mapping,
+        empty_mapping,
+        empty_mapping,
+        empty_mapping
+    ];
+    let movement: |calling_policy_selection|::OpaqueMovementSummary = |calling_policy_selection|::resolve_opaque_movement(
+        shapes,
+        4u64,
+        fields,
+        2u64,
+        parameter_roots,
+        2u64,
+        false,
+        0u64,
+        native_parameters,
+        3u64,
+        0u64
+    );
+    assert_true(movement.status_code == |calling_policy_selection|::MOVEMENT_PARAMETER);
+    assert_true(movement.formal_ordinal == 1u64);
+    assert_true(movement.native_ordinal == 2u64);
+    assert_true(movement.path_depth == 2u64);
+}
+
+machine test_calling_policy_roster_validation()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    let empty_request: |calling_policy_selection|::CallingPolicyRequestSummary = empty_policy_request();
+    let valid_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 8] = [
+        |calling_policy_selection|::CallingPolicyRequestSummary {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 1u64
+        },
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request
+    ];
+    assert_true(|calling_policy_selection|::validate_calling_policy_roster(valid_requests, 1u64) == |calling_policy_selection|::POLICY_ROSTER_ACCEPTED);
+
+    // Negative twin: unavailable source declaration is refused.
+    let missing_decl: [|calling_policy_selection|::CallingPolicyRequestSummary; 8] = [
+        |calling_policy_selection|::CallingPolicyRequestSummary {
+            has_declaration: false,
+            declaration_identifier: 0u64,
+            instance_count: 1u64
+        },
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request
+    ];
+    assert_true(|calling_policy_selection|::validate_calling_policy_roster(missing_decl, 1u64) == |calling_policy_selection|::POLICY_ROSTER_MISSING_DECLARATION);
+
+    // Negative twin: zero retained applications is refused.
+    let empty_apps: [|calling_policy_selection|::CallingPolicyRequestSummary; 8] = [
+        |calling_policy_selection|::CallingPolicyRequestSummary {
+            has_declaration: true,
+            declaration_identifier: 42u64,
+            instance_count: 0u64
+        },
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request,
+        empty_request
+    ];
+    assert_true(|calling_policy_selection|::validate_calling_policy_roster(empty_apps, 1u64) == |calling_policy_selection|::POLICY_ROSTER_EMPTY_APPLICATIONS);
+}
+
+machine test_calling_application_selection_and_owner_fallback()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    let empty_settled: |calling_policy_selection|::SettledCallingApplicationRecord = empty_settled_application();
+    let settled: [|calling_policy_selection|::SettledCallingApplicationRecord; 8] = [
+        |calling_policy_selection|::SettledCallingApplicationRecord {
+            abi_identifier: 100u64,
+            target_identifier: 1u64,
+            owner_application_identifier: 200u64,
+            application_identifier: 777u64
+        },
+        empty_settled,
+        empty_settled,
+        empty_settled,
+        empty_settled,
+        empty_settled,
+        empty_settled,
+        empty_settled
+    ];
+    let empty_instance: |calling_policy_selection|::CallingPolicyInstanceRecord = empty_policy_instance();
+    let policy_instances: [|calling_policy_selection|::CallingPolicyInstanceRecord; 8] = [
+        |calling_policy_selection|::CallingPolicyInstanceRecord { declaring_application_identifier: 200u64 },
+        empty_instance,
+        empty_instance,
+        empty_instance,
+        empty_instance,
+        empty_instance,
+        empty_instance,
+        empty_instance
+    ];
+
+    // Exact settled application wins.
+    let exact: |calling_policy_selection|::CallingSelectionSummary = |calling_policy_selection|::select_calling_application_or_default(
+        settled,
+        1u64,
+        policy_instances,
+        1u64,
+        100u64,
+        1u64,
+        99u64,
+        200u64,
+        true,
+        true
+    );
+    assert_true(exact.status_code == |calling_policy_selection|::CALLING_SELECT_SETTLED);
+    assert_true(exact.selected_application_identifier == 777u64);
+
+    // Negative twin: missing settled result when receiving owner has a custom policy refuses default fallback.
+    let lost_custom: |calling_policy_selection|::CallingSelectionSummary = |calling_policy_selection|::select_calling_application_or_default(
+        settled,
+        0u64,
+        policy_instances,
+        1u64,
+        100u64,
+        1u64,
+        99u64,
+        200u64,
+        true,
+        true
+    );
+    assert_true(lost_custom.status_code == |calling_policy_selection|::CALLING_SELECT_LOST_CUSTOM_POLICY);
+
+    // Unselected owner + default-eligible declaration permits native default fallback.
+    let default_ok: |calling_policy_selection|::CallingSelectionSummary = |calling_policy_selection|::select_calling_application_or_default(
+        settled,
+        0u64,
+        policy_instances,
+        1u64,
+        100u64,
+        1u64,
+        99u64,
+        300u64,
+        true,
+        true
+    );
+    assert_true(default_ok.status_code == |calling_policy_selection|::CALLING_SELECT_DEFAULT_FALLBACK);
+
+    // Negative twin: unselected owner + default-ineligible declaration requires explicit policy.
+    let explicit_needed: |calling_policy_selection|::CallingSelectionSummary = |calling_policy_selection|::select_calling_application_or_default(
+        settled,
+        0u64,
+        policy_instances,
+        1u64,
+        100u64,
+        1u64,
+        99u64,
+        300u64,
+        true,
+        false
+    );
+    assert_true(explicit_needed.status_code == |calling_policy_selection|::CALLING_SELECT_REQUIRES_EXPLICIT_POLICY);
+}
