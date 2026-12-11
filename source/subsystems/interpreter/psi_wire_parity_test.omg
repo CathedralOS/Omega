@@ -1087,8 +1087,19 @@ machine g10_foreign_fill_retains_guest_borrow(
         let filled: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
         let backing_address: u64 = |pw_cod|::place_addr(st, 0, backing);
         let neighbor_unchanged: bool = |pw_cod|::mem_read_le(st, backing_address, 8) == 43707;
-        require_true(neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && oversized.host_err == |phost|::CHK_HOST_DENIED
+        let returned_guest_borrow: bool = |pw_cod|::get_val_ptr(st, 0, returned) == 1;
+        // A checked declaration ID can numerically equal a modeled service ID.
+        // A selected provider site must wait for its worker instead of calling that service.
+        m.op_arg0[call] = |pw_cod|::HOST_SVC_CONSOLE_WRITE_STDOUT;
+        m.has_native_provider_calls = true;
+        m.op_native_provider_import[call] = 1;
+        let without_worker: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
+        let waiting_for_worker: bool = without_worker.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && without_worker.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE
+            && without_worker.host_calls == 0;
+        |pw_cod|::reset_psi_module(m);
+        let admission_cleared: bool = !m.has_native_provider_calls && m.op_native_provider_import[call] == 0;
+        require_true(waiting_for_worker && admission_cleared && neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && oversized.host_err == |phost|::CHK_HOST_DENIED
             && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
-            && filled.exit_code == 43724 && |pw_cod|::get_val_ptr(st, 0, returned) == 1);
+            && filled.exit_code == 43724 && returned_guest_borrow);
     }
 }
