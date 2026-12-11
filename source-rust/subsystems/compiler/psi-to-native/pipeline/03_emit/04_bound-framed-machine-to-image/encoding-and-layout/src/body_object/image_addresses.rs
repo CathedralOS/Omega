@@ -1,12 +1,13 @@
 use super::{Error, host};
 use crate::{ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
 use machine_code::ImageAddressFields;
-pub(super) fn records(
+pub(super) fn push_records(
+    out: &mut Vec<RelocationRecord>,
     fields: ImageAddressFields,
     origin: RelocationOrigin,
     destination: ObjectSymbolHandle,
     addend: i64,
-) -> Result<Vec<RelocationRecord>, Error> {
+) -> Result<(), Error> {
     let record = |offset, kind| -> Result<RelocationRecord, Error> {
         Ok(RelocationRecord {
             origin,
@@ -19,19 +20,19 @@ pub(super) fn records(
         })
     };
     match fields {
-        ImageAddressFields::X86_64Relative32 { patch_offset } => Ok(vec![record(
-            patch_offset,
-            RelocationKind::X86_64Relative32,
-        )?]),
+        ImageAddressFields::X86_64Relative32 { patch_offset } => {
+            out.push(record(patch_offset, RelocationKind::X86_64Relative32)?);
+        }
         ImageAddressFields::Aarch64PageAddress {
             page_patch_offset,
             page_offset_patch_offset,
-        } => Ok(vec![
-            record(page_patch_offset, RelocationKind::Aarch64Page21)?,
-            record(
+        } => {
+            out.push(record(page_patch_offset, RelocationKind::Aarch64Page21)?);
+            out.push(record(
                 page_offset_patch_offset,
                 RelocationKind::Aarch64PageOffset12,
-            )?,
-        ]),
+            )?);
+        }
     }
+    Ok(())
 }

@@ -5,7 +5,6 @@ use crate::{
 };
 use machine_code::PlacedImageAddress;
 pub use published_object::BYTE_LITERAL_POOL_SYMBOL_NAME as POOL_SYMBOL_NAME;
-use std::borrow::Cow;
 const POOL_ALIGNMENT: usize = 16;
 
 pub(super) fn place(
@@ -45,18 +44,19 @@ pub fn records(
     pool: &ObjectByteLiteralPool,
     functions: &[impl AsRef<ObjectFunctionLocation>],
 ) -> Result<Vec<RelocationRecord>, Error> {
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(pool.addresses.len());
     for address in &pool.addresses {
-        rows.extend(expected_records(pool, address, functions)?);
+        push_expected_records(&mut rows, pool, address, functions)?;
     }
     Ok(rows)
 }
 
-fn expected_records(
+fn push_expected_records(
+    out: &mut Vec<RelocationRecord>,
     pool: &ObjectByteLiteralPool,
     address: &ObjectByteLiteralAddress,
     functions: &[impl AsRef<ObjectFunctionLocation>],
-) -> Result<Vec<RelocationRecord>, Error> {
+) -> Result<(), Error> {
     let function = super::find_object_function(functions, address.machine)
         .ok_or(Error::Mismatch("byte-literal address owner is absent"))?;
     let origin = RelocationOrigin::SemanticOperation {
@@ -64,7 +64,7 @@ fn expected_records(
         operation_identity: address.literal.operation.get(),
     };
     let addend = i64::try_from(address.pool_offset).map_err(|_| Error::Overflow)?;
-    super::image_addresses::records(address.fields, origin, pool.symbol, addend)
+    super::image_addresses::push_records(out, address.fields, origin, pool.symbol, addend)
 }
 
 #[allow(clippy::type_complexity)]
@@ -85,11 +85,7 @@ pub fn pool_contents(
         .iter()
         .map(|(row, _)| literal_octets(source, row))
         .collect::<Result<Vec<_>, _>>()?;
-    let entries = literals
-        .iter()
-        .map(|(octets, alignment)| (octets.as_ref(), *alignment))
-        .collect::<Vec<_>>();
-    let (pool, offsets) = pack_octets(&entries, text_offset)?;
+    let (pool, offsets) = pack_octets(&literals, text_offset)?;
     let addresses = placed
         .iter()
         .zip(literals.iter().zip(offsets))
@@ -151,7 +147,7 @@ fn pack_octets(
 fn literal_octets<'a>(
     source: &'a ObjectPublication,
     row: &PlacedImageAddress,
-) -> Result<(Cow<'a, [u8]>, usize), Error> {
+) -> Result<(&'a [u8], usize), Error> {
     let literal = row
         .byte_literal()
         .ok_or(Error::Mismatch("non-literal address in literal pool"))?;
@@ -166,10 +162,7 @@ fn literal_octets<'a>(
         .function(row.machine)
         .ok_or(Error::Mismatch("current function has no publication facts"))?;
     let quoted = quoted_literal(current, literal.operation, literal.place)?;
-    Ok((
-        Cow::Borrowed(quoted.bytes.as_ref()),
-        usize::from(quoted.alignment),
-    ))
+    Ok((quoted.bytes.as_ref(), usize::from(quoted.alignment)))
 }
 
 fn quoted_literal(
