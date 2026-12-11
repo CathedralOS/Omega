@@ -28,6 +28,7 @@ pub(in crate::execution::host_imports) use backing::AllocationStorage;
 use super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -57,7 +58,7 @@ pub(in crate::execution::host_imports) struct AllocationValues {
     allocations: Vec<Allocation>,
     next_address: u64,
     wasm_next_page: u64,
-    host_addresses: Vec<u64>,
+    host_addresses: BTreeSet<u64>,
     account: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
 
@@ -74,8 +75,7 @@ impl AllocationValues {
     }
 
     fn host_range_overlaps(&self, start: u64, end: u64) -> bool {
-        let pos = self.host_addresses.partition_point(|&host| host < start);
-        self.host_addresses.get(pos).is_some_and(|&host| host < end)
+        start < end && self.host_addresses.range(start..end).next().is_some()
     }
 
     // `allocate` is the only writer of `allocations`, and it places each new
@@ -246,26 +246,20 @@ impl AllocationValues {
         &mut self,
         address: u64,
     ) -> Result<(), TerminalEffectRejection> {
-        if address == 0 {
+        if address == 0 || self.host_addresses.contains(&address) {
             return Ok(());
         }
-        let Err(insert_at) = self.host_addresses.binary_search(&address) else {
-            return Ok(());
-        };
         if (16..self.next_address).contains(&address) {
             return Err(TerminalEffectRejection::new(
                 "native import returned an address inside the emulated allocation span",
             ));
         }
-        self.host_addresses
-            .try_reserve(1)
-            .map_err(|_| TerminalEffectRejection::new("host address ledger is exhausted"))?;
-        self.host_addresses.insert(insert_at, address);
+        self.host_addresses.insert(address);
         Ok(())
     }
 
     pub(in crate::execution::host_imports) fn is_host_address(&self, address: u64) -> bool {
-        address == 0 || self.host_addresses.binary_search(&address).is_ok()
+        address == 0 || self.host_addresses.contains(&address)
     }
 
     pub(in crate::execution::host_imports) fn release(

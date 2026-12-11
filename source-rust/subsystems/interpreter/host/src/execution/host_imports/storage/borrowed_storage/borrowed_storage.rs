@@ -272,7 +272,9 @@ impl<'layout> CapturedStorage<'layout> {
                 bytes[offset..end].copy_from_slice(&raw[..arr.elem_bytes]);
                 covered.push((offset, end));
             }
-            covered.sort_unstable();
+            if !covered.is_sorted() {
+                covered.sort_unstable();
+            }
             if covered.windows(2).any(|pair| pair[1].0 < pair[0].1) {
                 return Err(invalid_operands());
             }
@@ -298,7 +300,9 @@ impl<'layout> CapturedStorage<'layout> {
             Some(layout) => geometry::expand(layout)?,
             None => Vec::new(),
         };
-        cells.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if cells.len() > 1 && !cells.is_sorted_by(|left, right| left.path <= right.path) {
+            cells.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        }
         if cells.windows(2).any(|pair| pair[0].path == pair[1].path) {
             return Err(invalid_operands());
         }
@@ -349,13 +353,20 @@ impl<'layout> CapturedStorage<'layout> {
                     && word.bits() == Some(8)
                     && !word.is_address()
             );
+        let values_sorted = values.windows(2).all(|pair| pair[0].path < pair[1].path);
+        let mut remaining_cells = cells.as_slice();
         let mut encoded = Vec::with_capacity(values.len());
         for value in values {
             let (offset, bytes) = if let Some(layout) = layout {
-                let position = cells
-                    .binary_search_by(|cell| cell.path.cmp(&value.path))
-                    .map_err(|_| invalid_operands())?;
-                let cell = &cells[position];
+                let cell = if values_sorted {
+                    advance_sorted_cell_by_path(&mut remaining_cells, &value.path)
+                        .ok_or_else(invalid_operands)?
+                } else {
+                    let position = cells
+                        .binary_search_by(|cell| cell.path.cmp(&value.path))
+                        .map_err(|_| invalid_operands())?;
+                    &cells[position]
+                };
                 (
                     cell.byte_offset,
                     cell.encode(layout, value.contents.clone())?,
@@ -378,7 +389,9 @@ impl<'layout> CapturedStorage<'layout> {
             };
             encoded.push((offset, bytes));
         }
-        encoded.sort_unstable_by_key(|(offset, _)| *offset);
+        if !encoded.is_sorted_by_key(|(offset, _)| *offset) {
+            encoded.sort_unstable_by_key(|(offset, _)| *offset);
+        }
         let mut covered = Vec::with_capacity(encoded.len());
         let mut previous_end = 0;
         for (offset, bytes) in &encoded {
@@ -411,7 +424,9 @@ impl<'layout> CapturedStorage<'layout> {
                 Some(layout) => geometry::input_coverage(layout, values, &cells, byte_count)?,
                 None => covered.clone(),
             };
-            possible.sort_unstable();
+            if !possible.is_sorted() {
+                possible.sort_unstable();
+            }
             if !covered_range(&possible, 0, byte_count) {
                 return Err(TerminalEffectRejection::new(
                     "input accesses padding or bytes without a scalar or discriminator recipe",
@@ -434,7 +449,9 @@ impl<'layout> CapturedStorage<'layout> {
                     .iter()
                     .map(|value| value.path.clone())
                     .collect::<Vec<_>>();
-                paths.sort_unstable();
+                if !values_sorted && !paths.is_sorted() {
+                    paths.sort_unstable();
+                }
                 paths
             },
         })
@@ -498,13 +515,9 @@ impl<'layout> CapturedStorage<'layout> {
         let [buffer] = buffers else {
             return Err(invalid_operands());
         };
-        let mut covered = self.covered.clone();
-        covered.push((0, written));
-        covered.sort_unstable();
-        coalesce_intervals(&mut covered);
         if let TerminalBoundaryStorageBuffer::Scalar(buffer) = buffer {
             let size = scalar_extent(buffer.storage_scalar_type())?;
-            if !covered_range_coalesced(&covered, 0, size) {
+            if !covered_range_coalesced_with_prefix(&self.covered, written, 0, size) {
                 return Err(invalid_operands());
             }
             return buffer.replace(decode(
@@ -518,7 +531,7 @@ impl<'layout> CapturedStorage<'layout> {
         };
         if let Some(arr) = self.compact_array {
             let total_bytes = arr.length * arr.elem_bytes;
-            if !covered_range_coalesced(&covered, 0, total_bytes) {
+            if !covered_range_coalesced_with_prefix(&self.covered, written, 0, total_bytes) {
                 return Err(TerminalEffectRejection::new(
                     "new active case has bytes neither supplied nor validly retained",
                 ));
@@ -552,7 +565,7 @@ impl<'layout> CapturedStorage<'layout> {
                 .byte_offset
                 .checked_add(size)
                 .ok_or_else(invalid_operands)?;
-            if !covered_range_coalesced(&covered, cell.byte_offset, end) {
+            if !covered_range_coalesced_with_prefix(&self.covered, written, cell.byte_offset, end) {
                 return Err(TerminalEffectRejection::new(
                     "new active case has bytes neither supplied nor validly retained",
                 ));
@@ -613,6 +626,32 @@ fn coalesce_intervals(intervals: &mut Vec<(usize, usize)>) {
     intervals.truncate(write + 1);
 }
 
+fn advance_sorted_cell_by_path<'cell, 'layout>(
+    remaining: &mut &'cell [NativeCell<'layout>],
+    target_path: &[Path],
+) -> Option<&'cell NativeCell<'layout>> {
+    if let Some((first, tail)) = remaining.split_first() {
+        match first.path.as_slice().cmp(target_path) {
+            std::cmp::Ordering::Equal => {
+                *remaining = tail;
+                return Some(first);
+            }
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    let skip_count = remaining.partition_point(|cell| cell.path.as_slice() < target_path);
+    *remaining = &remaining[skip_count..];
+    if let Some((first, tail)) = remaining.split_first()
+        && first.path.as_slice() == target_path
+    {
+        *remaining = tail;
+        Some(first)
+    } else {
+        None
+    }
+}
+
 fn covered_range_coalesced(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
     if start >= end {
         return true;
@@ -621,6 +660,16 @@ fn covered_range_coalesced(covered: &[(usize, usize)], start: usize, end: usize)
     covered
         .get(candidate_index)
         .is_some_and(|&(begin, limit)| begin <= start && end <= limit)
+}
+
+fn covered_range_coalesced_with_prefix(
+    covered: &[(usize, usize)],
+    written_prefix: usize,
+    start: usize,
+    end: usize,
+) -> bool {
+    let uncovered_start = start.max(written_prefix);
+    uncovered_start >= end || covered_range_coalesced(covered, uncovered_start, end)
 }
 
 fn covered_range(covered: &[(usize, usize)], start: usize, end: usize) -> bool {
