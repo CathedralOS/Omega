@@ -64,14 +64,15 @@ impl Program<'_> {
         // stage 03 states as `subject == value`, or `_` for the arm that
         // takes what the arms before it did not.
         let label = match (&guard, patterns) {
-            (None, []) => Some(String::from("_")),
+            (None, []) => Some("the `_` arm of a transition"),
             (Some(guard), [_]) => match &guard.kind {
                 ExpressionKind::Strict {
                     operation: crate::body::Strict::Equal,
                     right,
                     ..
                 } => match right.kind {
-                    ExpressionKind::Boolean(value) => Some(value.to_string()),
+                    ExpressionKind::Boolean(true) => Some("the `true` arm of a transition"),
+                    ExpressionKind::Boolean(false) => Some("the `false` arm of a transition"),
                     _ => None,
                 },
                 _ => None,
@@ -79,10 +80,7 @@ impl Program<'_> {
             _ => None,
         };
         if let (Some(label), Some(names)) = (label, self.machine_names_mut(id)) {
-            names.push_arm(
-                transition.source_span,
-                &format!("the `{label}` arm of a transition"),
-            );
+            names.push_arm(transition.source_span, label);
         }
         Ok((guard, target))
     }

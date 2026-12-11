@@ -62,22 +62,53 @@ impl Program<'_> {
         {
             return Ok(Vec::new());
         }
+        let types = &self.typed.type_reference_table;
+        let mut root = local.type_reference;
+        loop {
+            if !types.contains_type_reference(root) {
+                return Ok(Vec::new());
+            }
+            match types.type_reference(root) {
+                TypeReferenceNode::Reference { referee, .. } => root = *referee,
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => root = *element_type,
+                TypeReferenceNode::Constrained { base_type, .. } => root = *base_type,
+                TypeReferenceNode::Generic { .. } => break,
+                TypeReferenceNode::ConstExpression(expr) => {
+                    if !crate::source_state::domain::index_argument_is_closed(self.typed, root)
+                        && self.typed.expression_table.expression_is_valid(*expr)
+                        && !matches!(
+                            self.typed.expression_table.expression(*expr),
+                            ExpressionNode::Integer(_)
+                                | ExpressionNode::Boolean(_)
+                                | ExpressionNode::Name(_)
+                        )
+                    {
+                        return Ok(vec![self.evaluated_expression(id, slots, *expr, true)?]);
+                    }
+                    return Ok(Vec::new());
+                }
+                _ => return Ok(Vec::new()),
+            }
+        }
         let mut expressions = Vec::new();
-        let mut work: Vec<TypeReferenceHandle> = vec![local.type_reference];
+        let mut work: Vec<TypeReferenceHandle> = match types.type_reference(root) {
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let handles = types.type_reference_handles(*arguments);
+                if handles.is_empty() {
+                    return Ok(Vec::new());
+                }
+                handles.iter().rev().copied().collect()
+            }
+            _ => unreachable!("peel loop only breaks on Generic"),
+        };
         while let Some(current) = work.pop() {
-            if !self
-                .typed
-                .type_reference_table
-                .contains_type_reference(current)
-            {
+            if !types.contains_type_reference(current) {
                 continue;
             }
-            match self.typed.type_reference_table.type_reference(current) {
+            match types.type_reference(current) {
                 TypeReferenceNode::Generic { arguments, .. } => {
-                    let handles = self
-                        .typed
-                        .type_reference_table
-                        .type_reference_handles(*arguments);
+                    let handles = types.type_reference_handles(*arguments);
                     for &arg in handles.iter().rev() {
                         work.push(arg);
                     }
@@ -101,6 +132,9 @@ impl Program<'_> {
                 }
                 _ => {}
             }
+        }
+        if expressions.is_empty() {
+            return Ok(Vec::new());
         }
         let mut checks = Vec::with_capacity(expressions.len());
         for expr in expressions {
