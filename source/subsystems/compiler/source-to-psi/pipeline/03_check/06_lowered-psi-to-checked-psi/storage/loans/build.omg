@@ -1,0 +1,11 @@
+// Build plan for Stage 06 storage loan occurrences, competing-borrow conflicts,
+// and iterative DAG ancestry verification.
+
+use loans_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_loans" };
+    _ = builder.tests.group::<|test_mod|::StorageLoansTests::run>();
+}
