@@ -115,6 +115,7 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 
 ## Conventions and workflow
 
+- **Clear, semantic symbol naming:** Use full, domain-meaningful names in Rust and Omega code (`entry_index`, `array`, `destination`, `byte_count`, `remaining`), never single-letter/academic variables (`i`, `j`, `n`, `x`, `s`, `e`) or cryptic shorthand (`arr`, `dst`, `rem`, `val`, `cur`, `lim`, `np`, `op`). Write clear systems code, not math notation.
 - **Entry files and single CLI:** Name a directory's driving file after the directory (`driver/driver.rs`, `driver/driver.omg`). Ship one `omega` binary with `omega <subsystem> <action>` routing.
 - **Linear representation pipeline:** Stages consume their declared input representation and emit the next (`X-to-Y`) or transform in place (`Y-to-Y`). Carry semantic facts forward in the representation; never bypass stages with sidecars, callbacks, or source re-analysis.
 - **Compositional lowering and cleanup:** Generalize across all value placements and delete superseded paths in the same commit ([compiler pipeline](source-rust/subsystems/compiler/README.md)). Before retiring a variant, check every remaining caller and contract its helper served.
