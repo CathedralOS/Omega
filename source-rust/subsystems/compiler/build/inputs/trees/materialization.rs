@@ -7,8 +7,10 @@
 // product owner. Non-Unix hosts reject executable file modes and symlink
 // entries cleanly rather than silently dropping mode bits or link semantics.
 
+#[cfg(windows)]
+use crate::build_output::portable_paths::canonical_relative_path;
 use crate::build_output::portable_paths::{
-    canonical_relative_path, validate_canonical_symlink_target, validate_portable_component,
+    validate_canonical_symlink_target, validate_portable_component,
 };
 use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_PATH_BYTES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES,
@@ -79,8 +81,9 @@ pub(crate) fn checked_retained_commitment(
         )));
     }
     let mut previous_path: Option<&[u8]> = None;
+    let mut last_verified_parent: Option<&[u8]> = None;
     let mut total_path_bytes = 0usize;
-    for (index, entry) in entries.iter().enumerate() {
+    for (entry_index, entry) in entries.iter().enumerate() {
         if previous_path.is_some_and(|previous| previous >= entry.relative_path.as_slice()) {
             return Err(materialization_error(
                 "retained staged-output paths are not in strict canonical order",
@@ -93,21 +96,27 @@ pub(crate) fn checked_retained_commitment(
 
         if let Some(separator) = entry.relative_path.iter().rposition(|byte| *byte == b'/') {
             let parent = &entry.relative_path[..separator];
-            let has_directory_parent = entries[..index]
-                .binary_search_by(|candidate| candidate.relative_path.as_slice().cmp(parent))
-                .ok()
-                .is_some_and(|parent_index| {
-                    matches!(
-                        entries[parent_index].kind,
-                        RetainedStagedOutputEntryKind::Directory
-                    )
-                });
-            if !has_directory_parent {
-                return Err(materialization_error(format!(
-                    "retained staged-output entry `{}` has a missing or non-directory parent",
-                    String::from_utf8_lossy(&entry.relative_path)
-                )));
+            if last_verified_parent != Some(parent) {
+                let has_directory_parent = entries[..entry_index]
+                    .binary_search_by(|candidate| candidate.relative_path.as_slice().cmp(parent))
+                    .ok()
+                    .is_some_and(|parent_index| {
+                        matches!(
+                            entries[parent_index].kind,
+                            RetainedStagedOutputEntryKind::Directory
+                        )
+                    });
+                if !has_directory_parent {
+                    return Err(materialization_error(format!(
+                        "retained staged-output entry `{}` has a missing or non-directory parent",
+                        String::from_utf8_lossy(&entry.relative_path)
+                    )));
+                }
+                last_verified_parent = Some(parent);
             }
+        }
+        if matches!(entry.kind, RetainedStagedOutputEntryKind::Directory) {
+            last_verified_parent = Some(entry.relative_path.as_slice());
         }
 
         match &entry.kind {
@@ -220,18 +229,25 @@ pub(crate) fn retained_native_path(
     relative_path: &[u8],
 ) -> Result<PathBuf, BuildStagedOutputMaterializationError> {
     let spelling = validate_canonical_relative_bytes(relative_path)?;
-    let mut native = PathBuf::with_capacity(spelling.len());
-    for component in spelling.split('/') {
-        native.push(component);
+    #[cfg(not(windows))]
+    {
+        Ok(PathBuf::from(spelling))
     }
-    let canonical =
-        canonical_relative_path(&native, &native).map_err(materialization_diagnostics)?;
-    if canonical != relative_path {
-        return Err(materialization_error(
-            "retained staged-output path is not canonical",
-        ));
+    #[cfg(windows)]
+    {
+        let mut native = PathBuf::with_capacity(spelling.len());
+        for component in spelling.split('/') {
+            native.push(component);
+        }
+        let canonical =
+            canonical_relative_path(&native, &native).map_err(materialization_diagnostics)?;
+        if canonical != relative_path {
+            return Err(materialization_error(
+                "retained staged-output path is not canonical",
+            ));
+        }
+        Ok(native)
     }
-    Ok(native)
 }
 
 fn retained_symlink_target(

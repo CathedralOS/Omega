@@ -169,6 +169,18 @@ fn snapshot_reads_retained_bytes_and_leaves_links_inert() {
         Err(SourceSnapshotError::SymlinkTraversal)
     );
     assert_eq!(
+        input.lookup(b"templates/banner.tmpl/child"),
+        Err(SourceSnapshotError::NotDirectory)
+    );
+    assert_eq!(
+        input.lookup(b"ghost/child"),
+        Err(SourceSnapshotError::NotFound)
+    );
+    assert_eq!(
+        input.lookup(b"templates/banner.tmpl"),
+        Ok(SourceSnapshotEntry::File(b"HELLO WORLD"))
+    );
+    assert_eq!(
         input.read(b"link", 0, 1),
         Err(SourceSnapshotError::SymlinkTraversal)
     );
