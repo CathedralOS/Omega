@@ -909,7 +909,7 @@ machine g10_addresses_align_layout(
     let ok_cl_psi_app: bool = ok_cl_chk && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let res_cl: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 1000, @mutable st);
-    let ok_cl_fault: bool = ok_cl_psi_app && res_cl.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
+    let ok_cl_fault: bool = ok_cl_psi_app && res_cl.outcome == |psi_wire|::PSI_OUTCOME_UNAVAILABLE;
 
     // Negative 1: `address_of` on proof-only entity (`FLAG_IS_THEOREM`) -> CHK_ADDR_PROOF_ONLY
     |psi|::reset_terminal_machine(ir);

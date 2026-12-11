@@ -634,7 +634,7 @@ machine release_one_call_loan(
     ) -> u64
         terminates?
     {
-        let loan: u64 = match source > 0 && source < |psi|::MAX_VALS && cs.val_known[source] == 1 {
+        let loan: u64 = match source > 0 && source < |psi|::MAX_VALS {
             true -> cs.val_loan_id[source] as u64,
             _ -> 0
         };

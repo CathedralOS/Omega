@@ -169,6 +169,7 @@ public const PSI_OUTCOME_PAUSED: u8 = 2;
 public const PSI_OUTCOME_FAULTED: u8 = 3;
 public const PSI_OUTCOME_PARKED: u8 = 4; // Source suspension park (distinct from budget PAUSED = 2)
 public const PSI_OUTCOME_HALTED: u8 = 5; // Modeled `hlt` / architectural halt (M18, assembly.md)
+public const PSI_OUTCOME_UNAVAILABLE: u8 = 6; // Unsupported native capability in pure Psi (e.g. code_layout)
 
 public data PsiBuffer {
     bytes: [u8; 131072];

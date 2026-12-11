@@ -454,16 +454,41 @@ public machine append_checked_ir_to_psi(
         terminates?
     {
         let flags: u8 = ir.inst_flags[idx];
+        let inst: |psi|::Inst = ir.insts[idx];
         transition (flags & |psi|::INST_ERASED) != 0 {
-            true -> true,
+            true ->
+                match inst.op {
+                    12 -> set_jmp(m, bslot, inst),
+                    11 -> {
+                        m.blk_term_tag[bslot] = |pw_cod|::P_TERM_JUMP;
+                        m.blk_term_arg0[bslot] = inst.imm;
+                        true
+                    },
+                    _ -> true
+                },
             _ -> {
                 let previous: u64 = m.op_count;
-                let ok: bool = handle_inst(prog, ir, cs, m, bslot, ir.insts[idx]);
+                let ok: bool = handle_inst(prog, ir, cs, m, bslot, inst);
                 let emitted: u64 = m.op_count;
                 match ok && emitted > previous && emitted < |pw_cod|::PSI_MAX_OPS {
                     true -> {
                         m.op_source_boundary[emitted] = source_boundary(prog, ir, idx);
                         m.op_build_request[emitted] = 0;
+                        let field_info_selector: u64 = match (inst.op == |psi|::OP_FIELD_READ && inst.arg0 < |psi|::MAX_PLACES && ir.places[inst.arg0].type_id == |psi|::TY_FIELD_INFO)
+                                || (inst.op == |psi|::OP_DEREF_FIELD_READ && inst.arg0 < |psi|::MAX_PLACES && ir.places[inst.arg0].elem_type == |psi|::TY_FIELD_INFO) {
+                            true -> ir.inst_field_idx[idx] as u64,
+                            _ -> 0
+                        };
+                        match field_info_selector {
+                            |psi|::FIELD_INFO_DECLARATION_POSITION -> {
+                                m.op_res_ty[emitted] = |psi|::TY_U32;
+                            },
+                            |psi|::FIELD_INFO_IS_ERASED -> {
+                                m.op_imm[emitted] = 4;
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }
@@ -1065,6 +1090,7 @@ public machine append_checked_ir_to_psi(
                         _ -> inst.imm
                     }
                 },
+                114 -> pack_reflect_query_imm(prog, inst),
                 115 ->
                     match inst.arg0 > 0 && inst.arg0 < 128 && |psi|::is_borrow_type(|pw_cod|::strip_ir_domains(prog, ir.places[inst.arg0].type_id)) {
                         true -> inst.imm | 9223372036854775808u64,
@@ -1166,6 +1192,33 @@ public machine append_checked_ir_to_psi(
                 97 -> ((a0_ty as u64) << 16) | 256u64 | (inst.imm & 255),
                 104 -> ((a0_ty as u64) << 16) | (inst.imm & 65535),
                 _ -> inst.imm
+            }
+            machine pack_reflect_query_imm(
+                prog: @|pops|::ProgramArena,
+                inst: |psi|::Inst
+            ) -> u64
+                terminates?
+            {
+                let declaration_id: u64 = inst.arg0;
+                let ordinal: u64 = inst.arg1;
+                transition inst.imm == |psi|::REFLECT_Q_FIELD && inst.type_id == |psi|::TY_FIELD_INFO && declaration_id > 0 && declaration_id < |arena|::MAX_DECLS
+                        && ordinal < |arena|::MAX_MEMBERS {
+                    true -> {
+                        let first_member: u64 = prog.decls[declaration_id].first_member;
+                        transition ordinal < prog.decls[declaration_id].member_count && first_member > 0 && first_member < 4096 && ordinal < 4096 - first_member
+                                && first_member + ordinal < 4096 {
+                            true -> {
+                                let erased: u64 = match (prog.member_flags[first_member + ordinal] & |arena|::MEMBER_ERASED) != 0 {
+                                    true -> 1,
+                                    _ -> 0
+                                };
+                                ordinal | (erased << 32) | (declaration_id << 40)
+                            },
+                            _ -> inst.arg0
+                        }
+                    },
+                    _ -> inst.arg0
+                }
             }
         }
     }
