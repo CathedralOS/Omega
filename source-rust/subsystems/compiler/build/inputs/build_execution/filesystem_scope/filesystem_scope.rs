@@ -33,13 +33,14 @@ use super::observations::{
     BuildActivation, BuildCapturedSourceInventory, BuildRequiredOutputSettlement,
 };
 use crate::BuildCanonicalSourceMetadataIdentity;
-use build_consent::build_output::{BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty};
-use diagnostics::Diagnostic;
+use build_consent::build_output::{
+    BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty,
+};
 use build_consent::filesystem_authority::{
     FilesystemGrantRoot, FilesystemGrantRootIdentity, FilesystemMetadataLayout, FilesystemSponsor,
     FilesystemSponsorEntry, FsGrants,
 };
-use std::collections::BTreeSet;
+use diagnostics::Diagnostic;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,7 +84,8 @@ pub const BUILD_OUTPUT_ROOT_IDENTITY: FilesystemGrantRootIdentity =
 pub struct BuildMachineFilesystemScope {
     source_root: PathBuf, // Physical source root path.
     live_source: Option<bound_directory::BoundDirectory>, // Capability-bound live source directory when uncaptured.
-    canonical_source_metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>, // Validated canonical Source metadata index.
+    canonical_source_metadata:
+        Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>, // Validated canonical Source metadata index.
     canonical_source_metadata_required: bool, // Whether package/anonymous custody requires canonical metadata.
     build_dir: PathBuf,                       // Physical Output staging root path.
     admitted_build_dir_key: PathBuf,          // Overlap key of `build_dir` recorded at admission.
@@ -93,7 +95,7 @@ pub struct BuildMachineFilesystemScope {
     build_execution_profile: Option<target::TargetProfile>, // Admitted execution profile for build-scope evaluation.
     captured_source_input: Option<CapturedBuildSourceInput>, // Immutable captured Source inventory.
     pub(super) product_source_directory: Option<Vec<u8>>,
-    required_outputs: BTreeSet<Vec<u8>>, // Declared required sealed output paths in canonical order.
+    required_outputs: Vec<Vec<u8>>, // Declared required sealed output paths in canonical order.
     directories: runtime_directory::BuildDirectoryMappings,
     delegated_filesystem: Option<delegated::DelegatedFilesystem>,
 }
@@ -190,7 +192,7 @@ impl BuildMachineFilesystemScope {
             root_role: None,
             build_execution_profile: None,
             captured_source_input: None,
-            required_outputs: BTreeSet::new(),
+            required_outputs: Vec::new(),
             product_source_directory: None,
             directories: Default::default(),
             delegated_filesystem: None,
@@ -217,7 +219,7 @@ impl BuildMachineFilesystemScope {
             root_role: None,
             build_execution_profile: None,
             captured_source_input: None,
-            required_outputs: BTreeSet::new(),
+            required_outputs: Vec::new(),
             product_source_directory: None,
             directories: Default::default(),
             delegated_filesystem: None,
@@ -289,7 +291,13 @@ impl BuildMachineFilesystemScope {
         mut self,
         required_outputs: impl IntoIterator<Item = Vec<u8>>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut roster = BTreeSet::<Vec<u8>>::new();
+        let required_outputs = required_outputs.into_iter();
+        let mut roster = Vec::with_capacity(
+            required_outputs
+                .size_hint()
+                .0
+                .min(REQUIRED_BUILD_OUTPUT_LIMIT),
+        );
         for name in required_outputs {
             if roster.len() >= REQUIRED_BUILD_OUTPUT_LIMIT {
                 return Err(
@@ -298,8 +306,9 @@ impl BuildMachineFilesystemScope {
                 )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
                 );
             }
-            if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&name, false)
-            {
+            if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+                &name, false,
+            ) {
                 return Err(vec![
                     Diagnostic::error(format!(
                         "required build output name must be a normalized relative path: {name:?}"
@@ -307,26 +316,33 @@ impl BuildMachineFilesystemScope {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
                 ]);
             }
-            for existing in &roster {
-                let mut prefixed = existing.clone();
-                prefixed.push(b'/');
-                let mut name_prefixed = name.clone();
-                name_prefixed.push(b'/');
-                if *existing == name
-                    || name.starts_with(&prefixed)
-                    || existing.starts_with(&name_prefixed)
-                {
-                    return Err(vec![
-                        Diagnostic::error(format!(
-                            "required build output `{}` duplicates or collides with `{}`",
-                            String::from_utf8_lossy(&name),
-                            String::from_utf8_lossy(existing)
-                        ))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
-                    ]);
+            roster.push(name);
+        }
+        if !roster.windows(2).all(|pair| pair[0] <= pair[1]) {
+            roster.sort();
+        }
+        let mut ancestors: Vec<&[u8]> = Vec::new();
+        for name in &roster {
+            let path = name.as_slice();
+            while let Some(top) = ancestors.last().copied() {
+                if path.starts_with(top) {
+                    break;
                 }
+                ancestors.pop();
             }
-            roster.insert(name);
+            if let Some(existing) = ancestors.last().copied()
+                && (path.len() == existing.len() || path[existing.len()] == b'/')
+            {
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "required build output `{}` duplicates or collides with `{}`",
+                        String::from_utf8_lossy(path),
+                        String::from_utf8_lossy(existing)
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+                ]);
+            }
+            ancestors.push(path);
         }
         self.required_outputs = roster;
         Ok(self)
@@ -340,7 +356,7 @@ impl BuildMachineFilesystemScope {
         }
     }
 
-    pub fn required_outputs(&self) -> &BTreeSet<Vec<u8>> {
+    pub fn required_outputs(&self) -> &[Vec<u8>] {
         &self.required_outputs
     }
 
@@ -594,8 +610,28 @@ impl BuildMachineFilesystemScope {
         completed: &[BuildRequiredOutputSettlement],
         machine_name: &str,
     ) -> Result<(), Vec<Diagnostic>> {
+        if self.required_outputs.is_empty() {
+            return Ok(());
+        }
+        let sorted_completed: Vec<&[u8]> = if completed.len() > 8 {
+            let mut paths: Vec<&[u8]> = completed
+                .iter()
+                .map(BuildRequiredOutputSettlement::relative_path)
+                .collect();
+            if !paths.windows(2).all(|pair| pair[0] <= pair[1]) {
+                paths.sort_unstable();
+            }
+            paths
+        } else {
+            Vec::new()
+        };
         for name in &self.required_outputs {
-            if !completed.iter().any(|file| file.relative_path() == name) {
+            let found = if completed.len() > 8 {
+                sorted_completed.binary_search(&name.as_slice()).is_ok()
+            } else {
+                completed.iter().any(|file| file.relative_path() == name)
+            };
+            if !found {
                 return Err(vec![
                     Diagnostic::error(format!(
                         "required build output `{}` of `{machine_name}` was not produced",
@@ -644,5 +680,66 @@ impl BuildMachineFilesystemScope {
             return Ok(None);
         };
         capture(&self.build_dir, sponsor).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod required_outputs_tests {
+    use super::*;
+
+    fn scope() -> BuildMachineFilesystemScope {
+        BuildMachineFilesystemScope::for_root(
+            Path::new("build.omg"),
+            PathBuf::from("target/build"),
+            None,
+        )
+    }
+
+    #[test]
+    fn with_required_outputs_sorts_canonically_and_allows_non_colliding_siblings() {
+        let configured = scope()
+            .with_required_outputs([
+                b"dir/z.bin".to_vec(),
+                b"dir-a".to_vec(),
+                b"dir.b".to_vec(),
+                b"dir0".to_vec(),
+                b"dir/a.bin".to_vec(),
+            ])
+            .expect("disjoint sibling prefixes must be accepted");
+        assert_eq!(
+            configured.required_outputs(),
+            &[
+                b"dir-a".to_vec(),
+                b"dir.b".to_vec(),
+                b"dir/a.bin".to_vec(),
+                b"dir/z.bin".to_vec(),
+                b"dir0".to_vec(),
+            ]
+        );
+    }
+
+    #[test]
+    fn with_required_outputs_rejects_duplicates_and_prefix_collisions_across_ascii_siblings() {
+        let dup = scope()
+            .with_required_outputs([b"b".to_vec(), b"a".to_vec(), b"b".to_vec()])
+            .expect_err("duplicate outputs must be rejected");
+        assert!(dup[0].message.contains("duplicates or collides with"));
+
+        // `'-'` (45) and `'.'` (46) sort between `"dir"` and `"dir/child"` (`'/'` = 47).
+        let nested_across_siblings = scope()
+            .with_required_outputs([
+                b"dir/child".to_vec(),
+                b"dir-sibling".to_vec(),
+                b"dir.sibling".to_vec(),
+                b"dir".to_vec(),
+            ])
+            .expect_err("ancestor/descendant collision across ASCII siblings must be rejected");
+        assert!(
+            nested_across_siblings[0]
+                .message
+                .contains("duplicates or collides with"),
+            "unexpected diagnostic: {}",
+            nested_across_siblings[0].message
+        );
     }
 }

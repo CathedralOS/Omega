@@ -53,11 +53,7 @@ impl AdmittedBuildProgram {
             self.evaluation_sponsor
                 .as_ref()
                 .map(BuildEvaluationSponsor::limits),
-            self.filesystem_scope
-                .required_outputs()
-                .iter()
-                .cloned()
-                .collect(),
+            self.filesystem_scope.required_outputs().to_vec(),
             self.artifact_only,
         );
         requests.extend(self.programs.requests(&bounds, self.execution_profile));

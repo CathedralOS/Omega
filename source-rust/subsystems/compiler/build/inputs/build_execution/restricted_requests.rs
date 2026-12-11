@@ -96,7 +96,7 @@ impl BuildMachineFilesystemScope {
         let bounds = RestrictedBuildBounds::from_retained(
             filesystem_sponsor.and_then(|sponsor| sponsor.limits().ok()),
             evaluation_sponsor.map(BuildEvaluationSponsor::limits),
-            self.required_outputs().iter().cloned().collect(),
+            self.required_outputs().to_vec(),
             artifact_only,
         );
         vec![RestrictedBuildRequest::from_retained(
