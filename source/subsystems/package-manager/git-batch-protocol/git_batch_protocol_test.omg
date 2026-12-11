@@ -23,17 +23,17 @@ machine fill_oid_loop(
     out: @mutable [u8; 64],
     fill_byte: u8,
     pos: u64,
-    len: u64,
-    rem: u64
+    len: u64
 )
-    terminates by rem
+    requires pos <= len && len <= 64u64
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+    transition (pos >= len) {
         true -> {
         },
         false -> {
             out[pos] = fill_byte;
-            fill_oid_loop(out, fill_byte, pos + 1u64, len, rem - 1u64)
+            fill_oid_loop(out, fill_byte, pos + 1u64, len)
         }
     }
 }
@@ -41,9 +41,11 @@ machine fill_oid_loop(
 machine make_oid(
     fill_byte: u8,
     len: u64
-) -> [u8; 64] {
+) -> [u8; 64]
+    requires len <= 64u64
+{
     mutable out: [u8; 64] = |proto|::zero64();
-    fill_oid_loop(@mutable out, fill_byte, 0u64, len, len);
+    fill_oid_loop(@mutable out, fill_byte, 0u64, len);
     out
 }
 
@@ -64,12 +66,12 @@ machine write_repeated_loop(
     offset: u64,
     byte: u8,
     pos: u64,
-    count: u64,
-    rem: u64
+    count: u64
 )
-    terminates by rem
+    requires pos <= count
+    terminates by count - pos
 {
-    transition (rem == 0u64 || pos >= count || offset >= 128u64 || pos >= 128u64) {
+    transition (pos >= count || offset >= 128u64 || pos >= 128u64) {
         true -> {
         },
         false -> {
@@ -77,7 +79,7 @@ machine write_repeated_loop(
             transition (idx < 128u64) {
                 true -> {
                     buf[idx] = byte;
-                    write_repeated_loop(buf, offset, byte, pos + 1u64, count, rem - 1u64)
+                    write_repeated_loop(buf, offset, byte, pos + 1u64, count)
                 },
                 false -> {
                 }
@@ -181,7 +183,7 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     };
 
     // "<40*'a'> blob 3\nxyz\n<40*'b'> blob 2\nab\n" (103 bytes)
-    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64, 40u64);
+    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64);
     out[40u64] = 32u8;
     out[41u64] = 98u8;
     out[42u64] = 108u8;
@@ -195,7 +197,7 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     out[50u64] = 122u8;
     out[51u64] = 10u8;
 
-    write_repeated_loop(@mutable out, 52u64, 98u8, 0u64, 40u64, 40u64);
+    write_repeated_loop(@mutable out, 52u64, 98u8, 0u64, 40u64);
     out[92u64] = 32u8;
     out[93u64] = 98u8;
     out[94u64] = 108u8;
@@ -238,7 +240,7 @@ public machine test_availability_protocol()
     assert_true(bad_oid.err == |proto|::ERR_INVALID_OID);
 
     // "<40*'a'> missing\n"
-    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64, 40u64);
+    write_repeated_loop(@mutable out, 0u64, 97u8, 0u64, 40u64);
     out[40u64] = 32u8;
     out[41u64] = 109u8;
     out[42u64] = 105u8;
