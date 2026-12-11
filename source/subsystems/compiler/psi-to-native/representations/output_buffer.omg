@@ -67,6 +67,7 @@ public data OutputBuffer {
     block_offsets: [u64; 512]; // Start byte offset in bytes[] per BlockId (current machine).
     decl_offsets: [u64; 4096]; // Start byte offset in bytes[] per emitted DeclId (1..4095).
     decl_emitted: [u8; 4096]; // 1 if DeclId has been emitted into bytes[].
+    decl_needs_result_issuer: [bool; 4096]; // Raw symbol imports cannot discharge these calls.
     decl_fixup_first: [u16; 4096];
     decl_fixup_end: [u16; 4096];
     tracked_code_end: u64; // Contiguous bodies with fully tracked call edges.
@@ -122,6 +123,7 @@ public machine reset_output(
     {
         out.decl_offsets[i] = 0;
         out.decl_emitted[i] = 0;
+        out.decl_needs_result_issuer[i] = false;
         out.decl_fixup_first[i] = 0;
         out.decl_fixup_end[i] = 0;
         transition {

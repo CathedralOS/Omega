@@ -2,6 +2,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
@@ -38,7 +39,7 @@ public machine encode_psi_module(
             _ -> |pw_cod|::PSI_MAX_BIG_PLACES
         };
         let ty_cnt: u64 = safe_d + bp_cnt;
-        transition |pw_cod|::w_u32(out, ty_cnt as u32) && emit_decls(@dsz, 1, out) && emit_bps(prog, m, 0, bp_cnt, out) {
+        transition |pw_cod|::w_u32(out, ty_cnt as u32) && emit_decls(prog, m, @dsz, 1, out) && emit_bps(prog, m, 0, bp_cnt, out) {
             true -> true,
             _ -> false
         }
@@ -183,6 +184,8 @@ public machine encode_psi_module(
             }
         }
         machine emit_decls(
+            prog: @|pops|::ProgramArena,
+            m: @|pw_cod|::PsiModule,
             dsz: @[u32; 4096],
             i: u64,
             out: @mutable |pw_cod|::PsiBuffer
@@ -190,11 +193,13 @@ public machine encode_psi_module(
             terminates?
         {
             transition i < |arena|::MAX_DECLS {
-                true -> step_ed(dsz, i, out),
+                true -> step_ed(prog, m, dsz, i, out),
                 _ -> true
             }
         }
         machine step_ed(
+            prog: @|pops|::ProgramArena,
+            m: @|pw_cod|::PsiModule,
             dsz: @[u32; 4096],
             i: u64,
             out: @mutable |pw_cod|::PsiBuffer
@@ -202,12 +207,20 @@ public machine encode_psi_module(
             requires i < |arena|::MAX_DECLS
             terminates?
         {
+            // The declaration row's second index carries the boundary-stub flag.
+            // Older rows write zero, which retains ordinary record handling.
+            let decl: |ptab|::Decl = prog.decls[i];
+            let flags: u16 = match (m.has_decl_sizes && m.decl_is_boundary_stub[i]) || (decl.kind == |arena|::DECL_DATA && (decl.flags & |arena|::FLAG_BOUNDARY_OP) != 0
+                    && decl.member_count == 0) {
+                true -> 1,
+                _ -> 0
+            };
             let ok: bool = match dsz[i] > 0 {
-                true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u16(out, i as u16) && |pw_cod|::w_u16(out, 0) && |pw_cod|::w_u32(out, dsz[i]),
+                true -> |pw_cod|::w_u8(out, 1) && |pw_cod|::w_u16(out, i as u16) && |pw_cod|::w_u16(out, flags) && |pw_cod|::w_u32(out, dsz[i]),
                 _ -> true
             };
             transition ok {
-                true -> emit_decls(dsz, i + 1, out),
+                true -> emit_decls(prog, m, dsz, i + 1, out),
                 _ -> false
             }
         }
@@ -706,6 +719,7 @@ machine decode_psi_module_core(
         transition {
             kind == 1 && a > 0 && a < |arena|::MAX_DECLS && sz > 0 -> {
                 out.decl_byte_sizes[a as u64] = sz;
+                out.decl_is_boundary_stub[a as u64] = b == 1;
                 out.has_decl_sizes = true;
                 walk_ty_cat(buf, out, tyc, k + 1)
             },
