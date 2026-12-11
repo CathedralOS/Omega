@@ -97,9 +97,7 @@ pub(super) fn verify(
                         vec![Diagnostic::error(reason).with_refusal_kind(
                             diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
                         )]
-                    })?
-                    .into_iter()
-                    .collect();
+                    })?;
                 let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
                 pending.push(Visit::Finish(Box::new(component), dependencies));
                 pending.extend(children);

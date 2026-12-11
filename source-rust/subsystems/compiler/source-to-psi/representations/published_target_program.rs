@@ -238,7 +238,7 @@ impl RuntimePermissionDeclarations {
 impl PublishedTargetProgram {
     pub fn independent_packages(
         &self,
-    ) -> Result<std::collections::BTreeSet<semantic_vocabulary::PackageKeyIdentity>, String> {
+    ) -> Result<Vec<semantic_vocabulary::PackageKeyIdentity>, String> {
         self.providers.independent_packages()
     }
 
