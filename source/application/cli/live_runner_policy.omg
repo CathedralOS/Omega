@@ -234,6 +234,8 @@ public machine report_load_fail(
             |stderr_svc|::ErrorConsole::write(path);
             |stderr_svc|::ErrorConsole::write_line(" (err=32, stage=check, pos=0): Build entry receiver must name the exact toolchain BuildPlan type");
         },
+        stage == |loader|::LOAD_ERR_BUILD_REGISTRATION ->
+            |lr_hlp|::report_err_simple("build", path, "Build::validate requires a registration this activation issued"),
         stage == |loader|::LOAD_ERR_BUILD_RECEIVER ->
             |lr_hlp|::report_err_simple("build", path, "Build activation requires its one original BuildPlan parameter and a machine body"),
         stage == |loader|::LOAD_ERR_MISSING_SUCCESSOR_ENTRY ->
