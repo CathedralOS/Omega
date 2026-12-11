@@ -176,9 +176,6 @@ open a concrete bug in `TASKS.md` for that failure.
   `generic_calling_policy` cases ([previous run #7893](https://github.com/CathedralOS/Omega/pull/7893)),
   `macos_indexed_arguments_agree_between_psi_and_native`, and the launcher
   round trip.
-- **Linux AArch64 (`linux_arm64`):** run
-  `linux_cli_entry_receives_kernel_argument_bytes` with the Build launcher
-  (`source-rust/application/tests/fixtures/arguments/run/launcher_round_trip/build_launcher/build.omg`).
 
 ## Closure rule
 
