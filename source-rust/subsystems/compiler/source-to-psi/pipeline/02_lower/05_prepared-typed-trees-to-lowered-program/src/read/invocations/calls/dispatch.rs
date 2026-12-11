@@ -321,6 +321,31 @@ impl<'t> Program<'t> {
                     PackedIntegerUnaryOperation::WidenI16x8ToI32x8,
                 )
             }
+            PackedIntegerPrimitive::WidenU8x8ToI32x8 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenU8x8ToI32x8,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowBytesInLanesU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighBytesInLanesU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowWordsInLanesU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighWordsInLanesU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32,
+                )
+            }
             PackedIntegerPrimitive::WrappingAddU8x32 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::WrappingAddU8x32,

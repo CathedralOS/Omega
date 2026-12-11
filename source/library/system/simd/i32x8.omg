@@ -85,6 +85,13 @@ public machine widen_i16x8(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 
     |simd|::Lanes { values: values }
 }
 
+// Zero-extend 8 unsigned bytes into 8 signed 32-bit lanes.
+public machine widen_u8x8(input: @[u8; 8]) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpmovzxbd_u8x8 values, input }
+    |simd|::Lanes { values: values }
+}
+
 // Signed-saturate two i32x8 vectors into 16 signed 16-bit lanes in linear order [left, right].
 public machine pack_pair_i16x16_saturating(
     left: @|simd|::Lanes<i32, 8>,

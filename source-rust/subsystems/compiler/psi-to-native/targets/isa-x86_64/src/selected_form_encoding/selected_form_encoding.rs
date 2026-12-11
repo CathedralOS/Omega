@@ -336,6 +336,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpLeF64x2
             | SelectedInstructionKind::PackedAddU32x4
             | SelectedInstructionKind::PackedAddU8x16Reg
+            | SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg
+            | SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg
             | SelectedInstructionKind::PackedMinI16x8Reg
             | SelectedInstructionKind::PackedCmpGtI16x8Reg
             | SelectedInstructionKind::PackedBitAndI16x8Reg
@@ -465,6 +467,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
             | SelectedInstructionKind::PackedMulI16x16Reg
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            | SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
+            | SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
+            | SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
             | SelectedInstructionKind::PackedConcatU8x8
             | SelectedInstructionKind::PackedWidenAddU8x8ToI16x8
             | SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8

@@ -1457,6 +1457,21 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::VpmovzxbdYmm {
+                destination_ymm,
+                source_xmm,
+            } => Some(VexSpec {
+                is_256: true,
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x31,
+                reg: destination_ymm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VpaddbYmm {
                 destination_ymm,
                 left_ymm,

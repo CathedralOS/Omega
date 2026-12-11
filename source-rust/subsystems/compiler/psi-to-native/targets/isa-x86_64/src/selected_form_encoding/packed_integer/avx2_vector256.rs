@@ -90,6 +90,9 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedSraI32x8Reg { .. }
             | Kind::PackedWidenU8x16ToI16x16Reg
             | Kind::PackedWidenI16x8ToI32x8Reg
+            | Kind::PackedWidenU8x8ToI32x8Reg
+            | Kind::PackedUnpackLowBytesU8x32Reg
+            | Kind::PackedUnpackHighBytesU8x32Reg
             | Kind::PackedAddU8x32Reg
             | Kind::PackedSubU8x32Reg
             | Kind::PackedXorU8x32Reg
@@ -404,6 +407,8 @@ fn spec(
         | Kind::PackedEqualU8x32Reg
         | Kind::PackedUnpackLowWordsI16x16Reg
         | Kind::PackedUnpackHighWordsI16x16Reg
+        | Kind::PackedUnpackLowBytesU8x32Reg
+        | Kind::PackedUnpackHighBytesU8x32Reg
         | Kind::PackedPackInLanesI32x8ToI16x16Reg
         | Kind::PackedUnpackLowDoublewordsI16x16Reg
         | Kind::PackedUnpackHighDoublewordsI16x16Reg
@@ -431,6 +436,8 @@ fn spec(
                 Kind::PackedEqualU8x32Reg => Family::PackedEqualU8x32Reg,
                 Kind::PackedUnpackLowWordsI16x16Reg => Family::PackedUnpackLowWordsI16x16Reg,
                 Kind::PackedUnpackHighWordsI16x16Reg => Family::PackedUnpackHighWordsI16x16Reg,
+                Kind::PackedUnpackLowBytesU8x32Reg => Family::PackedUnpackLowBytesU8x32Reg,
+                Kind::PackedUnpackHighBytesU8x32Reg => Family::PackedUnpackHighBytesU8x32Reg,
                 Kind::PackedPackInLanesI32x8ToI16x16Reg => {
                     Family::PackedPackInLanesI32x8ToI16x16Reg
                 }
@@ -555,6 +562,16 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedUnpackHighWordsI16x16Reg => Insn::VpunpckhwdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackLowBytesU8x32Reg => Insn::VpunpcklbwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedUnpackHighBytesU8x32Reg => Insn::VpunpckhbwYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -733,10 +750,13 @@ fn spec(
                 vec![1],
             ))
         }
-        Kind::PackedWidenU8x16ToI16x16Reg | Kind::PackedWidenI16x8ToI32x8Reg => {
+        Kind::PackedWidenU8x16ToI16x16Reg
+        | Kind::PackedWidenI16x8ToI32x8Reg
+        | Kind::PackedWidenU8x8ToI32x8Reg => {
             let family = match kind {
                 Kind::PackedWidenU8x16ToI16x16Reg => Family::PackedWidenU8x16ToI16x16Reg,
                 Kind::PackedWidenI16x8ToI32x8Reg => Family::PackedWidenI16x8ToI32x8Reg,
+                Kind::PackedWidenU8x8ToI32x8Reg => Family::PackedWidenU8x8ToI32x8Reg,
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -751,6 +771,10 @@ fn spec(
                     source_xmm,
                 },
                 Kind::PackedWidenI16x8ToI32x8Reg => Insn::VpmovsxwdYmm {
+                    destination_ymm,
+                    source_xmm,
+                },
+                Kind::PackedWidenU8x8ToI32x8Reg => Insn::VpmovzxbdYmm {
                     destination_ymm,
                     source_xmm,
                 },

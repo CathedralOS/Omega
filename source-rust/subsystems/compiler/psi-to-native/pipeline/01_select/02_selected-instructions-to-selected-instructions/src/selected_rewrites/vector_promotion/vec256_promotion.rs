@@ -36,6 +36,9 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSraI32x8Reg { .. }
             | SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
+            | SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
+            | SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
+            | SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
             | SelectedInstructionKind::PackedAddU8x32Reg
             | SelectedInstructionKind::PackedSubU8x32Reg
             | SelectedInstructionKind::PackedXorU8x32Reg

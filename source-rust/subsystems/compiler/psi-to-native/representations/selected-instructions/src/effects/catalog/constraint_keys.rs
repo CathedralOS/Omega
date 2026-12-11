@@ -580,7 +580,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedNarrowI16x8ToU8x8SaturatingReg => {
                 return self.rows.packed_narrow_i16x8_to_u8x8_saturating_reg;
             }
-            MachineSemanticKind::PackedAddU8x16Reg => return self.rows.packed_add_u8x16_reg,
+            MachineSemanticKind::PackedAddU8x16Reg
+            | MachineSemanticKind::PackedUnpackLowBytesU8x16Reg
+            | MachineSemanticKind::PackedUnpackHighBytesU8x16Reg => {
+                return self.rows.packed_add_u8x16_reg;
+            }
             MachineSemanticKind::PackedMinI16x8Reg => return self.rows.packed_min_i16x8_reg,
             MachineSemanticKind::PackedCmpGtI16x8Reg => {
                 return self.rows.packed_cmpgt_i16x8_reg;
@@ -902,7 +906,9 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedUnpackHighQuadwordsI16x16Reg
             | MachineSemanticKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | MachineSemanticKind::PackedBlendHalvesI256Reg
-            | MachineSemanticKind::PackedMulI16x16Reg => {
+            | MachineSemanticKind::PackedMulI16x16Reg
+            | MachineSemanticKind::PackedUnpackLowBytesU8x32Reg
+            | MachineSemanticKind::PackedUnpackHighBytesU8x32Reg => {
                 return self.rows.packed_add_f32x8_reg;
             }
             MachineSemanticKind::PackedSraI16x16Reg
@@ -912,7 +918,8 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_copy_256_reg;
             }
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg
-            | MachineSemanticKind::PackedWidenI16x8ToI32x8Reg => {
+            | MachineSemanticKind::PackedWidenI16x8ToI32x8Reg
+            | MachineSemanticKind::PackedWidenU8x8ToI32x8Reg => {
                 return self.rows.packed_splat_f32x8_reg;
             }
             MachineSemanticKind::PackedConcatU8x8Reg => return self.rows.packed_concat_u8x8_reg,

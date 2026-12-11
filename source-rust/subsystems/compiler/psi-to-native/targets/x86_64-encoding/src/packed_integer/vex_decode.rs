@@ -419,6 +419,13 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x31) if vvvv == 0 => (
+                        Self::VpmovzxbdYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
                     _ => return None,
                 };
                 return Some((instruction, tail));

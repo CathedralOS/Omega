@@ -985,6 +985,10 @@ pub enum Instruction {
         destination_ymm: u8,
         source_xmm: u8,
     },
+    VpmovzxbdYmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
     VpaddbYmm {
         destination_ymm: u8,
         left_ymm: u8,

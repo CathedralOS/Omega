@@ -361,6 +361,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             MulHighRoundScaleI16x16 => writer.u8(124),
             UnpackLowDwordsInLanesI32x8 => writer.u8(125),
             UnpackHighDwordsInLanesI32x8 => writer.u8(126),
+            UnpackLowBytesInLanesU8x32 => writer.u8(127),
+            UnpackHighBytesInLanesU8x32 => writer.u8(128),
+            UnpackLowWordsInLanesU8x32 => writer.u8(129),
+            UnpackHighWordsInLanesU8x32 => writer.u8(130),
         }
         Ok(())
     }
@@ -512,6 +516,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             124 => MulHighRoundScaleI16x16,
             125 => UnpackLowDwordsInLanesI32x8,
             126 => UnpackHighDwordsInLanesI32x8,
+            127 => UnpackLowBytesInLanesU8x32,
+            128 => UnpackHighBytesInLanesU8x32,
+            129 => UnpackLowWordsInLanesU8x32,
+            130 => UnpackHighWordsInLanesU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -649,6 +657,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             WidenHighInLanesU8x32ToI16x16 => writer.u8(67),
             LowHalfU8x32 => writer.u8(68),
             HighHalfU8x32 => writer.u8(69),
+            WidenU8x8ToI32x8 => writer.u8(70),
         }
         Ok(())
     }
@@ -865,6 +874,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             67 => WidenHighInLanesU8x32ToI16x16,
             68 => LowHalfU8x32,
             69 => HighHalfU8x32,
+            70 => WidenU8x8ToI32x8,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

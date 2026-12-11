@@ -390,7 +390,11 @@ impl TerminalExecution<'_> {
                     | Bin::WrappingMulI16x16
                     | Bin::MulHighRoundScaleI16x16
                     | Bin::UnpackLowDwordsInLanesI32x8
-                    | Bin::UnpackHighDwordsInLanesI32x8),
+                    | Bin::UnpackHighDwordsInLanesI32x8
+                    | Bin::UnpackLowBytesInLanesU8x32
+                    | Bin::UnpackHighBytesInLanesU8x32
+                    | Bin::UnpackLowWordsInLanesU8x32
+                    | Bin::UnpackHighWordsInLanesU8x32),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -400,6 +404,7 @@ impl TerminalExecution<'_> {
                     | Un::ShiftRightArithmeticI32x8 { .. }
                     | Un::WidenU8x16ToI16x16
                     | Un::WidenI16x8ToI32x8
+                    | Un::WidenU8x8ToI32x8
                     | Un::WidenLowInLanesU8x32ToI16x16
                     | Un::WidenHighInLanesU8x32ToI16x16
                     | Un::LowHalfU8x32
@@ -614,6 +619,56 @@ impl TerminalExecution<'_> {
                 }
                 out
             }
+            PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
+            | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 => {
+                let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
+                let r: [u64; 32] = self.packed_input_u64_lanes(right, input_check)?;
+                let start = if matches!(
+                    op,
+                    PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
+                ) {
+                    0usize
+                } else {
+                    8usize
+                };
+                let mut out = Vec::with_capacity(32);
+                for half in [0usize, 16usize] {
+                    for k in start..(start + 8) {
+                        for raw in [l[half + k], r[half + k]] {
+                            out.push(TerminalScalarValue::Integer {
+                                scalar_type: result_int,
+                                value: IntegerValue::Unsigned(u128::from(raw & 0xff)),
+                            });
+                        }
+                    }
+                }
+                out
+            }
+            PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
+            | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
+                let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
+                let r: [u64; 32] = self.packed_input_u64_lanes(right, input_check)?;
+                let start = if matches!(
+                    op,
+                    PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
+                ) {
+                    0usize
+                } else {
+                    8usize
+                };
+                let mut out = Vec::with_capacity(32);
+                for half in [0usize, 16usize] {
+                    for k in (start..(start + 8)).step_by(2) {
+                        for raw in [l[half + k], l[half + k + 1], r[half + k], r[half + k + 1]] {
+                            out.push(TerminalScalarValue::Integer {
+                                scalar_type: result_int,
+                                value: IntegerValue::Unsigned(u128::from(raw & 0xff)),
+                            });
+                        }
+                    }
+                }
+                out
+            }
             PackedIntegerBinaryOperation::PackI32x8PairInLanesToI16x16Saturating => {
                 let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
                 let r: [i64; 8] = self.packed_input_i64_lanes(right, input_check)?;
@@ -816,6 +871,15 @@ impl TerminalExecution<'_> {
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
                         value: IntegerValue::Signed(i128::from(i32::from(raw as i16))),
+                    })
+                    .collect()
+            }
+            WidenU8x8ToI32x8 => {
+                let src: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from((raw & 0xff) as i32)),
                     })
                     .collect()
             }
