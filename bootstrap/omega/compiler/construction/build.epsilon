@@ -37,9 +37,9 @@ data ConstructionBuildResult {
     registration_count: i32;
     machine_end: i32;
     calls_active: [i32; 4096];
-    selected_targets: [i32; 8];
-    selected_console_targets: [i32; 8];
-    bound_targets: [i32; 8];
+    selected_targets: [i32; 16];
+    selected_console_targets: [i32; 16];
+    bound_targets: [i32; 16];
     selected_other_services: [i32; 256];
     selected_other_targets: [i32; 256];
     selected_other_count: i32;
@@ -56,8 +56,8 @@ machine OmegaScalarCompiler::build_spelling(@mutable self, source: @[u8], span: 
     return self.span_equals(source, span.start, span.end, text);
 }
 
-// Closed target prelude for this construction profile. Each target has an
-// independent selection. Only Alpha contributes the standalone process.
+// The ordinary Build prelude declares sixteen targets. Alpha occupies bit zero
+// of the construction selection masks. The last three targets own no ProgramEntry.
 machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition self.build_spelling(source, name, "alpha_bootstrap") { 1 -> return 0 _ -> windows() }
     machine windows() { transition self.build_spelling(source, name, "windows_x86_64") { 1 -> return 1 _ -> linux_x64() } }
@@ -66,7 +66,15 @@ machine OmegaScalarCompiler::build_target(@mutable self, source: @[u8], name: Om
     machine mac_arm() { transition self.build_spelling(source, name, "macos_arm64") { 1 -> return 4 _ -> mac_x64() } }
     machine mac_x64() { transition self.build_spelling(source, name, "macos_x86_64") { 1 -> return 5 _ -> windows_arm() } }
     machine windows_arm() { transition self.build_spelling(source, name, "windows_arm64") { 1 -> return 6 _ -> uefi_x64() } }
-    machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> return 7 _ -> return -1 } }
+    machine uefi_x64() { transition self.build_spelling(source, name, "uefi_x86_64") { 1 -> return 7 _ -> wasm32_wasi() } }
+    machine wasm32_wasi() { transition self.build_spelling(source, name, "wasm32_wasi") { 1 -> return 8 _ -> wasm32_freestanding() } }
+    machine wasm32_freestanding() { transition self.build_spelling(source, name, "wasm32_freestanding") { 1 -> return 9 _ -> wasm32_wasi_p2() } }
+    machine wasm32_wasi_p2() { transition self.build_spelling(source, name, "wasm32_wasi_p2") { 1 -> return 10 _ -> wasm64_wasi() } }
+    machine wasm64_wasi() { transition self.build_spelling(source, name, "wasm64_wasi") { 1 -> return 11 _ -> wasm64_freestanding() } }
+    machine wasm64_freestanding() { transition self.build_spelling(source, name, "wasm64_freestanding") { 1 -> return 12 _ -> cross_platform_cli() } }
+    machine cross_platform_cli() { transition self.build_spelling(source, name, "cross_platform_cli") { 1 -> return 13 _ -> local_unchecked() } }
+    machine local_unchecked() { transition self.build_spelling(source, name, "local_unchecked") { 1 -> return 14 _ -> interpreter() } }
+    machine interpreter() { transition self.build_spelling(source, name, "interpreter") { 1 -> return 15 _ -> return -1 } }
 }
 
 // The accepted activation must have the ordinary ground Build signature and
@@ -251,7 +259,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
         }
     }
     machine target_id(bound_target: i32, implementation: i32) {
-        transition (bound_target >= 0) && ((execute == 0) || (self.build.bound_targets[bound_target] == 0)) {
+        transition (bound_target >= 0) && (bound_target <= 12) && ((execute == 0) || (self.build.bound_targets[bound_target] == 0)) {
             true -> retain_entry(bound_target, implementation)
             _ -> return 0
         }
@@ -322,8 +330,8 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], h
         }
     }
     machine native_non_alpha(target: i32) {
-        // Alpha bytecode has no native foreign-binding surface; refuse target 0.
-        transition target > 0 {
+        // The existing desktop and UEFI slot checks do not validate Wasm import locators.
+        transition (target > 0) && (target <= 7) {
             true -> native_slot(self.parser.static_machine_arguments[call.first_machine_argument])
             _ -> return 0
         }
@@ -634,7 +642,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine reset_choices(entry: i32, target: i32) {
         self.build.service_count = 0;
         self.build.selected_other_count = 0;
-        transition target < 8 { true -> reset(entry, target) _ -> activate(entry) }
+        transition target < 16 { true -> reset(entry, target) _ -> activate(entry) }
     }
     machine reset(entry: i32, target: i32) {
         self.build.selected_targets[target] = 0;

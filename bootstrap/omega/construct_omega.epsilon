@@ -896,7 +896,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
 machine Main::collect_choices(@mutable self) -> i32 {
     transition true { true -> next(0, 1) }
     machine next(target: i32, bit: i32) {
-        transition target < 8 { true -> choice(target, bit) _ -> alpha() }
+        transition target < 16 { true -> choice(target, bit) _ -> alpha() }
     }
     machine choice(target: i32, bit: i32) {
         let exit_bit: i32 = self.compiler.build.selected_targets[target] * bit;

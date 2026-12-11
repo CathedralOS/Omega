@@ -2048,5 +2048,9 @@ For standalone process entry lowering (`source/application/construction/main.omg
   propagation, transitive `reaches StandardInput` / `reaches StandardOutput` /
   `reaches ProcessExit`, and Build-owned provider selection (refusing ambient
   I/O or exit power when uninstalled);
-- accept all seven hosted and bootstrap targets (including `windows_arm64`) in
-  `Build::bind` and `Build::select_provider::<Console, Provider>(builder, alpha_bootstrap)`.
+- resolve the sixteen ordinary Build target values for provider selection.
+  The Alpha target, seven native targets, and five WebAssembly targets have
+  `ProgramEntry` slots. Entries and providers are distinct per target.
+  Only an executed Alpha choice supplies the standalone process. WebAssembly
+  native import and export locators require separate validation before the
+  constructor can accept a `Build::bind_native` call for a WebAssembly target.
