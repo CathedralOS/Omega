@@ -151,7 +151,7 @@ pub(crate) fn prepare_in_cohort(
     // A refinement's self membership selects its parent on the declaration's
     // known carrier. A cast may already need that selection while typing its
     // operand. Memberships on expressions must wait for their operand types.
-    let mut subjects = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+    let mut subjects = Vec::new();
     if has_memberships {
         for domain in program
             .domain_definitions()
@@ -170,24 +170,33 @@ pub(crate) fn prepare_in_cohort(
                             )
                         })
                 {
-                    subjects.insert(handle);
+                    subjects.push(handle);
                 }
             }
         }
     }
     if !subjects.is_empty() {
+        subjects.sort_unstable_by_key(|h| (h.arena_index(), h.generation()));
+        subjects.dedup();
+        let has_subject = |fact: arena::Handle<crate::source_state::domain::ProofFact>| {
+            subjects
+                .binary_search_by_key(&(fact.arena_index(), fact.generation()), |h| {
+                    (h.arena_index(), h.generation())
+                })
+                .is_ok()
+        };
         crate::contracts::proof_facts::normalize_membership_selections(
             source,
             program,
             owners,
             proof_fact_frontier,
-            |fact| subjects.contains(&fact),
+            has_subject,
         )?;
         crate::contracts::proof_facts::intern_proof_membership_instances(
             program,
             owners,
             proof_fact_frontier,
-            |fact| subjects.contains(&fact),
+            has_subject,
         )?;
     }
     let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();

@@ -132,8 +132,10 @@ fn use_key(name: &DiagnosticName, symbol: SymbolHandle) -> ((u32, u32), usize, u
 
 #[derive(Clone, Default)]
 pub(crate) struct GenericOriginIndex {
-    origins_by_symbol:
-        arena::HandleKeyMap<SymbolHandle, Vec<Handle<resolved::types::GenericApplicationOrigin>>>,
+    entries: Vec<(
+        SymbolHandle,
+        Handle<resolved::types::GenericApplicationOrigin>,
+    )>,
     malformed: bool,
 }
 
@@ -142,6 +144,7 @@ impl GenericOriginIndex {
         let mut index = Self::default();
         let origins = &source.tables.types.generic_application_origins;
         let references = &source.tables.declarations.child_type_references;
+        index.entries.reserve(origins.len());
         for (handle, origin) in origins.iter() {
             let instance_symbol = if references.is_valid(origin.instance)
                 && references.is_valid(origin.application)
@@ -158,13 +161,32 @@ impl GenericOriginIndex {
                 index.malformed = true;
                 break;
             };
-            index
-                .origins_by_symbol
-                .entry(instance_symbol)
-                .or_default()
-                .push(handle);
+            index.entries.push((instance_symbol, handle));
+        }
+        if !index.malformed && index.entries.len() > 1 {
+            // Stable sort preserves arena iteration order within each symbol's run.
+            index.entries.sort_by_key(|(sym, _)| symbol_key(*sym));
         }
         index
+    }
+
+    fn handles_for(
+        &self,
+        symbol: SymbolHandle,
+    ) -> &[(
+        SymbolHandle,
+        Handle<resolved::types::GenericApplicationOrigin>,
+    )] {
+        if self.entries.is_empty() {
+            return &[];
+        }
+        let target = symbol_key(symbol);
+        let start = self
+            .entries
+            .partition_point(|(sym, _)| symbol_key(*sym) < target);
+        let rest = &self.entries[start..];
+        let len = rest.iter().take_while(|(sym, _)| *sym == symbol).count();
+        &rest[..len]
     }
 }
 
@@ -182,38 +204,35 @@ pub(crate) fn application<'source>(
     }
     let mut selected = None;
     let mut selected_definition = None;
-    if let Some(handles) = index.origins_by_symbol.get(&symbol) {
-        for &handle in handles {
-            let origin = source.tables.types.generic_application_origins.get(handle);
-            let references = &source.tables.declarations.child_type_references;
-            let instance = references.get(origin.instance);
-            if !instance_identity_matches(instance, symbol, name)? {
-                continue;
-            }
-            let definition = match selected_definition {
-                Some(definition) => definition,
-                None => {
-                    let Some((position, duplicate)) =
-                        source.data_definitions.symbol_position(symbol)
-                    else {
-                        return Err(mismatch(name));
-                    };
-                    if duplicate {
-                        return Err(mismatch(name));
-                    }
-                    &source.data_definitions[position as usize]
-                }
-            };
-            selected = Some(validate_origin(
-                source,
-                EqualityPhase::Declaration,
-                name,
-                origin,
-                definition,
-                selected,
-            )?);
-            selected_definition = Some(definition);
+    for &(_, handle) in index.handles_for(symbol) {
+        let origin = source.tables.types.generic_application_origins.get(handle);
+        let references = &source.tables.declarations.child_type_references;
+        let instance = references.get(origin.instance);
+        if !instance_identity_matches(instance, symbol, name)? {
+            continue;
         }
+        let definition = match selected_definition {
+            Some(definition) => definition,
+            None => {
+                let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol)
+                else {
+                    return Err(mismatch(name));
+                };
+                if duplicate {
+                    return Err(mismatch(name));
+                }
+                &source.data_definitions[position as usize]
+            }
+        };
+        selected = Some(validate_origin(
+            source,
+            EqualityPhase::Declaration,
+            name,
+            origin,
+            definition,
+            selected,
+        )?);
+        selected_definition = Some(definition);
     }
     if selected.is_none()
         && let Some((position, duplicate)) = source.data_definitions.symbol_position(symbol)
