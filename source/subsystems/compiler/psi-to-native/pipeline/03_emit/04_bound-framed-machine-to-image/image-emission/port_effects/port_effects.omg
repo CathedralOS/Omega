@@ -1,0 +1,353 @@
+// Port-write effect placement and zero-alloc native code layout selection validation.
+// 1:1 port of image-emission/src/function_fragments/{evidence/port_effects/port_effects,layout/native_code_layouts}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_OWNER_MISMATCH: u64 = 1u64;
+public const ERR_DUPLICATE_SPAN: u64 = 2u64;
+public const ERR_MISSING_SPAN: u64 = 3u64;
+public const ERR_SPAN_MISMATCH: u64 = 4u64;
+public const ERR_UNOWNED_SPAN: u64 = 5u64;
+public const ERR_DUPLICATE_ORDINAL: u64 = 6u64;
+public const ERR_OVERFLOW: u64 = 7u64;
+public const ERR_OUT_CAPACITY: u64 = 8u64;
+public const ERR_METADATA_ABSENT: u64 = 9u64;
+public const ERR_METADATA_MISMATCH: u64 = 10u64;
+public const ERR_MISSING_SELECTION_INDEX: u64 = 11u64;
+
+public data PhysicalPortWrite [copy] {
+    machine_id: u64;
+    instruction_id: u64;
+    operation_id: u64;
+    operation_ordinal: u64;
+    service_id: u64;
+    port: u64;
+    value: u64;
+}
+
+public data PortWriteSpan [copy] {
+    instruction_id: u64;
+    is_port_write_variant_0: bool;
+    single_provenance_op: bool;
+    provenance_operation_id: u64;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data PlacedPortEffect [copy] {
+    machine_id: u64;
+    text_offset: u64;
+    operation_id: u64;
+    operation_ordinal: u64;
+    service_id: u64;
+    port: u64;
+    value: u64;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data PortEffectsResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public data ImageAddressRow [copy] {
+    is_native_code_layout: bool;
+    address_id: u64;
+}
+
+data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine spans_strictly_sorted_loop(
+    spans: @[PortWriteSpan],
+    index: u64
+) -> bool
+    requires index <= spans.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> true,
+        false ->
+            match index == 0u64 {
+                true -> spans_strictly_sorted_loop(spans, index + 1u64),
+                false ->
+                    match spans[index - 1u64].instruction_id < spans[index].instruction_id {
+                        false -> false,
+                        true -> spans_strictly_sorted_loop(spans, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_span_loop(
+    spans: @[PortWriteSpan],
+    instruction_id: u64,
+    lo: u64,
+    hi: u64
+) -> SearchResult
+    requires lo <= hi
+    requires hi <= spans.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let cur: u64 = spans[mid].instruction_id;
+            match cur == instruction_id {
+                true -> SearchResult { found: true, index: mid },
+                false ->
+                    match cur < instruction_id {
+                        true ->
+                            match hi - (mid + 1u64) < hi - lo {
+                                true -> binary_search_span_loop(spans, instruction_id, mid + 1u64, hi),
+                                false -> SearchResult { found: false, index: 0u64 }
+                            },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_span_loop(spans, instruction_id, lo, mid),
+                                false -> SearchResult { found: false, index: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine place_origins_loop(
+    machine_id: u64,
+    section_offset: u64,
+    origins: @[PhysicalPortWrite],
+    spans: @[PortWriteSpan],
+    index: u64,
+    out_effects: @mutable [PlacedPortEffect]
+) -> u64
+    requires index <= origins.length
+    requires origins.length <= out_effects.length
+    terminates by origins.length - index
+{
+    match index >= origins.length {
+        true -> STATUS_OK,
+        false -> {
+            let inst: PhysicalPortWrite = origins[index];
+            match inst.machine_id != machine_id {
+                true -> ERR_OWNER_MISMATCH,
+                false -> {
+                    let found: SearchResult = binary_search_span_loop(spans, inst.instruction_id, 0u64, spans.length);
+                    match !found.found {
+                        true -> ERR_MISSING_SPAN,
+                        false ->
+                            match found.index >= spans.length {
+                                true -> ERR_MISSING_SPAN,
+                                false -> {
+                                    let span: PortWriteSpan = spans[found.index];
+                                    match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != inst.operation_id {
+                                        true -> ERR_SPAN_MISMATCH,
+                                        false ->
+                                            match span.code_offset > MAX_U64 - section_offset {
+                                                true -> ERR_OVERFLOW,
+                                                false -> {
+                                                    let text_offset: u64 = section_offset + span.code_offset;
+                                                    out_effects[index] = PlacedPortEffect {
+                                                        machine_id: machine_id,
+                                                        text_offset: text_offset,
+                                                        operation_id: inst.operation_id,
+                                                        operation_ordinal: inst.operation_ordinal,
+                                                        service_id: inst.service_id,
+                                                        port: inst.port,
+                                                        value: inst.value,
+                                                        code_offset: span.code_offset,
+                                                        byte_count: span.byte_count
+                                                    };
+                                                    place_origins_loop(machine_id, section_offset, origins, spans, index + 1u64, out_effects)
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_effect_shift(
+    rows: @mutable [PlacedPortEffect],
+    j: u64,
+    key: PlacedPortEffect
+) -> u64
+    requires j < rows.length
+    ensures result <= j
+    terminates by j
+{
+    match j == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev: PlacedPortEffect = rows[j - 1u64];
+            match key.operation_ordinal < prev.operation_ordinal {
+                false -> j,
+                true -> {
+                    rows[j] = prev;
+                    insert_effect_shift(rows, j - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_effects_loop(
+    rows: @mutable [PlacedPortEffect],
+    count: u64,
+    index: u64
+)
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: PlacedPortEffect = rows[index];
+            let pos: u64 = insert_effect_shift(rows, index, key);
+            rows[pos] = key;
+            sort_effects_loop(rows, count, index + 1u64)
+        }
+    }
+}
+
+machine ordinals_strictly_increasing_loop(
+    rows: @[PlacedPortEffect],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> true,
+        false ->
+            match index == 0u64 {
+                true -> ordinals_strictly_increasing_loop(rows, count, index + 1u64),
+                false ->
+                    match rows[index - 1u64].operation_ordinal < rows[index].operation_ordinal {
+                        false -> false,
+                        true -> ordinals_strictly_increasing_loop(rows, count, index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine validate_and_place_port_effects(
+    machine_id: u64,
+    section_offset: u64,
+    origins: @[PhysicalPortWrite],
+    sorted_spans: @[PortWriteSpan],
+    out_effects: @mutable [PlacedPortEffect]
+) -> PortEffectsResult {
+    match !spans_strictly_sorted_loop(sorted_spans, 0u64) {
+        true -> PortEffectsResult { status: ERR_DUPLICATE_SPAN, count: 0u64 },
+        false ->
+            match out_effects.length < origins.length {
+                true -> PortEffectsResult { status: ERR_OUT_CAPACITY, count: 0u64 },
+                false -> {
+                    let place_status: u64 = place_origins_loop(machine_id, section_offset, origins, sorted_spans, 0u64, out_effects);
+                    match place_status != STATUS_OK {
+                        true -> PortEffectsResult { status: place_status, count: 0u64 },
+                        false ->
+                            match origins.length != sorted_spans.length {
+                                true -> PortEffectsResult { status: ERR_UNOWNED_SPAN, count: 0u64 },
+                                false -> {
+                                    sort_effects_loop(out_effects, origins.length, 0u64);
+                                    match !ordinals_strictly_increasing_loop(out_effects, origins.length, 0u64) {
+                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
+                                        false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine any_native_code_layout_loop(
+    rows: @[ImageAddressRow],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> false,
+        false ->
+            match rows[index].is_native_code_layout {
+                true -> true,
+                false -> any_native_code_layout_loop(rows, index + 1u64)
+            }
+    }
+}
+
+machine filtered_matches_pool_loop(
+    rows: @[ImageAddressRow],
+    pool_addresses: @[u64],
+    row_idx: u64,
+    pool_idx: u64
+) -> bool
+    requires row_idx <= rows.length
+    requires pool_idx <= pool_addresses.length
+    terminates by rows.length - row_idx
+{
+    match row_idx >= rows.length {
+        true -> pool_idx == pool_addresses.length,
+        false -> {
+            let row: ImageAddressRow = rows[row_idx];
+            match !row.is_native_code_layout {
+                true -> filtered_matches_pool_loop(rows, pool_addresses, row_idx + 1u64, pool_idx),
+                false ->
+                    match pool_idx >= pool_addresses.length {
+                        true -> false,
+                        false ->
+                            match pool_addresses[pool_idx] != row.address_id {
+                                true -> false,
+                                false -> filtered_matches_pool_loop(rows, pool_addresses, row_idx + 1u64, pool_idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_native_code_layout_selections(
+    all_addresses: @[ImageAddressRow],
+    has_pool: bool,
+    pool_addresses: @[u64],
+    pool_data_start: u64,
+    descriptor_prefix: u64,
+    data_bytes_len: u64,
+    has_selections: bool
+) -> u64 {
+    match !has_pool {
+        true ->
+            match any_native_code_layout_loop(all_addresses, 0u64) || data_bytes_len != descriptor_prefix {
+                true -> ERR_METADATA_ABSENT,
+                false -> STATUS_OK
+            },
+        false ->
+            match !filtered_matches_pool_loop(all_addresses, pool_addresses, 0u64, 0u64) || pool_data_start != descriptor_prefix {
+                true -> ERR_METADATA_MISMATCH,
+                false ->
+                    match pool_addresses.length > 0u64 && !has_selections {
+                        true -> ERR_MISSING_SELECTION_INDEX,
+                        false -> STATUS_OK
+                    }
+            }
+    }
+}
