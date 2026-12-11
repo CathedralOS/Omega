@@ -239,21 +239,62 @@ public machine logical_extent_covers_effect(
                                 false -> false,
                                 true -> {
                                     let total_bits: u64 = effect_end_bits - effect_start_bits;
-                                    transition fragments.length == 1u64 {
-                                        true -> {
-                                            let f: |af|::LogicalFieldFragment = fragments[0];
-                                            f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64 && f.width_bits == total_bits
-                                        },
-                                        _ ->
-                                            (covers_layout(fragments, effect_start_bits, effect_end_bits, 0u64) && covers_source(
-                                                fragments,
-                                                0u64,
-                                                total_bits,
-                                                0u64
-                                            ))
+                                    transition fragments.length == 0u64 {
+                                        true -> (total_bits == 0u64),
+                                        _ -> {
+                                            transition fragments.length == 1u64 {
+                                                true -> {
+                                                    let f: |af|::LogicalFieldFragment = fragments[0];
+                                                    f.layout_bit_offset == effect_start_bits && f.source_bit_offset == 0u64 && f.width_bits == total_bits
+                                                },
+                                                _ -> {
+                                                    transition covers_sorted_linear(fragments, effect_start_bits, effect_end_bits, 0u64, 0u64) {
+                                                        true -> true,
+                                                        false ->
+                                                            (covers_layout(fragments, effect_start_bits, effect_end_bits, 0u64) && covers_source(
+                                                                fragments,
+                                                                0u64,
+                                                                total_bits,
+                                                                0u64
+                                                            ))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // O(F) zero-allocation fast path when fragments are already in ascending layout and source order.
+    machine covers_sorted_linear(
+        frags: @[|af|::LogicalFieldFragment],
+        next_layout: u64,
+        end_layout: u64,
+        next_source: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= frags.length
+        reaches none
+        terminates by frags.length - idx
+    {
+        transition idx < frags.length {
+            false -> (next_layout == end_layout),
+            true -> {
+                let f: |af|::LogicalFieldFragment = frags[idx];
+                transition f.layout_bit_offset == next_layout && f.source_bit_offset == next_source && f.width_bits > 0u64 && f.width_bits <= LOCAL_U64_MAX - next_layout
+                        && f.width_bits <= LOCAL_U64_MAX - next_source {
+                    false -> false,
+                    true -> {
+                        let next_l: u64 = next_layout + f.width_bits;
+                        transition next_l <= end_layout {
+                            false -> false,
+                            true -> covers_sorted_linear(frags, next_l, end_layout, next_source + f.width_bits, idx + 1u64)
                         }
                     }
                 }
@@ -394,10 +435,18 @@ public machine validate_unit_exclusivity(
             transition dest_status != |af|::ADM_OK {
                 true -> dest_status,
                 _ -> {
-                    let atom_status: u8 = check_atomic_units(descriptors, 0u64);
+                    let atom_status: u8 = match descriptors.length > 1u64 {
+                        true -> check_atomic_units(descriptors, 0u64),
+                        false -> |af|::ADM_OK
+                    };
                     transition atom_status != |af|::ADM_OK {
                         true -> atom_status,
-                        _ -> check_destructive_regions(descriptors, regions, 0u64)
+                        _ -> {
+                            transition regions.length == 0u64 {
+                                true -> |af|::ADM_OK,
+                                _ -> check_destructive_regions(descriptors, regions, 0u64)
+                            }
+                        }
                     }
                 }
             }

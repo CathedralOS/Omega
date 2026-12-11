@@ -136,25 +136,29 @@ pub(crate) mod access_fields_validation {
         }
         validate_external_write_units(&descriptors)?;
         validate_destructive_access_units(&descriptors)?;
-        for descriptor in descriptors
-            .iter()
-            .filter(|descriptor| descriptor.permissions.take)
-        {
-            if let Some(region) = field_regions.iter().find(|region| {
-                descriptor
-                    .effect_footprint
-                    .overlaps(RelativeEffectFootprint::new(
-                        region.byte_offset,
-                        region.byte_length,
-                    ))
-            }) {
-                return Err(AccessPlanDiagnostic(format!(
-                    "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
-                    descriptor.field, region.field,
-                )));
+        if !field_regions.is_empty() {
+            for descriptor in descriptors
+                .iter()
+                .filter(|descriptor| descriptor.permissions.take)
+            {
+                if let Some(region) = field_regions.iter().find(|region| {
+                    descriptor
+                        .effect_footprint
+                        .overlaps(RelativeEffectFootprint::new(
+                            region.byte_offset,
+                            region.byte_length,
+                        ))
+                }) {
+                    return Err(AccessPlanDiagnostic(format!(
+                        "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
+                        descriptor.field, region.field,
+                    )));
+                }
             }
         }
-        validate_atomic_transfer_units(&descriptors)?;
+        if descriptors.len() > 1 {
+            validate_atomic_transfer_units(&descriptors)?;
+        }
         for destructive in field_regions
             .iter()
             .filter(|region| region.permissions.take)
@@ -282,10 +286,42 @@ pub(crate) mod access_fields_validation {
         let Some(effect_end) = effect.end().checked_mul(8) else {
             return false;
         };
+        if logical.fragments.is_empty() {
+            return effect_start == effect_end;
+        }
         if let [fragment] = logical.fragments.as_slice() {
             return fragment.layout_bit_offset == effect_start
                 && fragment.source_bit_offset == 0
                 && fragment.width_bits == effect_end - effect_start;
+        }
+        // Fast path: `validate_entry_geometry` already sorts fragments by source bit offset,
+        // so non-permuted fields are already ordered in both layout and source coordinates.
+        let mut next_layout = effect_start;
+        let mut next_source = 0u64;
+        let mut sorted_contiguous = true;
+        for &fragment in &logical.fragments {
+            if fragment.layout_bit_offset != next_layout
+                || fragment.source_bit_offset != next_source
+            {
+                sorted_contiguous = false;
+                break;
+            }
+            let Some(layout_end) = fragment.layout_bit_offset.checked_add(fragment.width_bits)
+            else {
+                return false;
+            };
+            let Some(source_end) = fragment.source_bit_offset.checked_add(fragment.width_bits)
+            else {
+                return false;
+            };
+            if layout_end > effect_end {
+                return false;
+            }
+            next_layout = layout_end;
+            next_source = source_end;
+        }
+        if sorted_contiguous && next_layout == effect_end {
+            return true;
         }
         let mut fragments = logical.fragments.to_vec();
         fragments.sort_unstable_by_key(|fragment| fragment.layout_bit_offset);
@@ -489,13 +525,15 @@ pub(crate) mod access_fields_validation {
                 }
                 let container = container.expect("nonempty placements");
                 validate_transfer_range(field, container, transfer_bytes, layout_size)?;
-                fragments.sort_unstable_by_key(|fragment| {
-                    (
-                        fragment.source_bit_offset,
-                        fragment.layout_bit_offset,
-                        fragment.width_bits,
-                    )
-                });
+                if fragments.len() > 1 {
+                    fragments.sort_unstable_by_key(|fragment| {
+                        (
+                            fragment.source_bit_offset,
+                            fragment.layout_bit_offset,
+                            fragment.width_bits,
+                        )
+                    });
+                }
                 Ok((
                     container,
                     LogicalFieldExtent { fragments },
@@ -707,9 +745,11 @@ pub(crate) mod normalized_identities {
             write_canonical_layout_entry_bytes(entry, &mut arena);
             spans.push((start, arena.len()));
         }
-        spans.sort_unstable_by(|&(a_start, a_end), &(b_start, b_end)| {
-            arena[a_start..a_end].cmp(&arena[b_start..b_end])
-        });
+        if spans.len() > 1 {
+            spans.sort_unstable_by(|&(a_start, a_end), &(b_start, b_end)| {
+                arena[a_start..a_end].cmp(&arena[b_start..b_end])
+            });
+        }
         hash_u64_sha(digest, spans.len() as u64);
         for (start, end) in spans {
             let entry = &arena[start..end];

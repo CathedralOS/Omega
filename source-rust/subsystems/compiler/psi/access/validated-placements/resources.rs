@@ -89,6 +89,9 @@ pub(crate) mod resource_compatibility {
         let end = byte_offset.checked_add(byte_length).ok_or_else(|| {
             AccessPlanDiagnostic(format!("{description} resource interval overflows"))
         })?;
+        if byte_length == 0 {
+            return Ok(());
+        }
         let mut covered = byte_offset;
         let start_idx = profile
             .regions
@@ -286,9 +289,9 @@ pub(crate) mod resource_compatibility {
                 let access = region.scalar_access();
                 let mut offset = region.byte_offset;
                 let end = offset + region.byte_length;
+                let mut supply_idx = 0usize;
                 while offset < end {
-                    let supply_idx = profile
-                        .regions
+                    supply_idx += profile.regions[supply_idx..]
                         .partition_point(|supply| supply.offset + supply.length <= offset);
                     let supply = profile
                         .regions
@@ -325,6 +328,7 @@ pub(crate) mod resource_compatibility {
                         )));
                     }
                     offset = covered_end;
+                    supply_idx += 1;
                 }
             }
             require_base_congruence(
@@ -574,9 +578,11 @@ pub(crate) mod resource_profile_validation {
         mut profile: ResourceProfile,
         length: u64,
     ) -> Result<ValidatedResourceProfile, AccessPlanDiagnostic> {
-        profile
-            .regions
-            .sort_by_key(|region| (region.offset, region.length));
+        if profile.regions.len() > 1 {
+            profile
+                .regions
+                .sort_by_key(|region| (region.offset, region.length));
+        }
         let mut normalized: Vec<ResourceRegion> = Vec::with_capacity(profile.regions.len());
         for mut region in profile.regions {
             reject_when! { region.length == 0 => "resource-profile region cannot be empty" }
@@ -667,7 +673,9 @@ pub(crate) mod resource_profile_validation {
         let AtomicCapability::Access { transfers } = capability else {
             return Ok(());
         };
-        transfers.sort_by_key(|rule| rule.transfer.width_bits);
+        if transfers.len() > 1 {
+            transfers.sort_by_key(|rule| rule.transfer.width_bits);
+        }
         let mut prior_width = None;
         for rule in transfers.iter() {
             validate_transfer_rule(rule.transfer)?;
@@ -693,7 +701,9 @@ pub(crate) mod resource_profile_validation {
     fn normalize_transfer_rules(
         transfers: &mut [TransferRule],
     ) -> Result<(), AccessPlanDiagnostic> {
-        transfers.sort_by_key(|rule| rule.width_bits);
+        if transfers.len() > 1 {
+            transfers.sort_by_key(|rule| rule.width_bits);
+        }
         let mut prior_width = None;
         for rule in transfers.iter().copied() {
             validate_transfer_rule(rule)?;
@@ -799,8 +809,10 @@ pub(crate) mod run_relocation {
         } else {
             cells.truncate(1);
         }
-        cells.sort_unstable();
-        cells.dedup();
+        if cells.len() > 1 {
+            cells.sort_unstable();
+            cells.dedup();
+        }
         let mut first = None;
         for cell in cells {
             let offset = cell * footprint;

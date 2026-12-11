@@ -177,7 +177,10 @@ machine test_policy_and_unit_overlap_rules()
     };
     let ext_swap_status: u8 = |pp|::validate_region_access_spec(ext_swap_region, 0u64, 8u64);
 
-    // Multi-fragment coverage of a 4-byte container (two 16-bit halves in reversed order).
+    // Multi-fragment coverage of a 4-byte container:
+    // - reversed order exercises the unsorted fallback (`frags[0..2]`)
+    // - ascending order exercises the O(F) sorted linear fast path (`sorted_frags[0..3]`)
+    // - empty fragments match a 0-byte footprint and reject a non-empty footprint
     mutable frags: [|af|::LogicalFieldFragment; 3];
     frags[0] = |af|::LogicalFieldFragment {
         layout_bit_offset: 16u64,
@@ -194,9 +197,29 @@ machine test_policy_and_unit_overlap_rules()
         source_bit_offset: 0u64,
         width_bits: 8u64
     };
+    mutable sorted_frags: [|af|::LogicalFieldFragment; 3];
+    sorted_frags[0] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 0u64,
+        source_bit_offset: 0u64,
+        width_bits: 8u64
+    };
+    sorted_frags[1] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 8u64,
+        source_bit_offset: 8u64,
+        width_bits: 8u64
+    };
+    sorted_frags[2] = |af|::LogicalFieldFragment {
+        layout_bit_offset: 16u64,
+        source_bit_offset: 16u64,
+        width_bits: 16u64
+    };
 
     let fp4: |af|::ByteFootprint = |af|::ByteFootprint { start: 0u64, length_bytes: 4u64 };
+    let fp0: |af|::ByteFootprint = |af|::ByteFootprint { start: 4u64, length_bytes: 0u64 };
     let full_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..2], fp4);
+    let sorted_full_cov: bool = |pp|::logical_extent_covers_effect(@sorted_frags[0..3], fp4);
+    let empty_zero_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..0], fp0);
+    let empty_nonempty_cov: bool = |pp|::logical_extent_covers_effect(@frags[0..0], fp4);
     let partial_cov: bool = |pp|::logical_extent_covers_effect(@frags[2..3], fp4);
 
     // Atomic mixed-width overlap (0..4 vs 0..8) rejected; identical atomic container (0..4 vs 0..4) allowed.
@@ -282,8 +305,9 @@ machine test_policy_and_unit_overlap_rules()
     };
     let partial_ext_wr: u8 = |pp|::validate_unit_exclusivity(@ext_wr[..], @frags[..], @dummy_regions[0..0]);
 
-    require_true(ext_swap_status == |af|::ADM_INVALID_REGION_PERMISSIONS && full_cov && !partial_cov && mixed_atomic == |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP
-        && same_atomic == |af|::ADM_OK && dest_overlap == |af|::ADM_DESTRUCTIVE_OVERLAP && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE);
+    require_true(ext_swap_status == |af|::ADM_INVALID_REGION_PERMISSIONS && full_cov && sorted_full_cov && empty_zero_cov && !empty_nonempty_cov
+        && !partial_cov && mixed_atomic == |af|::ADM_ATOMIC_MIXED_WIDTH_OVERLAP && same_atomic == |af|::ADM_OK && dest_overlap == |af|::ADM_DESTRUCTIVE_OVERLAP
+        && partial_ext_wr == |af|::ADM_PARTIAL_EXTERNAL_WRITE);
 }
 
 // Verifies stack canonical encoding of all 5 FieldAccess kinds and deterministic fingerprints.
@@ -441,6 +465,7 @@ machine test_resource_profile_coalescing_and_restrict()
 
     // First two adjacent identical regions coalesce to [0..16), leaving 2 regions total.
     let read_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, true, false, 1u64);
+    let zero_len_ok: u8 = |res|::require_stable_region_supply(@norm[0..0], 16u64, 0u64, true, true, 1u64);
     let write_all: u8 = |res|::require_stable_region_supply(@norm[0..2], 0u64, 32u64, false, true, 1u64);
     let reach_miss: u8 = |res|::require_stable_region_supply(@norm[0..2], 16u64, 16u64, true, false, 2u64);
 
@@ -456,7 +481,7 @@ machine test_resource_profile_coalescing_and_restrict()
     let hostile_res: |res|::NormalizeProfileResult = |res|::validate_sorted_resource_profile(@hostile[..], 8u64, @mutable hostile_out[..]);
 
     require_true(norm_res.status == |res|::RES_OK && norm_res.count == 2u64 && norm[0].offset == 0u64 && norm[0].length == 16u64 && norm[1].offset == 16u64
-        && norm[1].length == 16u64 && read_all == |res|::RES_OK && write_all == |res|::RES_LACKS_STABLE_PERM && reach_miss == |res|::RES_LACKS_BOUNDARY_REACH
+        && norm[1].length == 16u64 && read_all == |res|::RES_OK && zero_len_ok == |res|::RES_OK && write_all == |res|::RES_LACKS_STABLE_PERM && reach_miss == |res|::RES_LACKS_BOUNDARY_REACH
         && clip_res.status == |res|::RES_OK && clip_res.count == 2u64 && clipped[0].offset == 0u64 && clipped[0].length == 8u64 && clipped[0].reach_mask == 1u64
         && clipped[1].offset == 8u64 && clipped[1].length == 8u64 && hostile_res.status == |res|::RES_HOSTILE_STABLE);
 }
