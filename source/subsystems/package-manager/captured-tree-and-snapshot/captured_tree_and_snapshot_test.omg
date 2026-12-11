@@ -89,14 +89,23 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
     assert_true(|ct|::validate_entry_path(p32_from(47u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64)) == |ct|::ERR_INVALID_INPUT);
 
     // Sorted insert takes O(1) fast path: 3 fast pushes, 0 binary searches!
+    let file_ac: |ct|::Path32 = p32_from(97u8, 47u8, 99u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let file_ad: |ct|::Path32 = p32_from(97u8, 47u8, 100u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
     mutable t: |ct|::CapturedTree = |ct|::tree_new();
     |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
     |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ac, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ad, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
     |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_m, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
     assert_true(t.err == |ct|::TREE_OK);
-    assert_true(t.sorted_fast_pushes == 3u64);
+    assert_true(t.sorted_fast_pushes == 5u64);
     assert_true(t.binary_searches == 0u64);
+    // 3 consecutive sibling files in `a/` verify their shared parent `a` with only 1 binary search!
+    let parent_check: |ct|::ParentVerifyOutcome = |ct|::tree_verify_parents_with_sibling_reuse(@t);
+    assert_true(parent_check.err == |ct|::TREE_OK && parent_check.binary_searches == 1u64);
     assert_true(|ct|::tree_verify_parents(@t) == |ct|::TREE_OK);
+    let direct_file: |ct|::ResolveResult = |ct|::tree_resolve(@t, file_ac);
+    assert_true(direct_file.err == |ct|::TREE_OK && direct_file.kind == |ct|::NODE_FILE && direct_file.link_hops == 0u64);
 
     // Duplicate entry rejected with ERR_ALREADY_EXISTS.
     |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });

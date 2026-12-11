@@ -36,17 +36,25 @@ impl record_storage::Record for CapturedSourceTree {
     ) -> Result<Self, record_storage::RecordError> {
         let length = input.sequence::<(PathBuf, CapturedSourceNode)>()?;
         let mut entries: Vec<(PathBuf, CapturedSourceNode)> = Vec::with_capacity(length);
+        let mut sorted = true;
         for _ in 0..length {
             let path = PathBuf::read(input)?;
+            validate_entry_path(&path)
+                .map_err(|_| input.error("captured entry path is not canonical"))?;
             let node = CapturedSourceNode::read(input)?;
-            if entries.last().is_none_or(|(last, _)| last < &path) {
-                entries.push((path, node));
-            } else {
-                match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-                    Ok(_) => return Err(input.error("duplicate map key")),
-                    Err(slot) => entries.insert(slot, (path, node)),
-                }
+            if entries.last().is_some_and(|(last, _)| last >= &path) {
+                sorted = false;
             }
+            entries.push((path, node));
+        }
+        if !sorted {
+            entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(input.error("duplicate map key"));
+            }
+        }
+        if verify_explicit_parent_directories(&entries).is_err() {
+            return Err(input.error("captured parent is not an explicit directory"));
         }
         Ok(Self { entries })
     }
@@ -60,46 +68,58 @@ impl CapturedSourceTree {
             .map(|slot| &self.entries[slot].1)
     }
 
+    /// Resolves an already-canonical relative file or directory entry directly in
+    /// one binary search without allocating component queues or walking prefixes.
+    /// Sound because both `new` and `Record::read` guarantee every ancestor of a
+    /// stored entry is an explicit `Directory` (never a `Symlink` or `File`).
+    fn resolve_direct(&self, path: &Path) -> Option<&CapturedSourceNode> {
+        if !is_clean_direct_path(path) {
+            return None;
+        }
+        match self.get(path) {
+            Some(node @ (CapturedSourceNode::Directory | CapturedSourceNode::File { .. })) => {
+                Some(node)
+            }
+            Some(CapturedSourceNode::Symlink { .. }) | None => None,
+        }
+    }
+
     pub fn new(
         entries: impl IntoIterator<Item = (PathBuf, CapturedSourceNode)>,
     ) -> io::Result<Self> {
         let entries = entries.into_iter();
         let mut captured_entries: Vec<(PathBuf, CapturedSourceNode)> =
             Vec::with_capacity(entries.size_hint().0);
+        let mut sorted = true;
         for (path, node) in entries {
             validate_entry_path(&path)?;
-            if captured_entries.last().is_none_or(|(last, _)| last < &path) {
-                captured_entries.push((path, node));
-            } else {
-                match captured_entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-                    Ok(_) => {
-                        return Err(path_error(
-                            io::ErrorKind::AlreadyExists,
-                            &path,
-                            "duplicate captured entry",
-                        ));
-                    }
-                    Err(slot) => captured_entries.insert(slot, (path, node)),
-                }
+            if captured_entries
+                .last()
+                .is_some_and(|(last, _)| last >= &path)
+            {
+                sorted = false;
             }
+            captured_entries.push((path, node));
         }
-        for (path, _) in &captured_entries {
-            if let Some(parent) = path.parent()
-                && !parent.as_os_str().is_empty()
-                && !matches!(
-                    captured_entries
-                        .binary_search_by(|(existing, _)| existing.as_path().cmp(parent))
-                        .ok()
-                        .map(|slot| &captured_entries[slot].1),
-                    Some(CapturedSourceNode::Directory)
-                )
+        if !sorted {
+            captured_entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if let Some(pair) = captured_entries
+                .windows(2)
+                .find(|pair| pair[0].0 == pair[1].0)
             {
                 return Err(path_error(
-                    io::ErrorKind::InvalidInput,
-                    path,
-                    "captured parent is not an explicit directory",
+                    io::ErrorKind::AlreadyExists,
+                    &pair[1].0,
+                    "duplicate captured entry",
                 ));
             }
+        }
+        if let Err(missing_parent_child) = verify_explicit_parent_directories(&captured_entries) {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                missing_parent_child,
+                "captured parent is not an explicit directory",
+            ));
         }
         Ok(Self {
             entries: captured_entries,
@@ -113,6 +133,12 @@ impl CapturedSourceTree {
     }
 
     pub fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if path.as_os_str().is_empty() {
+            return Ok(PathBuf::new());
+        }
+        if self.resolve_direct(path).is_some() {
+            return Ok(path.to_path_buf());
+        }
         let mut remaining = relative_components(path)?;
         let mut lexical_depth = 0usize;
         for component in &remaining {
@@ -193,16 +219,27 @@ impl CapturedSourceTree {
     }
 
     pub fn exists(&self, path: &Path) -> bool {
-        self.canonicalize(path).is_ok()
+        path.as_os_str().is_empty()
+            || self.resolve_direct(path).is_some()
+            || self.canonicalize(path).is_ok()
     }
 
     pub fn is_file(&self, path: &Path) -> bool {
+        if let Some(node) = self.resolve_direct(path) {
+            return matches!(node, CapturedSourceNode::File { .. });
+        }
         self.canonicalize(path).is_ok_and(|resolved| {
             matches!(self.get(&resolved), Some(CapturedSourceNode::File { .. }))
         })
     }
 
     pub fn is_dir(&self, path: &Path) -> bool {
+        if path.as_os_str().is_empty() {
+            return true;
+        }
+        if let Some(node) = self.resolve_direct(path) {
+            return matches!(node, CapturedSourceNode::Directory);
+        }
         self.canonicalize(path).is_ok_and(|resolved| {
             resolved.as_os_str().is_empty()
                 || matches!(self.get(&resolved), Some(CapturedSourceNode::Directory))
@@ -210,23 +247,89 @@ impl CapturedSourceTree {
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
+        if let Some(node) = self.resolve_direct(path) {
+            return read_node_to_string(path, node);
+        }
         let resolved = self.canonicalize(path)?;
         match self.get(&resolved) {
-            Some(CapturedSourceNode::File { bytes, .. }) => {
-                let text = std::str::from_utf8(bytes).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "stream did not contain valid UTF-8",
-                    )
-                })?;
-                Ok(Arc::from(text))
-            }
-            _ => Err(path_error(
+            Some(node) => read_node_to_string(path, node),
+            None => Err(path_error(
                 io::ErrorKind::IsADirectory,
                 path,
                 "captured source is a directory",
             )),
         }
+    }
+}
+
+fn read_node_to_string(path: &Path, node: &CapturedSourceNode) -> io::Result<Arc<str>> {
+    match node {
+        CapturedSourceNode::File { bytes, .. } => {
+            let text = std::str::from_utf8(bytes).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })?;
+            Ok(Arc::from(text))
+        }
+        _ => Err(path_error(
+            io::ErrorKind::IsADirectory,
+            path,
+            "captured source is a directory",
+        )),
+    }
+}
+
+fn verify_explicit_parent_directories(
+    entries: &[(PathBuf, CapturedSourceNode)],
+) -> Result<(), &Path> {
+    let mut last_verified_parent: Option<&Path> = None;
+    for (path, _) in entries {
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        if parent.as_os_str().is_empty() || last_verified_parent == Some(parent) {
+            continue;
+        }
+        let is_directory = entries
+            .binary_search_by(|(existing, _)| existing.as_path().cmp(parent))
+            .ok()
+            .is_some_and(|slot| matches!(entries[slot].1, CapturedSourceNode::Directory));
+        if !is_directory {
+            return Err(path.as_path());
+        }
+        last_verified_parent = Some(parent);
+    }
+    Ok(())
+}
+
+fn is_clean_direct_path(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if bytes.is_empty() || bytes.contains(&0) {
+        return false;
+    }
+    #[cfg(not(windows))]
+    {
+        if bytes[0] == b'/' || *bytes.last().expect("nonempty path") == b'/' {
+            return false;
+        }
+        bytes
+            .split(|&byte| byte == b'/')
+            .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
+    }
+    #[cfg(windows)]
+    {
+        if bytes.contains(&b'/')
+            || bytes.contains(&b':')
+            || bytes[0] == b'\\'
+            || *bytes.last().expect("nonempty path") == b'\\'
+        {
+            return false;
+        }
+        bytes
+            .split(|&byte| byte == b'\\')
+            .all(|segment| !segment.is_empty() && segment != b"." && segment != b"..")
     }
 }
 
@@ -355,5 +458,77 @@ mod tests {
                 "{redundant} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn unsorted_construction_direct_lookup_and_symlink_fallback_agree() {
+        use super::{CapturedSourceNode, CapturedSourceTree};
+        use std::io::ErrorKind;
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+
+        let file = |text: &str| CapturedSourceNode::File {
+            bytes: Arc::from(text.as_bytes()),
+            executable: false,
+        };
+        let tree = CapturedSourceTree::new([
+            (PathBuf::from("src/z.omg"), file("zeta")),
+            (PathBuf::from("src/a.omg"), file("alpha")),
+            (
+                PathBuf::from("src/link.omg"),
+                CapturedSourceNode::Symlink {
+                    target: PathBuf::from("a.omg"),
+                },
+            ),
+            (PathBuf::from("src"), CapturedSourceNode::Directory),
+            (PathBuf::from("src/m.omg"), file("mid")),
+        ])
+        .unwrap();
+
+        // Direct fast path hits clean files and directories.
+        assert!(tree.is_dir(Path::new("")));
+        assert!(tree.exists(Path::new("")));
+        assert!(tree.is_dir(Path::new("src")));
+        assert!(tree.is_file(Path::new("src/a.omg")));
+        assert_eq!(
+            tree.canonicalize(Path::new("src/z.omg")).unwrap(),
+            PathBuf::from("src/z.omg")
+        );
+        assert_eq!(
+            tree.read_to_string(Path::new("src/m.omg"))
+                .unwrap()
+                .as_ref(),
+            "mid"
+        );
+        assert_eq!(
+            tree.read_to_string(Path::new("src")).unwrap_err().kind(),
+            ErrorKind::IsADirectory
+        );
+
+        // Symlinks and non-canonical spellings still fall back to full resolution.
+        assert_eq!(
+            tree.canonicalize(Path::new("src/link.omg")).unwrap(),
+            PathBuf::from("src/a.omg")
+        );
+        assert_eq!(
+            tree.read_to_string(Path::new("src/./link.omg"))
+                .unwrap()
+                .as_ref(),
+            "alpha"
+        );
+        assert_eq!(
+            tree.canonicalize(Path::new("../escape"))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::PermissionDenied
+        );
+
+        // Duplicate entries on unsorted input are still rejected with AlreadyExists.
+        let duplicate = CapturedSourceTree::new([
+            (PathBuf::from("src/b.omg"), file("b1")),
+            (PathBuf::from("src"), CapturedSourceNode::Directory),
+            (PathBuf::from("src/b.omg"), file("b2")),
+        ]);
+        assert_eq!(duplicate.unwrap_err().kind(), ErrorKind::AlreadyExists);
     }
 }
