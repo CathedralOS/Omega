@@ -1,0 +1,185 @@
+use private_cells_storage_location.omg as loc;
+
+public trait PrivateCellsStorageLocationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sharing_stability_and_local_id_collection()
+    satisfies PrivateCellsStorageLocationTests::run
+    crashes? Trap
+    terminates?
+{
+    let a_priv1: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 1u64 };
+    let a_priv2: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_EXCLUSIVE_INPUT, id: 2u64 };
+    let a_shared: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_SHARED_INPUT, id: 9u64 };
+
+    let homes: [|loc|::HomeSpec; 3] = [
+        |loc|::HomeSpec {
+            allocation: a_priv1,
+            path_start: 0u64,
+            path_len: 1u64,
+            range_count: 1u64
+        },
+        |loc|::HomeSpec {
+            allocation: a_priv2,
+            path_start: 1u64,
+            path_len: 1u64,
+            range_count: 1u64
+        },
+        |loc|::HomeSpec {
+            allocation: a_shared,
+            path_start: 0u64,
+            path_len: 1u64,
+            range_count: 0u64
+        }
+    ];
+    let choice_priv: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: true,
+        choice_identity: 100u64,
+        single_alloc: a_priv1,
+        home_start: 0u64,
+        home_count: 2u64,
+        tail_start: 0u64,
+        tail_len: 0u64,
+        tail_range_count: 0u64,
+        indices_hash: 42u64,
+        indices_count: 1u64
+    };
+    let choice_mixed: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: true,
+        choice_identity: 101u64,
+        single_alloc: a_priv1,
+        home_start: 1u64,
+        home_count: 2u64,
+        tail_start: 0u64,
+        tail_len: 0u64,
+        tail_range_count: 2u64,
+        indices_hash: 42u64,
+        indices_count: 1u64
+    };
+
+    assert_true(!|loc|::location_includes_shared(choice_priv, @homes[..]));
+    assert_true(|loc|::location_includes_shared(choice_mixed, @homes[..]));
+
+    let shared_ids_both: [u64; 2] = [1u64, 2u64];
+    let shared_ids_one: [u64; 1] = [1u64];
+    assert_true(|loc|::location_is_async_shared(choice_priv, @homes[..], @shared_ids_both[..]));
+    assert_true(!|loc|::location_is_async_shared(choice_priv, @homes[..], @shared_ids_one[..]));
+
+    mutable out_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let collected: u64 = |loc|::collect_location_local_ids(choice_priv, @homes[..], @mutable out_ids[..], 0u64);
+    assert_true(collected == 2u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64);
+
+    // `choice_priv` has 1 range per home + 0 tail ranges == 1 index -> stable & tracks_selection.
+    // `choice_mixed` has tail_range_count (2) > indices_count (1) -> short-circuits unstable.
+    assert_true(|loc|::location_is_stable(choice_priv, @homes[..]));
+    assert_true(|loc|::location_tracks_selection(choice_priv, @homes[..]));
+    assert_true(!|loc|::location_is_stable(choice_mixed, @homes[..]));
+    assert_true(!|loc|::location_tracks_selection(choice_mixed, @homes[..]));
+}
+
+public machine test_write_overlap_and_selection_suffix()
+    satisfies PrivateCellsStorageLocationTests::run
+    crashes? Trap
+    terminates?
+{
+    let a1: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 1u64 };
+    let a2: |loc|::AllocationSpec = |loc|::AllocationSpec { kind: |loc|::ALLOC_PRIVATE, id: 2u64 };
+
+    // Segments: [0]=Range[0..4), [1]=Index(2), [2]=Field(7), [3]=Index(5)
+    let segs: [|loc|::PathSegmentSpec; 4] = [
+        |loc|::PathSegmentSpec { kind: |loc|::SEG_FIXED_RANGE, start_or_id: 0u64, end: 4u64 },
+        |loc|::PathSegmentSpec { kind: |loc|::SEG_FIXED_INDEX, start_or_id: 2u64, end: 0u64 },
+        |loc|::PathSegmentSpec { kind: |loc|::SEG_FIELD, start_or_id: 7u64, end: 0u64 },
+        |loc|::PathSegmentSpec { kind: |loc|::SEG_FIXED_INDEX, start_or_id: 5u64, end: 0u64 }
+    ];
+    let homes: [|loc|::HomeSpec; 2] = [
+        |loc|::HomeSpec {
+            allocation: a2,
+            path_start: 3u64,
+            path_len: 1u64,
+            range_count: 0u64
+        },
+        |loc|::HomeSpec {
+            allocation: a1,
+            path_start: 0u64,
+            path_len: 1u64,
+            range_count: 1u64
+        }
+    ];
+    let choice_loc: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: true,
+        choice_identity: 50u64,
+        single_alloc: a1,
+        home_start: 0u64,
+        home_count: 2u64,
+        tail_start: 0u64,
+        tail_len: 0u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+    let single_hit: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: false,
+        choice_identity: 0u64,
+        single_alloc: a1,
+        home_start: 0u64,
+        home_count: 0u64,
+        tail_start: 1u64,
+        tail_len: 1u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+    let single_miss: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: false,
+        choice_identity: 0u64,
+        single_alloc: a1,
+        home_start: 0u64,
+        home_count: 0u64,
+        tail_start: 3u64,
+        tail_len: 1u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+
+    // Range[0..4) overlaps Index(2) but NOT Index(5).
+    assert_true(|loc|::location_may_be_written_by(choice_loc, single_hit, @homes[..], @segs[..]));
+    assert_true(!|loc|::location_may_be_written_by(choice_loc, single_miss, @homes[..], @segs[..]));
+
+    // Suffix of [Index(2)] inside [Index(2), Field(7)] is [Field(7)].
+    let extended: |loc|::LocationSpec = |loc|::LocationSpec {
+        is_choice: false,
+        choice_identity: 0u64,
+        single_alloc: a1,
+        home_start: 0u64,
+        home_count: 0u64,
+        tail_start: 1u64,
+        tail_len: 2u64,
+        tail_range_count: 0u64,
+        indices_hash: 0u64,
+        indices_count: 0u64
+    };
+    let suf_ok: |loc|::SuffixResult = |loc|::location_suffix(single_hit, extended, @homes[..], @segs[..]);
+    assert_true(suf_ok.found && suf_ok.suffix_start == 2u64 && suf_ok.suffix_len == 1u64);
+    let suf_bad: |loc|::SuffixResult = |loc|::location_suffix(extended, single_hit, @homes[..], @segs[..]);
+    assert_true(!suf_bad.found);
+}
