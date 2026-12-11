@@ -1,0 +1,8 @@
+use baseline_and_external_checks_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_baseline_and_external_checks" };
+    _ = builder.tests.group::<|baseline_and_external_checks_test|::BaselineAndExternalChecksTests::run>();
+}
