@@ -208,6 +208,51 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     ) == |au|::AUDIT_OK);
     assert_true(identical_count.value == 9u64 && identical_budget.trace_cells == 37u64);
 
+    // Adjacent 6-line gap merges into a single hunk under zero-scratch `render_hunks_streaming`.
+    let merge_base: [u8; 16] = "a\n1\n2\n3\n4\n5\n6\nb\n";
+    let merge_cand: [u8; 16] = "A\n1\n2\n3\n4\n5\n6\nB\n";
+    mutable mb_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    mutable mc_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::split_lines(@merge_base[..], @mutable bufs.base_lines[..], @mutable mb_cnt) == |au|::AUDIT_OK);
+    assert_true(|au|::split_lines(@merge_cand[..], @mutable bufs.cand_lines[..], @mutable mc_cnt) == |au|::AUDIT_OK);
+    assert_true(mb_cnt.value == 8u64 && mc_cnt.value == 8u64);
+    mutable merge_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
+    mutable merge_edits: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::myers_diff(
+        @merge_base[..],
+        @bufs.base_lines[..],
+        mb_cnt.value,
+        @merge_cand[..],
+        @bufs.cand_lines[..],
+        mc_cnt.value,
+        @mutable merge_budget,
+        @mutable bufs.myers,
+        @mutable bufs.edits[..],
+        @mutable merge_edits
+    ) == |au|::AUDIT_OK);
+    assert_true(merge_edits.value == 10u64);
+    mutable merge_out: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
+    assert_true(|au|::render_hunks_streaming(
+        @mutable merge_out,
+        @mutable bufs.out_buf[..],
+        @merge_base[..],
+        @bufs.base_lines[..],
+        8u64,
+        @merge_cand[..],
+        @bufs.cand_lines[..],
+        8u64,
+        @bufs.edits[..],
+        10u64
+    ) == |au|::AUDIT_OK);
+    let expected_merged: [u8; 148] = "hunk 1 8 1 8\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\ncontext lf 4\ncontext lf 5\ncontext lf 6\nremoved lf b\nadded lf B\nend_hunk\n";
+    assert_true(merge_out.len == 148u64);
+    assert_true(|au|::bytes_equal(@bufs.out_buf[0u64..148u64], @expected_merged[..]));
+
+    // Restore base_lines/cand_lines for the low_work/low_trace checks below.
+    assert_true(|au|::split_lines(@base_s[..], @mutable bufs.base_lines[..], @mutable b_cnt) == |au|::AUDIT_OK);
+    assert_true(|au|::split_lines(@cand_s[..], @mutable bufs.cand_lines[..], @mutable c_cnt) == |au|::AUDIT_OK);
+    assert_true(b_cnt.value == 9u64 && c_cnt.value == 9u64);
+
     mutable low_lines: |au|::DiffBudget = |au|::diff_budget_new(10u64, 100000u64, 100000u64);
     assert_true(|au|::diff_budget_add_lines(@mutable low_lines, 9u64, 9u64) == |au|::AUDIT_ERR_TOO_MANY_LINES);
 
@@ -337,7 +382,11 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     assert_true(!bufs.changed[2u64].has_base && bufs.changed[2u64].has_cand && bufs.changed[2u64].path_in_cand);
     assert_true(bufs.changed[3u64].has_base && !bufs.changed[3u64].has_cand);
 
-    // Only b.bin requires standalone audit!
+    // Only b.bin requires standalone audit; classify_file_content_review matches all 4 outcomes.
+    assert_true(|sn|::classify_file_content_review(@base_pool[..], true, base_entries[2u64], @cand_pool[..], false, cand_entries[0u64]) == |sn|::CONTENT_REVIEW_NON_FILE);
+    assert_true(|sn|::classify_file_content_review(@base_pool[..], true, base_entries[0u64], @cand_pool[..], true, cand_entries[0u64]) == |sn|::CONTENT_REVIEW_UNCHANGED);
+    assert_true(|sn|::classify_file_content_review(@base_pool[..], true, base_entries[1u64], @cand_pool[..], true, cand_entries[1u64]) == |sn|::CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8);
+    assert_true(|sn|::classify_file_content_review(@base_pool[..], false, base_entries[0u64], @cand_pool[..], true, cand_entries[2u64]) == |sn|::CONTENT_REVIEW_COMPLETE_TEXT_PATCH);
     assert_true(!|sn|::file_content_requires_standalone_audit(@base_pool[..], true, base_entries[0u64], @cand_pool[..], true, cand_entries[0u64]));
     assert_true(|sn|::file_content_requires_standalone_audit(@base_pool[..], true, base_entries[1u64], @cand_pool[..], true, cand_entries[1u64]));
     assert_true(!|sn|::file_content_requires_standalone_audit(@base_pool[..], false, base_entries[0u64], @cand_pool[..], true, cand_entries[2u64]));

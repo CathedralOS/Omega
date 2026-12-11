@@ -19,8 +19,8 @@ use crate::resolution::source::{PackageSourceCustody, PackageSourceSelectionEvid
 use crate::review::timings;
 use build_consent::source_acquisition::SourceResolveError;
 use snapshot::{
-    capture_snapshot, file_content_requires_standalone_audit, render_entry, render_resolution,
-    revalidate_snapshot, side_token,
+    FileContentReviewKind, SnapshotEntryKind, capture_snapshot, classify_file_content_review,
+    render_entry, render_resolution, revalidate_snapshot, side_token,
 };
 use std::fmt;
 
@@ -163,63 +163,127 @@ pub(crate) fn render_package_source_patch(
     let candidate_entries = capture_snapshot(candidate, PackageSourcePatchSide::Candidate)?;
     let mut changed: Vec<(
         &[u8],
-        Option<&build_consent::source_acquisition::local::resolution_observations::VerifiedPackageSourceEntryKind>,
-        Option<&build_consent::source_acquisition::local::resolution_observations::VerifiedPackageSourceEntryKind>,
+        Option<&SnapshotEntryKind<'_>>,
+        Option<&SnapshotEntryKind<'_>>,
+        FileContentReviewKind,
     )> = Vec::new();
-    let (mut bi, mut ci) = (0usize, 0usize);
-    while bi < baseline_entries.len() && ci < candidate_entries.len() {
-        match baseline_entries[bi].0.cmp(&candidate_entries[ci].0) {
+    let mut incomplete_model_content_entries = 0_usize;
+    let mut push_changed = |path, before, after, content_review| {
+        if content_review == FileContentReviewKind::UnavailableBinaryOrNonUtf8 {
+            incomplete_model_content_entries += 1;
+        }
+        changed.push((path, before, after, content_review));
+    };
+    let (mut baseline_index, mut candidate_index) = (0usize, 0usize);
+    while baseline_index < baseline_entries.len() && candidate_index < candidate_entries.len() {
+        match baseline_entries[baseline_index]
+            .0
+            .cmp(&candidate_entries[candidate_index].0)
+        {
             std::cmp::Ordering::Less => {
-                changed.push((
-                    baseline_entries[bi].0.as_slice(),
-                    Some(&baseline_entries[bi].1),
+                let before = Some(&baseline_entries[baseline_index].1);
+                let review = classify_file_content_review(before, None);
+                push_changed(
+                    baseline_entries[baseline_index].0.as_slice(),
+                    before,
                     None,
-                ));
-                bi += 1;
+                    review,
+                );
+                baseline_index += 1;
             }
             std::cmp::Ordering::Greater => {
-                changed.push((
-                    candidate_entries[ci].0.as_slice(),
+                let after = Some(&candidate_entries[candidate_index].1);
+                let review = classify_file_content_review(None, after);
+                push_changed(
+                    candidate_entries[candidate_index].0.as_slice(),
                     None,
-                    Some(&candidate_entries[ci].1),
-                ));
-                ci += 1;
+                    after,
+                    review,
+                );
+                candidate_index += 1;
             }
             std::cmp::Ordering::Equal => {
-                if baseline_entries[bi].1 != candidate_entries[ci].1 {
-                    changed.push((
-                        baseline_entries[bi].0.as_slice(),
-                        Some(&baseline_entries[bi].1),
-                        Some(&candidate_entries[ci].1),
-                    ));
+                let before_kind = &baseline_entries[baseline_index].1;
+                let after_kind = &candidate_entries[candidate_index].1;
+                match (before_kind, after_kind) {
+                    (
+                        SnapshotEntryKind::File {
+                            bytes: before_bytes,
+                            executable: before_executable,
+                        },
+                        SnapshotEntryKind::File {
+                            bytes: after_bytes,
+                            executable: after_executable,
+                        },
+                    ) => {
+                        if before_bytes.as_ref() == after_bytes.as_ref() {
+                            if before_executable != after_executable {
+                                push_changed(
+                                    baseline_entries[baseline_index].0.as_slice(),
+                                    Some(before_kind),
+                                    Some(after_kind),
+                                    FileContentReviewKind::Unchanged,
+                                );
+                            }
+                        } else {
+                            let review = if snapshot::is_model_text(before_bytes)
+                                && snapshot::is_model_text(after_bytes)
+                            {
+                                FileContentReviewKind::CompleteTextPatch
+                            } else {
+                                FileContentReviewKind::UnavailableBinaryOrNonUtf8
+                            };
+                            push_changed(
+                                baseline_entries[baseline_index].0.as_slice(),
+                                Some(before_kind),
+                                Some(after_kind),
+                                review,
+                            );
+                        }
+                    }
+                    _ => {
+                        if before_kind != after_kind {
+                            let review =
+                                classify_file_content_review(Some(before_kind), Some(after_kind));
+                            push_changed(
+                                baseline_entries[baseline_index].0.as_slice(),
+                                Some(before_kind),
+                                Some(after_kind),
+                                review,
+                            );
+                        }
+                    }
                 }
-                bi += 1;
-                ci += 1;
+                baseline_index += 1;
+                candidate_index += 1;
             }
         }
     }
-    while bi < baseline_entries.len() {
-        changed.push((
-            baseline_entries[bi].0.as_slice(),
-            Some(&baseline_entries[bi].1),
+    while baseline_index < baseline_entries.len() {
+        let before = Some(&baseline_entries[baseline_index].1);
+        let review = classify_file_content_review(before, None);
+        push_changed(
+            baseline_entries[baseline_index].0.as_slice(),
+            before,
             None,
-        ));
-        bi += 1;
+            review,
+        );
+        baseline_index += 1;
     }
-    while ci < candidate_entries.len() {
-        changed.push((
-            candidate_entries[ci].0.as_slice(),
+    while candidate_index < candidate_entries.len() {
+        let after = Some(&candidate_entries[candidate_index].1);
+        let review = classify_file_content_review(None, after);
+        push_changed(
+            candidate_entries[candidate_index].0.as_slice(),
             None,
-            Some(&candidate_entries[ci].1),
-        ));
-        ci += 1;
+            after,
+            review,
+        );
+        candidate_index += 1;
     }
 
     let changed_entries = changed.len();
-    let incomplete_model_content_entries = changed
-        .iter()
-        .filter(|(_, before, after)| file_content_requires_standalone_audit(*before, *after))
-        .count();
+    let candidate_key_digest = candidate.key().identity().digest();
     let mut output = BoundedOutput::new(MAXIMUM_OUTPUT_BYTES);
     output.push(PATCH_SCHEMA)?;
     output.push("mode ")?;
@@ -233,12 +297,12 @@ pub(crate) fn render_package_source_patch(
     output.push("\n")?;
     output.push("baseline_key ")?;
     match baseline {
-        Some(baseline) => output.push_hex_32(&baseline.key().identity().digest())?,
+        Some(_) => output.push_hex_32(&candidate_key_digest)?,
         None => output.push("none")?,
     }
     output.push("\n")?;
     output.push("candidate_key ")?;
-    output.push_hex_32(&candidate.key().identity().digest())?;
+    output.push_hex_32(&candidate_key_digest)?;
     output.push("\n")?;
     render_resolution(
         &mut output,
@@ -253,8 +317,15 @@ pub(crate) fn render_package_source_patch(
     output.push("\n")?;
 
     let mut budget = DiffBudget::new();
-    for (path, before, after) in changed {
-        render_entry(&mut output, &mut budget, path, before, after)?;
+    for (path, before, after, content_review) in changed {
+        render_entry(
+            &mut output,
+            &mut budget,
+            path,
+            before,
+            after,
+            content_review,
+        )?;
     }
     output.push("end_source_patch\n")?;
 
@@ -664,36 +735,54 @@ pub(super) fn render_hunks(
     candidate: &[SourceLine<'_>],
     edits: &[Edit],
 ) -> Result<(), PackageSourcePatchError> {
-    let mut ranges = Vec::<(usize, usize)>::new();
-    for changed in edits
-        .iter()
-        .enumerate()
-        .filter_map(|(index, edit)| edit.is_change().then_some(index))
-    {
-        let start = changed.saturating_sub(CONTEXT_LINES);
-        let end = edits.len().min(changed.saturating_add(CONTEXT_LINES + 1));
-        match ranges.last_mut() {
-            Some((_, previous_end)) if start <= *previous_end => *previous_end = end,
-            _ => ranges.push((start, end)),
-        }
-    }
-
     let mut old_line = 1_usize;
     let mut new_line = 1_usize;
-    let mut cursor = 0;
-    for (start, end) in ranges {
-        while cursor < start {
+    let mut cursor = 0_usize;
+    let mut search_index = 0_usize;
+
+    while let Some(first_change_offset) = edits[search_index..]
+        .iter()
+        .position(|edit| edit.is_change())
+    {
+        let first_change = search_index + first_change_offset;
+        let hunk_start = first_change.saturating_sub(CONTEXT_LINES);
+        let mut hunk_end = edits
+            .len()
+            .min(first_change.saturating_add(CONTEXT_LINES + 1));
+        let mut scan_index = first_change + 1;
+        while scan_index < edits.len() {
+            if edits[scan_index].is_change() {
+                let next_start = scan_index.saturating_sub(CONTEXT_LINES);
+                if next_start <= hunk_end {
+                    hunk_end = edits
+                        .len()
+                        .min(scan_index.saturating_add(CONTEXT_LINES + 1));
+                    scan_index += 1;
+                    continue;
+                }
+                break;
+            }
+            if scan_index.saturating_sub(CONTEXT_LINES) > hunk_end {
+                break;
+            }
+            scan_index += 1;
+        }
+        search_index = scan_index;
+
+        while cursor < hunk_start {
             advance_line_numbers(edits[cursor], &mut old_line, &mut new_line);
             cursor += 1;
         }
-        let old_count = edits[start..end]
-            .iter()
-            .filter(|edit| !matches!(edit, Edit::Add { .. }))
-            .count();
-        let new_count = edits[start..end]
-            .iter()
-            .filter(|edit| !matches!(edit, Edit::Remove { .. }))
-            .count();
+        let mut old_count = 0_usize;
+        let mut new_count = 0_usize;
+        for &edit in &edits[hunk_start..hunk_end] {
+            if !matches!(edit, Edit::Add { .. }) {
+                old_count += 1;
+            }
+            if !matches!(edit, Edit::Remove { .. }) {
+                new_count += 1;
+            }
+        }
         output.push("hunk ")?;
         output.push_usize(old_line)?;
         output.push(" ")?;
@@ -703,7 +792,7 @@ pub(super) fn render_hunks(
         output.push(" ")?;
         output.push_usize(new_count)?;
         output.push("\n")?;
-        while cursor < end {
+        while cursor < hunk_end {
             match edits[cursor] {
                 Edit::Equal {
                     baseline: index, ..
@@ -778,5 +867,65 @@ mod tests {
                 .all(|edit| matches!(edit, Edit::Equal { .. }))
         );
         assert_eq!(identical_budget.trace_cells, 37);
+    }
+
+    #[test]
+    fn streaming_hunks_merges_adjacent_windows_and_classifies_content_once() {
+        // 6 unchanged lines between two changes: first window ends at index 5 (`change 1 + 4`),
+        // second window starts at index 5 (`change 8 - 3`), so they merge into one hunk.
+        let baseline_bytes = b"a\n1\n2\n3\n4\n5\n6\nb\n";
+        let candidate_bytes = b"A\n1\n2\n3\n4\n5\n6\nB\n";
+        let baseline_lines = split_lines(
+            baseline_bytes,
+            source_line_count(baseline_bytes),
+            MAXIMUM_LINES,
+        )
+        .unwrap();
+        let candidate_lines = split_lines(
+            candidate_bytes,
+            source_line_count(candidate_bytes),
+            MAXIMUM_LINES,
+        )
+        .unwrap();
+        let mut budget = DiffBudget::new();
+        let edits = myers_diff(&baseline_lines, &candidate_lines, &mut budget).unwrap();
+        let mut output = BoundedOutput::new(4096);
+        render_hunks(&mut output, &baseline_lines, &candidate_lines, &edits).unwrap();
+        assert_eq!(
+            output.finish(),
+            "hunk 1 8 1 8\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\ncontext lf 4\ncontext lf 5\ncontext lf 6\nremoved lf b\nadded lf B\nend_hunk\n"
+        );
+
+        let text_a = SnapshotEntryKind::File {
+            bytes: std::borrow::Cow::Borrowed(b"hello\n"),
+            executable: false,
+        };
+        let text_a_exec = SnapshotEntryKind::File {
+            bytes: std::borrow::Cow::Borrowed(b"hello\n"),
+            executable: true,
+        };
+        let binary = SnapshotEntryKind::File {
+            bytes: std::borrow::Cow::Borrowed(&[0u8, 1u8]),
+            executable: false,
+        };
+        assert_eq!(
+            classify_file_content_review(
+                Some(&SnapshotEntryKind::Directory),
+                Some(&SnapshotEntryKind::Directory)
+            ),
+            FileContentReviewKind::NonFile
+        );
+        assert_eq!(
+            classify_file_content_review(Some(&text_a), Some(&text_a_exec)),
+            FileContentReviewKind::Unchanged
+        );
+        assert_eq!(
+            classify_file_content_review(Some(&text_a), Some(&binary)),
+            FileContentReviewKind::UnavailableBinaryOrNonUtf8
+        );
+        assert_eq!(
+            classify_file_content_review(None, Some(&text_a)),
+            FileContentReviewKind::CompleteTextPatch
+        );
     }
 }

@@ -1187,9 +1187,20 @@ public machine render_source_line(
     }
 }
 
-// Mirrors `audit.rs::render_hunks`: merges change windows with `CONTEXT_LINES = 3`,
-// tracks 1-based baseline/candidate line numbers, and emits `hunk ...` / `end_hunk`.
-public machine render_hunks(
+data HunkLineCounts [copy] {
+    old_count: u64;
+    new_count: u64;
+}
+
+data HunkScanOut [copy] {
+    hunk_end: u64;
+    next_search_index: u64;
+}
+
+// Mirrors `audit.rs::render_hunks`: streams merged change windows (`CONTEXT_LINES = 3`)
+// in a single pass with zero hunk-range scratch buffer, tracks 1-based baseline/candidate
+// line numbers, and emits `hunk ...` / `end_hunk`.
+public machine render_hunks_streaming(
     out_state: @mutable BoundedOutputState,
     out_buf: @mutable [u8],
     base_bytes: @[u8],
@@ -1199,72 +1210,84 @@ public machine render_hunks(
     cand_lines: @[SourceLine],
     cand_n: u64,
     edits: @[Edit],
-    edit_n: u64,
-    ranges_scratch: @mutable [HunkRange]
+    edit_n: u64
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && ranges_scratch.length >= MAX_HUNKS
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
 {
-    let range_n: u64 = collect_ranges(edits, edit_n, 0u64, ranges_scratch, 0u64);
     mutable nums: LineNums = LineNums { old_line: 1u64, new_line: 1u64, cursor: 0u64 };
-    emit_hunks(
-        out_state,
-        out_buf,
-        base_bytes,
-        base_lines,
-        base_n,
-        cand_bytes,
-        cand_lines,
-        cand_n,
-        edits,
-        edit_n,
-        @ranges_scratch[..],
-        range_n,
-        0u64,
-        @mutable nums
-    )
+    stream_hunks(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n, 0u64, edit_n, @mutable nums)
 
-    machine collect_ranges(
+    machine find_next_change(
         edits: @[Edit],
         edit_n: u64,
-        i: u64,
-        ranges: @mutable [HunkRange],
-        r_n: u64
+        scan_index: u64
     ) -> u64
-        requires edit_n <= edits.length && i <= edit_n && r_n <= ranges.length
-        ensures result <= ranges.length
-        terminates by edit_n - i
+        requires edit_n <= edits.length && scan_index <= edit_n
+        ensures result <= edit_n
+        terminates by edit_n - scan_index
     {
-        transition i < edit_n {
+        transition scan_index < edit_n {
             true ->
-                match edits[i].kind != EDIT_EQUAL {
-                    true -> {
-                        let start: u64 = match i >= CONTEXT_LINES {
-                            true -> i - CONTEXT_LINES,
-                            _ -> 0u64
-                        };
-                        let pad: u64 = CONTEXT_LINES + 1u64;
-                        let end: u64 = match edit_n >= pad && i < edit_n - pad {
-                            true -> i + pad,
-                            _ -> edit_n
-                        };
-                        match r_n > 0u64 && start <= ranges[r_n - 1u64].end {
-                            true -> {
-                                ranges[r_n - 1u64].end = end;
-                                collect_ranges(edits, edit_n, i + 1u64, ranges, r_n)
-                            },
-                            _ ->
-                                match r_n < ranges.length {
-                                    true -> {
-                                        ranges[r_n] = HunkRange { start: start, end: end };
-                                        collect_ranges(edits, edit_n, i + 1u64, ranges, r_n + 1u64)
-                                    },
-                                    _ -> r_n
-                                }
-                        }
-                    },
-                    _ -> collect_ranges(edits, edit_n, i + 1u64, ranges, r_n)
+                match edits[scan_index].kind != EDIT_EQUAL {
+                    true -> scan_index,
+                    _ -> find_next_change(edits, edit_n, scan_index + 1u64)
                 },
-            _ -> r_n
+            _ -> edit_n
+        }
+    }
+
+    machine clamp_hunk_start(
+        change_index: u64
+    ) -> u64 {
+        match change_index >= CONTEXT_LINES {
+            true -> change_index - CONTEXT_LINES,
+            _ -> 0u64
+        }
+    }
+
+    machine clamp_hunk_end(
+        change_index: u64,
+        edit_n: u64
+    ) -> u64
+        ensures result <= edit_n
+    {
+        let pad: u64 = CONTEXT_LINES + 1u64;
+        match edit_n >= pad && change_index < edit_n - pad {
+            true -> change_index + pad,
+            _ -> edit_n
+        }
+    }
+
+    machine extend_hunk_end(
+        edits: @[Edit],
+        edit_n: u64,
+        scan_index: u64,
+        hunk_end: u64
+    ) -> HunkScanOut
+        requires edit_n <= edits.length && scan_index <= edit_n && hunk_end <= edit_n
+        ensures result.hunk_end <= edit_n && result.next_search_index <= edit_n
+        terminates by edit_n - scan_index
+    {
+        transition scan_index < edit_n {
+            true -> {
+                let candidate_start: u64 = clamp_hunk_start(scan_index);
+                match edits[scan_index].kind != EDIT_EQUAL {
+                    true ->
+                        match candidate_start <= hunk_end {
+                            true -> {
+                                let extended_end: u64 = clamp_hunk_end(scan_index, edit_n);
+                                extend_hunk_end(edits, edit_n, scan_index + 1u64, extended_end)
+                            },
+                            _ -> HunkScanOut { hunk_end: hunk_end, next_search_index: scan_index }
+                        },
+                    _ ->
+                        match candidate_start > hunk_end {
+                            true -> HunkScanOut { hunk_end: hunk_end, next_search_index: scan_index },
+                            _ -> extend_hunk_end(edits, edit_n, scan_index + 1u64, hunk_end)
+                        }
+                }
+            },
+            _ -> HunkScanOut { hunk_end: hunk_end, next_search_index: edit_n }
         }
     }
 
@@ -1331,41 +1354,30 @@ public machine render_hunks(
         }
     }
 
-    machine count_old(
+    machine count_hunk_lines(
         edits: @[Edit],
-        end: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires end <= edits.length && i <= end && acc <= i
-        terminates by end - i
+        hunk_end: u64,
+        edit_index: u64,
+        old_count: u64,
+        new_count: u64
+    ) -> HunkLineCounts
+        requires hunk_end <= edits.length && edit_index <= hunk_end && old_count <= edit_index && new_count <= edit_index
+        terminates by hunk_end - edit_index
     {
-        transition i < end {
-            true ->
-                match edits[i].kind != EDIT_ADD {
-                    true -> count_old(edits, end, i + 1u64, acc + 1u64),
-                    _ -> count_old(edits, end, i + 1u64, acc)
-                },
-            _ -> acc
-        }
-    }
-
-    machine count_new(
-        edits: @[Edit],
-        end: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires end <= edits.length && i <= end && acc <= i
-        terminates by end - i
-    {
-        transition i < end {
-            true ->
-                match edits[i].kind != EDIT_REMOVE {
-                    true -> count_new(edits, end, i + 1u64, acc + 1u64),
-                    _ -> count_new(edits, end, i + 1u64, acc)
-                },
-            _ -> acc
+        transition edit_index < hunk_end {
+            true -> {
+                let kind: u8 = edits[edit_index].kind;
+                let next_old: u64 = match kind != EDIT_ADD {
+                    true -> old_count + 1u64,
+                    _ -> old_count
+                };
+                let next_new: u64 = match kind != EDIT_REMOVE {
+                    true -> new_count + 1u64,
+                    _ -> new_count
+                };
+                count_hunk_lines(edits, hunk_end, edit_index + 1u64, next_old, next_new)
+            },
+            _ -> HunkLineCounts { old_count: old_count, new_count: new_count }
         }
     }
 
@@ -1422,7 +1434,7 @@ public machine render_hunks(
         }
     }
 
-    machine emit_hunks(
+    machine stream_hunks(
         out_state: @mutable BoundedOutputState,
         out_buf: @mutable [u8],
         base_bytes: @[u8],
@@ -1433,23 +1445,24 @@ public machine render_hunks(
         cand_n: u64,
         edits: @[Edit],
         edit_n: u64,
-        ranges: @[HunkRange],
-        range_n: u64,
-        r_i: u64,
+        search_index: u64,
+        remaining_edits: u64,
         nums: @mutable LineNums
     ) -> u8
-        requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && range_n <= ranges.length && r_i <= range_n
-        terminates by range_n - r_i
+        requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && search_index <= edit_n
+        terminates by remaining_edits
     {
-        transition r_i < range_n {
+        let first_change: u64 = find_next_change(edits, edit_n, search_index);
+        transition first_change < edit_n {
             true -> {
-                let r: HunkRange = ranges[r_i];
-                match r.start <= r.end && r.end <= edit_n && nums.cursor <= edit_n {
+                let hunk_start: u64 = clamp_hunk_start(first_change);
+                let initial_end: u64 = clamp_hunk_end(first_change, edit_n);
+                let scanned: HunkScanOut = extend_hunk_end(edits, edit_n, first_change + 1u64, initial_end);
+                match hunk_start <= scanned.hunk_end && scanned.hunk_end <= edit_n && nums.cursor <= edit_n {
                     false -> AUDIT_ERR_CAPACITY,
                     _ -> {
-                        skip_to(edits, edit_n, r.start, nums);
-                        let old_count: u64 = count_old(edits, r.end, r.start, 0u64);
-                        let new_count: u64 = count_new(edits, r.end, r.start, 0u64);
+                        skip_to(edits, edit_n, hunk_start, nums);
+                        let counts: HunkLineCounts = count_hunk_lines(edits, scanned.hunk_end, hunk_start, 0u64, 0u64);
                         let hdr: [u8; 5] = "hunk ";
                         let ftr: [u8; 9] = "end_hunk\n";
                         let s0: u8 = bounded_output_push(out_state, out_buf, @hdr[..]);
@@ -1462,7 +1475,7 @@ public machine render_hunks(
                             _ -> s1
                         };
                         let s3: u8 = match s2 == AUDIT_OK {
-                            true -> bounded_output_push_u64(out_state, out_buf, old_count),
+                            true -> bounded_output_push_u64(out_state, out_buf, counts.old_count),
                             _ -> s2
                         };
                         let s4: u8 = match s3 == AUDIT_OK {
@@ -1478,7 +1491,7 @@ public machine render_hunks(
                             _ -> s5
                         };
                         let s7: u8 = match s6 == AUDIT_OK {
-                            true -> bounded_output_push_u64(out_state, out_buf, new_count),
+                            true -> bounded_output_push_u64(out_state, out_buf, counts.new_count),
                             _ -> s6
                         };
                         let s8: u8 = match s7 == AUDIT_OK {
@@ -1500,7 +1513,7 @@ public machine render_hunks(
                                             cand_n,
                                             edits,
                                             edit_n,
-                                            r.end,
+                                            scanned.hunk_end,
                                             nums
                                         ),
                                     _ -> AUDIT_ERR_CAPACITY
@@ -1512,23 +1525,28 @@ public machine render_hunks(
                             _ -> s9
                         };
                         match s10 == AUDIT_OK {
-                            true ->
-                                emit_hunks(
-                                    out_state,
-                                    out_buf,
-                                    base_bytes,
-                                    base_lines,
-                                    base_n,
-                                    cand_bytes,
-                                    cand_lines,
-                                    cand_n,
-                                    edits,
-                                    edit_n,
-                                    ranges,
-                                    range_n,
-                                    r_i + 1u64,
-                                    nums
-                                ),
+                            true -> {
+                                let next_remaining: u64 = edit_n - scanned.next_search_index;
+                                match next_remaining < remaining_edits {
+                                    true ->
+                                        stream_hunks(
+                                            out_state,
+                                            out_buf,
+                                            base_bytes,
+                                            base_lines,
+                                            base_n,
+                                            cand_bytes,
+                                            cand_lines,
+                                            cand_n,
+                                            edits,
+                                            edit_n,
+                                            scanned.next_search_index,
+                                            next_remaining,
+                                            nums
+                                        ),
+                                    _ -> AUDIT_OK
+                                }
+                            },
                             _ -> s10
                         }
                     }
@@ -1537,4 +1555,24 @@ public machine render_hunks(
             _ -> AUDIT_OK
         }
     }
+}
+
+// Compatibility wrapper retaining the historical `ranges_scratch` parameter while
+// delegating directly to zero-scratch `render_hunks_streaming`.
+public machine render_hunks(
+    out_state: @mutable BoundedOutputState,
+    out_buf: @mutable [u8],
+    base_bytes: @[u8],
+    base_lines: @[SourceLine],
+    base_n: u64,
+    cand_bytes: @[u8],
+    cand_lines: @[SourceLine],
+    cand_n: u64,
+    edits: @[Edit],
+    edit_n: u64,
+    ranges_scratch: @mutable [HunkRange]
+) -> u8
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && ranges_scratch.length >= MAX_HUNKS
+{
+    render_hunks_streaming(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
 }

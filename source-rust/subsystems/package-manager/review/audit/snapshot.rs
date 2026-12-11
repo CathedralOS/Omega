@@ -17,8 +17,29 @@ use build_consent::source_acquisition::local::resolution_observations::{
 use build_consent::source_acquisition::{
     GitObjectIdAlgorithm, ImmutableSourceResolution, LocalSourceLimits,
 };
+use std::borrow::Cow;
 
-pub(super) type CapturedSnapshotEntries = Vec<(Vec<u8>, VerifiedPackageSourceEntryKind)>;
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SnapshotEntryKind<'source> {
+    Directory,
+    File {
+        bytes: Cow<'source, [u8]>,
+        executable: bool,
+    },
+    Symlink {
+        target_bytes: Cow<'source, [u8]>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileContentReviewKind {
+    NonFile,
+    Unchanged,
+    UnavailableBinaryOrNonUtf8,
+    CompleteTextPatch,
+}
+
+pub(super) type CapturedSnapshotEntries<'source> = Vec<(Vec<u8>, SnapshotEntryKind<'source>)>;
 
 pub(super) fn render_resolution(
     output: &mut BoundedOutput,
@@ -91,10 +112,10 @@ fn push_hex32_row(
     output.push("\n")
 }
 
-pub(super) fn capture_snapshot(
-    custody: &PackageSourceCustody,
+pub(super) fn capture_snapshot<'source>(
+    custody: &'source PackageSourceCustody,
     side: PackageSourcePatchSide,
-) -> Result<CapturedSnapshotEntries, PackageSourcePatchError> {
+) -> Result<CapturedSnapshotEntries<'source>, PackageSourcePatchError> {
     custody
         .selection_evidence()
         .revalidate()
@@ -105,78 +126,113 @@ pub(super) fn capture_snapshot(
         max_bytes: custody_limits.max_bytes.min(MAXIMUM_BYTES_PER_SNAPSHOT),
         max_depth: custody_limits.max_depth,
     };
-    let entries = match custody.captured_source() {
-        Some(tree) => captured_entries(tree, review_limits),
-        None => capture_verified_package_source_snapshot(
-            custody.snapshot_root(),
-            custody.materialization().content(),
-            review_limits,
-        ),
+    if let Some(tree) = custody.captured_source() {
+        return capture_borrowed_entries(tree, review_limits, side);
     }
+    let entries = capture_verified_package_source_snapshot(
+        custody.snapshot_root(),
+        custody.materialization().content(),
+        review_limits,
+    )
     .map_err(|error| PackageSourcePatchError::SourceCustody { side, error })?;
     let mut metadata_bytes = 0_usize;
-    let mut captured: CapturedSnapshotEntries = Vec::with_capacity(entries.len());
+    let mut captured: CapturedSnapshotEntries<'source> = Vec::with_capacity(entries.len());
     for VerifiedPackageSourceEntry {
         relative_path,
         kind,
     } in entries
     {
-        metadata_bytes = metadata_bytes
-            .checked_add(relative_path.len())
-            .and_then(|total| match &kind {
-                VerifiedPackageSourceEntryKind::Symlink { target_bytes } => {
-                    total.checked_add(target_bytes.len())
+        let entry_kind = match kind {
+            VerifiedPackageSourceEntryKind::Directory => SnapshotEntryKind::Directory,
+            VerifiedPackageSourceEntryKind::File { bytes, executable } => SnapshotEntryKind::File {
+                bytes: Cow::Owned(bytes),
+                executable,
+            },
+            VerifiedPackageSourceEntryKind::Symlink { target_bytes } => {
+                SnapshotEntryKind::Symlink {
+                    target_bytes: Cow::Owned(target_bytes),
                 }
-                _ => Some(total),
-            })
-            .ok_or(PackageSourcePatchError::SourceMetadataExceeded {
-                side,
-                maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
-            })?;
-        if metadata_bytes > MAXIMUM_METADATA_BYTES_PER_SNAPSHOT {
-            return Err(PackageSourcePatchError::SourceMetadataExceeded {
-                side,
-                maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
-            });
-        }
-        if captured
-            .last()
-            .is_none_or(|(last, _)| last.as_slice() < relative_path.as_slice())
-        {
-            captured.push((relative_path, kind));
-        } else {
-            match captured
-                .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path.as_slice()))
-            {
-                Ok(position) => captured[position].1 = kind,
-                Err(position) => captured.insert(position, (relative_path, kind)),
             }
-        }
+        };
+        insert_snapshot_entry(
+            &mut captured,
+            &mut metadata_bytes,
+            relative_path,
+            entry_kind,
+            side,
+        )?;
     }
     Ok(captured)
 }
 
-fn captured_entries(
-    tree: &build_consent::source_acquisition::capture::CapturedSourceTree,
+fn insert_snapshot_entry<'source>(
+    captured: &mut CapturedSnapshotEntries<'source>,
+    metadata_bytes: &mut usize,
+    relative_path: Vec<u8>,
+    kind: SnapshotEntryKind<'source>,
+    side: PackageSourcePatchSide,
+) -> Result<(), PackageSourcePatchError> {
+    *metadata_bytes = metadata_bytes
+        .checked_add(relative_path.len())
+        .and_then(|total| match &kind {
+            SnapshotEntryKind::Symlink { target_bytes } => total.checked_add(target_bytes.len()),
+            _ => Some(total),
+        })
+        .ok_or(PackageSourcePatchError::SourceMetadataExceeded {
+            side,
+            maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
+        })?;
+    if *metadata_bytes > MAXIMUM_METADATA_BYTES_PER_SNAPSHOT {
+        return Err(PackageSourcePatchError::SourceMetadataExceeded {
+            side,
+            maximum_bytes: MAXIMUM_METADATA_BYTES_PER_SNAPSHOT,
+        });
+    }
+    if captured
+        .last()
+        .is_none_or(|(last, _)| last.as_slice() < relative_path.as_slice())
+    {
+        captured.push((relative_path, kind));
+    } else {
+        match captured
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path.as_slice()))
+        {
+            Ok(position) => captured[position].1 = kind,
+            Err(position) => captured.insert(position, (relative_path, kind)),
+        }
+    }
+    Ok(())
+}
+
+fn capture_borrowed_entries<'source>(
+    tree: &'source build_consent::source_acquisition::capture::CapturedSourceTree,
     limits: LocalSourceLimits,
-) -> Result<Vec<VerifiedPackageSourceEntry>, build_consent::source_acquisition::SourceResolveError>
-{
+    side: PackageSourcePatchSide,
+) -> Result<CapturedSnapshotEntries<'source>, PackageSourcePatchError> {
     use build_consent::source_acquisition::SourceResolveError;
     use build_consent::source_acquisition::capture::CapturedSourceNode;
-    let mut entries = Vec::with_capacity(tree.entries().size_hint().0.min(limits.max_entries));
+    let mut captured: CapturedSnapshotEntries<'source> =
+        Vec::with_capacity(tree.entries().size_hint().0.min(limits.max_entries));
     let mut payload_bytes = 0u64;
-    for (path, node) in tree.entries() {
-        if entries.len() >= limits.max_entries {
-            return Err(SourceResolveError::TooManyFiles {
-                limit: limits.max_entries,
+    let mut metadata_bytes = 0_usize;
+    for (entry_index, (path, node)) in tree.entries().enumerate() {
+        if entry_index >= limits.max_entries {
+            return Err(PackageSourcePatchError::SourceCustody {
+                side,
+                error: SourceResolveError::TooManyFiles {
+                    limit: limits.max_entries,
+                },
             });
         }
         let directory_depth =
             path.components().count() - usize::from(!matches!(node, CapturedSourceNode::Directory));
         if directory_depth > limits.max_depth {
-            return Err(SourceResolveError::TooDeep {
-                path: path.to_path_buf(),
-                limit: limits.max_depth,
+            return Err(PackageSourcePatchError::SourceCustody {
+                side,
+                error: SourceResolveError::TooDeep {
+                    path: path.to_path_buf(),
+                    limit: limits.max_depth,
+                },
             });
         }
         let size = match node {
@@ -187,34 +243,38 @@ fn captured_entries(
         payload_bytes = payload_bytes
             .checked_add(size as u64)
             .filter(|total| *total <= limits.max_bytes)
-            .ok_or(SourceResolveError::TooManyBytes {
-                limit: limits.max_bytes,
+            .ok_or(PackageSourcePatchError::SourceCustody {
+                side,
+                error: SourceResolveError::TooManyBytes {
+                    limit: limits.max_bytes,
+                },
             })?;
         let kind = match node {
-            CapturedSourceNode::Directory => VerifiedPackageSourceEntryKind::Directory,
-            CapturedSourceNode::File { bytes, executable } => {
-                VerifiedPackageSourceEntryKind::File {
-                    bytes: bytes.to_vec(),
-                    executable: *executable,
-                }
-            }
-            CapturedSourceNode::Symlink { target } => VerifiedPackageSourceEntryKind::Symlink {
-                target_bytes: target.as_os_str().as_encoded_bytes().to_vec(),
+            CapturedSourceNode::Directory => SnapshotEntryKind::Directory,
+            CapturedSourceNode::File { bytes, executable } => SnapshotEntryKind::File {
+                bytes: Cow::Borrowed(bytes),
+                executable: *executable,
+            },
+            CapturedSourceNode::Symlink { target } => SnapshotEntryKind::Symlink {
+                target_bytes: Cow::Borrowed(target.as_os_str().as_encoded_bytes()),
             },
         };
         let mut relative_path = Vec::with_capacity(path.as_os_str().len());
-        for (idx, component) in path.components().enumerate() {
-            if idx > 0 {
+        for (component_index, component) in path.components().enumerate() {
+            if component_index > 0 {
                 relative_path.push(b'/');
             }
             relative_path.extend_from_slice(component.as_os_str().as_encoded_bytes());
         }
-        entries.push(VerifiedPackageSourceEntry {
+        insert_snapshot_entry(
+            &mut captured,
+            &mut metadata_bytes,
             relative_path,
             kind,
-        });
+            side,
+        )?;
     }
-    Ok(entries)
+    Ok(captured)
 }
 
 pub(super) fn revalidate_snapshot(
@@ -240,8 +300,9 @@ pub(super) fn render_entry(
     output: &mut BoundedOutput,
     budget: &mut DiffBudget,
     path: &[u8],
-    baseline: Option<&VerifiedPackageSourceEntryKind>,
-    candidate: Option<&VerifiedPackageSourceEntryKind>,
+    baseline: Option<&SnapshotEntryKind<'_>>,
+    candidate: Option<&SnapshotEntryKind<'_>>,
+    content_review: FileContentReviewKind,
 ) -> Result<(), PackageSourcePatchError> {
     output.push("entry ")?;
     output.push_escaped(path)?;
@@ -251,12 +312,12 @@ pub(super) fn render_entry(
     output.push(entry_kind_token(candidate))?;
     output.push("\n")?;
 
-    if let Some(VerifiedPackageSourceEntryKind::Symlink { target_bytes }) = baseline {
+    if let Some(SnapshotEntryKind::Symlink { target_bytes }) = baseline {
         output.push("baseline_target ")?;
         output.push_escaped(target_bytes)?;
         output.push("\n")?;
     }
-    if let Some(VerifiedPackageSourceEntryKind::Symlink { target_bytes }) = candidate {
+    if let Some(SnapshotEntryKind::Symlink { target_bytes }) = candidate {
         output.push("candidate_target ")?;
         output.push_escaped(target_bytes)?;
         output.push("\n")?;
@@ -276,45 +337,57 @@ pub(super) fn render_entry(
         output.push("\n")?;
         let baseline_bytes = baseline_file.map_or(&[][..], |(bytes, _)| bytes);
         let candidate_bytes = candidate_file.map_or(&[][..], |(bytes, _)| bytes);
-        if file_payloads_equal(baseline_file, candidate_file) {
-            output.push("content_review unchanged\n")?;
-        } else if !is_model_text(baseline_bytes) || !is_model_text(candidate_bytes) {
-            output.push("content_review unavailable_binary_or_non_utf8\n")?;
-            render_file_summary(output, "baseline", baseline_file.map(|(bytes, _)| bytes))?;
-            render_file_summary(output, "candidate", candidate_file.map(|(bytes, _)| bytes))?;
-        } else {
-            output.push("content_review complete_text_patch\n")?;
-            let baseline_line_count = source_line_count(baseline_bytes);
-            let candidate_line_count = source_line_count(candidate_bytes);
-            budget.add_lines(baseline_line_count, candidate_line_count)?;
-            let baseline_lines =
-                split_lines(baseline_bytes, baseline_line_count, budget.maximum_lines)?;
-            let candidate_lines =
-                split_lines(candidate_bytes, candidate_line_count, budget.maximum_lines)?;
-            let edits = myers_diff(&baseline_lines, &candidate_lines, budget)?;
-            render_hunks(output, &baseline_lines, &candidate_lines, &edits)?;
+        match content_review {
+            FileContentReviewKind::Unchanged => {
+                output.push("content_review unchanged\n")?;
+            }
+            FileContentReviewKind::UnavailableBinaryOrNonUtf8 => {
+                output.push("content_review unavailable_binary_or_non_utf8\n")?;
+                render_file_summary(output, "baseline", baseline_file.map(|(bytes, _)| bytes))?;
+                render_file_summary(output, "candidate", candidate_file.map(|(bytes, _)| bytes))?;
+            }
+            FileContentReviewKind::CompleteTextPatch => {
+                output.push("content_review complete_text_patch\n")?;
+                let baseline_line_count = source_line_count(baseline_bytes);
+                let candidate_line_count = source_line_count(candidate_bytes);
+                budget.add_lines(baseline_line_count, candidate_line_count)?;
+                let baseline_lines =
+                    split_lines(baseline_bytes, baseline_line_count, budget.maximum_lines)?;
+                let candidate_lines =
+                    split_lines(candidate_bytes, candidate_line_count, budget.maximum_lines)?;
+                let edits = myers_diff(&baseline_lines, &candidate_lines, budget)?;
+                render_hunks(output, &baseline_lines, &candidate_lines, &edits)?;
+            }
+            FileContentReviewKind::NonFile => {
+                unreachable!("file entry must have a file content review classification");
+            }
         }
     }
     output.push("end_entry\n")
 }
 
-fn file_payloads_equal(baseline: Option<(&[u8], bool)>, candidate: Option<(&[u8], bool)>) -> bool {
-    matches!((baseline, candidate), (Some((old, _)), Some((new, _))) if old == new)
+pub(super) fn classify_file_content_review(
+    baseline: Option<&SnapshotEntryKind<'_>>,
+    candidate: Option<&SnapshotEntryKind<'_>>,
+) -> FileContentReviewKind {
+    let baseline_file = file_parts(baseline);
+    let candidate_file = file_parts(candidate);
+    if baseline_file.is_none() && candidate_file.is_none() {
+        return FileContentReviewKind::NonFile;
+    }
+    if matches!((baseline_file, candidate_file), (Some((old, _)), Some((new, _))) if old == new) {
+        return FileContentReviewKind::Unchanged;
+    }
+    let baseline_bytes = baseline_file.map_or(&[][..], |(bytes, _)| bytes);
+    let candidate_bytes = candidate_file.map_or(&[][..], |(bytes, _)| bytes);
+    if !is_model_text(baseline_bytes) || !is_model_text(candidate_bytes) {
+        FileContentReviewKind::UnavailableBinaryOrNonUtf8
+    } else {
+        FileContentReviewKind::CompleteTextPatch
+    }
 }
 
-pub(super) fn file_content_requires_standalone_audit(
-    baseline: Option<&VerifiedPackageSourceEntryKind>,
-    candidate: Option<&VerifiedPackageSourceEntryKind>,
-) -> bool {
-    let baseline = file_parts(baseline).map(|(bytes, _)| bytes);
-    let candidate = file_parts(candidate).map(|(bytes, _)| bytes);
-    let baseline_bytes = baseline.unwrap_or_default();
-    let candidate_bytes = candidate.unwrap_or_default();
-    baseline_bytes != candidate_bytes
-        && (!is_model_text(baseline_bytes) || !is_model_text(candidate_bytes))
-}
-
-fn is_model_text(bytes: &[u8]) -> bool {
+pub(super) fn is_model_text(bytes: &[u8]) -> bool {
     !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 
@@ -346,21 +419,21 @@ fn file_content_commitment(bytes: &[u8]) -> [u8; 32] {
     digest.finish()
 }
 
-fn file_parts(kind: Option<&VerifiedPackageSourceEntryKind>) -> Option<(&[u8], bool)> {
+fn file_parts<'source>(
+    kind: Option<&'source SnapshotEntryKind<'source>>,
+) -> Option<(&'source [u8], bool)> {
     match kind {
-        Some(VerifiedPackageSourceEntryKind::File { bytes, executable }) => {
-            Some((bytes, *executable))
-        }
+        Some(SnapshotEntryKind::File { bytes, executable }) => Some((bytes.as_ref(), *executable)),
         _ => None,
     }
 }
 
-const fn entry_kind_token(kind: Option<&VerifiedPackageSourceEntryKind>) -> &'static str {
+const fn entry_kind_token(kind: Option<&SnapshotEntryKind<'_>>) -> &'static str {
     match kind {
         None => "absent",
-        Some(VerifiedPackageSourceEntryKind::Directory) => "directory",
-        Some(VerifiedPackageSourceEntryKind::File { .. }) => "file",
-        Some(VerifiedPackageSourceEntryKind::Symlink { .. }) => "symlink",
+        Some(SnapshotEntryKind::Directory) => "directory",
+        Some(SnapshotEntryKind::File { .. }) => "file",
+        Some(SnapshotEntryKind::Symlink { .. }) => "symlink",
     }
 }
 
