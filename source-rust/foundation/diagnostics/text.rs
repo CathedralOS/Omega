@@ -106,12 +106,12 @@ fn write_diagnostic(
     diagnostic: &Diagnostic,
     message_byte_limit: usize,
 ) -> fmt::Result {
-    let severity = match diagnostic.severity {
-        DiagnosticSeverity::Error => "error",
-        DiagnosticSeverity::Warning => "warning",
-        DiagnosticSeverity::Note => "note",
+    let header_prefix = match diagnostic.severity {
+        DiagnosticSeverity::Error => "\n  error: ",
+        DiagnosticSeverity::Warning => "\n  warning: ",
+        DiagnosticSeverity::Note => "\n  note: ",
     };
-    write!(formatter, "\n  {severity}: ")?;
+    formatter.write_str(header_prefix)?;
     let message_bytes = diagnostic.message.as_bytes();
     let displayed_byte_count = message_bytes.len().min(message_byte_limit);
     write_escaped_literal_bytes(formatter, &message_bytes[..displayed_byte_count])?;
@@ -178,7 +178,8 @@ pub fn write_diagnostics(writer: &mut impl fmt::Write, diagnostics: &[Diagnostic
         if diagnostic_index > 0 {
             writer.write_char('\n')?;
         }
-        write!(writer, "{diagnostic}")?;
+        writer.write_str(diagnostic.severity.prefix())?;
+        writer.write_str(&diagnostic.message)?;
         write_location(writer, diagnostic)?;
     }
 

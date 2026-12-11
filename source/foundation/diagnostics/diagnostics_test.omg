@@ -247,4 +247,14 @@ machine test_bounded_escaped_diagnostics_and_bracketed_names(
     let bracketed_empty: |txt|::FormatOut = |txt|::write_bracketed_names(@name_pool[..], @two_spans[0u64..0u64], @mutable bufs.out[..], 0u64);
     let expected_empty: [u8; 2] = "[]";
     require_true(bracketed_empty.ok && bytes_eq(@bufs.out[..], bracketed_empty.next_pos, @expected_empty[..]));
+
+    // `write_comma_joined_names` and `write_error_in_context` 1:1 parity with `message.rs`.
+    let comma_two: |txt|::FormatOut = |txt|::write_comma_joined_names(@name_pool[..], @two_spans[..], @mutable bufs.out[..], 0u64);
+    let expected_comma_two: [u8; 11] = "alpha, beta";
+    require_true(comma_two.ok && bytes_eq(@bufs.out[..], comma_two.next_pos, @expected_comma_two[..]));
+    let comma_empty: |txt|::FormatOut = |txt|::write_comma_joined_names(@name_pool[..], @two_spans[0u64..0u64], @mutable bufs.out[..], 0u64);
+    require_true(comma_empty.ok && comma_empty.next_pos == 0u64);
+    let ctx_out: |txt|::FormatOut = |txt|::write_error_in_context("build", "missing file", @mutable bufs.out[..], 0u64);
+    let expected_ctx: [u8; 19] = "build: missing file";
+    require_true(ctx_out.ok && bytes_eq(@bufs.out[..], ctx_out.next_pos, @expected_ctx[..]));
 }
