@@ -4,6 +4,8 @@
 
 use decision.omg as dec;
 use compare.omg as cmp;
+use paths.omg as pth;
+use document.omg as doc;
 
 public data ReviewDecisionTestBufs {
     pad: u64;
@@ -312,4 +314,138 @@ public machine test_compare_rows_replacements_and_budget(
     mutable tight_budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(tight);
     let over: |cmp|::ReplacementsResult = |cmp|::compare_source_replacements(true, 10u64, 11u64, @old_b[..], @new_b[..], @mutable tight_budget);
     require_true(over.status == |cmp|::COMPARE_ERR_LIMIT_CHANGED_ROWS);
+}
+
+public machine test_shortest_dependency_paths_and_limits(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.pad = 2u64;
+    let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
+    mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
+
+    // Diamond graph (5 packages: 0=root, 1, 2, 3, 4=unreachable).
+    // Requester-sorted edges:
+    //   0 -> 1 (alias 10), 0 -> 2 (alias 20)
+    //   1 -> 3 (alias 30)
+    //   2 -> 3 (alias 40)   (second path to 3; BFS must pick 0 -> 1 -> 3)
+    mutable edges: [|pth|::DependencyEdge; 4] = [
+        |pth|::DependencyEdge {
+            requester_idx: 0u32,
+            selected_idx: 1u32,
+            purpose: 0u8,
+            dependency_index: 0u32,
+            alias_id: 10u64,
+            alias_bytes: 5u64
+        },
+        |pth|::DependencyEdge {
+            requester_idx: 0u32,
+            selected_idx: 2u32,
+            purpose: 0u8,
+            dependency_index: 1u32,
+            alias_id: 20u64,
+            alias_bytes: 5u64
+        },
+        |pth|::DependencyEdge {
+            requester_idx: 1u32,
+            selected_idx: 3u32,
+            purpose: 1u8,
+            dependency_index: 0u32,
+            alias_id: 30u64,
+            alias_bytes: 6u64
+        },
+        |pth|::DependencyEdge {
+            requester_idx: 2u32,
+            selected_idx: 3u32,
+            purpose: 0u8,
+            dependency_index: 0u32,
+            alias_id: 40u64,
+            alias_bytes: 6u64
+        }
+    ];
+    let tree: |pth|::ShortestPathTree = |pth|::build_shortest_path_tree(5u64, 0u32, @edges[..], @mutable budget);
+    require_true(tree.status == |pth|::PATH_OK);
+
+    // Root path has 0 steps.
+    let p0: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 0u32, @mutable budget);
+    require_true(p0.status == |pth|::PATH_OK && p0.steps_len == 0u64);
+
+    // Shortest canonical path to 3 is 0 -> 1 -> 3.
+    let p3: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 3u32, @mutable budget);
+    require_true(p3.status == |pth|::PATH_OK);
+    require_true(p3.steps_len == 2u64);
+    require_true(p3.steps[0u64].requester_idx == 0u32 && p3.steps[0u64].target_idx == 1u32 && p3.steps[0u64].alias_id == 10u64);
+    require_true(p3.steps[1u64].requester_idx == 1u32 && p3.steps[1u64].target_idx == 3u32 && p3.steps[1u64].alias_id == 30u64);
+
+    // Unreachable package 4 -> PATH_ERR_INVALID_SOURCE_PATH.
+    let p4: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 4u32, @mutable budget);
+    require_true(p4.status == |pth|::PATH_ERR_INVALID_SOURCE_PATH);
+
+    // Tight step limit (1 step) refuses 2-step path to 3.
+    mutable tight_lim: |cmp|::PackagePolicyChangeLimits = limits;
+    tight_lim.maximum_dependency_path_steps = 1u64;
+    mutable tight_b: |cmp|::ChangeBudget = |cmp|::new_change_budget(tight_lim);
+    let p3_lim: |pth|::ExtractedPathResult = |pth|::extract_dependency_path(@tree, @edges[..], 3u32, @mutable tight_b);
+    require_true(p3_lim.status == |pth|::PATH_ERR_LIMIT_STEPS);
+}
+
+public machine test_recover_review_document_and_tamper_refusals(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.pad = 3u64;
+    let fp: [u8; 32] = make_digest(7u8);
+    let root_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let row_subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(42u8) };
+    mutable specs: [|dec|::PackagePolicyChangeSubjectSpec; 2] = [
+        |dec|::PackagePolicyChangeSubjectSpec { subject: root_subj, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_subj, requires_decision: true }
+    ];
+    mutable tmpl_subjs: [|dec|::PackagePolicyDecisionSubject; 2] = [root_subj, row_subj];
+
+    let tmpl: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role pending\ndecision row 2a pending\n";
+    let ok_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
+    let r_ok: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], ok_doc, 4096u64);
+    require_true(r_ok.status == |doc|::DOC_OK);
+    require_true(r_ok.resolution.decisions_len == 2u64);
+    require_true(r_ok.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+    require_true(r_ok.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
+    require_true(!|dec|::all_required_changes_accepted(@r_ok.resolution));
+
+    // Pending decision -> DOC_ERR_UNRESOLVED_DECISION naming first pending subject (`row_subj`).
+    let pend_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a pending\n";
+    let r_pend: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], pend_doc, 4096u64);
+    require_true(r_pend.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
+    require_true(|dec|::subject_eq(r_pend.unresolved_subject, row_subj));
+
+    // Altered comparison line -> DOC_ERR_DECISION_FAILED with DECISION_ERR_WRONG_COMPARISON.
+    let stale_doc: @[u8] = "omega-package-review 1\ncomparison 99\nfinding a\ndecision root-role accept\ndecision row 2a accept\n";
+    let r_stale: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], stale_doc, 4096u64);
+    require_true(r_stale.status == |doc|::DOC_ERR_DECISION_FAILED);
+    require_true(r_stale.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
+
+    // Tampered finding line -> DOC_ERR_CHANGED_FINDINGS.
+    let tam_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding X\ndecision root-role accept\ndecision row 2a accept\n";
+    let r_tam: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], tam_doc, 4096u64);
+    require_true(r_tam.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
+
+    // Invalid decision token -> DOC_ERR_INVALID_DECISION.
+    let bad_tok: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role maybe\ndecision row 2a accept\n";
+    let r_bad: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], bad_tok, 4096u64);
+    require_true(r_bad.status == |doc|::DOC_ERR_INVALID_DECISION);
+
+    // Byte limit exceeded -> DOC_ERR_BYTE_LIMIT.
+    let r_lim: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], ok_doc, 16u64);
+    require_true(r_lim.status == |doc|::DOC_ERR_BYTE_LIMIT);
+
+    // Missing trailing newline or CR -> DOC_ERR_CHANGED_FINDINGS.
+    let no_nl: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject";
+    let r_nl: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], no_nl, 4096u64);
+    require_true(r_nl.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
 }
