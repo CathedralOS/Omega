@@ -162,7 +162,6 @@ public machine evaluate_predicate_nodes(
     allow_bool_cmp: bool
 ) -> EvalScalarResult
     requires leaf_present.length == leaf_values.length
-    terminates?
 {
     mutable st_kind: [u8; 64];
     mutable st_ref: [u32; 64];
@@ -193,16 +192,16 @@ public machine evaluate_predicate_nodes(
         active: @[u32; 64],
         len: u64,
         target: u32,
-        i: u64
+        active_index: u64
     ) -> bool
-        requires i <= len && len <= 64u64
-        terminates?
+        requires active_index <= len && len <= 64u64
+        terminates by len - active_index
     {
-        transition i < len {
+        transition active_index < len {
             true ->
-                match active[i] == target {
+                match active[active_index] == target {
                     true -> true,
-                    _ -> active_contains(active, len, target, i + 1u64)
+                    _ -> active_contains(active, len, target, active_index + 1u64)
                 },
             _ -> false
         }
@@ -226,7 +225,7 @@ public machine evaluate_predicate_nodes(
     ) -> EvalScalarResult
         requires sp <= 64u64 && ap <= 64u64 && fuel <= 512u64
         requires leaf_present.length == leaf_values.length
-        terminates?
+        terminates by 512u64 - fuel
     {
         transition sp > 0u64 && fuel < 512u64 {
             true -> {

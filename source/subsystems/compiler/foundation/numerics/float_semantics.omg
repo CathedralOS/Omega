@@ -307,9 +307,7 @@ public machine predicate_ordered_interval(
 machine bytes_eq_slice(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         false -> false,
         true -> eq_loop(a, b, 0u64)
@@ -318,16 +316,16 @@ machine bytes_eq_slice(
     machine eq_loop(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        match i < a.length {
+        match byte_index < a.length {
             false -> true,
             true ->
-                match a[i] == b[i] {
-                    true -> eq_loop(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> eq_loop(a, b, byte_index + 1u64),
                     false -> false
                 }
         }
@@ -337,9 +335,7 @@ machine bytes_eq_slice(
 // Mirrors `FloatSemanticValueKind::from_spelling`.
 public machine value_kind_from_spelling(
     spelling: @[u8]
-) -> OptValueKind
-    terminates?
-{
+) -> OptValueKind {
     let k_fmt: [u8; 11] = "FloatFormat";
     let k_mean: [u8; 12] = "FloatMeaning";
     let k_cls: [u8; 10] = "FloatClass";
@@ -505,9 +501,7 @@ machine write_fixed_op_name_part1(
     row: u8,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let n0: [u8; 3] = "add";
     let n1: [u8; 8] = "subtract";
     let n2: [u8; 8] = "multiply";
@@ -563,9 +557,7 @@ machine write_fixed_op_name_part2(
     row: u8,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let n23: [u8; 15] = "add_toward_zero";
     let n24: [u8; 19] = "add_toward_positive";
     let n25: [u8; 19] = "add_toward_negative";
@@ -611,9 +603,7 @@ public machine fixed_op_write_name(
     row: u8,
     out: @mutable [u8],
     pos: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     match row <= 22u8 {
         true -> write_fixed_op_name_part1(row, out, pos),
         false -> write_fixed_op_name_part2(row, out, pos)
@@ -622,22 +612,24 @@ public machine fixed_op_write_name(
 
 machine find_fixed_op_loop(
     name: @[u8],
-    row: u8,
+    row_index: u64,
     scratch: @mutable [u8]
 ) -> u8
-    terminates?
+    requires row_index <= 41u64
+    terminates by 41u64 - row_index
 {
-    match row < FLOAT_SEMANTIC_FIXED_OP_COUNT {
+    match row_index < 41u64 {
         false -> NO_FIXED_OP,
         true -> {
+            let row: u8 = row_index as u8;
             let wr: |cb|::WriteResult = fixed_op_write_name(row, scratch, 0u64);
             match wr.ok && wr.next_pos <= scratch.length {
                 true ->
                     match bytes_eq_slice(name, @scratch[..wr.next_pos]) {
                         true -> row,
-                        false -> find_fixed_op_loop(name, row + 1u8, scratch)
+                        false -> find_fixed_op_loop(name, row_index + 1u64, scratch)
                     },
-                false -> find_fixed_op_loop(name, row + 1u8, scratch)
+                false -> find_fixed_op_loop(name, row_index + 1u64, scratch)
             }
         }
     }
@@ -646,19 +638,15 @@ machine find_fixed_op_loop(
 // Looks up a fixed catalog operation by source name (`0..41`, or `NO_FIXED_OP`).
 public machine fixed_op_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable scratch: [u8; 40];
-    find_fixed_op_loop(name, 0u8, @mutable scratch[..])
+    find_fixed_op_loop(name, 0u64, @mutable scratch[..])
 }
 
 machine hash_value_kind(
     enc: @mutable |dde|::DomainDigestEncoder,
     kind: FloatSemanticValueKind
-)
-    terminates?
-{
+) {
     let s_fmt: [u8; 11] = "FloatFormat";
     let s_mean: [u8; 12] = "FloatMeaning";
     let s_cls: [u8; 10] = "FloatClass";
@@ -684,9 +672,7 @@ machine hash_value_kind(
 public machine float_semantic_contract_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     op: FloatSemanticOpIdentity
-) -> FloatSemanticContractIdentity
-    terminates?
-{
+) -> FloatSemanticContractIdentity {
     let domain: [u8; 29] = [
         112u8,
         115u8,

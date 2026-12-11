@@ -14,9 +14,7 @@ const NAME_TRAPPING: [u8; 8] = "Trapping";
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -25,15 +23,15 @@ machine bytes_eq(
     machine cmp_loop(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp_loop(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> cmp_loop(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -43,9 +41,7 @@ machine bytes_eq(
 
 public machine arith_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match bytes_eq(name, @NAME_WRAPPING[..]) {
         true -> ARITH_WRAPPING,
         _ ->

@@ -121,7 +121,6 @@ public machine evaluate_integer_bounds(
     obs_values: @[i64]
 ) -> BoundsEvalResult
     requires obs_present.length == obs_values.length
-    terminates?
 {
     mutable st_low: [i64; 64];
     mutable st_high: [i64; 64];
@@ -131,17 +130,17 @@ public machine evaluate_integer_bounds(
         steps: @[IntegerBoundStep],
         obs_present: @[bool],
         obs_values: @[i64],
-        i: u64,
+        step_index: u64,
         st_low: @mutable [i64; 64],
         st_high: @mutable [i64; 64],
         sp: u64
     ) -> BoundsEvalResult
-        requires i <= steps.length && sp <= BOUNDS_STACK_MAX && obs_present.length == obs_values.length
-        terminates?
+        requires step_index <= steps.length && sp <= BOUNDS_STACK_MAX && obs_present.length == obs_values.length
+        terminates by steps.length - step_index
     {
-        transition i < steps.length {
+        transition step_index < steps.length {
             true -> {
-                let s: IntegerBoundStep = steps[i];
+                let s: IntegerBoundStep = steps[step_index];
                 match s.kind {
                     0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
                     1u8 ->
@@ -152,7 +151,7 @@ public machine evaluate_integer_bounds(
                                     true -> {
                                         st_low[sp] = s.low;
                                         st_high[sp] = s.high;
-                                        eval_loop(steps, obs_present, obs_values, i + 1u64, st_low, st_high, sp + 1u64)
+                                        eval_loop(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp + 1u64)
                                     },
                                     _ -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
                                 }
@@ -166,7 +165,7 @@ public machine evaluate_integer_bounds(
                                         let v: i64 = obs_values[oi];
                                         st_low[sp] = v;
                                         st_high[sp] = v;
-                                        eval_loop(steps, obs_present, obs_values, i + 1u64, st_low, st_high, sp + 1u64)
+                                        eval_loop(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp + 1u64)
                                     },
                                     _ -> BoundsEvalResult { status: BOUNDS_ERR_OVERFLOW, low: 0i64, high: 0i64 }
                                 },
@@ -190,7 +189,7 @@ public machine evaluate_integer_bounds(
                                     true -> {
                                         st_low[sp - 2u64] = res.low;
                                         st_high[sp - 2u64] = res.high;
-                                        eval_loop(steps, obs_present, obs_values, i + 1u64, st_low, st_high, sp - 1u64)
+                                        eval_loop(steps, obs_present, obs_values, step_index + 1u64, st_low, st_high, sp - 1u64)
                                     },
                                     _ -> res
                                 }
