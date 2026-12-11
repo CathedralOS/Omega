@@ -18,25 +18,12 @@ use crate::resolution::graph::{
 };
 use crate::resolution::source::{CatalogInput, PackageSourceNavigation};
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::iter::once;
-
-type CatalogCoordinateKey = (CatalogObserver, Option<usize>, DependencyPurpose, usize);
 
 impl CanonicalCatalogDependency {
     fn coordinate(&self) -> (&CatalogObserver, Option<usize>, DependencyPurpose, usize) {
         (
             &self.observer,
-            self.preparation.as_ref().map(|stage| stage.ordinal),
-            self.purpose,
-            self.ordinal,
-        )
-    }
-
-    fn owned_coordinate(&self) -> CatalogCoordinateKey {
-        (
-            self.observer.clone(),
             self.preparation.as_ref().map(|stage| stage.ordinal),
             self.purpose,
             self.ordinal,
@@ -49,7 +36,7 @@ fn record_catalog_inputs<'a>(
     inputs: &'a [CatalogInput],
     target_profile: target::TargetProfile,
     limits: Limits,
-    dependencies: &mut BTreeMap<CatalogCoordinateKey, CanonicalCatalogDependency>,
+    dependencies: &mut Vec<CanonicalCatalogDependency>,
     pending: &mut Vec<&'a ResolvedPackageSourceClosure>,
 ) -> Result<(), Error> {
     for input in inputs {
@@ -67,21 +54,31 @@ fn record_catalog_inputs<'a>(
             max_reach: input.request.max_reach.clone(),
             provider,
         };
-        let key = dependency.owned_coordinate();
-        let current_count = dependencies.len();
-        match dependencies.entry(key) {
-            Entry::Occupied(existing) => {
-                if existing.get() != &dependency {
+        let coordinate = dependency.coordinate();
+        if dependencies
+            .last()
+            .is_none_or(|last| last.coordinate() < coordinate)
+        {
+            if dependencies.len() >= limits.maximum_dependency_requests {
+                return Err(Error::new("catalog execution exceeds its dependency limit"));
+            }
+            dependencies.push(dependency);
+            pending.push(&graph.closure);
+            continue;
+        }
+        match dependencies.binary_search_by(|existing| existing.coordinate().cmp(&coordinate)) {
+            Ok(existing_index) => {
+                if dependencies[existing_index] != dependency {
                     return Err(Error::new(
                         "catalog observations disagree on executed source custody",
                     ));
                 }
             }
-            Entry::Vacant(slot) => {
-                if current_count >= limits.maximum_dependency_requests {
+            Err(insert_index) => {
+                if dependencies.len() >= limits.maximum_dependency_requests {
                     return Err(Error::new("catalog execution exceeds its dependency limit"));
                 }
-                slot.insert(dependency);
+                dependencies.insert(insert_index, dependency);
                 pending.push(&graph.closure);
             }
         }
@@ -94,8 +91,7 @@ pub(super) fn project(
     limits: Limits,
 ) -> Result<Vec<CanonicalCatalogDependency>, Error> {
     let mut pending = vec![target.source_closure()];
-    let mut dependencies: BTreeMap<CatalogCoordinateKey, CanonicalCatalogDependency> =
-        BTreeMap::new();
+    let mut dependencies: Vec<CanonicalCatalogDependency> = Vec::new();
     let mut position = 0;
     while let Some(closure) = pending.get(position).copied() {
         position += 1;
@@ -137,7 +133,7 @@ pub(super) fn project(
             }
         }
     }
-    Ok(dependencies.into_values().collect())
+    Ok(dependencies)
 }
 
 fn collect_anchored_member_pairs<'a>(

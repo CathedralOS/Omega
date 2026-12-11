@@ -669,32 +669,20 @@ machine project_catalog_dependencies_loop(
                 false -> CatalogProjectionSummary { status: CAT_OK, projected_count: projected_count },
                 true -> {
                     let candidate: ProjectedCatalogDependency = observations[observation_index];
-                    let search: CoordinateSearchResult = binary_search_projected_coordinate_loop(projected, candidate, 0u64, projected_count, 17u64);
-                    transition (search.found) {
-                        true -> {
-                            transition (search.slot_index < 16u64 && projected[search.slot_index].custody_digest == candidate.custody_digest) {
-                                true ->
-                                    project_catalog_dependencies_loop(
-                                        observations,
-                                        observation_count,
-                                        observation_index + 1u64,
-                                        maximum_dependency_requests,
-                                        projected,
-                                        projected_count,
-                                        fuel - 1u64
-                                    ),
-                                false -> CatalogProjectionSummary {
-                                        status: CAT_ERR_OBSERVATION_DISAGREES,
-                                        projected_count: projected_count
-                                    }
+                    let append_tail: bool = match projected_count == 0u64 {
+                        true -> true,
+                        false ->
+                            match projected_count <= 16u64 {
+                                true -> compare_projected_coordinate(projected[projected_count - 1u64], candidate) == COMPARE_LESS,
+                                false -> false
                             }
-                        },
-                        false -> {
-                            transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
+                    };
+                    transition (append_tail) {
+                        true -> {
+                            transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64) {
                                 true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
                                 false -> {
-                                    shift_projected_right_loop(projected, search.slot_index, projected_count, 17u64);
-                                    projected[search.slot_index] = candidate;
+                                    projected[projected_count] = candidate;
                                     project_catalog_dependencies_loop(
                                         observations,
                                         observation_count,
@@ -704,6 +692,47 @@ machine project_catalog_dependencies_loop(
                                         projected_count + 1u64,
                                         fuel - 1u64
                                     )
+                                }
+                            }
+                        },
+                        false -> {
+                            let search: CoordinateSearchResult = binary_search_projected_coordinate_loop(projected, candidate, 0u64, projected_count, 17u64);
+                            transition (search.found) {
+                                true -> {
+                                    transition (search.slot_index < 16u64 && projected[search.slot_index].custody_digest == candidate.custody_digest) {
+                                        true ->
+                                            project_catalog_dependencies_loop(
+                                                observations,
+                                                observation_count,
+                                                observation_index + 1u64,
+                                                maximum_dependency_requests,
+                                                projected,
+                                                projected_count,
+                                                fuel - 1u64
+                                            ),
+                                        false -> CatalogProjectionSummary {
+                                                status: CAT_ERR_OBSERVATION_DISAGREES,
+                                                projected_count: projected_count
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    transition (projected_count >= maximum_dependency_requests || projected_count >= 16u64 || search.slot_index > projected_count) {
+                                        true -> CatalogProjectionSummary { status: CAT_ERR_REQ_LIMIT, projected_count: projected_count },
+                                        false -> {
+                                            shift_projected_right_loop(projected, search.slot_index, projected_count, 17u64);
+                                            projected[search.slot_index] = candidate;
+                                            project_catalog_dependencies_loop(
+                                                observations,
+                                                observation_count,
+                                                observation_index + 1u64,
+                                                maximum_dependency_requests,
+                                                projected,
+                                                projected_count + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
