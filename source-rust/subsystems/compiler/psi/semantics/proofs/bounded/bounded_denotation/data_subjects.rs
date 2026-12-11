@@ -172,20 +172,6 @@ impl Denotation {
             ))
     }
 
-    /// `rec (λ _. motive) branches subject`, with the branch of each case
-    /// built from the case's position.
-    fn analyze(
-        &mut self,
-        place: PlaceId,
-        motive: TermHandle,
-        body: impl FnMut(&mut Self, &PlainData, usize) -> Result<TermHandle, BoundedDenotationError>,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        let (declared, subject) = self.declared(place).expect("a declared sum input");
-        let (data, entry) = (declared.data.clone(), declared.entry);
-        let subject = self.constant(subject);
-        self.analyze_at(&data, entry, motive, body, subject)
-    }
-
     /// The same analysis of `scrutinee`, any term of the sum. Each branch
     /// body must be closed but for the case's own fields.
     fn analyze_at(
@@ -271,10 +257,13 @@ impl Denotation {
                 "a case exhaustion of other than a theorem's sum input",
             ));
         };
-        let tested = cases
-            .iter()
-            .map(|case| Self::case_position(declared, *case))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut tested = Vec::with_capacity(cases.len());
+        let mut case_to_disjunct = vec![usize::MAX; declared.data.cases()];
+        for (j, case) in cases.iter().enumerate() {
+            let pos = Self::case_position(declared, *case)?;
+            tested.push(pos);
+            case_to_disjunct[pos] = j;
+        }
         let (data, entry) = (declared.data.clone(), declared.entry);
         if tested.len() != data.cases() {
             return Err(BoundedDenotationError::ProofEvidence(
@@ -301,14 +290,11 @@ impl Denotation {
         };
         let ty = self.constant(entry);
         let motive = self.lam(ty, family);
+        let zero_refl = self.refl(self.two, self.two_zero);
         let mut branches = Vec::with_capacity(count);
-        for case in 0..count {
-            let index = tested
-                .iter()
-                .position(|&at| at == case)
-                .expect("every case is tested once");
-            let mut proof = self.refl(self.two, self.two_zero);
-            proof = self.inject(count, index, proof);
+        for (case, &index) in case_to_disjunct.iter().enumerate() {
+            debug_assert!(index < count, "every case is tested once");
+            let proof = self.inject(count, index, zero_refl);
             let value = data.case_value(&mut self.arena, entry, case, 0);
             let at = self.app(motive, value);
             let body = self.ascribe(at, proof);
@@ -319,19 +305,19 @@ impl Denotation {
     }
 
     /// The injection of `proof` at disjunct `index` of `count`.
-    fn inject(&mut self, count: usize, index: usize, proof: TermHandle) -> TermHandle {
+    fn inject(&mut self, count: usize, index: usize, mut proof: TermHandle) -> TermHandle {
         if count == 1 {
             return proof;
         }
         // `index` ones lead to the disjunct, and a zero picks it unless it
         // is the last.
-        let mut tags = vec![self.two_one; index];
         if index + 1 < count {
-            tags.push(self.two_zero);
+            proof = self.pair(self.two_zero, proof);
         }
-        tags.into_iter()
-            .rev()
-            .fold(proof, |inner, tag| self.pair(tag, inner))
+        for _ in 0..index {
+            proof = self.pair(self.two_one, proof);
+        }
+        proof
     }
 
     /// A payload read `Case(c), Field(f)` of a sum input: the field in its
@@ -349,7 +335,7 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        let Some((declared, _)) = self.declared(*root) else {
+        let Some((declared, subject)) = self.declared(*root) else {
             return Ok(None);
         };
         let [
@@ -373,6 +359,7 @@ impl Denotation {
                 "a sum input's read is not at its field's scalar carrier",
             ));
         }
+        let (data, entry) = (declared.data.clone(), declared.entry);
         let carrier = self.payload(*scalar_type)?;
         let zero = match scalar_type {
             ScalarType::Boolean => self.two_zero,
@@ -386,13 +373,20 @@ impl Denotation {
             }
             _ => self.math_literal(BigInt::from(0))?,
         };
-        let value = self.analyze(*root, carrier, |s, data, case| {
-            Ok(if case == read {
-                data.field(&mut s.arena, case, position as u32, 0)
-            } else {
-                zero
-            })
-        })?;
+        let scrutinee = self.constant(subject);
+        let value = self.analyze_at(
+            &data,
+            entry,
+            carrier,
+            |s, data, case| {
+                Ok(if case == read {
+                    data.field(&mut s.arena, case, position as u32, 0)
+                } else {
+                    zero
+                })
+            },
+            scrutinee,
+        )?;
         Ok(Some(value))
     }
 
@@ -401,6 +395,9 @@ impl Denotation {
         &mut self,
         prop: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if self.data.subjects.is_empty() {
+            return Ok(None);
+        }
         let Proposition::DeclarationIdentity(identity) = prop else {
             return Ok(None);
         };
