@@ -1,0 +1,447 @@
+// Pure-Omega port of typed-trees domain declaration authority/theory predicates,
+// transparent alias expansion with 3-state cycle detection, and scoped static
+// argument closure checks.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/domain.rs`
+
+public const PLAN_UNEVALUATED: u8 = 0u8;
+public const PLAN_CHECKED: u8 = 1u8;
+public const PLAN_UNJUDGED: u8 = 2u8;
+
+public const ISSUANCE_UNRESTRICTED: u8 = 0u8;
+public const ISSUANCE_ONLY: u8 = 1u8;
+public const ISSUANCE_PLANNED: u8 = 2u8;
+
+public const VISIT_UNSEEN: u8 = 0u8;
+public const VISIT_ACTIVE: u8 = 1u8;
+public const VISIT_COMPLETE: u8 = 2u8;
+
+public const EXPAND_OK: u8 = 0u8;
+public const EXPAND_CYCLE: u8 = 1u8;
+public const EXPAND_EMPTY_ALIAS: u8 = 2u8;
+public const EXPAND_CAPACITY: u8 = 3u8;
+
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_TYPE_PARAM: u8 = 1u8;
+public const SYM_MACHINE_PARAM: u8 = 2u8;
+public const SYM_CONFORMANCE_PARAM: u8 = 3u8;
+public const SYM_PROPOSITION_PARAM: u8 = 4u8;
+public const SYM_VALUE_PARAM: u8 = 5u8;
+public const SYM_LOCAL: u8 = 6u8;
+
+public data AccessPolicyPacket [copy] {
+    present: bool;
+    plan_kind: u8;
+    requires_observation_backing: bool;
+    boundary_reach_count: u64;
+    issuance_is_only: bool;
+    has_operation_rules: bool;
+}
+
+public data DomainTheoryPacket [copy] {
+    predicate_present: bool;
+    facts_empty: bool;
+    operators_empty: bool;
+    has_alias: bool;
+    has_classification: bool;
+    semantic_roles_empty: bool;
+    has_cleanup_selection: bool;
+    content_projections_empty: bool;
+    policy: AccessPolicyPacket;
+}
+
+public data AliasNode [copy] {
+    is_alias: bool;
+    child_start: u64;
+    child_end: u64;
+}
+
+public data AliasExpandOutcome [copy] {
+    status: u8;
+    leaf_count: u64;
+}
+
+public data ScopeSlice [copy] {
+    found: bool;
+    subst_end: u64;
+    starts_end: u64;
+}
+
+// 1:1 port of `DomainAccessPolicy::plan_without_supply` eligibility.
+public machine policy_has_plan_without_supply(
+    policy: AccessPolicyPacket
+) -> bool
+    reaches none
+{
+    policy.present && policy.plan_kind == PLAN_CHECKED && !policy.requires_observation_backing && policy.boundary_reach_count == 0u64
+}
+
+// 1:1 port of `DomainDefinition::issuance`.
+public machine domain_issuance(
+    policy: AccessPolicyPacket
+) -> u8
+    reaches none
+{
+    match policy.present {
+        false -> ISSUANCE_UNRESTRICTED,
+        true ->
+            match policy_has_plan_without_supply(policy) {
+                false -> ISSUANCE_PLANNED,
+                true ->
+                    match policy.issuance_is_only {
+                        true -> ISSUANCE_ONLY,
+                        false -> ISSUANCE_UNRESTRICTED
+                    }
+            }
+    }
+}
+
+// 1:1 port of `DomainDefinition::has_complete_predicate_theory`.
+public machine has_complete_predicate_theory(
+    d: DomainTheoryPacket
+) -> bool
+    reaches none
+{
+    (!d.predicate_present || !d.facts_empty) && d.operators_empty && !d.has_alias && !d.has_classification && d.semantic_roles_empty && !d.has_cleanup_selection
+}
+
+// 1:1 port of `DomainDefinition::has_complete_empty_theory`.
+public machine has_complete_empty_theory(
+    d: DomainTheoryPacket
+) -> bool
+    reaches none
+{
+    has_complete_predicate_theory(d) && !d.predicate_present && d.facts_empty
+}
+
+// 1:1 port of `DomainDefinition::requires_result_membership`.
+public machine requires_result_membership(
+    d: DomainTheoryPacket
+) -> bool
+    reaches none
+{
+    !d.content_projections_empty || d.policy.present
+}
+
+// 1:1 port of `DomainDefinition::requires_access_retention`.
+public machine requires_access_retention(
+    policy: AccessPolicyPacket
+) -> bool
+    reaches none
+{
+    match policy.present {
+        false -> false,
+        true ->
+            match policy.plan_kind == PLAN_CHECKED {
+                true -> policy.has_operation_rules,
+                false -> true
+            }
+    }
+}
+
+// 1:1 port of `index_argument_is_in_scope` scope_starts monotonicity validation.
+machine check_monotone_step(
+    starts: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= starts.length
+    requires starts.length <= 1000000u64
+    reaches none
+    terminates by starts.length - idx
+{
+    match idx + 1u64 >= starts.length {
+        true -> true,
+        false ->
+            match starts[idx] > starts[idx + 1u64] {
+                true -> false,
+                false -> check_monotone_step(starts, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_scope_starts(
+    scope_starts: @[u64],
+    substitutions_len: u64
+) -> bool
+    requires scope_starts.length <= 1000000u64
+    reaches none
+{
+    match scope_starts.length == 0u64 {
+        true -> true,
+        false ->
+            match scope_starts[0u64] != 0u64 {
+                true -> false,
+                false ->
+                    match scope_starts[scope_starts.length - 1u64] > substitutions_len {
+                        true -> false,
+                        false -> check_monotone_step(scope_starts, 0u64)
+                    }
+            }
+    }
+}
+
+machine upper_bound_u64(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= values.length
+    requires len <= values.length - lo
+    ensures result <= values.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] <= target {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= values.length && right_len <= values.length - right_lo {
+                                        true -> upper_bound_u64(values, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> upper_bound_u64(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(log S) frame slicing for `StaticArgumentClosure::extend`.
+public machine outer_frame_for_position(
+    scope_starts: @[u64],
+    position: u64
+) -> ScopeSlice
+    reaches none
+{
+    let part: u64 = upper_bound_u64(scope_starts, position, 0u64, scope_starts.length);
+    match part == 0u64 {
+        true -> ScopeSlice { found: false, subst_end: 0u64, starts_end: 0u64 },
+        false -> {
+            let frame: u64 = part - 1u64;
+            ScopeSlice {
+                found: true,
+                subst_end: scope_starts[frame],
+                starts_end: frame
+            }
+        }
+    }
+}
+
+// Single-kind check mirroring `StaticArgumentClosure::extend`.
+public machine unbound_symbol_opens_closure(
+    kind: u8,
+    is_rigid: bool
+) -> bool
+    reaches none
+{
+    match kind == SYM_TYPE_PARAM || kind == SYM_MACHINE_PARAM {
+        true -> !is_rigid,
+        false -> kind == SYM_CONFORMANCE_PARAM || kind == SYM_PROPOSITION_PARAM || kind == SYM_VALUE_PARAM || kind == SYM_LOCAL
+    }
+}
+
+machine contains_u64(
+    items: @[u64],
+    len: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length
+    requires idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine push_children_rev(
+    children: @[u64],
+    start: u64,
+    pos: u64,
+    stack_nodes: @mutable [u64],
+    stack_is_finish: @mutable [u8],
+    sp: u64
+) -> u64
+    requires start <= pos
+    requires pos <= children.length
+    requires stack_nodes.length == stack_is_finish.length
+    requires sp <= stack_nodes.length
+    requires stack_nodes.length <= 1000000u64
+    reaches none
+    terminates by pos - start
+{
+    match pos == start {
+        true -> sp,
+        false -> {
+            let cap: u64 = stack_nodes.length;
+            match sp == cap {
+                true -> cap + 1u64,
+                false -> {
+                    let prev: u64 = pos - 1u64;
+                    stack_nodes[sp] = children[prev];
+                    stack_is_finish[sp] = 0u8;
+                    push_children_rev(children, start, prev, stack_nodes, stack_is_finish, sp + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine expand_alias_step(
+    nodes: @[AliasNode],
+    children: @[u64],
+    visited: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_is_finish: @mutable [u8],
+    sp: u64,
+    leaves: @mutable [u64],
+    leaf_len: u64,
+    fuel: u64
+) -> AliasExpandOutcome
+    requires visited.length == nodes.length
+    requires stack_nodes.length == stack_is_finish.length
+    requires sp <= stack_nodes.length
+    requires stack_nodes.length <= 1000000u64
+    requires leaf_len <= leaves.length
+    requires leaves.length <= 1000000u64
+    reaches none
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> AliasExpandOutcome { status: EXPAND_OK, leaf_count: leaf_len },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let node_id: u64 = stack_nodes[next_sp];
+            let is_finish: u8 = stack_is_finish[next_sp];
+            match node_id >= nodes.length {
+                true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
+                false ->
+                    match is_finish == 1u8 {
+                        true -> {
+                            visited[node_id] = VISIT_COMPLETE;
+                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64)
+                        },
+                        false -> {
+                            let node: AliasNode = nodes[node_id];
+                            match node.is_alias {
+                                false ->
+                                    match contains_u64(leaves, leaf_len, node_id, 0u64) {
+                                        true ->
+                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64),
+                                        false ->
+                                            match leaf_len == leaves.length {
+                                                true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
+                                                false -> {
+                                                    leaves[leaf_len] = node_id;
+                                                    expand_alias_step(
+                                                        nodes,
+                                                        children,
+                                                        visited,
+                                                        stack_nodes,
+                                                        stack_is_finish,
+                                                        next_sp,
+                                                        leaves,
+                                                        leaf_len + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                    },
+                                true -> {
+                                    let state: u8 = visited[node_id];
+                                    match state == VISIT_COMPLETE {
+                                        true ->
+                                            expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, next_sp, leaves, leaf_len, fuel - 1u64),
+                                        false ->
+                                            match state == VISIT_ACTIVE {
+                                                true -> AliasExpandOutcome { status: EXPAND_CYCLE, leaf_count: leaf_len },
+                                                false ->
+                                                    match node.child_start >= node.child_end || node.child_end > children.length {
+                                                        true -> AliasExpandOutcome { status: EXPAND_EMPTY_ALIAS, leaf_count: leaf_len },
+                                                        false -> {
+                                                            visited[node_id] = VISIT_ACTIVE;
+                                                            let stack_cap: u64 = stack_nodes.length;
+                                                            stack_nodes[next_sp] = node_id;
+                                                            stack_is_finish[next_sp] = 1u8;
+                                                            let pushed_sp: u64 = push_children_rev(
+                                                                children,
+                                                                node.child_start,
+                                                                node.child_end,
+                                                                stack_nodes,
+                                                                stack_is_finish,
+                                                                next_sp + 1u64
+                                                            );
+                                                            match pushed_sp > stack_cap {
+                                                                true -> AliasExpandOutcome { status: EXPAND_CAPACITY, leaf_count: leaf_len },
+                                                                false ->
+                                                                    expand_alias_step(
+                                                                        nodes,
+                                                                        children,
+                                                                        visited,
+                                                                        stack_nodes,
+                                                                        stack_is_finish,
+                                                                        pushed_sp,
+                                                                        leaves,
+                                                                        leaf_len,
+                                                                        fuel - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `expanded_alias_members` 3-state DFS with deduplicated leaves.
+public machine expand_alias_members(
+    root: u64,
+    nodes: @[AliasNode],
+    children: @[u64],
+    visited: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_is_finish: @mutable [u8],
+    leaves: @mutable [u64]
+) -> AliasExpandOutcome
+    requires visited.length == nodes.length
+    requires stack_nodes.length == stack_is_finish.length
+    requires stack_nodes.length >= 1u64
+    requires stack_nodes.length <= 1000000u64
+    requires leaves.length >= 1u64
+    requires leaves.length <= 1000000u64
+    reaches none
+{
+    stack_nodes[0u64] = root;
+    stack_is_finish[0u64] = 0u8;
+    expand_alias_step(nodes, children, visited, stack_nodes, stack_is_finish, 1u64, leaves, 0u64, 256u64)
+}

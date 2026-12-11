@@ -1,0 +1,171 @@
+use domain_declarations.omg as dom;
+
+public trait DomainDeclarationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_theory_authority_and_scope_closure()
+    satisfies DomainDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_policy: |dom|::AccessPolicyPacket = |dom|::AccessPolicyPacket {
+        present: false,
+        plan_kind: |dom|::PLAN_UNEVALUATED,
+        requires_observation_backing: false,
+        boundary_reach_count: 0u64,
+        issuance_is_only: false,
+        has_operation_rules: false
+    };
+    let empty_theory: |dom|::DomainTheoryPacket = |dom|::DomainTheoryPacket {
+        predicate_present: false,
+        facts_empty: true,
+        operators_empty: true,
+        has_alias: false,
+        has_classification: false,
+        semantic_roles_empty: true,
+        has_cleanup_selection: false,
+        content_projections_empty: true,
+        policy: no_policy
+    };
+    require_true(|dom|::has_complete_empty_theory(empty_theory));
+    require_true(!|dom|::requires_result_membership(empty_theory));
+    require_true(!|dom|::requires_access_retention(no_policy));
+    require_true(|dom|::domain_issuance(no_policy) == |dom|::ISSUANCE_UNRESTRICTED);
+
+    let checked_only: |dom|::AccessPolicyPacket = |dom|::AccessPolicyPacket {
+        present: true,
+        plan_kind: |dom|::PLAN_CHECKED,
+        requires_observation_backing: false,
+        boundary_reach_count: 0u64,
+        issuance_is_only: true,
+        has_operation_rules: true
+    };
+    require_true(|dom|::domain_issuance(checked_only) == |dom|::ISSUANCE_ONLY);
+    require_true(|dom|::requires_access_retention(checked_only));
+
+    let needs_backing: |dom|::AccessPolicyPacket = |dom|::AccessPolicyPacket {
+        present: true,
+        plan_kind: |dom|::PLAN_CHECKED,
+        requires_observation_backing: true,
+        boundary_reach_count: 0u64,
+        issuance_is_only: false,
+        has_operation_rules: false
+    };
+    require_true(|dom|::domain_issuance(needs_backing) == |dom|::ISSUANCE_PLANNED);
+    require_true(!|dom|::requires_access_retention(needs_backing));
+
+    let starts: [u64; 3] = [0u64, 2u64, 5u64];
+    require_true(|dom|::validate_scope_starts(@starts[..], 7u64));
+    require_true(!|dom|::validate_scope_starts(@starts[..], 4u64));
+
+    let slice: |dom|::ScopeSlice = |dom|::outer_frame_for_position(@starts[..], 3u64);
+    require_true(slice.found && slice.subst_end == 2u64 && slice.starts_end == 1u64);
+
+    require_true(!|dom|::unbound_symbol_opens_closure(|dom|::SYM_TYPE_PARAM, true));
+    require_true(|dom|::unbound_symbol_opens_closure(|dom|::SYM_TYPE_PARAM, false));
+    require_true(|dom|::unbound_symbol_opens_closure(|dom|::SYM_VALUE_PARAM, true));
+    require_true(!|dom|::unbound_symbol_opens_closure(|dom|::SYM_OTHER, false));
+}
+
+machine test_alias_expansion_diamond_and_cycle()
+    satisfies DomainDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond alias: 0 -> {1, 2}, 1 -> {3, 4}, 2 -> {4, 5}; leaves = 3, 4, 5.
+    let nodes: [|dom|::AliasNode; 6] = [
+        |dom|::AliasNode { is_alias: true, child_start: 0u64, child_end: 2u64 },
+        |dom|::AliasNode { is_alias: true, child_start: 2u64, child_end: 4u64 },
+        |dom|::AliasNode { is_alias: true, child_start: 4u64, child_end: 6u64 },
+        |dom|::AliasNode { is_alias: false, child_start: 0u64, child_end: 0u64 },
+        |dom|::AliasNode { is_alias: false, child_start: 0u64, child_end: 0u64 },
+        |dom|::AliasNode { is_alias: false, child_start: 0u64, child_end: 0u64 }
+    ];
+    let children: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 4u64, 5u64];
+    mutable visited: [u8; 6] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable stack_nodes: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_finish: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable leaves: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let ok: |dom|::AliasExpandOutcome = |dom|::expand_alias_members(
+        0u64,
+        @nodes[..],
+        @children[..],
+        @mutable visited[..],
+        @mutable stack_nodes[..],
+        @mutable stack_finish[..],
+        @mutable leaves[..]
+    );
+    require_true(ok.status == |dom|::EXPAND_OK && ok.leaf_count == 3u64);
+    require_true(leaves[0u64] == 3u64 && leaves[1u64] == 4u64 && leaves[2u64] == 5u64);
+
+    // Cycle: 0 -> {1}, 1 -> {0}
+    let cyc_nodes: [|dom|::AliasNode; 2] = [
+        |dom|::AliasNode { is_alias: true, child_start: 0u64, child_end: 1u64 },
+        |dom|::AliasNode { is_alias: true, child_start: 1u64, child_end: 2u64 }
+    ];
+    let cyc_children: [u64; 2] = [1u64, 0u64];
+    mutable cyc_visited: [u8; 2] = [0u8, 0u8];
+    let cyc: |dom|::AliasExpandOutcome = |dom|::expand_alias_members(
+        0u64,
+        @cyc_nodes[..],
+        @cyc_children[..],
+        @mutable cyc_visited[..],
+        @mutable stack_nodes[..],
+        @mutable stack_finish[..],
+        @mutable leaves[..]
+    );
+    require_true(cyc.status == |dom|::EXPAND_CYCLE);
+}
