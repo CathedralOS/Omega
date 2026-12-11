@@ -8,6 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "build_host_requests" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/custody" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi" }));
     _ = Build::dependency(
         builder,
