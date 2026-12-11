@@ -1,0 +1,617 @@
+// Stage 06 storage bindings: canonical segment conversion, fixed read
+// projections, AtEntry bindings, Held case/observation/recast rules, and
+// clause-input validation.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/bindings/{bindings.rs, entry.rs, held.rs}, using caller-owned
+// flat slice buffers (zero heap allocation) and dense integer handles.
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+// Path segment kinds (mirrors storage/places/Segment & CanonicalStructuralPathSegment).
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIXED_INDEX: u64 = 2u64;
+public const SEG_REFERENT: u64 = 3u64;
+public const SEG_EXTENT: u64 = 4u64;
+public const SEG_RUNTIME_INDEX: u64 = 5u64;
+
+// ScalarReadProjection kinds (mirrors semantic_vocabulary::ScalarReadProjection).
+public const PROJ_STATIC: u64 = 0u64;
+public const PROJ_REFERENT: u64 = 1u64;
+public const PROJ_INDEX_LITERAL: u64 = 2u64;
+public const PROJ_INDEX_DYNAMIC: u64 = 3u64;
+public const PROJ_EXTENT: u64 = 4u64;
+public const PROJ_ALIGNMENT: u64 = 5u64;
+
+// StructuralAccess kinds (mirrors terminal_psi::StructuralAccess).
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+// ContentPlaceVersion kinds (mirrors semantic_vocabulary::ContentPlaceVersion).
+public const VERSION_CURRENT: u64 = 0u64;
+public const VERSION_ENTRY: u64 = 1u64;
+
+// Binding resolution status (mirrors Result<..., crate::Unbound>).
+public const BIND_OK: u64 = 0u64;
+public const BIND_UNPROVED: u64 = 1u64;
+public const BIND_REFUSED: u64 = 2u64;
+
+// CaseAnswer kinds (mirrors crate::CaseAnswer).
+public const CASE_NONE: u64 = 0u64;
+public const CASE_HOLDS_TRUE: u64 = 1u64;
+public const CASE_HOLDS_FALSE: u64 = 2u64;
+public const CASE_NAMED: u64 = 3u64;
+
+// Reached kinds (mirrors storage/places/reaching::Reached).
+public const REACHED_NONE: u64 = 0u64;
+public const REACHED_VALUE: u64 = 1u64;
+public const REACHED_EXTENT: u64 = 2u64;
+public const REACHED_CASE: u64 = 3u64;
+public const REACHED_NAMED_CASE: u64 = 4u64;
+public const REACHED_EXCLUDED_CASE: u64 = 5u64;
+public const REACHED_INPUT: u64 = 6u64;
+public const REACHED_INPUT_PROJ: u64 = 7u64;
+public const REACHED_ESTABLISHED: u64 = 8u64;
+
+// StructuralPlaceKind tags.
+public const ROOT_LOCAL: u64 = 0u64;
+public const ROOT_PARAMETER: u64 = 1u64;
+public const ROOT_BLOCK_PARAMETER: u64 = 2u64;
+public const ROOT_OPERATION_RESULT: u64 = 3u64;
+
+// ValueOrigin tags.
+public const ORIGIN_MACHINE_PARAM: u64 = 0u64;
+public const ORIGIN_OPERATION: u64 = 1u64;
+public const ORIGIN_STORAGE_CONTENT: u64 = 2u64;
+
+// Scalar type tags for recast and carrier checks.
+public const SCALAR_INT_UNSIGNED: u64 = 0u64;
+public const SCALAR_INT_SIGNED: u64 = 1u64;
+public const SCALAR_BOOL: u64 = 2u64;
+public const SCALAR_FLOAT: u64 = 3u64;
+public const SCALAR_CALLABLE: u64 = 4u64;
+public const SCALAR_ADDRESS: u64 = 5u64;
+
+// Entry structural-read action tags.
+public const ENTRY_READ_OBSERVATION: u64 = 0u64;
+public const ENTRY_READ_ENTRY_TERM: u64 = 1u64;
+public const ENTRY_READ_ALIGNMENT: u64 = 2u64;
+public const ENTRY_READ_UNPROVED: u64 = 3u64;
+public const ENTRY_READ_REFUSED: u64 = 4u64;
+
+public data PathSegment [copy] {
+    kind: u64;
+    payload: u64;
+}
+
+public data ReadProjection [copy] {
+    kind: u64;
+    static_seg_kind: u64;
+    payload: u64;
+    is_negative_literal: bool;
+}
+
+public data ScalarTypeDesc [copy] {
+    kind: u64;
+    bits: u64;
+    is_address: bool;
+}
+
+public data ValueRow [copy] {
+    value_id: u64;
+    origin_kind: u64;
+    is_rigid: bool;
+    scalar_type: ScalarTypeDesc;
+}
+
+public data EntryCaseName [copy] {
+    place_id: u64;
+    case_id: u64;
+    bool_value_id: u64;
+}
+
+public data CaseAnswer [copy] {
+    kind: u64;
+    value_id: u64;
+}
+
+public data CaseProbeResult [copy] {
+    reached_kind: u64;
+    selected_case: u64;
+    named_place: u64;
+    named_after_valid: bool;
+    named_after_op: u64;
+}
+
+public data ObservationOutcome [copy] {
+    status: u64;
+    value_id: u64;
+    needs_exact_cast: bool;
+    cast_from_bits: u64;
+    cast_to_bits: u64;
+}
+
+public data FixedSegmentsResult [copy] {
+    valid: bool;
+    written: u64;
+}
+
+public data ExtendedLineageResult [copy] {
+    status: u64;
+    total_len: u64;
+}
+
+public machine scalar_types_equal(
+    a: ScalarTypeDesc,
+    b: ScalarTypeDesc
+) -> bool {
+    a.kind == b.kind && a.bits == b.bits && a.is_address == b.is_address
+}
+
+public machine is_canonical_segment_kind(
+    kind: u64
+) -> bool {
+    kind == SEG_FIELD || kind == SEG_CASE || kind == SEG_FIXED_INDEX || kind == SEG_REFERENT
+}
+
+// Mirrors `bindings.rs::canonical_segment`.
+public machine canonical_segment(
+    seg: PathSegment
+) -> bool {
+    is_canonical_segment_kind(seg.kind)
+}
+
+// Mirrors `bindings.rs::fixed_read_segments` into a caller-supplied buffer.
+// Returns `valid = false` when any projection step is runtime-indexed,
+// negative, an extent, an alignment, or exceeds `out.length`.
+public machine fixed_read_segments(
+    path: @[ReadProjection],
+    out: @mutable [PathSegment]
+) -> FixedSegmentsResult
+    terminates?
+{
+    fixed_read_segments_step(path, out, 0u64)
+}
+
+machine fixed_read_segments_step(
+    path: @[ReadProjection],
+    out: @mutable [PathSegment],
+    idx: u64
+) -> FixedSegmentsResult
+    terminates?
+{
+    match idx < path.length {
+        false -> FixedSegmentsResult { valid: true, written: idx },
+        true ->
+            match idx < out.length {
+                false -> FixedSegmentsResult { valid: false, written: idx },
+                true -> fixed_read_one(path, out, idx)
+            }
+    }
+}
+
+machine fixed_read_one(
+    path: @[ReadProjection],
+    out: @mutable [PathSegment],
+    idx: u64
+) -> FixedSegmentsResult
+    requires idx < path.length && idx < out.length
+    terminates?
+{
+    let step: ReadProjection = path[idx];
+    match step.kind == PROJ_REFERENT {
+        true -> {
+            out[idx] = PathSegment { kind: SEG_REFERENT, payload: 0u64 };
+            fixed_read_segments_step(path, out, idx + 1u64)
+        },
+        false ->
+            match step.kind == PROJ_STATIC && is_canonical_segment_kind(step.static_seg_kind) {
+                true -> {
+                    out[idx] = PathSegment { kind: step.static_seg_kind, payload: step.payload };
+                    fixed_read_segments_step(path, out, idx + 1u64)
+                },
+                false ->
+                    match step.kind == PROJ_INDEX_LITERAL && !step.is_negative_literal {
+                        true -> {
+                            out[idx] = PathSegment { kind: SEG_FIXED_INDEX, payload: step.payload };
+                            fixed_read_segments_step(path, out, idx + 1u64)
+                        },
+                        false -> FixedSegmentsResult { valid: false, written: idx }
+                    }
+            }
+    }
+}
+
+// Mirrors `held.rs::extended` into a caller-owned buffer.
+public machine extended_lineage(
+    base_len: u64,
+    extra: @[PathSegment],
+    out: @mutable [PathSegment]
+) -> ExtendedLineageResult
+    terminates?
+{
+    match base_len <= out.length && extra.length <= out.length - base_len {
+        false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
+        true -> extended_lineage_step(base_len, extra, out, 0u64)
+    }
+}
+
+machine extended_lineage_step(
+    base_len: u64,
+    extra: @[PathSegment],
+    out: @mutable [PathSegment],
+    idx: u64
+) -> ExtendedLineageResult
+    requires base_len <= out.length && extra.length <= out.length - base_len && idx <= extra.length
+    terminates?
+{
+    match idx < extra.length {
+        false -> ExtendedLineageResult { status: BIND_OK, total_len: base_len + extra.length },
+        true ->
+            match is_canonical_segment_kind(extra[idx].kind) {
+                false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len + idx },
+                true -> {
+                    out[base_len + idx] = extra[idx];
+                    extended_lineage_step(base_len, extra, out, idx + 1u64)
+                }
+            }
+    }
+}
+
+// Mirrors `held.rs::beneath`: data clause root must equal `self_place`.
+public machine beneath_self_place(
+    root: u64,
+    self_place: u64,
+    base_len: u64,
+    extra: @[PathSegment],
+    out: @mutable [PathSegment]
+) -> ExtendedLineageResult
+    terminates?
+{
+    match root == self_place {
+        false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
+        true -> extended_lineage(base_len, extra, out)
+    }
+}
+
+// Mirrors `held.rs::position_of`.
+public machine position_of_case(
+    cases: @[u64],
+    target_case: u64
+) -> u64
+    terminates?
+{
+    position_of_case_step(cases, target_case, 0u64)
+}
+
+machine position_of_case_step(
+    cases: @[u64],
+    target_case: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < cases.length {
+        false -> NOT_FOUND,
+        true ->
+            match cases[idx] == target_case {
+                true -> idx,
+                false -> position_of_case_step(cases, target_case, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `held.rs::clause_input`.
+public machine clause_input(
+    rows: @[ValueRow],
+    value_id: u64,
+    expected_type: ScalarTypeDesc
+) -> ObservationOutcome
+    terminates?
+{
+    clause_input_step(rows, value_id, expected_type, 0u64)
+}
+
+machine clause_input_step(
+    rows: @[ValueRow],
+    value_id: u64,
+    expected_type: ScalarTypeDesc,
+    idx: u64
+) -> ObservationOutcome
+    terminates?
+{
+    match idx < rows.length {
+        false -> ObservationOutcome {
+                status: BIND_REFUSED,
+                value_id: 0u64,
+                needs_exact_cast: false,
+                cast_from_bits: 0u64,
+                cast_to_bits: 0u64
+            },
+        true ->
+            match rows[idx].value_id == value_id {
+                false -> clause_input_step(rows, value_id, expected_type, idx + 1u64),
+                true ->
+                    match rows[idx].origin_kind == ORIGIN_MACHINE_PARAM && !rows[idx].is_rigid && scalar_types_equal(rows[idx].scalar_type, expected_type) {
+                        true -> ObservationOutcome {
+                                status: BIND_OK,
+                                value_id: value_id,
+                                needs_exact_cast: false,
+                                cast_from_bits: 0u64,
+                                cast_to_bits: 0u64
+                            },
+                        false -> ObservationOutcome {
+                                status: BIND_REFUSED,
+                                value_id: 0u64,
+                                needs_exact_cast: false,
+                                cast_from_bits: 0u64,
+                                cast_to_bits: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `entry.rs::AtEntry::observation`.
+public machine at_entry_observation(
+    root_kind: u64,
+    is_scalar_shape: bool,
+    has_interned_entry: bool,
+    entry_value_id: u64,
+    entry_value_type: ScalarTypeDesc,
+    expected_type: ScalarTypeDesc
+) -> ObservationOutcome {
+    match root_kind == ROOT_PARAMETER && is_scalar_shape {
+        false -> ObservationOutcome {
+                status: BIND_REFUSED,
+                value_id: 0u64,
+                needs_exact_cast: false,
+                cast_from_bits: 0u64,
+                cast_to_bits: 0u64
+            },
+        true ->
+            match has_interned_entry {
+                false -> ObservationOutcome {
+                        status: BIND_UNPROVED,
+                        value_id: 0u64,
+                        needs_exact_cast: false,
+                        cast_from_bits: 0u64,
+                        cast_to_bits: 0u64
+                    },
+                true ->
+                    match scalar_types_equal(entry_value_type, expected_type) {
+                        true ->
+                            ObservationOutcome {
+                                status: BIND_OK,
+                                value_id: entry_value_id,
+                                needs_exact_cast: false,
+                                cast_from_bits: 0u64,
+                                cast_to_bits: 0u64
+                            },
+                        false -> ObservationOutcome {
+                                status: BIND_REFUSED,
+                                value_id: 0u64,
+                                needs_exact_cast: false,
+                                cast_from_bits: 0u64,
+                                cast_to_bits: 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `entry.rs::AtEntry::structural_read` dispatch policy.
+public machine at_entry_structural_read_policy(
+    path: @[ReadProjection],
+    indexed_status: u64,
+    captured: bool,
+    over_shared_inputs: bool,
+    has_entry_read: bool
+) -> u64 {
+    let ends_with_alignment: bool = match path.length > 0u64 {
+        false -> false,
+        true -> path[path.length - 1u64].kind == PROJ_ALIGNMENT
+    };
+    match ends_with_alignment {
+        true -> ENTRY_READ_ALIGNMENT,
+        false ->
+            match indexed_status == BIND_REFUSED {
+                true -> ENTRY_READ_REFUSED,
+                false ->
+                    match indexed_status == BIND_UNPROVED {
+                        true ->
+                            match has_entry_read {
+                                true -> ENTRY_READ_ENTRY_TERM,
+                                false -> ENTRY_READ_UNPROVED
+                            },
+                        false ->
+                            match captured && !over_shared_inputs {
+                                true -> ENTRY_READ_OBSERVATION,
+                                false ->
+                                    match has_entry_read {
+                                        true -> ENTRY_READ_ENTRY_TERM,
+                                        false ->
+                                            match captured {
+                                                true -> ENTRY_READ_OBSERVATION,
+                                                false -> ENTRY_READ_UNPROVED
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Lookup in `(place_id, case_id)` entry-case table (mirrors `case_name`).
+public machine lookup_case_name(
+    names: @[EntryCaseName],
+    place_id: u64,
+    case_id: u64
+) -> CaseAnswer
+    terminates?
+{
+    lookup_case_name_step(names, place_id, case_id, 0u64)
+}
+
+machine lookup_case_name_step(
+    names: @[EntryCaseName],
+    place_id: u64,
+    case_id: u64,
+    idx: u64
+) -> CaseAnswer
+    terminates?
+{
+    match idx < names.length {
+        false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
+        true ->
+            match names[idx].place_id == place_id && names[idx].case_id == case_id {
+                true -> CaseAnswer { kind: CASE_NAMED, value_id: names[idx].bool_value_id },
+                false -> lookup_case_name_step(names, place_id, case_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `held.rs::Held::case_at`.
+// `other_excluded_mask` has bit `i` set iff `read(Some(cases[i]), true) == ExcludedCase`.
+public machine held_case_at(
+    primary: CaseProbeResult,
+    fallback_no_case_edges: CaseProbeResult,
+    declared_cases: @[u64],
+    target_case: u64,
+    target_excluded: bool,
+    other_excluded_mask: u64,
+    boundary_names: @[EntryCaseName]
+) -> CaseAnswer
+    terminates?
+{
+    match primary.reached_kind == REACHED_CASE {
+        true ->
+            match primary.selected_case == target_case {
+                true -> CaseAnswer { kind: CASE_HOLDS_TRUE, value_id: 0u64 },
+                false -> CaseAnswer { kind: CASE_HOLDS_FALSE, value_id: 0u64 }
+            },
+        false ->
+            match primary.reached_kind == REACHED_NAMED_CASE {
+                true -> lookup_case_name(boundary_names, primary.named_place, target_case),
+                false -> held_case_exclusion(fallback_no_case_edges, declared_cases, target_case, target_excluded, other_excluded_mask, boundary_names)
+            }
+    }
+}
+
+machine held_case_exclusion(
+    fallback_no_case_edges: CaseProbeResult,
+    declared_cases: @[u64],
+    target_case: u64,
+    target_excluded: bool,
+    other_excluded_mask: u64,
+    boundary_names: @[EntryCaseName]
+) -> CaseAnswer
+    terminates?
+{
+    let target_pos: u64 = position_of_case(declared_cases, target_case);
+    match target_pos == NOT_FOUND {
+        true -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
+        false ->
+            match target_excluded {
+                true -> CaseAnswer { kind: CASE_HOLDS_FALSE, value_id: 0u64 },
+                false ->
+                    match all_other_cases_excluded(declared_cases, target_case, other_excluded_mask, 0u64) {
+                        true -> CaseAnswer { kind: CASE_HOLDS_TRUE, value_id: 0u64 },
+                        false ->
+                            match fallback_no_case_edges.reached_kind == REACHED_NAMED_CASE {
+                                true -> lookup_case_name(boundary_names, fallback_no_case_edges.named_place, target_case),
+                                false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+machine all_other_cases_excluded(
+    declared_cases: @[u64],
+    target_case: u64,
+    excluded_mask: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < declared_cases.length {
+        false -> true,
+        true ->
+            match declared_cases[idx] == target_case {
+                true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, idx + 1u64),
+                false ->
+                    match idx < 64u64 && ((excluded_mask >> idx) & 1u64) == 1u64 {
+                        true -> all_other_cases_excluded(declared_cases, target_case, excluded_mask, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+// Mirrors `held.rs::Held::observation` scalar carrier compatibility & exact-cast rule.
+public machine held_observation_recast_check(
+    declared_shape_matches: bool,
+    has_reached_value: bool,
+    held_value_id: u64,
+    held_type: ScalarTypeDesc,
+    expected_type: ScalarTypeDesc,
+    allow_recast_bounds: bool
+) -> ObservationOutcome {
+    match declared_shape_matches {
+        false -> ObservationOutcome {
+                status: BIND_REFUSED,
+                value_id: 0u64,
+                needs_exact_cast: false,
+                cast_from_bits: 0u64,
+                cast_to_bits: 0u64
+            },
+        true ->
+            match has_reached_value {
+                false -> ObservationOutcome {
+                        status: BIND_UNPROVED,
+                        value_id: 0u64,
+                        needs_exact_cast: false,
+                        cast_from_bits: 0u64,
+                        cast_to_bits: 0u64
+                    },
+                true ->
+                    match scalar_types_equal(held_type, expected_type) {
+                        true ->
+                            ObservationOutcome {
+                                status: BIND_OK,
+                                value_id: held_value_id,
+                                needs_exact_cast: false,
+                                cast_from_bits: 0u64,
+                                cast_to_bits: 0u64
+                            },
+                        false -> {
+                            let both_non_addr_same_width_int: bool = allow_recast_bounds && (held_type.kind == SCALAR_INT_UNSIGNED || held_type.kind == SCALAR_INT_SIGNED)
+                                && (expected_type.kind == SCALAR_INT_UNSIGNED || expected_type.kind == SCALAR_INT_SIGNED) && !held_type.is_address
+                                && !expected_type.is_address && held_type.bits > 0u64 && held_type.bits == expected_type.bits;
+                            match both_non_addr_same_width_int {
+                                true ->
+                                    ObservationOutcome {
+                                        status: BIND_OK,
+                                        value_id: held_value_id,
+                                        needs_exact_cast: true,
+                                        cast_from_bits: held_type.bits,
+                                        cast_to_bits: expected_type.bits
+                                    },
+                                false ->
+                                    ObservationOutcome {
+                                        status: BIND_UNPROVED,
+                                        value_id: 0u64,
+                                        needs_exact_cast: false,
+                                        cast_from_bits: 0u64,
+                                        cast_to_bits: 0u64
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

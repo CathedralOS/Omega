@@ -1,0 +1,456 @@
+// Verification tests for Stage 06 storage bindings (canonical segments,
+// fixed read projections, AtEntry, Held case/observation/recast, AtJoin
+// entry-reads & snapshot rebinding, AtCall, TheoremSubjects, and Returned).
+
+use bindings_and_entry.omg as base;
+use call_join_and_returned.omg as cjr;
+
+public trait StorageBindingsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonical_fixed_reads_and_entry_bindings()
+    satisfies StorageBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    // canonical_segment accepts Field/Case/FixedIndex/Referent, rejects Extent/RuntimeIndex.
+    assert_true(|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_FIELD, payload: 3u64 }));
+    assert_true(|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_REFERENT, payload: 0u64 }));
+    assert_true(!|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_EXTENT, payload: 0u64 }));
+    assert_true(!|base|::canonical_segment(|base|::PathSegment { kind: |base|::SEG_RUNTIME_INDEX, payload: 9u64 }));
+
+    // fixed_read_segments converts static + referent + non-negative literal index.
+    let projs: [|base|::ReadProjection; 3] = [
+        |base|::ReadProjection {
+            kind: |base|::PROJ_STATIC,
+            static_seg_kind: |base|::SEG_FIELD,
+            payload: 2u64,
+            is_negative_literal: false
+        },
+        |base|::ReadProjection {
+            kind: |base|::PROJ_REFERENT,
+            static_seg_kind: 0u64,
+            payload: 0u64,
+            is_negative_literal: false
+        },
+        |base|::ReadProjection {
+            kind: |base|::PROJ_INDEX_LITERAL,
+            static_seg_kind: 0u64,
+            payload: 7u64,
+            is_negative_literal: false
+        }
+    ];
+    mutable out_segs: [|base|::PathSegment; 4] = [
+        |base|::PathSegment { kind: 0u64, payload: 0u64 },
+        |base|::PathSegment { kind: 0u64, payload: 0u64 },
+        |base|::PathSegment { kind: 0u64, payload: 0u64 },
+        |base|::PathSegment { kind: 0u64, payload: 0u64 }
+    ];
+    let res: |base|::FixedSegmentsResult = |base|::fixed_read_segments(@projs[..], @mutable out_segs[..]);
+    assert_true(res.valid);
+    assert_true(res.written == 3u64);
+    assert_true(out_segs[0u64].kind == |base|::SEG_FIELD && out_segs[0u64].payload == 2u64);
+    assert_true(out_segs[1u64].kind == |base|::SEG_REFERENT);
+    assert_true(out_segs[2u64].kind == |base|::SEG_FIXED_INDEX && out_segs[2u64].payload == 7u64);
+
+    // Rejects negative literal index or alignment step.
+    let bad_projs: [|base|::ReadProjection; 2] = [
+        |base|::ReadProjection {
+            kind: |base|::PROJ_INDEX_LITERAL,
+            static_seg_kind: 0u64,
+            payload: 1u64,
+            is_negative_literal: true
+        },
+        |base|::ReadProjection {
+            kind: |base|::PROJ_ALIGNMENT,
+            static_seg_kind: 0u64,
+            payload: 0u64,
+            is_negative_literal: false
+        }
+    ];
+    let bad_res: |base|::FixedSegmentsResult = |base|::fixed_read_segments(@bad_projs[..], @mutable out_segs[..]);
+    assert_true(!bad_res.valid);
+
+    // AtEntry observation and structural_read policy.
+    let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_UNSIGNED,
+        bits: 64u64,
+        is_address: false
+    };
+    let i64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_SIGNED,
+        bits: 64u64,
+        is_address: false
+    };
+    let obs_ok: |base|::ObservationOutcome = |base|::at_entry_observation(|base|::ROOT_PARAMETER, true, true, 42u64, u64_ty, u64_ty);
+    assert_true(obs_ok.status == |base|::BIND_OK && obs_ok.value_id == 42u64);
+    let obs_unproved: |base|::ObservationOutcome = |base|::at_entry_observation(|base|::ROOT_PARAMETER, true, false, 0u64, u64_ty, u64_ty);
+    assert_true(obs_unproved.status == |base|::BIND_UNPROVED);
+    let obs_mismatch: |base|::ObservationOutcome = |base|::at_entry_observation(|base|::ROOT_PARAMETER, true, true, 42u64, i64_ty, u64_ty);
+    assert_true(obs_mismatch.status == |base|::BIND_REFUSED);
+    let obs_local: |base|::ObservationOutcome = |base|::at_entry_observation(|base|::ROOT_LOCAL, true, true, 42u64, u64_ty, u64_ty);
+    assert_true(obs_local.status == |base|::BIND_REFUSED);
+
+    // Alignment tail overrides everything.
+    assert_true(|base|::at_entry_structural_read_policy(@bad_projs[..], |base|::BIND_OK, true, false, true) == |base|::ENTRY_READ_ALIGNMENT);
+    // Captured and !over_shared_inputs -> observation; over_shared_inputs -> entry_term.
+    assert_true(|base|::at_entry_structural_read_policy(@projs[..], |base|::BIND_OK, true, false, true) == |base|::ENTRY_READ_OBSERVATION);
+    assert_true(|base|::at_entry_structural_read_policy(@projs[..], |base|::BIND_OK, true, true, true) == |base|::ENTRY_READ_ENTRY_TERM);
+    // Fallback to observation when over_shared_inputs has no entry_read but captured.
+    assert_true(|base|::at_entry_structural_read_policy(@projs[..], |base|::BIND_OK, true, true, false) == |base|::ENTRY_READ_OBSERVATION);
+}
+
+public machine test_held_case_at_recast_and_clause_input()
+    satisfies StorageBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let cases: [u64; 3] = [10u64, 20u64, 30u64];
+    let names: [|base|::EntryCaseName; 2] = [
+        |base|::EntryCaseName { place_id: 5u64, case_id: 20u64, bool_value_id: 99u64 },
+        |base|::EntryCaseName { place_id: 5u64, case_id: 30u64, bool_value_id: 100u64 }
+    ];
+    let none_probe: |base|::CaseProbeResult = |base|::CaseProbeResult {
+        reached_kind: |base|::REACHED_NONE,
+        selected_case: 0u64,
+        named_place: 0u64,
+        named_after_valid: false,
+        named_after_op: 0u64
+    };
+
+    // Direct case hit -> Holds(true) / Holds(false).
+    let direct_hit: |base|::CaseProbeResult = |base|::CaseProbeResult {
+        reached_kind: |base|::REACHED_CASE,
+        selected_case: 20u64,
+        named_place: 0u64,
+        named_after_valid: false,
+        named_after_op: 0u64
+    };
+    let ans1: |base|::CaseAnswer = |base|::held_case_at(direct_hit, none_probe, @cases[..], 20u64, false, 0u64, @names[..]);
+    assert_true(ans1.kind == |base|::CASE_HOLDS_TRUE);
+    let ans2: |base|::CaseAnswer = |base|::held_case_at(direct_hit, none_probe, @cases[..], 10u64, false, 0u64, @names[..]);
+    assert_true(ans2.kind == |base|::CASE_HOLDS_FALSE);
+
+    // Excluding all other cases (bits 0 and 2 -> mask 0b101 = 5) proves case 20 (idx 1).
+    let ans3: |base|::CaseAnswer = |base|::held_case_at(none_probe, none_probe, @cases[..], 20u64, false, 5u64, @names[..]);
+    assert_true(ans3.kind == |base|::CASE_HOLDS_TRUE);
+
+    // Incomplete exclusion falls back to boundary named case when use_case_edges=false succeeds.
+    let fallback_named: |base|::CaseProbeResult = |base|::CaseProbeResult {
+        reached_kind: |base|::REACHED_NAMED_CASE,
+        selected_case: 0u64,
+        named_place: 5u64,
+        named_after_valid: false,
+        named_after_op: 0u64
+    };
+    let ans4: |base|::CaseAnswer = |base|::held_case_at(none_probe, fallback_named, @cases[..], 20u64, false, 1u64, @names[..]);
+    assert_true(ans4.kind == |base|::CASE_NAMED && ans4.value_id == 99u64);
+
+    // Recast compatibility: u32 <-> i32 allowed with recast bounds, u8 <-> bool unproved.
+    let u32_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_UNSIGNED,
+        bits: 32u64,
+        is_address: false
+    };
+    let i32_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_SIGNED,
+        bits: 32u64,
+        is_address: false
+    };
+    let bool_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc { kind: |base|::SCALAR_BOOL, bits: 1u64, is_address: false };
+    let u8_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_UNSIGNED,
+        bits: 8u64,
+        is_address: false
+    };
+    let recast_ok: |base|::ObservationOutcome = |base|::held_observation_recast_check(true, true, 77u64, u32_ty, i32_ty, true);
+    assert_true(recast_ok.status == |base|::BIND_OK && recast_ok.needs_exact_cast && recast_ok.cast_from_bits == 32u64);
+    let recast_disallowed: |base|::ObservationOutcome = |base|::held_observation_recast_check(true, true, 77u64, u32_ty, i32_ty, false);
+    assert_true(recast_disallowed.status == |base|::BIND_UNPROVED);
+    let byte_bool: |base|::ObservationOutcome = |base|::held_observation_recast_check(true, true, 78u64, bool_ty, u8_ty, true);
+    assert_true(byte_bool.status == |base|::BIND_UNPROVED);
+
+    // clause_input accepts non-rigid MachineParameter of matching type and refuses rigid or op values.
+    let rows: [|base|::ValueRow; 3] = [
+        |base|::ValueRow {
+            value_id: 1u64,
+            origin_kind: |base|::ORIGIN_MACHINE_PARAM,
+            is_rigid: false,
+            scalar_type: u32_ty
+        },
+        |base|::ValueRow {
+            value_id: 2u64,
+            origin_kind: |base|::ORIGIN_MACHINE_PARAM,
+            is_rigid: true,
+            scalar_type: u32_ty
+        },
+        |base|::ValueRow {
+            value_id: 3u64,
+            origin_kind: |base|::ORIGIN_OPERATION,
+            is_rigid: false,
+            scalar_type: u32_ty
+        }
+    ];
+    assert_true(|base|::clause_input(@rows[..], 1u64, u32_ty).status == |base|::BIND_OK);
+    assert_true(|base|::clause_input(@rows[..], 2u64, u32_ty).status == |base|::BIND_REFUSED);
+    assert_true(|base|::clause_input(@rows[..], 3u64, u32_ty).status == |base|::BIND_REFUSED);
+
+    // beneath_self_place checks root == self_place and extends cleanly.
+    let extra: [|base|::PathSegment; 1] = [|base|::PathSegment { kind: |base|::SEG_FIELD, payload: 4u64 }];
+    mutable lineage_buf: [|base|::PathSegment; 2] = [
+        |base|::PathSegment { kind: 0u64, payload: 0u64 },
+        |base|::PathSegment { kind: 0u64, payload: 0u64 }
+    ];
+    let b_ok: |base|::ExtendedLineageResult = |base|::beneath_self_place(1u64, 1u64, 1u64, @extra[..], @mutable lineage_buf[..]);
+    assert_true(b_ok.status == |base|::BIND_OK && b_ok.total_len == 2u64 && lineage_buf[1u64].payload == 4u64);
+    let b_bad: |base|::ExtendedLineageResult = |base|::beneath_self_place(2u64, 1u64, 1u64, @extra[..], @mutable lineage_buf[..]);
+    assert_true(b_bad.status == |base|::BIND_REFUSED);
+}
+
+public machine test_join_entry_reads_renaming_and_entry_preservation()
+    satisfies StorageBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_UNSIGNED,
+        bits: 64u64,
+        is_address: false
+    };
+    let call_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_CALLABLE,
+        bits: 64u64,
+        is_address: false
+    };
+
+    // Op 0: eligible read from root 10.
+    // Op 1: read from join block's own BlockParameter -> skipped.
+    // Op 2: callable read -> skipped.
+    // Op 3: storage-mutating op -> stops scan before Op 4.
+    // Op 4: eligible read after write -> NOT collected.
+    let ops: [|cjr|::JoinOpSummary; 5] = [
+        |cjr|::JoinOpSummary {
+            changes_storage: false,
+            is_primitive_scalar_read: true,
+            has_scalar_result: true,
+            result_value_id: 101u64,
+            result_scalar_type: u64_ty,
+            has_read_source: true,
+            source_root: 10u64,
+            source_root_kind: |base|::ROOT_LOCAL,
+            source_root_block: 0u64,
+            source_has_runtime_index: false
+        },
+        |cjr|::JoinOpSummary {
+            changes_storage: false,
+            is_primitive_scalar_read: true,
+            has_scalar_result: true,
+            result_value_id: 102u64,
+            result_scalar_type: u64_ty,
+            has_read_source: true,
+            source_root: 11u64,
+            source_root_kind: |base|::ROOT_BLOCK_PARAMETER,
+            source_root_block: 7u64,
+            source_has_runtime_index: false
+        },
+        |cjr|::JoinOpSummary {
+            changes_storage: false,
+            is_primitive_scalar_read: true,
+            has_scalar_result: true,
+            result_value_id: 103u64,
+            result_scalar_type: call_ty,
+            has_read_source: true,
+            source_root: 12u64,
+            source_root_kind: |base|::ROOT_LOCAL,
+            source_root_block: 0u64,
+            source_has_runtime_index: false
+        },
+        |cjr|::JoinOpSummary {
+            changes_storage: true,
+            is_primitive_scalar_read: false,
+            has_scalar_result: false,
+            result_value_id: 0u64,
+            result_scalar_type: u64_ty,
+            has_read_source: false,
+            source_root: 0u64,
+            source_root_kind: 0u64,
+            source_root_block: 0u64,
+            source_has_runtime_index: false
+        },
+        |cjr|::JoinOpSummary {
+            changes_storage: false,
+            is_primitive_scalar_read: true,
+            has_scalar_result: true,
+            result_value_id: 104u64,
+            result_scalar_type: u64_ty,
+            has_read_source: true,
+            source_root: 13u64,
+            source_root_kind: |base|::ROOT_LOCAL,
+            source_root_block: 0u64,
+            source_has_runtime_index: false
+        }
+    ];
+    mutable reads: [|cjr|::EntryRead; 4] = [
+        |cjr|::EntryRead {
+            value_id: 0u64,
+            scalar_type: u64_ty,
+            position: 0u64,
+            source_root: 0u64
+        },
+        |cjr|::EntryRead {
+            value_id: 0u64,
+            scalar_type: u64_ty,
+            position: 0u64,
+            source_root: 0u64
+        },
+        |cjr|::EntryRead {
+            value_id: 0u64,
+            scalar_type: u64_ty,
+            position: 0u64,
+            source_root: 0u64
+        },
+        |cjr|::EntryRead {
+            value_id: 0u64,
+            scalar_type: u64_ty,
+            position: 0u64,
+            source_root: 0u64
+        }
+    ];
+    let collected: u64 = |cjr|::collect_entry_reads(7u64, @ops[..], @mutable reads[..]);
+    assert_true(collected == 1u64);
+    assert_true(reads[0u64].value_id == 101u64 && reads[0u64].position == 0u64 && reads[0u64].source_root == 10u64);
+
+    // Join value resolution: entry_read hit (observable vs unobservable) and renamed scalar.
+    let renames: [|cjr|::ValueRename; 1] = [|cjr|::ValueRename { from_id: 200u64, to_id: 300u64 }];
+    let r_obs: |cjr|::JoinValueOutcome = |cjr|::at_join_resolve_value(@reads[0u64..1u64], true, @renames[..], 101u64, u64_ty);
+    assert_true(r_obs.action == |cjr|::JOIN_VAL_ENTRY_READ && r_obs.value_id == 101u64);
+    let r_unobs: |cjr|::JoinValueOutcome = |cjr|::at_join_resolve_value(@reads[0u64..1u64], false, @renames[..], 101u64, u64_ty);
+    assert_true(r_unobs.action == |cjr|::JOIN_VAL_UNPROVED);
+    let r_renamed: |cjr|::JoinValueOutcome = |cjr|::at_join_resolve_value(@reads[0u64..1u64], true, @renames[..], 200u64, u64_ty);
+    assert_true(r_renamed.action == |cjr|::JOIN_VAL_RENAMED_SCALAR && r_renamed.value_id == 300u64);
+
+    // Single-pass backward snapshot rebinding computes `crosses_referent` accurately.
+    let snap_path: [|base|::PathSegment; 3] = [
+        |base|::PathSegment { kind: |base|::SEG_RUNTIME_INDEX, payload: 200u64 },
+        |base|::PathSegment { kind: |base|::SEG_REFERENT, payload: 0u64 },
+        |base|::PathSegment { kind: |base|::SEG_RUNTIME_INDEX, payload: 50u64 }
+    ];
+    mutable rebound: [|cjr|::IncomingSegmentRebind; 3] = [
+        |cjr|::IncomingSegmentRebind { kind: 0u64, payload: 0u64, crosses_referent: false },
+        |cjr|::IncomingSegmentRebind { kind: 0u64, payload: 0u64, crosses_referent: false },
+        |cjr|::IncomingSegmentRebind { kind: 0u64, payload: 0u64, crosses_referent: false }
+    ];
+    let n_rebound: u64 = |cjr|::rebind_incoming_snapshot_segments(@snap_path[..], @renames[..], @mutable rebound[..]);
+    assert_true(n_rebound == 3u64);
+    assert_true(rebound[0u64].payload == 300u64 && rebound[0u64].crosses_referent);
+    assert_true(rebound[1u64].kind == |base|::SEG_REFERENT && !rebound[1u64].crosses_referent);
+    assert_true(rebound[2u64].payload == 50u64 && !rebound[2u64].crosses_referent);
+
+    // Entry preservation: clean entry block with no cleanup writes preserves; edge with cleanup write does not.
+    let cleanups: [|cjr|::CleanupWrite; 1] = [|cjr|::CleanupWrite { edge_id: 99u64 }];
+    assert_true(|cjr|::preserves_entry_storage(0u64, 0u64, 0u64, 88u64, @cleanups[..], @ops[0u64..3u64]));
+    assert_true(!|cjr|::preserves_entry_storage(0u64, 0u64, 0u64, 99u64, @cleanups[..], @ops[0u64..3u64]));
+    assert_true(!|cjr|::preserves_entry_storage(0u64, 0u64, 0u64, 88u64, @cleanups[..], @ops[..]));
+}
+
+public machine test_call_theorem_subjects_and_returned_access_policies()
+    satisfies StorageBindingsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u64_ty: |base|::ScalarTypeDesc = |base|::ScalarTypeDesc {
+        kind: |base|::SCALAR_INT_UNSIGNED,
+        bits: 64u64,
+        is_address: false
+    };
+    let formals: [|cjr|::StructuralFormal; 3] = [
+        |cjr|::StructuralFormal {
+            place_id: 10u64,
+            position: 0u64,
+            access: |base|::ACCESS_SHARED,
+            structural_type: 1u64
+        },
+        |cjr|::StructuralFormal {
+            place_id: 11u64,
+            position: 1u64,
+            access: |base|::ACCESS_WRITE_ONLY,
+            structural_type: 1u64
+        },
+        |cjr|::StructuralFormal {
+            place_id: 12u64,
+            position: 2u64,
+            access: |base|::ACCESS_OWNED,
+            structural_type: 2u64
+        }
+    ];
+    // Shared and Owned cover SharedBorrow; WriteOnly does not.
+    assert_true(|cjr|::at_call_readable_actual_position(@formals[..], 3u64, 10u64) == 0u64);
+    assert_true(|cjr|::at_call_readable_actual_position(@formals[..], 3u64, 11u64) == |base|::NOT_FOUND);
+    assert_true(|cjr|::at_call_readable_actual_position(@formals[..], 3u64, 12u64) == 2u64);
+
+    // Two-hop entry_input_read policy: lent descriptor forwards to source root.
+    let hop2: |cjr|::EntryInputReadDecision = |cjr|::at_call_entry_input_read_policy(
+        20u64,
+        |base|::REACHED_INPUT,
+        10u64,
+        false,
+        |base|::REACHED_INPUT,
+        10u64,
+        true
+    );
+    assert_true(hop2.found && hop2.root_place == 10u64 && hop2.contents_mode == |cjr|::ENTRY_CONTENTS_UNWRITTEN);
+
+    // Supplied identity policy: shared inline cell vs unproved local copy.
+    assert_true(|cjr|::at_call_supplied_identity_policy(|base|::REACHED_VALUE, true, true, true, true, true) == |cjr|::CALL_ID_SHARED_INLINE_CELL);
+    assert_true(|cjr|::at_call_supplied_identity_policy(|base|::REACHED_VALUE, true, true, false, true, true) == |cjr|::CALL_ID_UNPROVED);
+
+    // TheoremSubjects value dispatch & sum lookup.
+    let subjects: [|cjr|::TheoremSubjectEntry; 3] = [
+        |cjr|::TheoremSubjectEntry { is_field_term: true, field_root: 10u64, scalar_type: u64_ty },
+        |cjr|::TheoremSubjectEntry { is_field_term: true, field_root: 55u64, scalar_type: u64_ty },
+        |cjr|::TheoremSubjectEntry { is_field_term: false, field_root: 0u64, scalar_type: u64_ty }
+    ];
+    let t1: |cjr|::TheoremDispatchOutcome = |cjr|::theorem_subjects_value_dispatch(@subjects[..], @formals[..], 1u64, u64_ty);
+    assert_true(t1.action == |cjr|::THEOREM_SUBJ_FORMAL_FIELD && t1.target_place == 10u64);
+    let t2: |cjr|::TheoremDispatchOutcome = |cjr|::theorem_subjects_value_dispatch(@subjects[..], @formals[..], 2u64, u64_ty);
+    assert_true(t2.action == |cjr|::THEOREM_SUBJ_ESTABLISHED_IN_PLACE && t2.target_place == 55u64);
+    let t3: |cjr|::TheoremDispatchOutcome = |cjr|::theorem_subjects_value_dispatch(@subjects[..], @formals[..], 3u64, u64_ty);
+    assert_true(t3.action == |cjr|::THEOREM_SUBJ_DIRECT_TERM);
+    let t0: |cjr|::TheoremDispatchOutcome = |cjr|::theorem_subjects_value_dispatch(@subjects[..], @formals[..], 0u64, u64_ty);
+    assert_true(t0.action == |cjr|::THEOREM_SUBJ_REFUSED);
+
+    let sums: [|cjr|::SumSubjectPair; 1] = [|cjr|::SumSubjectPair { contract_place: 70u64, actual_place: 10u64 }];
+    assert_true(|cjr|::theorem_subjects_sum_lookup(@sums[..], 70u64) == 10u64);
+    assert_true(|cjr|::theorem_subjects_sum_lookup(@sums[..], 71u64) == |base|::NOT_FOUND);
+
+    // Returned completion vs entry access policies.
+    assert_true(|cjr|::is_returned_result_place(true, 90u64, 91u64, false, 90u64));
+    assert_true(|cjr|::is_returned_result_place(true, 90u64, 91u64, false, 91u64));
+    assert_true(!|cjr|::is_returned_result_place(true, 90u64, 91u64, true, 91u64));
+    // Result rejects Entry version; Owned input stays at entry; Mutable observes completion.
+    assert_true(|cjr|::returned_field_policy(true, false, 0u64, |base|::VERSION_ENTRY) == |cjr|::RET_ROUTE_REFUSED);
+    assert_true(|cjr|::returned_field_policy(true, false, 0u64, |base|::VERSION_CURRENT) == |cjr|::RET_ROUTE_RESULT_COMPLETION);
+    assert_true(|cjr|::returned_field_policy(false, true, |base|::ACCESS_OWNED, |base|::VERSION_CURRENT) == |cjr|::RET_ROUTE_INPUT_ENTRY);
+    assert_true(|cjr|::returned_field_policy(false, true, |base|::ACCESS_MUTABLE, |base|::VERSION_CURRENT) == |cjr|::RET_ROUTE_INPUT_COMPLETION);
+    assert_true(|cjr|::returned_structural_read_policy(false, true, |base|::ACCESS_SHARED) == |cjr|::RET_ROUTE_INPUT_COMPLETION_OR_ENTRY);
+    assert_true(|cjr|::returned_byte_predicate_policy(false, true, |base|::ACCESS_SHARED) == |cjr|::RET_ROUTE_INPUT_ENTRY);
+    assert_true(|cjr|::returned_byte_predicate_policy(false, true, |base|::ACCESS_WRITE_ONLY) == |cjr|::RET_ROUTE_INPUT_COMPLETION);
+}

@@ -1,0 +1,675 @@
+// Stage 06 storage bindings: AtJoin entry-read collection & snapshot
+// rebinding, AtCall access/input-read/identity policies, TheoremSubjects
+// dispatch, and Returned completion-vs-entry policies.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/bindings/{join.rs, call.rs, returned.rs}, using zero-heap
+// caller-owned buffers and single-pass suffix flags.
+
+use bindings_and_entry.omg as base;
+
+// EntryContents (mirrors storage/places/reads::EntryContents).
+public const ENTRY_CONTENTS_UNWRITTEN: u64 = 0u64;
+public const ENTRY_CONTENTS_MAYBE_WRITTEN: u64 = 1u64;
+
+// Join value resolution actions.
+public const JOIN_VAL_ENTRY_READ: u64 = 0u64;
+public const JOIN_VAL_RENAMED_SCALAR: u64 = 1u64;
+public const JOIN_VAL_UNPROVED: u64 = 2u64;
+public const JOIN_VAL_REFUSED: u64 = 3u64;
+
+// Returned binding routing actions.
+public const RET_ROUTE_RESULT_COMPLETION: u64 = 0u64;
+public const RET_ROUTE_INPUT_ENTRY: u64 = 1u64;
+public const RET_ROUTE_INPUT_COMPLETION: u64 = 2u64;
+public const RET_ROUTE_INPUT_COMPLETION_OR_ENTRY: u64 = 3u64;
+public const RET_ROUTE_REFUSED: u64 = 4u64;
+
+// Call supplied-identity actions.
+public const CALL_ID_WHOLE_INPUT: u64 = 0u64;
+public const CALL_ID_INPUT_PROJECTION: u64 = 1u64;
+public const CALL_ID_ACTUAL: u64 = 2u64;
+public const CALL_ID_SHARED_INLINE_CELL: u64 = 3u64;
+public const CALL_ID_UNPROVED: u64 = 4u64;
+
+// TheoremSubjects routing actions.
+public const THEOREM_SUBJ_FORMAL_FIELD: u64 = 0u64;
+public const THEOREM_SUBJ_ESTABLISHED_IN_PLACE: u64 = 1u64;
+public const THEOREM_SUBJ_DIRECT_TERM: u64 = 2u64;
+public const THEOREM_SUBJ_REFUSED: u64 = 3u64;
+
+public data JoinOpSummary [copy] {
+    changes_storage: bool;
+    is_primitive_scalar_read: bool;
+    has_scalar_result: bool;
+    result_value_id: u64;
+    result_scalar_type: |base|::ScalarTypeDesc;
+    has_read_source: bool;
+    source_root: u64;
+    source_root_kind: u64;
+    source_root_block: u64;
+    source_has_runtime_index: bool;
+}
+
+public data EntryRead [copy] {
+    value_id: u64;
+    scalar_type: |base|::ScalarTypeDesc;
+    position: u64;
+    source_root: u64;
+}
+
+public data ValueRename [copy] {
+    from_id: u64;
+    to_id: u64;
+}
+
+public data CleanupWrite [copy] {
+    edge_id: u64;
+}
+
+public data StructuralFormal [copy] {
+    place_id: u64;
+    position: u64;
+    access: u64;
+    structural_type: u64;
+}
+
+public data JoinValueOutcome [copy] {
+    action: u64;
+    value_id: u64;
+    entry_read_index: u64;
+}
+
+public data IncomingSegmentRebind [copy] {
+    kind: u64;
+    payload: u64;
+    crosses_referent: bool;
+}
+
+public data EntryInputReadDecision [copy] {
+    found: bool;
+    root_place: u64;
+    contents_mode: u64;
+}
+
+public data TheoremSubjectEntry [copy] {
+    is_field_term: bool;
+    field_root: u64;
+    scalar_type: |base|::ScalarTypeDesc;
+}
+
+public data SumSubjectPair [copy] {
+    contract_place: u64;
+    actual_place: u64;
+}
+
+public data TheoremDispatchOutcome [copy] {
+    action: u64;
+    target_place: u64;
+}
+
+// Mirrors `terminal_psi::structural_access_covers`.
+public machine structural_access_covers(
+    have: u64,
+    need: u64
+) -> bool {
+    match have == need {
+        true -> true,
+        false ->
+            match need == |base|::ACCESS_SHARED {
+                true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
+                false ->
+                    match need == |base|::ACCESS_MUTABLE {
+                        true -> have == |base|::ACCESS_OWNED,
+                        false ->
+                            match need == |base|::ACCESS_WRITE_ONLY {
+                                true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `join.rs::Storage::entry_reads`, writing directly into `out`.
+public machine collect_entry_reads(
+    join_block_id: u64,
+    ops: @[JoinOpSummary],
+    out: @mutable [EntryRead]
+) -> u64
+    terminates?
+{
+    collect_entry_reads_step(join_block_id, ops, out, 0u64, 0u64)
+}
+
+machine collect_entry_reads_step(
+    join_block_id: u64,
+    ops: @[JoinOpSummary],
+    out: @mutable [EntryRead],
+    idx: u64,
+    written: u64
+) -> u64
+    terminates?
+{
+    match idx < ops.length {
+        false -> written,
+        true -> {
+            let op: JoinOpSummary = ops[idx];
+            match op.changes_storage {
+                true -> written,
+                false -> {
+                    let eligible: bool = op.is_primitive_scalar_read && op.has_scalar_result && op.result_scalar_type.kind != |base|::SCALAR_CALLABLE
+                        && op.has_read_source && !(op.source_root_kind == |base|::ROOT_BLOCK_PARAMETER && op.source_root_block == join_block_id)
+                        && !op.source_has_runtime_index;
+                    match eligible && written < out.length {
+                        true -> {
+                            out[written] = EntryRead {
+                                value_id: op.result_value_id,
+                                scalar_type: op.result_scalar_type,
+                                position: idx,
+                                source_root: op.source_root
+                            };
+                            collect_entry_reads_step(join_block_id, ops, out, idx + 1u64, written + 1u64)
+                        },
+                        false -> collect_entry_reads_step(join_block_id, ops, out, idx + 1u64, written)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `join.rs::Storage::edge_cleanup_writes`.
+public machine edge_cleanup_writes(
+    cleanup_writes: @[CleanupWrite],
+    edge_id: u64
+) -> bool
+    terminates?
+{
+    edge_cleanup_writes_step(cleanup_writes, edge_id, 0u64)
+}
+
+machine edge_cleanup_writes_step(
+    cleanup_writes: @[CleanupWrite],
+    edge_id: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < cleanup_writes.length {
+        false -> false,
+        true ->
+            match cleanup_writes[idx].edge_id == edge_id {
+                true -> true,
+                false -> edge_cleanup_writes_step(cleanup_writes, edge_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `join.rs::AtJoin::preserves_entry_storage`.
+public machine preserves_entry_storage(
+    block_id: u64,
+    entry_block_id: u64,
+    entry_predecessor_count: u64,
+    edge_id: u64,
+    cleanup_writes: @[CleanupWrite],
+    entry_ops: @[JoinOpSummary]
+) -> bool
+    terminates?
+{
+    match block_id == entry_block_id && entry_predecessor_count == 0u64 {
+        false -> false,
+        true ->
+            match edge_cleanup_writes(cleanup_writes, edge_id) {
+                true -> false,
+                false -> no_op_changes_storage(entry_ops, 0u64)
+            }
+    }
+}
+
+machine no_op_changes_storage(
+    ops: @[JoinOpSummary],
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < ops.length {
+        false -> true,
+        true ->
+            match ops[idx].changes_storage {
+                true -> false,
+                false -> no_op_changes_storage(ops, idx + 1u64)
+            }
+    }
+}
+
+public machine apply_value_renaming(
+    renaming: @[ValueRename],
+    value_id: u64
+) -> u64
+    terminates?
+{
+    apply_value_renaming_step(renaming, value_id, 0u64)
+}
+
+machine apply_value_renaming_step(
+    renaming: @[ValueRename],
+    value_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < renaming.length {
+        false -> value_id,
+        true ->
+            match renaming[idx].from_id == value_id {
+                true -> renaming[idx].to_id,
+                false -> apply_value_renaming_step(renaming, value_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `join.rs::AtJoin::value` entry-read and renaming dispatch.
+public machine at_join_resolve_value(
+    entry_reads: @[EntryRead],
+    entry_reads_observable: bool,
+    renaming: @[ValueRename],
+    value_id: u64,
+    expected_type: |base|::ScalarTypeDesc
+) -> JoinValueOutcome
+    terminates?
+{
+    let read_idx: u64 = find_entry_read(entry_reads, value_id, 0u64);
+    match read_idx < entry_reads.length {
+        true ->
+            match |base|::scalar_types_equal(entry_reads[read_idx].scalar_type, expected_type) {
+                false -> JoinValueOutcome {
+                        action: JOIN_VAL_REFUSED,
+                        value_id: 0u64,
+                        entry_read_index: |base|::NOT_FOUND
+                    },
+                true ->
+                    match entry_reads_observable {
+                        true -> JoinValueOutcome {
+                                action: JOIN_VAL_ENTRY_READ,
+                                value_id: entry_reads[read_idx].value_id,
+                                entry_read_index: read_idx
+                            },
+                        false -> JoinValueOutcome {
+                                action: JOIN_VAL_UNPROVED,
+                                value_id: 0u64,
+                                entry_read_index: read_idx
+                            }
+                    }
+            },
+        false -> JoinValueOutcome {
+                action: JOIN_VAL_RENAMED_SCALAR,
+                value_id: apply_value_renaming(renaming, value_id),
+                entry_read_index: |base|::NOT_FOUND
+            }
+    }
+}
+
+machine find_entry_read(
+    entry_reads: @[EntryRead],
+    value_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < entry_reads.length {
+        false -> |base|::NOT_FOUND,
+        true ->
+            match entry_reads[idx].value_id == value_id {
+                true -> idx,
+                false -> find_entry_read(entry_reads, value_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `join.rs::AtJoin::incoming_snapshot` segment rebinding.
+// Optimization over Rust's O(N^2) `path[offset + 1..].contains(&Referent)`:
+// scans backward once to compute `seen_referent` in O(N) total time.
+public machine rebind_incoming_snapshot_segments(
+    path: @[|base|::PathSegment],
+    renaming: @[ValueRename],
+    out: @mutable [IncomingSegmentRebind]
+) -> u64
+    terminates?
+{
+    match path.length <= out.length {
+        false -> |base|::NOT_FOUND,
+        true ->
+            match path.length == 0u64 {
+                true -> 0u64,
+                false -> rebind_snapshot_rev(path, renaming, out, path.length, false)
+            }
+    }
+}
+
+machine rebind_snapshot_rev(
+    path: @[|base|::PathSegment],
+    renaming: @[ValueRename],
+    out: @mutable [IncomingSegmentRebind],
+    remaining: u64,
+    seen_referent: bool
+) -> u64
+    requires remaining <= path.length && path.length <= out.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> path.length,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let seg: |base|::PathSegment = path[idx];
+            let payload: u64 = match seg.kind == |base|::SEG_RUNTIME_INDEX {
+                true -> apply_value_renaming(renaming, seg.payload),
+                false -> seg.payload
+            };
+            out[idx] = IncomingSegmentRebind {
+                kind: seg.kind,
+                payload: payload,
+                crosses_referent: seen_referent
+            };
+            let next_seen: bool = seen_referent || seg.kind == |base|::SEG_REFERENT;
+            rebind_snapshot_rev(path, renaming, out, idx, next_seen)
+        }
+    }
+}
+
+// Mirrors `call.rs::AtCall::readable_actual` / `contract_actual`.
+public machine find_formal_by_place(
+    formals: @[StructuralFormal],
+    place_id: u64
+) -> u64
+    terminates?
+{
+    find_formal_by_place_step(formals, place_id, 0u64)
+}
+
+machine find_formal_by_place_step(
+    formals: @[StructuralFormal],
+    place_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < formals.length {
+        false -> |base|::NOT_FOUND,
+        true ->
+            match formals[idx].place_id == place_id {
+                true -> idx,
+                false -> find_formal_by_place_step(formals, place_id, idx + 1u64)
+            }
+    }
+}
+
+public machine at_call_readable_actual_position(
+    formals: @[StructuralFormal],
+    actual_count: u64,
+    formal_place: u64
+) -> u64
+    terminates?
+{
+    let idx: u64 = find_formal_by_place(formals, formal_place);
+    match idx < formals.length {
+        false -> |base|::NOT_FOUND,
+        true -> {
+            let f: StructuralFormal = formals[idx];
+            match structural_access_covers(f.access, |base|::ACCESS_SHARED) && f.position < actual_count {
+                true -> f.position,
+                false -> |base|::NOT_FOUND
+            }
+        }
+    }
+}
+
+// Mirrors `call.rs::AtCall::entry_input_read` two-hop input-root policy.
+public machine at_call_entry_input_read_policy(
+    actual_root: u64,
+    reached_kind: u64,
+    reached_input_root: u64,
+    direct_entry_read_ok: bool,
+    source_reached_kind: u64,
+    source_reached_input_root: u64,
+    source_entry_read_ok: bool
+) -> EntryInputReadDecision {
+    let direct_mode: u64 = match reached_kind == |base|::REACHED_INPUT && reached_input_root == actual_root {
+        true -> ENTRY_CONTENTS_UNWRITTEN,
+        false -> ENTRY_CONTENTS_MAYBE_WRITTEN
+    };
+    match direct_entry_read_ok {
+        true -> EntryInputReadDecision {
+                found: true,
+                root_place: actual_root,
+                contents_mode: direct_mode
+            },
+        false ->
+            match reached_kind == |base|::REACHED_INPUT && reached_input_root != actual_root {
+                false -> EntryInputReadDecision {
+                        found: false,
+                        root_place: 0u64,
+                        contents_mode: ENTRY_CONTENTS_MAYBE_WRITTEN
+                    },
+                true -> {
+                    let source_mode: u64 = match source_reached_kind == |base|::REACHED_INPUT && source_reached_input_root == reached_input_root {
+                        true -> ENTRY_CONTENTS_UNWRITTEN,
+                        false -> ENTRY_CONTENTS_MAYBE_WRITTEN
+                    };
+                    match source_entry_read_ok {
+                        true -> EntryInputReadDecision {
+                                found: true,
+                                root_place: reached_input_root,
+                                contents_mode: source_mode
+                            },
+                        false -> EntryInputReadDecision { found: false, root_place: 0u64, contents_mode: source_mode }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `call.rs::AtCall::supplied_identity` decision matrix.
+public machine at_call_supplied_identity_policy(
+    reached_kind: u64,
+    actual_has_segments: bool,
+    subject_path_empty: bool,
+    caller_is_param: bool,
+    callee_is_shared_borrow: bool,
+    indexed_scalar_decl_matches: bool
+) -> u64 {
+    match reached_kind == |base|::REACHED_INPUT {
+        true -> CALL_ID_WHOLE_INPUT,
+        false ->
+            match reached_kind == |base|::REACHED_INPUT_PROJ {
+                true -> CALL_ID_INPUT_PROJECTION,
+                false ->
+                    match reached_kind == |base|::REACHED_ESTABLISHED {
+                        true -> CALL_ID_ACTUAL,
+                        false ->
+                            match reached_kind == |base|::REACHED_VALUE && actual_has_segments {
+                                true ->
+                                    match subject_path_empty && caller_is_param && callee_is_shared_borrow && indexed_scalar_decl_matches {
+                                        true -> CALL_ID_SHARED_INLINE_CELL,
+                                        false -> CALL_ID_UNPROVED
+                                    },
+                                false ->
+                                    match !actual_has_segments {
+                                        true -> CALL_ID_ACTUAL,
+                                        false -> CALL_ID_UNPROVED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `call.rs::TheoremSubjects::value`.
+public machine theorem_subjects_value_dispatch(
+    subjects: @[TheoremSubjectEntry],
+    formals: @[StructuralFormal],
+    value_id: u64,
+    expected_type: |base|::ScalarTypeDesc
+) -> TheoremDispatchOutcome
+    terminates?
+{
+    match value_id == 0u64 {
+        true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
+        false -> {
+            let pos: u64 = value_id - 1u64;
+            match pos < subjects.length {
+                false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
+                true -> {
+                    let subj: TheoremSubjectEntry = subjects[pos];
+                    match |base|::scalar_types_equal(subj.scalar_type, expected_type) {
+                        false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
+                        true ->
+                            match !subj.is_field_term {
+                                true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_DIRECT_TERM, target_place: 0u64 },
+                                false -> {
+                                    let is_formal: bool = find_formal_by_place(formals, subj.field_root) < formals.length;
+                                    match is_formal {
+                                        true -> TheoremDispatchOutcome {
+                                                action: THEOREM_SUBJ_FORMAL_FIELD,
+                                                target_place: subj.field_root
+                                            },
+                                        false -> TheoremDispatchOutcome {
+                                                action: THEOREM_SUBJ_ESTABLISHED_IN_PLACE,
+                                                target_place: subj.field_root
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `call.rs::TheoremSubjects::sum`.
+public machine theorem_subjects_sum_lookup(
+    sums: @[SumSubjectPair],
+    contract_place: u64
+) -> u64
+    terminates?
+{
+    theorem_subjects_sum_lookup_step(sums, contract_place, 0u64)
+}
+
+machine theorem_subjects_sum_lookup_step(
+    sums: @[SumSubjectPair],
+    contract_place: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < sums.length {
+        false -> |base|::NOT_FOUND,
+        true ->
+            match sums[idx].contract_place == contract_place {
+                true -> sums[idx].actual_place,
+                false -> theorem_subjects_sum_lookup_step(sums, contract_place, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `returned.rs::Returned::result_place` matching predicate.
+public machine is_returned_result_place(
+    has_structural_result: bool,
+    declared_result_place: u64,
+    actual_result_root: u64,
+    actual_result_has_segments: bool,
+    query_root: u64
+) -> bool {
+    has_structural_result && (declared_result_place == query_root || (!actual_result_has_segments && actual_result_root == query_root))
+}
+
+// Mirrors `returned.rs::Returned::field` and `field_alternatives` routing.
+public machine returned_field_policy(
+    is_result: bool,
+    has_formal: bool,
+    formal_access: u64,
+    version: u64
+) -> u64 {
+    match is_result {
+        true ->
+            match version == |base|::VERSION_ENTRY {
+                true -> RET_ROUTE_REFUSED,
+                false -> RET_ROUTE_RESULT_COMPLETION
+            },
+        false ->
+            match has_formal {
+                false -> RET_ROUTE_REFUSED,
+                true ->
+                    match version == |base|::VERSION_ENTRY || formal_access == |base|::ACCESS_OWNED {
+                        true -> RET_ROUTE_INPUT_ENTRY,
+                        false -> RET_ROUTE_INPUT_COMPLETION
+                    }
+            }
+    }
+}
+
+// Mirrors `returned.rs::Returned::structural_read` routing (non-alignment).
+public machine returned_structural_read_policy(
+    is_result: bool,
+    has_formal: bool,
+    formal_access: u64
+) -> u64 {
+    match is_result {
+        true -> RET_ROUTE_RESULT_COMPLETION,
+        false ->
+            match has_formal {
+                false -> RET_ROUTE_REFUSED,
+                true ->
+                    match formal_access == |base|::ACCESS_OWNED {
+                        true -> RET_ROUTE_INPUT_ENTRY,
+                        false ->
+                            match formal_access == |base|::ACCESS_SHARED {
+                                true -> RET_ROUTE_INPUT_COMPLETION_OR_ENTRY,
+                                false -> RET_ROUTE_INPUT_COMPLETION
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `returned.rs::Returned::byte_predicate` routing.
+public machine returned_byte_predicate_policy(
+    is_result: bool,
+    has_formal: bool,
+    formal_access: u64
+) -> u64 {
+    match is_result {
+        true -> RET_ROUTE_RESULT_COMPLETION,
+        false ->
+            match has_formal {
+                false -> RET_ROUTE_REFUSED,
+                true ->
+                    match formal_access == |base|::ACCESS_OWNED || formal_access == |base|::ACCESS_SHARED {
+                        true -> RET_ROUTE_INPUT_ENTRY,
+                        false -> RET_ROUTE_INPUT_COMPLETION
+                    }
+            }
+    }
+}
+
+// Mirrors `returned.rs::Returned::extent` and `Returned::case` routing.
+public machine returned_extent_or_case_policy(
+    is_result: bool,
+    has_formal: bool,
+    formal_access: u64
+) -> u64 {
+    match is_result {
+        true -> RET_ROUTE_RESULT_COMPLETION,
+        false ->
+            match has_formal {
+                false -> RET_ROUTE_REFUSED,
+                true ->
+                    match formal_access == |base|::ACCESS_OWNED {
+                        true -> RET_ROUTE_INPUT_ENTRY,
+                        false -> RET_ROUTE_INPUT_COMPLETION
+                    }
+            }
+    }
+}
