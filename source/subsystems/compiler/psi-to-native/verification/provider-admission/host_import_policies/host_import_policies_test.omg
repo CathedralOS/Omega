@@ -1,0 +1,111 @@
+use host_import_policies.omg as hip;
+
+public trait HostImportPoliciesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_linux_syscall_and_windows_import_policies()
+    satisfies HostImportPoliciesTests::run
+    crashes? Trap
+{
+    let exit_x64: |hip|::AuthorityLookup = |hip|::classify_linux_direct_syscall(false, 231u32);
+    assert_true(exit_x64.known && exit_x64.classes == |hip|::CLASS_PROCESS_TERMINATION);
+    let futex_arm: |hip|::AuthorityLookup = |hip|::classify_linux_direct_syscall(true, 98u32);
+    assert_true(futex_arm.known && futex_arm.classes == |hip|::CLASS_NONE);
+    assert_true(!|hip|::classify_linux_direct_syscall(false, 98u32).known);
+
+    // Close/pread/pwrite unclassified in ordinary policy, classified in private namespace.
+    assert_true(!|hip|::classify_linux_fs_operation(|hip|::LINUX_FS_CLOSE, false).known);
+    let priv_close: |hip|::AuthorityLookup = |hip|::classify_linux_fs_operation(|hip|::LINUX_FS_CLOSE, true);
+    assert_true(priv_close.known && priv_close.classes == |hip|::CLASS_NONE);
+    let priv_pread: |hip|::AuthorityLookup = |hip|::classify_linux_fs_operation(|hip|::LINUX_FS_PREAD64, true);
+    assert_true(priv_pread.known && priv_pread.classes == |hip|::CLASS_FS_CONTENT_READ);
+
+    // Windows ReadFile carries console input + output beside content read.
+    let win_read: |hip|::AuthorityLookup = |hip|::classify_windows_import(true, true, true, |hip|::WIN_OP_READ_FILE);
+    assert_true(win_read.known && win_read.classes == (|hip|::CLASS_FS_CONTENT_READ | |hip|::CLASS_PROCESS_INPUT | |hip|::CLASS_PROCESS_OUTPUT));
+    assert_true(!|hip|::classify_windows_import(false, true, true, |hip|::WIN_OP_READ_FILE).known);
+    assert_true(!|hip|::classify_windows_import(true, false, true, |hip|::WIN_OP_READ_FILE).known);
+}
+
+public machine test_posix_checked_contract_arguments()
+    satisfies HostImportPoliciesTests::run
+    crashes? Trap
+{
+    let args: [u64; 3] = [1u64, 2u64, 3u64];
+    let swapped: [u64; 3] = [2u64, 1u64, 3u64];
+    let zero_u: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: false,
+        type_matches: true,
+        uval: 0u64,
+        ival: 0i64
+    };
+    let one_u: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: false,
+        type_matches: true,
+        uval: 1u64,
+        ival: 0i64
+    };
+    let unknown: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: false,
+        is_signed: false,
+        type_matches: true,
+        uval: 0u64,
+        ival: 0i64
+    };
+
+    assert_true(|hip|::admits_descriptor_free_poll_args(@args[..], @args[..], zero_u));
+    assert_true(!|hip|::admits_descriptor_free_poll_args(@args[..], @args[..], one_u));
+    assert_true(!|hip|::admits_descriptor_free_poll_args(@args[..], @args[..], unknown));
+    assert_true(!|hip|::admits_descriptor_free_poll_args(@args[..], @swapped[..], zero_u));
+
+    let af_inet6_darwin: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: true,
+        type_matches: true,
+        uval: 0u64,
+        ival: 30i64
+    };
+    let af_inet6_linux: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: true,
+        type_matches: true,
+        uval: 0u64,
+        ival: 10i64
+    };
+    let sock_dgram: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: true,
+        type_matches: true,
+        uval: 0u64,
+        ival: 2i64
+    };
+    let proto_udp: |hip|::ArgConstant = |hip|::ArgConstant {
+        known: true,
+        is_signed: true,
+        type_matches: true,
+        uval: 0u64,
+        ival: 17i64
+    };
+
+    assert_true(|hip|::admits_open_internet_datagram_args(true, @args[..], @args[..], af_inet6_darwin, sock_dgram, proto_udp));
+    assert_true(!|hip|::admits_open_internet_datagram_args(false, @args[..], @args[..], af_inet6_darwin, sock_dgram, proto_udp));
+    assert_true(|hip|::admits_open_internet_datagram_args(false, @args[..], @args[..], af_inet6_linux, sock_dgram, proto_udp));
+}

@@ -119,7 +119,7 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
         ];
         // The same exports mean the same operation on every Windows target;
         // each target's locator is a distinct reviewed key.
-        target::TargetProfile::ALL
+        let mut entries: Vec<ReviewedImport> = target::TargetProfile::ALL
             .into_iter()
             .filter(|profile| profile.imports_through_pe())
             .flat_map(|profile| imports.iter().map(move |row| (profile, row)))
@@ -139,7 +139,9 @@ fn reviewed_imports() -> &'static [ReviewedImport] {
                     ),
                 }
             })
-            .collect()
+            .collect();
+        entries.sort_unstable_by_key(|entry| entry.locator.as_bytes());
+        entries
     })
 }
 
@@ -152,12 +154,15 @@ pub(super) fn mechanism_row(
     {
         return None;
     }
-    let import = reviewed_imports()
-        .iter()
-        .find(|import| import.locator == foreign.locator_identity())?;
+    let imports = reviewed_imports();
+    let index = imports
+        .binary_search_by_key(&foreign.locator_identity().as_bytes(), |import| {
+            import.locator.as_bytes()
+        })
+        .ok()?;
     Some(TerminalAuthorityPolicyRow::new(
         foreign.into(),
-        import.disposition.clone(),
+        imports[index].disposition.clone(),
     ))
 }
 

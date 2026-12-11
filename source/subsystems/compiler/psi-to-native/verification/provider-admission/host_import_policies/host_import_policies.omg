@@ -1,0 +1,236 @@
+// Reviewed POSIX syscall/import, checked POSIX contract argument, and Windows
+// PE import authority classification rules.
+// 1:1 port of provider-admission/src/authority/terminal_authority_policy/{posix_operations.rs,windows_imports.rs,posix_imports/contracts.rs}.
+
+public const CLASS_NONE: u64 = 0u64;
+public const CLASS_PROCESS_OUTPUT: u64 = 1u64;
+public const CLASS_PROCESS_TERMINATION: u64 = 2u64;
+public const CLASS_PROCESS_INPUT: u64 = 4u64;
+public const CLASS_FS_CONTENT_READ: u64 = 8u64;
+public const CLASS_FS_CONTENT_WRITE: u64 = 16u64;
+public const CLASS_FS_META_QUERY: u64 = 32u64;
+public const CLASS_FS_DIR_ENUM: u64 = 64u64;
+public const CLASS_FS_NAMESPACE_MUTATE: u64 = 128u64;
+public const CLASS_FS_META_MUTATE: u64 = 256u64;
+public const CLASS_HOST_NETWORK: u64 = 512u64;
+public const CLASS_ALL_FS: u64 = 8u64 | 16u64 | 32u64 | 64u64 | 128u64 | 256u64;
+
+public const LINUX_FS_META_QUERY: u64 = 0u64;
+public const LINUX_FS_SET_META: u64 = 1u64;
+public const LINUX_FS_NAMESPACE: u64 = 2u64;
+public const LINUX_FS_GETDENTS: u64 = 3u64;
+public const LINUX_FS_MKDIRAT: u64 = 4u64;
+public const LINUX_FS_FTRUNCATE: u64 = 5u64;
+public const LINUX_FS_SYNC_SEEK_DUP: u64 = 6u64;
+public const LINUX_FS_OPENAT: u64 = 7u64;
+public const LINUX_FS_CLOSE: u64 = 8u64;
+public const LINUX_FS_PREAD64: u64 = 9u64;
+public const LINUX_FS_PWRITE64: u64 = 10u64;
+
+public const WIN_OP_HELPER: u64 = 0u64;
+public const WIN_OP_EXIT_PROCESS: u64 = 1u64;
+public const WIN_OP_OPEN_FILE: u64 = 2u64;
+public const WIN_OP_READ_FILE: u64 = 3u64;
+public const WIN_OP_WRITE_FILE: u64 = 4u64;
+public const WIN_OP_QUERY_META: u64 = 5u64;
+public const WIN_OP_CREATE_DIR: u64 = 6u64;
+public const WIN_OP_DELETE_OR_RMDIR: u64 = 7u64;
+public const WIN_OP_UNKNOWN: u64 = 8u64;
+
+public data AuthorityLookup [copy] {
+    known: bool;
+    classes: u64;
+}
+
+public data ArgConstant [copy] {
+    known: bool;
+    is_signed: bool;
+    type_matches: bool;
+    uval: u64;
+    ival: i64;
+}
+
+public machine classify_linux_direct_syscall(
+    is_arm64: bool,
+    number: u32
+) -> AuthorityLookup {
+    match is_arm64 {
+        false ->
+            match number == 60u32 || number == 231u32 {
+                true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
+                false ->
+                    match number == 202u32 {
+                        true -> AuthorityLookup { known: true, classes: CLASS_NONE },
+                        false -> AuthorityLookup { known: false, classes: 0u64 }
+                    }
+            },
+        true ->
+            match number == 93u32 || number == 94u32 {
+                true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
+                false ->
+                    match number == 98u32 {
+                        true -> AuthorityLookup { known: true, classes: CLASS_NONE },
+                        false -> AuthorityLookup { known: false, classes: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine classify_linux_fs_operation(
+    op_kind: u64,
+    private_namespace: bool
+) -> AuthorityLookup {
+    match op_kind == LINUX_FS_META_QUERY {
+        true -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
+        false ->
+            match op_kind == LINUX_FS_SET_META {
+                true -> AuthorityLookup { known: true, classes: CLASS_FS_META_MUTATE },
+                false ->
+                    match op_kind == LINUX_FS_NAMESPACE {
+                        true -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
+                        false ->
+                            match op_kind == LINUX_FS_GETDENTS {
+                                true -> AuthorityLookup { known: true, classes: CLASS_FS_DIR_ENUM },
+                                false ->
+                                    match op_kind == LINUX_FS_MKDIRAT {
+                                        true -> AuthorityLookup {
+                                                known: true,
+                                                classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+                                            },
+                                        false ->
+                                            match op_kind == LINUX_FS_FTRUNCATE {
+                                                true -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_WRITE },
+                                                false ->
+                                                    match op_kind == LINUX_FS_SYNC_SEEK_DUP {
+                                                        true -> AuthorityLookup { known: true, classes: CLASS_NONE },
+                                                        false ->
+                                                            match op_kind == LINUX_FS_OPENAT {
+                                                                true ->
+                                                                    match private_namespace {
+                                                                        false -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
+                                                                        true ->
+                                                                            AuthorityLookup {
+                                                                                known: true,
+                                                                                classes: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match !private_namespace {
+                                                                        true -> AuthorityLookup { known: false, classes: 0u64 },
+                                                                        false ->
+                                                                            match op_kind == LINUX_FS_CLOSE {
+                                                                                true -> AuthorityLookup { known: true, classes: CLASS_NONE },
+                                                                                false ->
+                                                                                    match op_kind == LINUX_FS_PREAD64 {
+                                                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_READ },
+                                                                                        false ->
+                                                                                            match op_kind == LINUX_FS_PWRITE64 {
+                                                                                                true ->
+                                                                                                    AuthorityLookup {
+                                                                                                        known: true,
+                                                                                                        classes: CLASS_FS_CONTENT_WRITE
+                                                                                                    },
+                                                                                                false -> AuthorityLookup { known: false, classes: 0u64 }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_windows_import(
+    imports_through_pe: bool,
+    impl_contract_nonzero: bool,
+    admitted_plan_contract: bool,
+    win_op: u64
+) -> AuthorityLookup {
+    match imports_through_pe && impl_contract_nonzero && admitted_plan_contract {
+        false -> AuthorityLookup { known: false, classes: 0u64 },
+        true ->
+            match win_op == WIN_OP_HELPER {
+                true -> AuthorityLookup { known: true, classes: CLASS_NONE },
+                false ->
+                    match win_op == WIN_OP_EXIT_PROCESS {
+                        true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
+                        false ->
+                            match win_op == WIN_OP_OPEN_FILE {
+                                true -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
+                                false ->
+                                    match win_op == WIN_OP_READ_FILE {
+                                        true -> AuthorityLookup {
+                                                known: true,
+                                                classes: CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT | CLASS_PROCESS_OUTPUT
+                                            },
+                                        false ->
+                                            match win_op == WIN_OP_WRITE_FILE {
+                                                true -> AuthorityLookup {
+                                                        known: true,
+                                                        classes: CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT
+                                                    },
+                                                false ->
+                                                    match win_op == WIN_OP_QUERY_META {
+                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
+                                                        false ->
+                                                            match win_op == WIN_OP_CREATE_DIR {
+                                                                true ->
+                                                                    AuthorityLookup {
+                                                                        known: true,
+                                                                        classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+                                                                    },
+                                                                false ->
+                                                                    match win_op == WIN_OP_DELETE_OR_RMDIR {
+                                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
+                                                                        false -> AuthorityLookup { known: false, classes: 0u64 }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine args_match_3(
+    selected: @[u64],
+    original: @[u64]
+) -> bool {
+    match selected.length == 3u64 && original.length == 3u64 {
+        false -> false,
+        true -> selected[0u64] == original[0u64] && selected[1u64] == original[1u64] && selected[2u64] == original[2u64]
+    }
+}
+
+public machine admits_descriptor_free_poll_args(
+    selected: @[u64],
+    original: @[u64],
+    arg1: ArgConstant
+) -> bool {
+    args_match_3(selected, original) && arg1.known && arg1.type_matches && !arg1.is_signed && arg1.uval == 0u64
+}
+
+public machine admits_open_internet_datagram_args(
+    darwin: bool,
+    selected: @[u64],
+    original: @[u64],
+    arg0: ArgConstant,
+    arg1: ArgConstant,
+    arg2: ArgConstant
+) -> bool {
+    let ipv6: i64 = match darwin {
+        true -> 30i64,
+        false -> 10i64
+    };
+    let family_ok: bool = arg0.known && arg0.type_matches && arg0.is_signed && (arg0.ival == 2i64 || arg0.ival == ipv6);
+    let type_ok: bool = arg1.known && arg1.type_matches && arg1.is_signed && arg1.ival == 2i64;
+    let proto_ok: bool = arg2.known && arg2.type_matches && arg2.is_signed && (arg2.ival == 0i64 || arg2.ival == 17i64);
+    args_match_3(selected, original) && family_ok && type_ok && proto_ok
+}
