@@ -460,29 +460,41 @@ pub fn contract_refinement_goals(
     match (selected.result, required_result) {
         (TerminalMachineResult::Unit, TerminalMachineResult::Unit) => {}
         (TerminalMachineResult::Scalar(source), TerminalMachineResult::Scalar(target)) => {
-            let Err(position) = values.binary_search_by_key(&source.id, |(id, _)| *id) else {
-                return Err("refinement scalar result aliases an input or has another type");
-            };
             if source.scalar_type != target.scalar_type {
                 return Err("refinement scalar result aliases an input or has another type");
             }
-            values.insert(
-                position,
-                (
-                    source.id,
-                    ScalarTerm::Value {
-                        id: target.id,
-                        scalar_type: target.scalar_type,
-                    },
-                ),
+            let mapped = (
+                source.id,
+                ScalarTerm::Value {
+                    id: target.id,
+                    scalar_type: target.scalar_type,
+                },
             );
+            if values
+                .last()
+                .is_none_or(|(last_id, _)| *last_id < source.id)
+            {
+                values.push(mapped);
+            } else {
+                let Err(position) = values.binary_search_by_key(&source.id, |(id, _)| *id) else {
+                    return Err("refinement scalar result aliases an input or has another type");
+                };
+                values.insert(position, mapped);
+            }
         }
         (TerminalMachineResult::Structural(source), TerminalMachineResult::Structural(target)) => {
-            let Err(position) = places.binary_search_by_key(&source.place, |(place, _)| *place)
-            else {
-                return Err("refinement structural result aliases an input");
-            };
-            places.insert(position, (source.place, (target.place, Vec::new())));
+            if places
+                .last()
+                .is_none_or(|(last_place, _)| *last_place < source.place)
+            {
+                places.push((source.place, (target.place, Vec::new())));
+            } else {
+                let Err(position) = places.binary_search_by_key(&source.place, |(place, _)| *place)
+                else {
+                    return Err("refinement structural result aliases an input");
+                };
+                places.insert(position, (source.place, (target.place, Vec::new())));
+            }
         }
         _ => return Err("refinement result formal has another role"),
     }
@@ -509,12 +521,16 @@ pub fn contract_refinement_goals(
             if same_evidence_meaning(module, source, target)? {
                 let source = lane_proposition(module, source)?;
                 let target = lane_proposition(module, target)?;
-                match atoms.binary_search_by_key(&source, |(id, _)| *id) {
-                    Ok(position) if atoms[position].1 != target => {
-                        return Err("refinement evidence correspondence is ambiguous");
+                if atoms.last().is_none_or(|(last_id, _)| *last_id < source) {
+                    atoms.push((source, target));
+                } else {
+                    match atoms.binary_search_by_key(&source, |(id, _)| *id) {
+                        Ok(position) if atoms[position].1 != target => {
+                            return Err("refinement evidence correspondence is ambiguous");
+                        }
+                        Ok(_) => {}
+                        Err(position) => atoms.insert(position, (source, target)),
                     }
-                    Ok(_) => {}
-                    Err(position) => atoms.insert(position, (source, target)),
                 }
             }
         }
@@ -823,10 +839,14 @@ pub fn validate_descriptor_refinement_evidence(
         }
         let context = callable_refinement_context(module, descriptor.contract)?;
         for ((id, goal), proof_evidence) in goals.into_iter().zip(&descriptor.refinement_evidence) {
-            let Err(position) = retained_ids.binary_search(&id) else {
-                return Err("descriptor refinements alias an obligation identity");
-            };
-            retained_ids.insert(position, id);
+            if retained_ids.last().is_none_or(|last_id| *last_id < id) {
+                retained_ids.push(id);
+            } else {
+                let Err(position) = retained_ids.binary_search(&id) else {
+                    return Err("descriptor refinements alias an obligation identity");
+                };
+                retained_ids.insert(position, id);
+            }
             accepted.push(proof_admission::verify_obligation(&context,
                 &proof_admission::Obligation { id, proposition: goal.proposition, class: proof_admission::ObligationClass::Derivable },
                 &[], &[], proof_admission::EvidenceRoute::ProofEvidenceDerived(proof_evidence.as_ref()))
@@ -849,6 +869,18 @@ fn matches_ensures_output_field(actual: Option<&str>, position: u32) -> bool {
     digits.parse::<u32>().ok() == Some(position)
 }
 
+fn lookup_unique_row<K: Copy + Ord, T: PartialEq>(rows: &[(K, &T)], key: K, expected: &T) -> bool {
+    let start_index = rows.partition_point(|(row_key, _)| *row_key < key);
+    let Some((first_key, first_row)) = rows.get(start_index) else {
+        return false;
+    };
+    if *first_key != key || *first_row != expected {
+        return false;
+    }
+    rows.get(start_index + 1)
+        .is_none_or(|(next_key, _)| *next_key != key)
+}
+
 /// The supplied lane table must rejoin the complete public contract exactly.
 /// All consumers, including retained native proof replay, use this operation.
 pub fn validate_callable_evidence_contracts_in(
@@ -858,7 +890,48 @@ pub fn validate_callable_evidence_contracts_in(
     terms: &[terminal_psi::EvidenceTermDeclaration],
     lanes: &[EvidenceContractLane],
 ) -> Result<(), &'static str> {
-    let mut actual = Vec::new();
+    let mut runtime_lanes: Vec<(CallableContractId, &EvidenceContractLane)> = lanes
+        .iter()
+        .filter_map(|lane| match lane.owner {
+            EvidenceCallableOwner::Runtime(contract) => Some((contract, lane)),
+            _ => None,
+        })
+        .collect();
+    if runtime_lanes.windows(2).any(|pair| {
+        (pair[0].0, pair[0].1.kind, pair[0].1.position)
+            > (pair[1].0, pair[1].1.kind, pair[1].1.position)
+    }) {
+        runtime_lanes
+            .sort_unstable_by_key(|(contract, lane)| (*contract, lane.kind, lane.position));
+    }
+    let has_contract_lanes = !runtime_lanes.is_empty()
+        || catalog
+            .contracts
+            .iter()
+            .any(|contract| !contract.evidence_contract.is_empty());
+    let (declaration_rows, application_rows, term_rows) = if has_contract_lanes {
+        let mut declaration_rows: Vec<_> = declarations.iter().map(|row| (row.id, row)).collect();
+        if declaration_rows
+            .windows(2)
+            .any(|pair| pair[0].0 > pair[1].0)
+        {
+            declaration_rows.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let mut application_rows: Vec<_> = applications.iter().map(|row| (row.id, row)).collect();
+        if application_rows
+            .windows(2)
+            .any(|pair| pair[0].0 > pair[1].0)
+        {
+            application_rows.sort_unstable_by_key(|(id, _)| *id);
+        }
+        let mut term_rows: Vec<_> = terms.iter().map(|row| (row.id, row)).collect();
+        if term_rows.windows(2).any(|pair| pair[0].0 > pair[1].0) {
+            term_rows.sort_unstable_by_key(|(id, _)| *id);
+        }
+        (declaration_rows, application_rows, term_rows)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     for contract in &catalog.contracts {
         // A normal guarantee's label is scoped to this header. The producer
         // assigns labels in declaration order, as it does for machine ensures.
@@ -870,27 +943,18 @@ pub fn validate_callable_evidence_contracts_in(
         {
             return Err("runtime callable guarantees are not in strict obligation order");
         }
-        if lanes.is_empty() && contract.evidence_contract.is_empty() {
+        if runtime_lanes.is_empty() && contract.evidence_contract.is_empty() {
             continue;
         }
-        actual.clear();
-        actual.extend(
-            lanes
-                .iter()
-                .filter(|lane| lane.owner == EvidenceCallableOwner::Runtime(contract.id)),
-        );
-        if actual.len() != contract.evidence_contract.len() {
+        let lane_start = runtime_lanes.partition_point(|(owner, _)| *owner < contract.id);
+        let lane_end = lane_start
+            + runtime_lanes[lane_start..].partition_point(|(owner, _)| *owner == contract.id);
+        let actual_slice = &runtime_lanes[lane_start..lane_end];
+        if actual_slice.len() != contract.evidence_contract.len() {
             return Err("runtime callable evidence roster has missing or extra lanes");
         }
-        if actual.len() > 1 {
-            actual.sort_unstable_by_key(|lane| (lane.kind, lane.position));
-        }
         let mut previous: Option<(EvidenceContractLaneKind, u32)> = None;
-        for (expected, actual) in contract
-            .evidence_contract
-            .iter()
-            .zip(actual.iter().copied())
-        {
+        for (expected, &(_, actual)) in contract.evidence_contract.iter().zip(actual_slice.iter()) {
             let key = (expected.kind, expected.position);
             let next = match previous {
                 Some((kind, position)) if kind == expected.kind => position.checked_add(1),
@@ -928,31 +992,35 @@ pub fn validate_callable_evidence_contracts_in(
             {
                 return Err("runtime callable evidence lane changed its full public meaning");
             }
-            let mut declaration = declarations
-                .iter()
-                .filter(|row| row.id == expected.declaration.id);
-            if declaration.next() != Some(&expected.declaration) || declaration.next().is_some() {
+            if !lookup_unique_row(
+                &declaration_rows,
+                expected.declaration.id,
+                &expected.declaration,
+            ) {
                 return Err(
                     "runtime callable evidence proposition declaration is missing, ambiguous or changed",
                 );
             }
-            let mut application = applications
-                .iter()
-                .filter(|row| row.id == expected.application.id);
-            if application.next() != Some(&expected.application) || application.next().is_some() {
+            if !lookup_unique_row(
+                &application_rows,
+                expected.application.id,
+                &expected.application,
+            ) {
                 return Err(
                     "runtime callable evidence application is missing, ambiguous or changed",
                 );
             }
-            let mut term = terms.iter().filter(|row| row.id == expected.term.id);
-            if term.next() != Some(&expected.term) || term.next().is_some() {
+            if !lookup_unique_row(&term_rows, expected.term.id, &expected.term) {
                 return Err(
                     "runtime callable evidence witness interface is missing, ambiguous or changed",
                 );
             }
         }
     }
-    if lanes.iter().any(|lane| matches!(lane.owner, EvidenceCallableOwner::Runtime(contract) if catalog.contract(contract).is_none())) {
+    if runtime_lanes
+        .iter()
+        .any(|(contract, _)| catalog.contract(*contract).is_none())
+    {
         return Err("runtime evidence lane has no exact callable owner");
     }
     Ok(())

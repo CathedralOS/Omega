@@ -1,5 +1,7 @@
 //! Fixed-point callable value solver and public resolution entrypoints.
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 struct CallableQueryState {
@@ -10,10 +12,10 @@ struct CallableQueryState {
 
 struct Solver<'a, 'program> {
     program: CallableValueView<'program>,
-    // Discovery order is the solver's evaluation order. Only this compact
-    // ordinal roster is sorted for repeated lookup of actual query rows.
+    // Discovery order is the solver's evaluation order. The ordinal map gives
+    // O(log Q) query lookup and insertion without shifting a sorted roster.
     queries: Vec<CallableQueryState>,
-    lookup: Vec<usize>,
+    query_ordinals: BTreeMap<CallableValueQuery, usize>,
     reached_inputs: Option<&'a [(CallableFormalInput, CallableValuePossibilities)]>,
     requested_inputs: Vec<CallableFormalInput>,
 }
@@ -26,37 +28,28 @@ pub(super) fn input_position(
 }
 
 impl Solver<'_, '_> {
-    fn query_index(&self, query: &CallableValueQuery) -> Result<usize, usize> {
-        self.lookup
-            .binary_search_by(|index| self.queries[*index].query.cmp(query))
-            .map(|position| self.lookup[position])
-    }
-
     fn read_ref(
         &mut self,
         query: &CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
-        let position = match self.query_index(query) {
-            Ok(index) => return Ok(self.queries[index].value.clone()),
-            Err(position) => position,
-        };
-        self.insert_missing(position, query.clone())
+        if let Some(&query_index) = self.query_ordinals.get(query) {
+            return Ok(self.queries[query_index].value.clone());
+        }
+        self.insert_missing(query.clone())
     }
 
     fn read(
         &mut self,
         query: CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
-        let position = match self.query_index(&query) {
-            Ok(index) => return Ok(self.queries[index].value.clone()),
-            Err(position) => position,
-        };
-        self.insert_missing(position, query)
+        if let Some(&query_index) = self.query_ordinals.get(&query) {
+            return Ok(self.queries[query_index].value.clone());
+        }
+        self.insert_missing(query)
     }
 
     fn insert_missing(
         &mut self,
-        position: usize,
         query: CallableValueQuery,
     ) -> CallableValueResult<CallableValuePossibilities> {
         self.program.validate_query(&query)?;
@@ -75,13 +68,13 @@ impl Solver<'_, '_> {
         {
             return Ok(CallableValuePossibilities::ceiling(*contract));
         }
-        let index = self.queries.len();
+        let query_index = self.queries.len();
+        self.query_ordinals.insert(query.clone(), query_index);
         self.queries.push(CallableQueryState {
             query,
             value: CallableValuePossibilities::default(),
             sources: None,
         });
-        self.lookup.insert(position, index);
         Ok(CallableValuePossibilities::default())
     }
 
@@ -244,7 +237,7 @@ pub fn resolve_callable_value<'p>(
     let mut solver = Solver {
         program: program.into(),
         queries: Vec::new(),
-        lookup: Vec::new(),
+        query_ordinals: BTreeMap::new(),
         reached_inputs: None,
         requested_inputs: Vec::new(),
     };
@@ -283,7 +276,7 @@ pub(super) fn resolve_reached_value(
     let mut solver = Solver {
         program,
         queries: Vec::new(),
-        lookup: Vec::new(),
+        query_ordinals: BTreeMap::new(),
         reached_inputs: Some(inputs),
         requested_inputs: Vec::new(),
     };
