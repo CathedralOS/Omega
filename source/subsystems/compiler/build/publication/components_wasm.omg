@@ -13,7 +13,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -29,9 +29,7 @@ machine copy_bytes(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         false -> false,
         true -> loop_eq(a, b, 0u64)
@@ -44,7 +42,7 @@ public machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -61,9 +59,7 @@ public machine bytes_eq(
 public machine companion_wit_file_name(
     wasm_file_name: @[u8],
     out: @mutable [u8]
-) -> WriteNameResult
-    terminates?
-{
+) -> WriteNameResult {
     let wasm_ext: [u8; 5] = ".wasm";
     let wit_ext: [u8; 4] = ".wit";
     let has_wasm: bool = wasm_file_name.length >= 5u64 && bytes_eq(@wasm_file_name[wasm_file_name.length - 5u64..wasm_file_name.length], @wasm_ext[..]);

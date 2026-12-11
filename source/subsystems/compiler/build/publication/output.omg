@@ -579,9 +579,7 @@ machine ascii_lower(
 // Mirrors Rust `Path::extension().is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))` and `Path::file_name()`.
 public machine path_has_psi_extension(
     path: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let last_sep: u64 = find_last_sep(path, 0u64, path.length);
     let fname_start: u64 = match last_sep < path.length {
         true -> last_sep + 1u64,
@@ -604,7 +602,7 @@ public machine path_has_psi_extension(
     ) -> u64
         requires i <= p.length
         requires best <= p.length
-        terminates?
+        terminates by p.length - i
     {
         transition i < p.length {
             true -> {
@@ -625,9 +623,7 @@ public machine admit_save_shared_psi(
     output_path: @[u8],
     has_quota: bool,
     maximum_bytes: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match products.length == 0u64 {
         true -> OUT_ERR_EMPTY_PRODUCTS,
         _ -> {
@@ -664,7 +660,7 @@ public machine admit_save_shared_psi(
         i: u64
     ) -> u8
         requires i <= prods.length
-        terminates?
+        terminates by prods.length - i
     {
         transition i < prods.length {
             true -> {
@@ -687,7 +683,7 @@ public machine admit_save_shared_psi(
         i: u64
     )
         requires i <= prods.length
-        terminates?
+        terminates by prods.length - i
     {
         transition i < prods.length {
             true -> {
