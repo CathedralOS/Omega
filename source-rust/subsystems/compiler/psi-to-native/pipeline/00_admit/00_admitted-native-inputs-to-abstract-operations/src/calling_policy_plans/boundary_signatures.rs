@@ -24,44 +24,50 @@ impl BoundaryOpaqueMovementGeometry<'_> {
         validated: &ValidatedBoundaryEntryPlan,
         dispatch_only_formal: Option<u32>,
     ) -> Result<BoundaryOpaqueRepresentationMovement, String> {
-        let mut carrying_parameters = Vec::new();
+        let mut carrying_parameter = None;
+        let mut carrying_count = 0usize;
         for (formal_ordinal, root) in self.parameters.iter().copied().enumerate() {
             if let Some(path) = boundary_shape_path(self.shapes, self.fields, root, shape_root)? {
-                carrying_parameters.push((formal_ordinal, root, path));
+                carrying_count += 1;
+                if carrying_count == 1 {
+                    carrying_parameter = Some((formal_ordinal, root, path));
+                }
             }
         }
         let result_path = match self.result {
             Some(root) => boundary_shape_path(self.shapes, self.fields, root, shape_root)?,
             None => None,
         };
-        if carrying_parameters.len() + usize::from(result_path.is_some()) != 1 {
+        let total_occurrences = carrying_count + usize::from(result_path.is_some());
+        if total_occurrences != 1 {
             return Err(format!(
-                "opaque representation shape node belongs to {} top-level boundary occurrences; expected one",
-                carrying_parameters.len() + usize::from(result_path.is_some()),
+                "opaque representation shape node belongs to {total_occurrences} top-level boundary occurrences; expected one",
             ));
         }
-        if let Some((formal_ordinal, root, path)) = carrying_parameters.into_iter().next() {
+        if let Some((formal_ordinal, root, path)) = carrying_parameter {
             let formal_ordinal = u32::try_from(formal_ordinal)
                 .map_err(|_| "opaque representation formal ordinal exceeds u32".to_owned())?;
-            let matching = self
-                .native_parameters
-                .iter()
-                .filter(|parameter| {
-                    matches!(
-                        parameter.origin,
-                        BoundaryNativeParameterOrigin::SemanticFormal {
-                            formal_ordinal: candidate,
-                        } if candidate == formal_ordinal
-                    ) && matches!(
-                        parameter.shape,
-                        BoundaryNativeParameterShape::Semantic(candidate) if candidate == root
-                    )
-                })
-                .collect::<Vec<_>>();
-            let [native] = matching.as_slice() else {
+            let mut matched_native = None;
+            let mut matching_count = 0usize;
+            for parameter in self.native_parameters {
+                if matches!(
+                    parameter.origin,
+                    BoundaryNativeParameterOrigin::SemanticFormal {
+                        formal_ordinal: candidate,
+                    } if candidate == formal_ordinal
+                ) && matches!(
+                    parameter.shape,
+                    BoundaryNativeParameterShape::Semantic(candidate) if candidate == root
+                ) {
+                    matching_count += 1;
+                    if matching_count == 1 {
+                        matched_native = Some(parameter);
+                    }
+                }
+            }
+            let Some(native) = matched_native.filter(|_| matching_count == 1) else {
                 return Err(format!(
-                    "opaque representation formal parameter maps to {} native parameters; expected one",
-                    matching.len(),
+                    "opaque representation formal parameter maps to {matching_count} native parameters; expected one",
                 ));
             };
             let projection = calling_conventions::NativeCallProjection::new(
@@ -108,6 +114,19 @@ pub(crate) fn boundary_shape_path(
     root: u16,
     target: u16,
 ) -> Result<Option<Vec<BoundaryOpaqueRepresentationPathElement>>, String> {
+    let Some(mut reversed) = boundary_shape_path_reversed(shapes, fields, root, target)? else {
+        return Ok(None);
+    };
+    reversed.reverse();
+    Ok(Some(reversed))
+}
+
+fn boundary_shape_path_reversed(
+    shapes: &[BoundaryValueShape],
+    fields: &[BoundaryValueField],
+    root: u16,
+    target: u16,
+) -> Result<Option<Vec<BoundaryOpaqueRepresentationPathElement>>, String> {
     let shape = shapes
         .get(usize::from(root))
         .ok_or_else(|| "boundary shape graph contains an out-of-range node".to_owned())?;
@@ -122,13 +141,11 @@ pub(crate) fn boundary_shape_path(
             if element >= root {
                 return Err("boundary fixed-array shape graph is not acyclic postorder".to_owned());
             }
-            let Some(mut path) = boundary_shape_path(shapes, fields, element, target)? else {
+            let Some(mut path) = boundary_shape_path_reversed(shapes, fields, element, target)?
+            else {
                 return Ok(None);
             };
-            path.insert(
-                0,
-                BoundaryOpaqueRepresentationPathElement::FixedArrayElement,
-            );
+            path.push(BoundaryOpaqueRepresentationPathElement::FixedArrayElement);
             Ok(Some(path))
         }
         BoundaryValueClass::Record {
@@ -147,15 +164,13 @@ pub(crate) fn boundary_shape_path(
                 if child.shape >= root {
                     return Err("boundary record shape graph is not acyclic postorder".to_owned());
                 }
-                if let Some(mut path) = boundary_shape_path(shapes, fields, child.shape, target)? {
-                    path.insert(
-                        0,
-                        BoundaryOpaqueRepresentationPathElement::RecordField {
-                            ordinal: u16::try_from(ordinal).map_err(|_| {
-                                "boundary record field ordinal exceeds u16".to_owned()
-                            })?,
-                        },
-                    );
+                if let Some(mut path) =
+                    boundary_shape_path_reversed(shapes, fields, child.shape, target)?
+                {
+                    path.push(BoundaryOpaqueRepresentationPathElement::RecordField {
+                        ordinal: u16::try_from(ordinal)
+                            .map_err(|_| "boundary record field ordinal exceeds u16".to_owned())?,
+                    });
                     if found.replace(path).is_some() {
                         return Err(
                             "opaque representation shape node is reachable through multiple record fields"

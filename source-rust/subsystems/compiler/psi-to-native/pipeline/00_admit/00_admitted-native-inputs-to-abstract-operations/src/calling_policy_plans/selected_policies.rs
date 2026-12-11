@@ -337,14 +337,43 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     })?,
             );
         }
-        requirements.sort_unstable();
-        requirements.dedup();
-        schemas.sort_unstable();
-        schemas.dedup();
+        if requirements.len() > 1 {
+            requirements.sort_unstable();
+            requirements.dedup();
+        }
+        if schemas.len() > 1 {
+            schemas.sort_unstable();
+            schemas.dedup();
+        }
+        let requests_by_application = if self.requests.is_empty() {
+            Vec::new()
+        } else {
+            let mut indexed: Vec<_> = self
+                .requests
+                .iter()
+                .enumerate()
+                .map(|(index, &(_, instance))| (instance.declaring_application, index))
+                .collect();
+            if indexed.len() > 1 {
+                indexed.sort_unstable_by_key(|&(application, _)| application);
+            }
+            indexed
+        };
         for (schema_declaration, schema_application) in schemas {
             let schema = module
                 .service_schema(schema_declaration, schema_application)
                 .map_err(refuse)?;
+            if requests_by_application.is_empty() {
+                continue;
+            }
+            let first_request = requests_by_application
+                .partition_point(|&(application, _)| application < schema_application);
+            if requests_by_application
+                .get(first_request)
+                .is_none_or(|&(application, _)| application != schema_application)
+            {
+                continue;
+            }
             if !schema.surface.methods.iter().any(|method| {
                 requirements
                     .binary_search(&schema.surface.identity_text(method.requirement_identity))
@@ -355,11 +384,11 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             // Nominal schema ownership and source-selection custody have different
             // identities. The retained full declaring application joins them; its
             // request still supplies the authenticated semantic source declaration.
-            for index in 0..self.requests.len() {
+            for &(_, index) in requests_by_application[first_request..]
+                .iter()
+                .take_while(|&&(application, _)| application == schema_application)
+            {
                 let (_, instance) = self.requests[index];
-                if instance.declaring_application != schema_application {
-                    continue;
-                }
                 for &signature in instance
                     .signatures
                     .as_ref()
@@ -397,27 +426,29 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         // Explicit selections remain authoritative. Only an undeclared policy uses
         // the existing native default planner; a failed or missing selected result
         // cannot silently become a default ABI.
-        for supply in bindings {
-            let abi = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(
-                module,
-                supply.boundary,
-            )
-            .map_err(refuse)?
-            .identity(&module.identities)
-            .map_err(refuse)?;
-            if calling_applications
-                .iter()
-                .any(|application| application.abi == abi)
-            {
-                continue;
-            }
-            let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(
-                module,
-                supply.boundary,
-            )
-            .map_err(refuse)?;
-            require_unselected_calling_policy(&self.requests, schema.application)
+        if !self.requests.is_empty() {
+            for supply in bindings {
+                let abi = direct_boundary_bindings::DirectBoundaryLeaf::declared_calling_abi(
+                    module,
+                    supply.boundary,
+                )
+                .map_err(refuse)?
+                .identity(&module.identities)
                 .map_err(refuse)?;
+                if calling_applications
+                    .iter()
+                    .any(|application| application.abi == abi)
+                {
+                    continue;
+                }
+                let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(
+                    module,
+                    supply.boundary,
+                )
+                .map_err(refuse)?;
+                require_unselected_calling_policy(&self.requests, schema.application)
+                    .map_err(refuse)?;
+            }
         }
         let settled = crate::calling_policy_plans::native_calling_results(
             self.profile,

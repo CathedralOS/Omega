@@ -1,0 +1,8 @@
+use calling_policy_selection_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_calling_policy_selection" };
+    _ = builder.tests.group::<|calling_policy_selection_test|::AdmitCallingPolicySelectionTests::run>();
+}
