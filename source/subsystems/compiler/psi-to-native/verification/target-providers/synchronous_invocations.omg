@@ -307,7 +307,7 @@ machine entry_covered_by_loop(
     i: u64
 ) -> bool
     requires start <= allowed.length && len <= allowed.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -327,9 +327,7 @@ public machine entry_covered_by(
     allowed: @[ServiceSynchronousInvocation],
     start: u64,
     len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start > allowed.length || len > allowed.length - start {
         true -> false,
         _ -> entry_covered_by_loop(entry, allowed, start, len, 0u64)
@@ -353,7 +351,7 @@ machine matches_application_with_app_loop(
     i: u64
 ) -> bool
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -378,7 +376,7 @@ machine matches_application_no_app_loop(
     i: u64
 ) -> bool
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -402,9 +400,7 @@ public machine target_matches_application(
     target: SynchronousBoundaryTarget,
     plan: ProviderPlanSpec,
     receivers: @[ReceiverApplicationSpec]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition target.kind != TARGET_APPLICATION {
         true -> false,
         _ -> {
@@ -442,7 +438,7 @@ machine target_row_loop(
     first_idx: u64
 ) -> u64
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -471,9 +467,7 @@ public machine target_row_in_plan(
     target: SynchronousBoundaryTarget,
     plan: ProviderPlanSpec,
     rows: @[PlanRowSpec]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition target.kind != TARGET_SELECTED || !target.has_requirement {
         true -> plan.rows_len,
         _ -> {
@@ -507,7 +501,7 @@ machine invocation_has_dup_before(
     j: u64
 ) -> bool
     requires start <= entries.length && len <= entries.length - start && i < len && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -528,7 +522,7 @@ machine validate_entries_loop(
     i: u64
 ) -> bool
     requires start <= entries.length && len <= entries.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -561,9 +555,7 @@ public machine validate_invocation_entries(
     start: u64,
     len: u64,
     parameter_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start > entries.length || len > entries.length - start {
         true -> false,
         _ -> validate_entries_loop(entries, start, len, parameter_count, 0u64)
@@ -576,7 +568,7 @@ machine exact_plans_check_dup_plan(
     j: u64
 ) -> bool
     requires i < plans.length && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -595,7 +587,7 @@ machine exact_plans_check_dup_schema(
     j: u64
 ) -> bool
     requires i < plans.length && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -613,7 +605,7 @@ machine exact_plans_validate_names_loop(
     i: u64
 ) -> SyncValidationResult
     requires i <= plans.length
-    terminates?
+    terminates by plans.length - i
 {
     transition i < plans.length {
         true -> {
@@ -638,7 +630,7 @@ machine exact_plans_validate_schemas_loop(
     i: u64
 ) -> SyncValidationResult
     requires i <= plans.length
-    terminates?
+    terminates by plans.length - i
 {
     transition i < plans.length {
         true -> {
@@ -660,9 +652,7 @@ machine exact_plans_validate_schemas_loop(
 
 public machine validate_exact_selected_synchronous_plans(
     plans: @[ProviderPlanSpec]
-) -> SyncValidationResult
-    terminates?
-{
+) -> SyncValidationResult {
     let first: SyncValidationResult = exact_plans_validate_names_loop(plans, 0u64);
     transition first.status != SYNC_OK {
         true -> first,
@@ -678,7 +668,7 @@ machine plan_rows_dup_req_before(
     j: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i < len && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -698,7 +688,7 @@ machine check_plan_row_apps_loop(
     i: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -728,7 +718,7 @@ machine find_bound_method_loop(
     first_idx: u64
 ) -> u64
     requires start <= methods.length && len <= methods.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -761,7 +751,7 @@ machine resolve_target_match_loop(
     first_idx: u64
 ) -> u64
     requires i <= plans.length
-    terminates?
+    terminates by plans.length - i
 {
     transition i < plans.length {
         true -> {
@@ -798,7 +788,7 @@ machine append_authored_entries_loop(
     out_direct_count: @mutable u64
 ) -> u8
     requires start <= invocations.length && len <= invocations.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -852,7 +842,7 @@ machine row_edge_exists_loop(
     i: u64
 ) -> bool
     requires start <= end && end <= edges.length && i >= start && i <= end
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -875,7 +865,7 @@ machine plan_edge_exists_loop(
     i: u64
 ) -> bool
     requires start <= end && end <= plan_edges.length && i >= start && i <= end
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -893,9 +883,7 @@ machine maybe_push_plan_edge(
     plan_edges: @mutable [u64],
     plan_edge_count: @mutable u64,
     target_plan_idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let pe_end: u64 = $plan_edge_count;
     transition plan_edges_start > pe_end || pe_end > plan_edges.length {
         true -> SYNC_OK,
@@ -925,9 +913,7 @@ machine maybe_push_row_edge(
     target_plan_idx: u64,
     has_trow: bool,
     trow: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let re_end: u64 = $row_edge_count;
     transition row_edges_start > re_end || re_end > row_edges.length {
         true -> SYNC_OK,
@@ -971,7 +957,7 @@ machine add_targets_edges_loop(
     row_edge_count: @mutable u64
 ) -> u8
     requires t_start <= targets.length && t_len <= targets.length - t_start && i <= t_len
-    terminates?
+    terminates by t_len - i
 {
     transition i < t_len {
         true -> {
@@ -1065,7 +1051,7 @@ machine build_plan_rows_loop(
     row_node_count: @mutable u64
 ) -> SyncValidationResult
     requires source_index < plans.length && r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
-    terminates?
+    terminates by r_len - ri
 {
     transition ri < r_len {
         true -> {
@@ -1305,7 +1291,7 @@ machine build_all_plans_loop(
     row_node_count: @mutable u64
 ) -> SyncValidationResult
     requires p_idx <= plans.length
-    terminates?
+    terminates by plans.length - p_idx
 {
     transition p_idx < plans.length {
         true -> {
@@ -1444,7 +1430,7 @@ machine cycle_dfs_iter(
     depth: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 || depth == 0u64 || depth > dfs_nodes.length || depth > dfs_edge_pos.length {
         true -> plan_count,
@@ -1566,7 +1552,7 @@ machine init_u8_zero(
     i: u64
 )
     requires n <= arr.length && i <= n
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -1589,7 +1575,7 @@ machine check_cycles_loop(
     start: u64
 ) -> u64
     requires start <= plan_count
-    terminates?
+    terminates by plan_count - start
 {
     transition start < plan_count {
         true -> {
@@ -1637,7 +1623,7 @@ machine check_direct_entries_loop(
     allowed_len: u64
 ) -> u64
     requires start <= entries.length && len <= entries.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -1661,7 +1647,7 @@ machine push_plan_all_rows_loop(
     stack_top: @mutable u64
 )
     requires rn_start <= row_node_count && rn_len <= row_node_count - rn_start && i <= rn_len
-    terminates?
+    terminates by rn_len - i
 {
     transition i < rn_len {
         true -> {
@@ -1693,7 +1679,7 @@ machine push_node_edges_loop(
     stack_top: @mutable u64
 )
     requires e_start <= row_edges.length && e_len <= row_edges.length - e_start && ei <= e_len
-    terminates?
+    terminates by e_len - ei
 {
     transition ei < e_len {
         true -> {
@@ -1805,9 +1791,7 @@ machine check_node_direct_entries(
     invocations: @[ServiceSynchronousInvocation],
     allowed_start: u64,
     allowed_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let authored_bit: u64 = 1u64 << 63u64;
     let is_authored: bool = (node.direct_start & authored_bit) != 0u64;
     let raw_start: u64 = node.direct_start & (authored_bit - 1u64);
@@ -1844,7 +1828,7 @@ machine check_reachable_ceiling_dfs(
     fuel: u64
 ) -> u64
     requires row_node_count <= row_nodes.length
-    terminates?
+    terminates by fuel
 {
     let top: u64 = $stack_top;
     transition fuel == 0u64 || top == 0u64 || top > stack.length {
@@ -1992,7 +1976,7 @@ machine check_all_ceilings_loop(
     ri: u64
 ) -> SyncValidationResult
     requires row_node_count <= row_nodes.length && ri <= row_node_count
-    terminates?
+    terminates by row_node_count - ri
 {
     transition ri < row_node_count {
         true -> {
@@ -2095,9 +2079,7 @@ public machine validate_selected_synchronous_composition(
     checked_targets: @[SynchronousBoundaryTarget],
     checked_entries: @[SynchronousEntryIdentity],
     scratch: @mutable SyncScratch
-) -> SyncValidationResult
-    terminates?
-{
+) -> SyncValidationResult {
     let plan_check: SyncValidationResult = validate_exact_selected_synchronous_plans(plans);
     transition plan_check.status != SYNC_OK {
         true -> plan_check,

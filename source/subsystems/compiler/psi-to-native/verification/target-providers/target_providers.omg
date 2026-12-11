@@ -70,7 +70,7 @@ machine check_plans_target_loop(
     i: u64
 ) -> u8
     requires i <= plans.length
-    terminates?
+    terminates by plans.length - i
 {
     transition i < plans.length {
         true -> {
@@ -96,7 +96,7 @@ machine rosters_equal_loop(
     i: u64
 ) -> bool
     requires len <= a.length && len <= b.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -115,7 +115,7 @@ machine shift_supplied_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -133,7 +133,8 @@ machine insert_sorted_installation_allow_dup(
     item: |sel|::ProviderInstallationSelection,
     i: u64
 ) -> bool
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n >= arr.length || i > n {
@@ -168,7 +169,7 @@ machine sort_installations_loop(
     dst_count: @mutable u64
 ) -> bool
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -190,7 +191,7 @@ machine installation_in_candidates_loop(
     i: u64
 ) -> bool
     requires i <= candidates.length
-    terminates?
+    terminates by candidates.length - i
 {
     transition i < candidates.length {
         true -> {
@@ -213,7 +214,7 @@ machine check_catalog_installations_loop(
     candidates: @[|sel|::ProviderCandidateConformance]
 ) -> bool
     requires len <= supplied.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -240,9 +241,7 @@ public machine selection_from_plans(
     scratch: @mutable |sel|::SelectionScratch,
     out_roster: @mutable [|sel|::ProviderInstallationSelection],
     out_roster_count: @mutable u64
-) -> TargetProviderAdmitResult
-    terminates?
-{
+) -> TargetProviderAdmitResult {
     $out_roster_count = 0u64;
     let sch_st: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
     transition sch_st != |comp|::COMP_OK {
@@ -293,9 +292,7 @@ public machine admit_checked_roster(
     supplied_len: u64,
     comp_scratch: @mutable |comp|::CompositionScratch,
     folded_preimages: @mutable [|si|::Digest32]
-) -> TargetProviderAdmitResult
-    terminates?
-{
+) -> TargetProviderAdmitResult {
     let tgt_st: u8 = check_plans_target_loop(plans, target_id, 0u64);
     transition tgt_st != TP_OK {
         true -> tp_err(tgt_st, 0u8),
@@ -393,9 +390,7 @@ public machine admit_selection(
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied_candidates: @[|sel|::ProviderInstallationSelection],
     scratch: @mutable TargetProviderScratch
-) -> TargetProviderAdmitResult
-    terminates?
-{
+) -> TargetProviderAdmitResult {
     let sch_st: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
     transition sch_st != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, sch_st),
@@ -530,9 +525,7 @@ public machine admit_selected_checked_providers(
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     scratch: @mutable TargetProviderScratch
-) -> TargetProviderAdmitResult
-    terminates?
-{
+) -> TargetProviderAdmitResult {
     mutable roster_count: u64 = 0u64;
     let r_st: u8 = |sel|::selected_checked_installations(
         plans,

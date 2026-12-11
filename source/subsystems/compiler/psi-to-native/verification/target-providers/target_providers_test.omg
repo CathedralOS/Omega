@@ -77,15 +77,13 @@ public trait TargetProvidersTests {
     machine run(
         bufs: @mutable TargetProvidersTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetProvidersTestFn = machine(bufs: @mutable TargetProvidersTestBufs) crashes? Trap terminates?;
+public data TargetProvidersTestFn = machine(bufs: @mutable TargetProvidersTestBufs) crashes? Trap;
 
 public machine with_target_providers_bufs<const Test: TargetProvidersTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TargetProvidersTestBufs;
     Test(@mutable bufs);
@@ -187,7 +185,6 @@ machine test_headers_and_invocation_rows(
 )
     satisfies TargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
@@ -449,7 +446,6 @@ machine test_roster_specializations_and_inherited_receiver(
 )
     satisfies TargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
@@ -664,7 +660,6 @@ machine test_composition_cycles_and_independent_providers(
 )
     satisfies TargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
@@ -1139,7 +1134,6 @@ machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
 )
     satisfies TargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
@@ -1535,7 +1529,6 @@ machine test_folded_constants_schemas_and_admission(
 )
     satisfies TargetProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
     let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];

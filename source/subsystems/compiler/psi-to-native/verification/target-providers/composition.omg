@@ -135,7 +135,7 @@ machine find_service_decl_loop(
     i: u64
 ) -> u64
     requires start <= services.length && len <= services.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -158,7 +158,7 @@ machine find_schema_receiver_loop(
     i: u64
 ) -> u64
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -177,9 +177,7 @@ machine find_schema_receiver_checked(
     sc: ServiceSchemaEntry,
     receivers: @[|si|::ReceiverApplicationSpec],
     application_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition sc.receivers_start > receivers.length || sc.receivers_len > receivers.length - sc.receivers_start {
         true -> receivers.length,
         _ -> find_schema_receiver_loop(receivers, sc.receivers_start, sc.receivers_len, application_id, 0u64)
@@ -195,7 +193,7 @@ machine match_service_schema_loop(
     i: u64
 ) -> |si|::SynchronousEntryIdentity
     requires start <= schemas.length && len <= schemas.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -268,9 +266,7 @@ public machine resolve_service_entry_identity(
     sch_len: u64,
     receivers: @[|si|::ReceiverApplicationSpec],
     service_id: u64
-) -> ServiceEntryResult
-    terminates?
-{
+) -> ServiceEntryResult {
     let empty_entry: |si|::SynchronousEntryIdentity = |si|::SynchronousEntryIdentity {
         application_id: 0u64,
         has_declaration: false,
@@ -320,7 +316,7 @@ machine shift_u64_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -338,7 +334,8 @@ machine insert_sorted_unique_u64(
     val: u64,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -388,7 +385,7 @@ machine shift_entries_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -406,7 +403,8 @@ machine insert_sorted_unique_entry(
     item: |si|::SynchronousEntryIdentity,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -458,7 +456,7 @@ machine find_machine_node_loop(
     i: u64
 ) -> u64
     requires start <= machines.length && len <= machines.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -479,7 +477,7 @@ machine find_boundary_decl_loop(
     i: u64
 ) -> u64
     requires start <= boundaries.length && len <= boundaries.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -510,7 +508,7 @@ machine collect_service_entries_loop(
     out_entry_count: @mutable u64
 ) -> u8
     requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -569,7 +567,7 @@ machine collect_machine_boundaries_loop(
 ) -> u8
     requires b_start <= boundary_ids.length && b_len <= boundary_ids.length - b_start && bi <= b_len
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
-    terminates?
+    terminates by b_len - bi
 {
     transition bi < b_len {
         true -> {
@@ -662,7 +660,7 @@ machine push_callees_loop(
 )
     requires c_start <= callee_ids.length && c_len <= callee_ids.length - c_start && ci <= c_len
     requires m_start <= machines.length && m_len <= machines.length - m_start
-    terminates?
+    terminates by c_len - ci
 {
     transition ci < c_len {
         true -> {
@@ -695,7 +693,7 @@ machine init_zero_u8_loop(
     i: u64
 )
     requires n <= arr.length && i <= n
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -735,7 +733,7 @@ machine derive_inventory_dfs_loop(
 ) -> u8
     requires m_start <= machines.length && m_len <= machines.length - m_start
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
-    terminates?
+    terminates by fuel
 {
     let top: u64 = $stack_top;
     transition fuel == 0u64 || top == 0u64 || top > stack.length {
@@ -1023,9 +1021,7 @@ public machine derive_provider_realization_inventory(
     scratch: @mutable InventoryScratch,
     out_slot_count: @mutable u64,
     out_entry_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_slot_count = 0u64;
     $out_entry_count = 0u64;
     transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
@@ -1082,7 +1078,7 @@ machine find_independent_by_digest_loop(
     i: u64
 ) -> u64
     requires i <= independent.length
-    terminates?
+    terminates by independent.length - i
 {
     transition i < independent.length {
         true -> {
@@ -1103,7 +1099,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -1142,7 +1138,7 @@ machine resolve_slot_index_loop(
     matched_plan: u64
 ) -> u64
     requires slot_count <= req_slots.length && i <= slot_count
-    terminates?
+    terminates by slot_count - i
 {
     transition i < slot_count {
         true -> {
@@ -1170,31 +1166,46 @@ machine resolve_slot_index_loop(
     }
 }
 
+machine plan_rows_match_req_loop(
+    rows: @[|si|::PlanRowSpec],
+    start: u64,
+    len: u64,
+    req_id: u64,
+    ri: u64
+) -> bool
+    requires start <= rows.length && len <= rows.length - start && ri <= len
+    terminates by len - ri
+{
+    transition ri < len {
+        true -> {
+            let r: |si|::PlanRowSpec = rows[start + ri];
+            transition r.requirement_identity == req_id || r.declared_requirement_identity == req_id {
+                true -> true,
+                _ -> plan_rows_match_req_loop(rows, start, len, req_id, ri + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
 machine resolve_selected_row_plan_loop(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     req_id: u64,
-    pi: u64,
-    ri: u64
+    pi: u64
 ) -> u64
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
             let p: |si|::ProviderPlanSpec = plans[pi];
             transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
-                true -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, 0u64),
+                true -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64),
                 _ -> {
-                    transition ri < p.rows_len {
-                        true -> {
-                            let r: |si|::PlanRowSpec = rows[p.rows_start + ri];
-                            transition r.requirement_identity == req_id || r.declared_requirement_identity == req_id {
-                                true -> pi,
-                                _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi, ri + 1u64)
-                            }
-                        },
-                        _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, 0u64)
+                    transition plan_rows_match_req_loop(rows, p.rows_start, p.rows_len, req_id, 0u64) {
+                        true -> pi,
+                        _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64)
                     }
                 }
             }
@@ -1212,13 +1223,12 @@ machine resolve_requirement_slot(
     req_id: u64
 ) -> u64
     requires slot_count <= req_slots.length
-    terminates?
 {
     let from_idx: u64 = resolve_slot_index_loop(req_slots, slot_count, req_id, 0u64, false, 0u64);
     transition from_idx == 18446744073709551615u64 {
         true -> 18446744073709551615u64,
         _ -> {
-            let from_row: u64 = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64, 0u64);
+            let from_row: u64 = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64);
             transition from_idx == 18446744073709551614u64 {
                 true ->
                     match from_row < plans.length {
@@ -1242,9 +1252,7 @@ machine check_slot_in_outgoing(
     out_start: u64,
     out_len: u64,
     slot_req: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !check_outgoing {
         true -> true,
         _ -> {
@@ -1273,7 +1281,7 @@ machine append_inventory_slots_as_targets_loop(
 ) -> CompositionResult
     requires inv_slot_count <= inv_slots.length && i <= inv_slot_count
     requires req_slot_count <= req_slots.length
-    terminates?
+    terminates by inv_slot_count - i
 {
     transition i < inv_slot_count {
         true -> {
@@ -1360,7 +1368,7 @@ machine append_inventory_entries_loop(
     out_entry_count: @mutable u64
 ) -> u8
     requires inv_entry_count <= inv_entries.length && i <= inv_entry_count
-    terminates?
+    terminates by inv_entry_count - i
 {
     transition i < inv_entry_count {
         true -> {
@@ -1410,7 +1418,7 @@ machine index_fused_positions_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires pos_start <= proj_positions.length && pos_len <= proj_positions.length - pos_start && i <= pos_len
-    terminates?
+    terminates by pos_len - i
 {
     transition i < pos_len {
         true -> {
@@ -1465,7 +1473,7 @@ machine index_fused_proj_rows_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires proj_row_count <= proj_rows.length && ri <= proj_row_count
-    terminates?
+    terminates by proj_row_count - ri
 {
     transition ri < proj_row_count {
         true -> {
@@ -1533,7 +1541,7 @@ machine index_independent_candidates_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires start <= ind_cands.length && len <= ind_cands.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -1550,9 +1558,7 @@ machine index_independent_candidates_loop(
 machine plan_has_checked_row(
     plan: |si|::ProviderPlanSpec,
     rows: @[|si|::PlanRowSpec]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
         _ -> row_slice_has_checked_loop(rows, plan.rows_start, plan.rows_len, 0u64)
@@ -1580,7 +1586,7 @@ machine index_all_plans_slots_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -1732,7 +1738,7 @@ machine row_slice_has_checked_loop(
     i: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -1774,7 +1780,7 @@ machine build_independent_row_facts_loop(
 ) -> CompositionResult
     requires ic_start <= ind_cands.length && ic_len <= ind_cands.length - ic_start && ci <= ic_len
     requires req_slot_count <= req_slots.length
-    terminates?
+    terminates by ic_len - ci
 {
     transition ci < ic_len {
         true -> {
@@ -1949,7 +1955,7 @@ machine build_fused_row_facts_loop(
 ) -> CompositionResult
     requires pos_start <= fused_positions.length && pos_len <= fused_positions.length - pos_start && pi <= pos_len
     requires req_slot_count <= req_slots.length
-    terminates?
+    terminates by pos_len - pi
 {
     transition pi < pos_len {
         true -> {
@@ -2103,7 +2109,6 @@ machine build_single_checked_row_facts(
     out_entry_count: @mutable u64
 ) -> CompositionResult
     requires req_slot_count <= req_slots.length
-    terminates?
 {
     let ind_idx: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
     transition ind_idx < independent.length {
@@ -2239,7 +2244,7 @@ machine build_checked_facts_plan_rows_loop(
 ) -> CompositionResult
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
     requires req_slot_count <= req_slots.length
-    terminates?
+    terminates by r_len - ri
 {
     transition ri < r_len {
         true -> {
@@ -2436,7 +2441,7 @@ machine build_checked_facts_all_plans_loop(
     out_entry_count: @mutable u64
 ) -> CompositionResult
     requires pi <= plans.length && req_slot_count <= req_slots.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -2561,9 +2566,7 @@ public machine validate_provider_composition(
     ind_cands: @[IndependentCandidatePair],
     ind_outgoing: @[u64],
     scratch: @mutable CompositionScratch
-) -> CompositionResult
-    terminates?
-{
+) -> CompositionResult {
     transition rows.length > scratch.fused_row_has_proj.length {
         true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, rows.length),
         _ -> {
@@ -2670,7 +2673,7 @@ machine shift_digests_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -2688,7 +2691,8 @@ machine insert_sorted_unique_digest(
     item: |si|::Digest32,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -2740,7 +2744,7 @@ machine folded_candidate_corresponds_loop(
     ci: u64
 ) -> bool
     requires ci <= candidates.length
-    terminates?
+    terminates by candidates.length - ci
 {
     transition ci < candidates.length {
         true -> {
@@ -2762,9 +2766,7 @@ machine folded_row_matches(
     plan: |si|::ProviderPlanSpec,
     row: |si|::PlanRowSpec,
     candidates: @[|sel|::ProviderCandidateConformance]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition row.requirement_identity != dep.requirement_id {
         true -> false,
         _ -> {
@@ -2794,7 +2796,7 @@ machine count_folded_row_matches_loop(
     acc: u64
 ) -> u64
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
-    terminates?
+    terminates by r_len - ri
 {
     transition ri < r_len {
         true -> {
@@ -2827,7 +2829,7 @@ machine match_folded_dep_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -2891,7 +2893,7 @@ machine matching_folded_deps_loop(
     out_count: @mutable u64
 ) -> u8
     requires di <= deps.length
-    terminates?
+    terminates by deps.length - di
 {
     transition di < deps.length {
         true -> {
@@ -2937,9 +2939,7 @@ public machine matching_folded_constant_dependencies(
     candidates: @[|sel|::ProviderCandidateConformance],
     out_preimages: @mutable [|si|::Digest32],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     transition !closure_has_target {
         true -> COMP_OK,
@@ -2965,7 +2965,7 @@ machine find_schema_by_coords_loop(
     i: u64
 ) -> u64
     requires i <= schemas.length
-    terminates?
+    terminates by schemas.length - i
 {
     transition i < schemas.length {
         true -> {
@@ -2987,7 +2987,7 @@ machine match_plan_service_schema_loop(
     match_count: u64
 ) -> u8
     requires si_idx <= provider_selections.length
-    terminates?
+    terminates by provider_selections.length - si_idx
 {
     transition si_idx < provider_selections.length {
         true -> {
@@ -3046,7 +3046,7 @@ machine validate_schemas_plans_loop(
     pi: u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -3064,9 +3064,7 @@ public machine validate_selected_service_schemas(
     plans: @[|si|::ProviderPlanSpec],
     provider_selections: @[ModuleProviderSelectionSpec],
     schemas: @[ServiceSchemaEntry]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition plans.length == 0u64 {
         true -> COMP_OK,
         _ -> validate_schemas_plans_loop(plans, provider_selections, schemas, 0u64)

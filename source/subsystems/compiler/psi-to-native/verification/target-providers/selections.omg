@@ -126,7 +126,7 @@ machine find_adapter_header_loop(
     first_idx: u64
 ) -> HeaderLookupResult
     requires i <= headers.length
-    terminates?
+    terminates by headers.length - i
 {
     transition i < headers.length {
         true -> {
@@ -154,9 +154,7 @@ public machine selected_checked_adapter_header(
     plan: |si|::ProviderPlanSpec,
     row: |si|::PlanRowSpec,
     headers: @[ProofCallableHeader]
-) -> HeaderLookupResult
-    terminates?
-{
+) -> HeaderLookupResult {
     transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
         true -> HeaderLookupResult { status: SEL_ERR_NOT_CHECKED_ADAPTER, header_index: 0u64 },
         _ -> {
@@ -189,7 +187,7 @@ machine req_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= req_ids.length && len <= req_ids.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -206,9 +204,7 @@ machine receiver_has_req(
     rec: |si|::ReceiverApplicationSpec,
     receiver_reqs: @[u64],
     req_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition rec.req_start > receiver_reqs.length || rec.req_len > receiver_reqs.length - rec.req_start {
         true -> false,
         _ -> req_in_slice_loop(receiver_reqs, rec.req_start, rec.req_len, req_id, 0u64)
@@ -226,7 +222,7 @@ machine find_declaring_receiver_app_loop(
     best_app: u64
 ) -> u64
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -261,7 +257,7 @@ machine candidate_duplicate_coord_loop(
     i: u64
 ) -> bool
     requires end_pos <= out_positions.length && i <= end_pos
-    terminates?
+    terminates by end_pos - i
 {
     transition i < end_pos {
         true -> {
@@ -294,7 +290,7 @@ machine match_row_candidates_loop(
     out_count: @mutable u64
 ) -> u8
     requires ci <= candidates.length
-    terminates?
+    terminates by candidates.length - ci
 {
     transition ci < candidates.length {
         true -> {
@@ -341,7 +337,7 @@ machine required_instance_present_loop(
     i: u64
 ) -> bool
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start && i <= out_len
-    terminates?
+    terminates by out_len - i
 {
     transition i < out_len {
         true -> {
@@ -375,7 +371,7 @@ machine check_req_group_instances_loop(
 ) -> bool
     requires start <= instances.length && len <= instances.length - start && i <= len
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -403,7 +399,7 @@ machine check_instance_requirements_loop(
 ) -> u8
     requires gi <= req_groups.length
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
-    terminates?
+    terminates by req_groups.length - gi
 {
     transition gi < req_groups.length {
         true -> {
@@ -462,9 +458,7 @@ machine resolve_expected_app(
     receivers: @[|si|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
     req_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition plan.receivers_start > receivers.length || plan.receivers_len > receivers.length - plan.receivers_start {
         true -> 0u64,
         _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, plan.receivers_start, plan.receivers_len, req_id, 0u64, false, 0u64)
@@ -488,7 +482,7 @@ machine project_plan_rows_loop(
     out_pos_count: @mutable u64
 ) -> u8
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
-    terminates?
+    terminates by r_len - ri
 {
     transition ri < r_len {
         true -> {
@@ -589,9 +583,7 @@ public machine selected_provider_candidate_rows(
     out_row_count: @mutable u64,
     out_positions: @mutable [u64],
     out_pos_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !plan.has_provider_declaration || plan.provider_declaration_id == 0u64 {
         true -> SEL_ERR_NO_SELECTING_DECL,
         _ -> {
@@ -625,7 +617,7 @@ machine find_callable_declaration_loop(
     i: u64
 ) -> u64
     requires i <= callables.length
-    terminates?
+    terminates by callables.length - i
 {
     transition i < callables.length {
         true -> {
@@ -646,7 +638,7 @@ machine find_header_by_decl_loop(
     first_idx: u64
 ) -> HeaderLookupResult
     requires i <= headers.length
-    terminates?
+    terminates by headers.length - i
 {
     transition i < headers.length {
         true -> {
@@ -681,7 +673,7 @@ machine authenticate_candidates_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && pi <= pos_len
-    terminates?
+    terminates by pos_len - pi
 {
     transition pi < pos_len {
         true -> {
@@ -757,7 +749,7 @@ machine plan_has_checked_adapter_loop(
     i: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -773,9 +765,7 @@ machine plan_has_checked_adapter_loop(
 machine plan_has_checked_adapter(
     plan: |si|::ProviderPlanSpec,
     rows: @[|si|::PlanRowSpec]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
         _ -> plan_has_checked_adapter_loop(rows, plan.rows_start, plan.rows_len, 0u64)
@@ -800,7 +790,7 @@ machine build_invocation_rows_for_proj_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires proj_start <= proj_rows.length && proj_len <= proj_rows.length - proj_start && pi <= proj_len
-    terminates?
+    terminates by proj_len - pi
 {
     transition pi < proj_len {
         true -> {
@@ -915,7 +905,7 @@ machine selected_checked_invocation_rows_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -1026,9 +1016,7 @@ public machine selected_checked_invocation_rows(
     out_inv_row_count: @mutable u64,
     out_cands: @mutable [SelectedCheckedInvocationCandidate],
     out_cand_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     selected_checked_invocation_rows_loop(
         plans,
         rows,
@@ -1079,7 +1067,8 @@ machine insert_sorted_unique_installation(
     item: ProviderInstallationSelection,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -1129,7 +1118,7 @@ machine shift_installations_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -1152,7 +1141,7 @@ machine append_proj_installations_loop(
     out_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
-    terminates?
+    terminates by pos_len - i
 {
     transition i < pos_len {
         true -> {
@@ -1191,7 +1180,7 @@ machine roster_proj_rows_loop(
     out_count: @mutable u64
 ) -> u8
     requires proj_len <= proj_rows.length && ri <= proj_len
-    terminates?
+    terminates by proj_len - ri
 {
     transition ri < proj_len {
         true -> {
@@ -1251,7 +1240,7 @@ machine collect_roster_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -1346,9 +1335,7 @@ public machine checked_candidate_roster(
     scratch: @mutable SelectionScratch,
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, true, 0u64, scratch, out_installs, out_count)
 }
@@ -1364,9 +1351,7 @@ public machine selected_checked_installations(
     scratch: @mutable SelectionScratch,
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, false, 0u64, scratch, out_installs, out_count)
 }
@@ -1383,7 +1368,7 @@ machine close_specs_positions_loop(
     out_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
-    terminates?
+    terminates by pos_len - i
 {
     transition i < pos_len {
         true -> {
@@ -1448,7 +1433,7 @@ machine close_specs_proj_rows_loop(
     out_count: @mutable u64
 ) -> u8
     requires proj_len <= proj_rows.length && ri <= proj_len
-    terminates?
+    terminates by proj_len - ri
 {
     transition ri < proj_len {
         true -> {
@@ -1493,7 +1478,7 @@ machine close_specs_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates?
+    terminates by plans.length - pi
 {
     transition pi < plans.length {
         true -> {
@@ -1586,9 +1571,7 @@ public machine close_checked_provider_specializations(
     scratch: @mutable SelectionScratch,
     out_specs: @mutable [SelectedRequirementSpecialization],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     close_specs_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, 0u64, scratch, out_specs, out_count)
 }
