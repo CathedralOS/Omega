@@ -58,13 +58,17 @@ machine test_services_requests_handoffs_and_frames(
     let c3: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c2, |ps|::RequestEntry { purpose: |ps|::PURPOSE_BUILD, ordinal: 0, settled_idx: 20 });
     require_true(c3 == 3);
 
-    // Out-of-order replacement of (Product, 1) -> settled_idx 99
+    // Out-of-order replacement of (Product, 1) -> settled_idx 99 and out-of-order insert of (Product, 2)
     let c4: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c3, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 1, settled_idx: 99 });
     require_true(c4 == 3);
+    let c5: u64 = |ps|::upsert_prepared_request(@mutable bufs.reqs[..], c4, |ps|::RequestEntry { purpose: |ps|::PURPOSE_PRODUCT, ordinal: 2, settled_idx: 12 });
+    require_true(c5 == 4);
 
-    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c4, |ps|::PURPOSE_PRODUCT, 1);
+    let lk: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_PRODUCT, 1);
     require_true(lk.found && lk.value == 99);
-    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c4, |ps|::PURPOSE_BUILD, 5);
+    let lk_ins: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_PRODUCT, 2);
+    require_true(lk_ins.found && lk_ins.value == 12);
+    let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_BUILD, 5);
     require_true(!miss.found);
 
     // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
@@ -126,12 +130,18 @@ machine test_services_requests_handoffs_and_frames(
     require_true(flen == 4);
     require_true(bufs.frame[0] == 100 && bufs.frame[1] == 200 && bufs.frame[2] == 300 && bufs.frame[3] == 400);
 
-    // Unique supplied library aliases
+    // Unique supplied library aliases: sorted fast path, unsorted unique fallback, and unsorted duplicate
     bufs.aliases[0] = 1;
     bufs.aliases[1] = 2;
     bufs.aliases[2] = 3;
     require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
     bufs.aliases[2] = 1;
+    require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[0] = 3;
+    bufs.aliases[1] = 1;
+    bufs.aliases[2] = 2;
+    require_true(|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
+    bufs.aliases[2] = 3;
     require_true(!|ps|::check_unique_supplied_aliases(@bufs.aliases[..]));
 }
 
