@@ -2,7 +2,7 @@
 // declarations, each installed at an exact root-child ordinal.
 // Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/builtin.rs` 1:1.
 
-public const BUILTIN_TYPE_COUNT: u64 = 27u64;
+public const BUILTIN_TYPE_COUNT: u64 = 28u64;
 
 public const INT_SIGN_SIGNED: u8 = 0u8;
 public const INT_SIGN_UNSIGNED: u8 = 1u8;
@@ -66,7 +66,6 @@ public machine fixed_int_from_decimal_spelling(
     name: @[u8]
 ) -> ParseFixedInt
     reaches none
-    terminates?
 {
     transition name.length >= 2u64 && (name[0] == 105u8 || name[0] == 117u8) {
         true -> parse_digits(name, name[0] == 105u8, 1u64, 0u64),
@@ -78,48 +77,38 @@ public machine fixed_int_from_decimal_spelling(
     machine parse_digits(
         name: @[u8],
         signed: bool,
-        i: u64,
+        byte_index: u64,
         acc: u64
     ) -> ParseFixedInt
-        requires i >= 1u64
+        requires byte_index >= 1u64, byte_index <= name.length
         reaches none
-        terminates?
+        terminates by name.length - byte_index
     {
-        transition i < name.length {
-            true -> step(name, signed, i, acc),
-            _ -> finish(signed, acc)
-        }
-    }
-    machine step(
-        name: @[u8],
-        signed: bool,
-        i: u64,
-        acc: u64
-    ) -> ParseFixedInt
-        requires i >= 1u64, i < name.length
-        reaches none
-        terminates?
-    {
-        let c: u8 = name[i];
-        transition {
-            i == 1u64 && c == 48u8 -> ParseFixedInt {
-                    found: false,
-                    carrier: FixedInteger { width: 0u16, signed: false }
-                },
-            c >= 48u8 && c <= 57u8 && acc <= 6553u64 -> {
-                let next: u64 = acc * 10u64 + ((c - 48u8) as u64);
-                transition next <= 65535u64 {
-                    true -> parse_digits(name, signed, i + 1u64, next),
+        transition byte_index < name.length {
+            true -> {
+                let c: u8 = name[byte_index];
+                transition {
+                    byte_index == 1u64 && c == 48u8 -> ParseFixedInt {
+                            found: false,
+                            carrier: FixedInteger { width: 0u16, signed: false }
+                        },
+                    c >= 48u8 && c <= 57u8 && acc <= 6553u64 -> {
+                        let next: u64 = acc * 10u64 + ((c - 48u8) as u64);
+                        transition next <= 65535u64 {
+                            true -> parse_digits(name, signed, byte_index + 1u64, next),
+                            _ -> ParseFixedInt {
+                                    found: false,
+                                    carrier: FixedInteger { width: 0u16, signed: false }
+                                }
+                        }
+                    },
                     _ -> ParseFixedInt {
                             found: false,
                             carrier: FixedInteger { width: 0u16, signed: false }
                         }
                 }
             },
-            _ -> ParseFixedInt {
-                    found: false,
-                    carrier: FixedInteger { width: 0u16, signed: false }
-                }
+            _ -> finish(signed, acc)
         }
     }
     machine finish(
@@ -146,7 +135,6 @@ public machine fixed_int_format_spelling(
     out: @mutable [u8]
 ) -> u64
     reaches none
-    terminates?
 {
     transition out.length >= 6u64 {
         true -> do_fmt(carrier, out),
@@ -158,7 +146,6 @@ public machine fixed_int_format_spelling(
     ) -> u64
         requires out.length >= 6u64
         reaches none
-        terminates?
     {
         out[0] = match carrier.signed {
             true -> 105u8,
@@ -171,37 +158,36 @@ public machine fixed_int_format_spelling(
     machine rev_digits(
         v: u64,
         digits: @mutable [u8; 5],
-        k: u64
+        digit_count: u64
     ) -> u64
-        requires k <= 5u64
+        requires digit_count <= 5u64
         ensures result <= 5u64
         reaches none
-        terminates?
     {
-        transition k == 0u64 && v == 0u64 {
+        transition digit_count == 0u64 && v == 0u64 {
             true -> {
                 digits[0] = 48u8;
                 1u64
             },
-            _ -> loop_d(v, digits, k)
+            _ -> loop_d(v, digits, digit_count)
         }
     }
     machine loop_d(
         v: u64,
         digits: @mutable [u8; 5],
-        k: u64
+        digit_count: u64
     ) -> u64
-        requires k <= 5u64
+        requires digit_count <= 5u64
         ensures result <= 5u64
         reaches none
-        terminates?
+        terminates by 5u64 - digit_count
     {
-        transition v > 0u64 && k < 5u64 {
+        transition v > 0u64 && digit_count < 5u64 {
             true -> {
-                digits[k] = (48u64 + (v % 10u64)) as u8;
-                loop_d(v / 10u64, digits, k + 1u64)
+                digits[digit_count] = (48u64 + (v % 10u64)) as u8;
+                loop_d(v / 10u64, digits, digit_count + 1u64)
             },
-            _ -> k
+            _ -> digit_count
         }
     }
     machine copy_rev(
@@ -212,25 +198,16 @@ public machine fixed_int_format_spelling(
     ) -> u64
         requires rem <= 5u64, pos <= 6u64, out.length >= 6u64
         reaches none
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 && pos < 6u64 {
-            true -> step_c(digits, rem - 1u64, out, pos),
+            true -> {
+                let digit_index: u64 = rem - 1u64;
+                out[pos] = digits[digit_index];
+                copy_rev(digits, digit_index, out, pos + 1u64)
+            },
             _ -> pos
         }
-    }
-    machine step_c(
-        digits: @[u8; 5],
-        idx: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> u64
-        requires idx < 5u64, pos < 6u64, out.length >= 6u64
-        reaches none
-        terminates?
-    {
-        out[pos] = digits[idx];
-        copy_rev(digits, idx, out, pos + 1u64)
     }
 }
 
@@ -257,6 +234,7 @@ public const ATOM_ATOMIC_U32: u8 = 17u8;
 public const ATOM_ATOMIC_U64: u8 = 18u8;
 public const ATOM_ATOMIC: u8 = 19u8;
 public const ATOM_UNBOUNDED_INTEGER: u8 = 20u8;
+public const ATOM_ATOMIC_U128: u8 = 21u8;
 
 public data BuiltinTypeAtom [copy] {
     tag: u8;
@@ -368,6 +346,7 @@ public machine atom_roster_ordinal(
         atom.tag == ATOM_ATOMIC_U32 -> OrdinalResult { found: true, ordinal: 24u64 },
         atom.tag == ATOM_ATOMIC_U64 -> OrdinalResult { found: true, ordinal: 25u64 },
         atom.tag == ATOM_ATOMIC -> OrdinalResult { found: true, ordinal: 26u64 },
+        atom.tag == ATOM_ATOMIC_U128 -> OrdinalResult { found: true, ordinal: 27u64 },
         _ -> OrdinalResult { found: false, ordinal: 0u64 }
     }
 }
@@ -405,6 +384,7 @@ public machine atom_from_ordinal(
         24u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U32) },
         25u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U64) },
         26u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC) },
+        27u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U128) },
         _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
     }
 }
@@ -439,7 +419,7 @@ public machine atom_is_atomic(
 ) -> bool
     reaches none
 {
-    atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC
+    (atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC) || atom.tag == ATOM_ATOMIC_U128
 }
 
 public machine atom_atomic_shorthand_resident(
@@ -457,6 +437,7 @@ public machine atom_atomic_shorthand_resident(
         atom.tag == ATOM_ATOMIC_U16 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(16u16)) },
         atom.tag == ATOM_ATOMIC_U32 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(32u16)) },
         atom.tag == ATOM_ATOMIC_U64 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(64u16)) },
+        atom.tag == ATOM_ATOMIC_U128 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(128u16)) },
         _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
     }
 }
@@ -474,7 +455,6 @@ machine str_eq(
     b: @[u8]
 ) -> bool
     reaches none
-    terminates?
 {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
@@ -483,29 +463,20 @@ machine str_eq(
     machine walk(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates?
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
-            true -> step(a, b, i),
+        transition byte_index < a.length {
+            true -> {
+                transition a[byte_index] == b[byte_index] {
+                    true -> walk(a, b, byte_index + 1u64),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires a.length == b.length, i < a.length
-        reaches none
-        terminates?
-    {
-        transition a[i] == b[i] {
-            true -> walk(a, b, i + 1u64),
-            _ -> false
         }
     }
 }
@@ -515,7 +486,6 @@ machine copy_lit(
     out: @mutable [u8]
 ) -> u64
     reaches none
-    terminates?
 {
     transition lit.length <= out.length {
         true -> {
@@ -527,55 +497,39 @@ machine copy_lit(
     machine walk(
         lit: @[u8],
         out: @mutable [u8],
-        i: u64
+        byte_index: u64
     )
-        requires lit.length <= out.length
+        requires lit.length <= out.length, byte_index <= lit.length
         reaches none
-        terminates?
+        terminates by lit.length - byte_index
     {
-        transition i < lit.length {
-            true -> step(lit, out, i),
+        transition byte_index < lit.length {
+            true -> {
+                out[byte_index] = lit[byte_index];
+                walk(lit, out, byte_index + 1u64)
+            },
             _ -> {
             }
         }
-    }
-    machine step(
-        lit: @[u8],
-        out: @mutable [u8],
-        i: u64
-    )
-        requires lit.length <= out.length, i < lit.length
-        reaches none
-        terminates?
-    {
-        out[i] = lit[i];
-        walk(lit, out, i + 1u64)
     }
 }
 
 machine all_ascii_digits(
     s: @[u8],
-    i: u64
+    byte_index: u64
 ) -> bool
+    requires byte_index <= s.length
     reaches none
-    terminates?
+    terminates by s.length - byte_index
 {
-    transition i < s.length {
-        true -> step(s, i),
+    transition byte_index < s.length {
+        true -> {
+            transition s[byte_index] >= 48u8 && s[byte_index] <= 57u8 {
+                true -> all_ascii_digits(s, byte_index + 1u64),
+                _ -> false
+            }
+        },
         _ -> true
-    }
-    machine step(
-        s: @[u8],
-        i: u64
-    ) -> bool
-        requires i < s.length
-        reaches none
-        terminates?
-    {
-        transition s[i] >= 48u8 && s[i] <= 57u8 {
-            true -> all_ascii_digits(s, i + 1u64),
-            _ -> false
-        }
     }
 }
 
@@ -584,7 +538,6 @@ public machine atom_is_builtin_type_spelling(
     name: @[u8]
 ) -> bool
     reaches none
-    terminates?
 {
     transition name.length == 0u64 {
         true -> false,
@@ -595,7 +548,6 @@ public machine atom_is_builtin_type_spelling(
     ) -> bool
         requires name.length > 0u64
         reaches none
-        terminates?
     {
         let b0: u8 = name[0];
         let is_int_fam: bool = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
@@ -613,7 +565,7 @@ public machine atom_is_builtin_type_spelling(
                         ) || str_eq(name, "AtomicI64") || str_eq(name, "AtomicU8") || str_eq(name, "AtomicU16") || str_eq(name, "AtomicU32") || str_eq(
                             name,
                             "AtomicU64"
-                        ),
+                        ) || str_eq(name, "AtomicU128"),
                     73u8 -> str_eq(name, "Int"),
                     83u8 -> str_eq(name, "Slice") || str_eq(name, "SyscallResult"),
                     84u8 -> str_eq(name, "Terminal"),
@@ -629,7 +581,6 @@ public machine atom_identity(
     out: @mutable [u8]
 ) -> u64
     reaches none
-    terminates?
 {
     transition {
         atom.tag == ATOM_BOOL -> copy_lit("bool", out),
@@ -651,6 +602,7 @@ public machine atom_identity(
         atom.tag == ATOM_ATOMIC_U16 -> copy_lit("atomic-u16", out),
         atom.tag == ATOM_ATOMIC_U32 -> copy_lit("atomic-u32", out),
         atom.tag == ATOM_ATOMIC_U64 -> copy_lit("atomic-u64", out),
+        atom.tag == ATOM_ATOMIC_U128 -> copy_lit("atomic-u128", out),
         atom.tag == ATOM_ATOMIC -> copy_lit("atomic", out),
         atom.tag == ATOM_UNBOUNDED_INTEGER && atom.int_signed -> copy_lit("i", out),
         atom.tag == ATOM_UNBOUNDED_INTEGER -> copy_lit("u", out),
@@ -663,7 +615,6 @@ public machine atom_symbol_name(
     out: @mutable [u8]
 ) -> u64
     reaches none
-    terminates?
 {
     transition {
         atom.tag == ATOM_BOOL -> copy_lit("bool", out),
@@ -685,6 +636,7 @@ public machine atom_symbol_name(
         atom.tag == ATOM_ATOMIC_U16 -> copy_lit("AtomicU16", out),
         atom.tag == ATOM_ATOMIC_U32 -> copy_lit("AtomicU32", out),
         atom.tag == ATOM_ATOMIC_U64 -> copy_lit("AtomicU64", out),
+        atom.tag == ATOM_ATOMIC_U128 -> copy_lit("AtomicU128", out),
         atom.tag == ATOM_ATOMIC -> copy_lit("Atomic", out),
         atom.tag == ATOM_UNBOUNDED_INTEGER && atom.int_signed -> copy_lit("i", out),
         atom.tag == ATOM_UNBOUNDED_INTEGER -> copy_lit("u", out),
@@ -702,7 +654,6 @@ public machine builtin_type_from_name(
     name: @[u8]
 ) -> u8
     reaches none
-    terminates?
 {
     transition {
         str_eq(name, "UInt") -> BUILTIN_TYPE_UINT,
@@ -804,7 +755,6 @@ public machine core_decl_from_foundation_member(
     member: @[u8]
 ) -> u8
     reaches none
-    terminates?
 {
     transition {
         str_eq(member, "Level") -> CORE_LEVEL,

@@ -111,24 +111,22 @@ public machine declaration_authority_request(
 
 public machine scope_clear(
     scope: @mutable PackageDeclarationScope
-)
-    terminates?
-{
+) {
     scope.count = 0u64;
     zero_loop(scope, 0u64)
 
     machine zero_loop(
         scope: @mutable PackageDeclarationScope,
-        i: u64
+        package_index: u64
     )
-        requires i <= 64u64
-        terminates?
+        requires package_index <= 64u64
+        terminates by 64u64 - package_index
     {
-        transition i < 64u64 {
+        transition package_index < 64u64 {
             true -> {
-                scope.packages[i] = |prov|::package_key_zero();
-                scope.allow_mask[i] = 0u64;
-                zero_loop(scope, i + 1u64)
+                scope.packages[package_index] = |prov|::package_key_zero();
+                scope.allow_mask[package_index] = 0u64;
+                zero_loop(scope, package_index + 1u64)
             },
             _ -> {
             }
@@ -140,9 +138,7 @@ public machine scope_clear(
 public machine scope_find_package(
     scope: @PackageDeclarationScope,
     key: |prov|::PackageKeyIdentity
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = match scope.count <= 64u64 {
         true -> scope.count,
         _ -> 64u64
@@ -152,22 +148,32 @@ public machine scope_find_package(
     machine bsearch(
         scope: @PackageDeclarationScope,
         key: |prov|::PackageKeyIdentity,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        high_index: u64
     ) -> u64
-        requires lo <= hi && hi <= 64u64
-        terminates?
+        requires low_index <= high_index && high_index <= 64u64
+        terminates by high_index - low_index
     {
-        transition lo < hi {
+        transition low_index < high_index {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let ord: i8 = |prov|::package_key_cmp(scope.packages[mid], key);
+                let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
+                let ord: i8 = |prov|::package_key_cmp(scope.packages[middle_index], key);
                 match ord == 0i8 {
-                    true -> mid,
+                    true -> middle_index,
                     _ ->
                         match ord < 0i8 {
-                            true -> bsearch(scope, key, mid + 1u64, hi),
-                            _ -> bsearch(scope, key, lo, mid)
+                            true -> {
+                                let next_low_index: u64 = middle_index + 1u64;
+                                match next_low_index <= high_index && high_index - next_low_index < high_index - low_index {
+                                    true -> bsearch(scope, key, next_low_index, high_index),
+                                    _ -> SCOPE_MAX_PACKAGES
+                                }
+                            },
+                            _ ->
+                                match middle_index - low_index < high_index - low_index {
+                                    true -> bsearch(scope, key, low_index, middle_index),
+                                    _ -> SCOPE_MAX_PACKAGES
+                                }
                         }
                 }
             },
@@ -180,9 +186,7 @@ public machine scope_find_package(
 machine scope_insert_package(
     scope: @mutable PackageDeclarationScope,
     key: |prov|::PackageKeyIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     let existing: u64 = scope_find_package(scope, key);
     match existing < SCOPE_MAX_PACKAGES {
         true -> true,
@@ -204,18 +208,18 @@ machine scope_insert_package(
     machine find_insert_pos(
         scope: @PackageDeclarationScope,
         key: |prov|::PackageKeyIdentity,
-        i: u64,
+        package_index: u64,
         n: u64
     ) -> u64
-        requires i <= n && n < 64u64
+        requires package_index <= n && n < 64u64
         ensures result <= n
-        terminates?
+        terminates by n - package_index
     {
-        transition i < n {
+        transition package_index < n {
             true ->
-                match |prov|::package_key_cmp(scope.packages[i], key) < 0i8 {
-                    true -> find_insert_pos(scope, key, i + 1u64, n),
-                    _ -> i
+                match |prov|::package_key_cmp(scope.packages[package_index], key) < 0i8 {
+                    true -> find_insert_pos(scope, key, package_index + 1u64, n),
+                    _ -> package_index
                 },
             _ -> n
         }
@@ -223,17 +227,17 @@ machine scope_insert_package(
 
     machine shift_right(
         scope: @mutable PackageDeclarationScope,
-        k: u64,
+        slot_index: u64,
         stop: u64
     )
-        requires stop <= k && k < 64u64
-        terminates?
+        requires stop <= slot_index && slot_index < 64u64
+        terminates by slot_index - stop
     {
-        transition k > stop {
+        transition slot_index > stop {
             true -> {
-                scope.packages[k] = scope.packages[k - 1u64];
-                scope.allow_mask[k] = scope.allow_mask[k - 1u64];
-                shift_right(scope, k - 1u64, stop)
+                scope.packages[slot_index] = scope.packages[slot_index - 1u64];
+                scope.allow_mask[slot_index] = scope.allow_mask[slot_index - 1u64];
+                shift_right(scope, slot_index - 1u64, stop)
             },
             _ -> {
             }
@@ -249,7 +253,6 @@ public machine scope_from_direct_dependencies(
     edge_owners: @[|prov|::PackageKeyIdentity]
 ) -> bool
     requires edge_reqs.length == edge_owners.length
-    terminates?
 {
     scope_clear(scope);
     match insert_all(scope, packages, 0u64) {
@@ -268,15 +271,15 @@ public machine scope_from_direct_dependencies(
     machine insert_all(
         scope: @mutable PackageDeclarationScope,
         pkgs: @[|prov|::PackageKeyIdentity],
-        i: u64
+        package_index: u64
     ) -> bool
-        requires i <= pkgs.length
-        terminates?
+        requires package_index <= pkgs.length
+        terminates by pkgs.length - package_index
     {
-        transition i < pkgs.length {
+        transition package_index < pkgs.length {
             true ->
-                match scope_insert_package(scope, pkgs[i]) {
-                    true -> insert_all(scope, pkgs, i + 1u64),
+                match scope_insert_package(scope, pkgs[package_index]) {
+                    true -> insert_all(scope, pkgs, package_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -285,16 +288,16 @@ public machine scope_from_direct_dependencies(
 
     machine grant_self(
         scope: @mutable PackageDeclarationScope,
-        i: u64,
+        package_index: u64,
         n: u64
     )
-        requires i <= n && n <= 64u64
-        terminates?
+        requires package_index <= n && n <= 64u64
+        terminates by n - package_index
     {
-        transition i < n {
+        transition package_index < n {
             true -> {
-                scope.allow_mask[i] = 1u64 << i;
-                grant_self(scope, i + 1u64, n)
+                scope.allow_mask[package_index] = 1u64 << package_index;
+                grant_self(scope, package_index + 1u64, n)
             },
             _ -> {
             }
@@ -305,15 +308,15 @@ public machine scope_from_direct_dependencies(
         scope: @mutable PackageDeclarationScope,
         reqs: @[|prov|::PackageKeyIdentity],
         owners: @[|prov|::PackageKeyIdentity],
-        i: u64
+        edge_index: u64
     )
-        requires i <= reqs.length && reqs.length == owners.length
-        terminates?
+        requires edge_index <= reqs.length && reqs.length == owners.length
+        terminates by reqs.length - edge_index
     {
-        transition i < reqs.length {
+        transition edge_index < reqs.length {
             true -> {
-                let ri: u64 = scope_find_package(scope, reqs[i]);
-                let oi: u64 = scope_find_package(scope, owners[i]);
+                let ri: u64 = scope_find_package(scope, reqs[edge_index]);
+                let oi: u64 = scope_find_package(scope, owners[edge_index]);
                 match ri < 64u64 && oi < 64u64 {
                     true -> {
                         scope.allow_mask[ri] = scope.allow_mask[ri] | (1u64 << oi);
@@ -321,7 +324,7 @@ public machine scope_from_direct_dependencies(
                     _ -> {
                     }
                 };
-                add_edges(scope, reqs, owners, i + 1u64)
+                add_edges(scope, reqs, owners, edge_index + 1u64)
             },
             _ -> {
             }
@@ -333,9 +336,7 @@ public machine scope_allows_declaration_selection(
     scope: @PackageDeclarationScope,
     requester: |prov|::PackageKeyIdentity,
     owner: |prov|::PackageKeyIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     let ri: u64 = scope_find_package(scope, requester);
     let oi: u64 = scope_find_package(scope, owner);
     match ri < 64u64 && oi < 64u64 {
@@ -347,9 +348,7 @@ public machine scope_allows_declaration_selection(
 public machine scope_owner_count(
     scope: @PackageDeclarationScope,
     requester: |prov|::PackageKeyIdentity
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ri: u64 = scope_find_package(scope, requester);
     match ri < 64u64 {
         true -> popcount_loop(scope.allow_mask[ri], 0u64, 0u64),
@@ -358,19 +357,19 @@ public machine scope_owner_count(
 
     machine popcount_loop(
         mask: u64,
-        bit: u64,
+        bit_index: u64,
         acc: u64
     ) -> u64
-        requires bit <= 64u64 && acc <= bit
-        terminates?
+        requires bit_index <= 64u64 && acc <= bit_index
+        terminates by 64u64 - bit_index
     {
-        transition bit < 64u64 {
+        transition bit_index < 64u64 {
             true -> {
-                let next_acc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                let next_acc: u64 = match (mask & (1u64 << bit_index)) != 0u64 {
                     true -> acc + 1u64,
                     _ -> acc
                 };
-                popcount_loop(mask, bit + 1u64, next_acc)
+                popcount_loop(mask, bit_index + 1u64, next_acc)
             },
             _ -> acc
         }
@@ -383,9 +382,7 @@ public machine scope_require_current(
     has_current: bool,
     current: @PackageDeclarationScope,
     requesters: @[|prov|::PackageKeyIdentity]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !has_current {
         true ->
             match has_previous {
@@ -400,14 +397,14 @@ public machine scope_require_current(
         prev: @PackageDeclarationScope,
         curr: @PackageDeclarationScope,
         reqs: @[|prov|::PackageKeyIdentity],
-        i: u64
+        requester_index: u64
     ) -> u8
-        requires i <= reqs.length
-        terminates?
+        requires requester_index <= reqs.length
+        terminates by reqs.length - requester_index
     {
-        transition i < reqs.length {
+        transition requester_index < reqs.length {
             true -> {
-                let req: |prov|::PackageKeyIdentity = reqs[i];
+                let req: |prov|::PackageKeyIdentity = reqs[requester_index];
                 let ci: u64 = scope_find_package(curr, req);
                 match ci >= 64u64 {
                     true -> REUSE_ERR_UNCOVERED_CURRENT,
@@ -415,7 +412,7 @@ public machine scope_require_current(
                         match !has_prev {
                             true ->
                                 match (curr.allow_mask[ci] & (1u64 << ci)) != 0u64 {
-                                    true -> check_requesters(has_prev, prev, curr, reqs, i + 1u64),
+                                    true -> check_requesters(has_prev, prev, curr, reqs, requester_index + 1u64),
                                     _ -> REUSE_ERR_LOST_GRANT
                                 },
                             _ -> {
@@ -428,7 +425,7 @@ public machine scope_require_current(
                                             _ -> 64u64
                                         };
                                         match check_prev_grants(prev, curr, req, prev.allow_mask[pi], 0u64, pn) {
-                                            true -> check_requesters(has_prev, prev, curr, reqs, i + 1u64),
+                                            true -> check_requesters(has_prev, prev, curr, reqs, requester_index + 1u64),
                                             _ -> REUSE_ERR_LOST_GRANT
                                         }
                                     }
@@ -446,21 +443,21 @@ public machine scope_require_current(
         curr: @PackageDeclarationScope,
         req: |prov|::PackageKeyIdentity,
         prev_mask: u64,
-        j: u64,
+        grant_index: u64,
         pn: u64
     ) -> bool
-        requires j <= pn && pn <= 64u64
-        terminates?
+        requires grant_index <= pn && pn <= 64u64
+        terminates by pn - grant_index
     {
-        transition j < pn {
+        transition grant_index < pn {
             true ->
-                match (prev_mask & (1u64 << j)) != 0u64 {
+                match (prev_mask & (1u64 << grant_index)) != 0u64 {
                     true ->
-                        match scope_allows_declaration_selection(curr, req, prev.packages[j]) {
-                            true -> check_prev_grants(prev, curr, req, prev_mask, j + 1u64, pn),
+                        match scope_allows_declaration_selection(curr, req, prev.packages[grant_index]) {
+                            true -> check_prev_grants(prev, curr, req, prev_mask, grant_index + 1u64, pn),
                             _ -> false
                         },
-                    _ -> check_prev_grants(prev, curr, req, prev_mask, j + 1u64, pn)
+                    _ -> check_prev_grants(prev, curr, req, prev_mask, grant_index + 1u64, pn)
                 },
             _ -> true
         }
@@ -472,9 +469,7 @@ public machine require_declaration_selection(
     owner: DeclarationCustody,
     has_scope: bool,
     scope: @PackageDeclarationScope
-) -> u8
-    terminates?
-{
+) -> u8 {
     let req: AuthorityRequestResult = declaration_authority_request(requester, owner);
     match req.status {
         0u8 -> SEL_OK,
@@ -507,9 +502,7 @@ public machine format_package_label(
     has_name: bool,
     name: @[u8],
     out: @mutable [u8]
-) -> PackageLabelResult
-    terminates?
-{
+) -> PackageLabelResult {
     mutable hex_buf: [u8; 64];
     let hr: |dde|::HexEncodeResult = |dde|::hex_encode(@identity.digest[..], @mutable hex_buf[..]);
     match !hr.ok || hr.out_len != 64u64 {

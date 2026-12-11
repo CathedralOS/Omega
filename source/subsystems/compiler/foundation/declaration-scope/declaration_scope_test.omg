@@ -17,15 +17,13 @@ public trait DeclarationScopeTests {
     machine run(
         bufs: @mutable ScopeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap terminates?;
+public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap;
 
 public machine with_scope_bufs<const Test: ScopeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ScopeTestBufs;
     Test(@mutable bufs);
@@ -51,9 +49,7 @@ machine require_true(
 
 machine fill_pkg(
     b: u8
-) -> |prov|::PackageKeyIdentity
-    terminates?
-{
+) -> |prov|::PackageKeyIdentity {
     mutable arr: [u8; 32];
     fill_loop(@mutable arr, b, 0u64);
     |prov|::PackageKeyIdentity { digest: arr }
@@ -61,15 +57,15 @@ machine fill_pkg(
     machine fill_loop(
         arr: @mutable [u8; 32],
         b: u8,
-        i: u64
+        byte_index: u64
     )
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                arr[i] = b;
-                fill_loop(arr, b, i + 1u64)
+                arr[byte_index] = b;
+                fill_loop(arr, b, byte_index + 1u64)
             },
             _ -> {
             }
@@ -80,9 +76,7 @@ machine fill_pkg(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -91,15 +85,15 @@ machine bytes_eq(
     machine loop_eq(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -112,7 +106,6 @@ public machine test_scope_grants_only_direct_dependencies(
 )
     satisfies DeclarationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let a: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let b: |prov|::PackageKeyIdentity = fill_pkg(2u8);
@@ -137,7 +130,6 @@ public machine test_retained_source_survives_new_grant_not_lost_one(
 )
     satisfies DeclarationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let root: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let kit: |prov|::PackageKeyIdentity = fill_pkg(2u8);
@@ -181,7 +173,6 @@ public machine test_closed_contract_custody_and_labels(
 )
     satisfies DeclarationScopeTests::run
     crashes? Trap
-    terminates?
 {
     let p1: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
