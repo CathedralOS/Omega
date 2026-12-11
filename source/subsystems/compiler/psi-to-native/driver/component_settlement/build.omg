@@ -1,0 +1,8 @@
+use component_settlement_test.omg as csettest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_driver_component_settlement" };
+    _ = builder.tests.group::<|csettest|::ComponentSettlementTests::run>();
+}
