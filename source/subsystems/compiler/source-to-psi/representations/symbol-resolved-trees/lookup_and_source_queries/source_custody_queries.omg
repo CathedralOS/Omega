@@ -237,48 +237,53 @@ machine find_product_declaration_loop(
                 true -> ProductSelection { found: true, symbol: candidates[selected_idx].symbol },
                 false -> ProductSelection { found: false, symbol: 0u32 }
             },
-        true -> {
-            let cand: ProductCandidate = candidates[idx];
-            let eligible: bool = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
-            match eligible {
-                false -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, has_selected, selected_idx, selected_exact, ambiguous),
-                true ->
-                    match !has_selected || (cand.exact_path && !selected_exact) {
-                        true -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, true, idx, cand.exact_path, false),
+        true ->
+            match selected_exact && ambiguous {
+                true -> ProductSelection { found: false, symbol: 0u32 },
+                false -> {
+                    let cand: ProductCandidate = candidates[idx];
+                    let eligible: bool = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
+                    match eligible {
                         false ->
-                            match cand.exact_path == selected_exact && selected_idx < candidates.length {
-                                true -> {
-                                    let prev: ProductCandidate = candidates[selected_idx];
-                                    let next_ambiguous: bool = match prev.symbol != cand.symbol {
-                                        true -> ambiguous || !same_product_family(prev, cand),
-                                        false -> ambiguous
-                                    };
-                                    find_product_declaration_loop(
-                                        candidates,
-                                        len,
-                                        allow_short_name,
-                                        idx + 1u64,
-                                        has_selected,
-                                        selected_idx,
-                                        selected_exact,
-                                        next_ambiguous
-                                    )
-                                },
+                            find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, has_selected, selected_idx, selected_exact, ambiguous),
+                        true ->
+                            match !has_selected || (cand.exact_path && !selected_exact) {
+                                true -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, true, idx, cand.exact_path, false),
                                 false ->
-                                    find_product_declaration_loop(
-                                        candidates,
-                                        len,
-                                        allow_short_name,
-                                        idx + 1u64,
-                                        has_selected,
-                                        selected_idx,
-                                        selected_exact,
-                                        ambiguous
-                                    )
+                                    match cand.exact_path == selected_exact && selected_idx < candidates.length {
+                                        true -> {
+                                            let prev: ProductCandidate = candidates[selected_idx];
+                                            let next_ambiguous: bool = match !ambiguous && prev.symbol != cand.symbol {
+                                                true -> !same_product_family(prev, cand),
+                                                false -> ambiguous
+                                            };
+                                            find_product_declaration_loop(
+                                                candidates,
+                                                len,
+                                                allow_short_name,
+                                                idx + 1u64,
+                                                has_selected,
+                                                selected_idx,
+                                                selected_exact,
+                                                next_ambiguous
+                                            )
+                                        },
+                                        false ->
+                                            find_product_declaration_loop(
+                                                candidates,
+                                                len,
+                                                allow_short_name,
+                                                idx + 1u64,
+                                                has_selected,
+                                                selected_idx,
+                                                selected_exact,
+                                                ambiguous
+                                            )
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 }
 
