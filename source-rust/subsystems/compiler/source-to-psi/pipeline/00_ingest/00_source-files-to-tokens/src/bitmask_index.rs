@@ -549,14 +549,14 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
 
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
-        for (idx, &source) in sources.iter().enumerate() {
-            match index_unit_bitmask_reusing(source, &mut scratch.slots[idx]) {
+        for (source_index, &source) in sources.iter().enumerate() {
+            match index_unit_bitmask_reusing(source, &mut scratch.slots[source_index]) {
                 Ok(index) => out.push(index),
                 Err(err) => {
                     for (index, slot) in out.into_iter().zip(&mut scratch.slots) {
                         index.recycle(slot);
                     }
-                    return Err((idx, err));
+                    return Err((source_index, err));
                 }
             }
         }
@@ -566,11 +566,11 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
     // Claim about eight byte batches per worker so a worker that finishes early can
     // take more files. A large file always forms a batch of at least one file.
     let total_bytes: usize = sources.iter().map(|source| source.len().max(1)).sum();
-    let target_bytes = total_bytes.div_ceil(worker_count.saturating_mul(8));
+    let target_batch_byte_count = total_bytes.div_ceil(worker_count.saturating_mul(8));
     let mut results = Vec::with_capacity(count);
     results.resize_with(count, || None);
     let remaining = Mutex::new((0, &mut scratch.slots[..count], results.as_mut_slice()));
-    let min_err_idx = AtomicUsize::new(count);
+    let earliest_error_source_index = AtomicUsize::new(count);
 
     // Batches are issued in input order. An error can stop later files while
     // every in-flight file before it still gets a chance to report its error.
@@ -578,40 +578,46 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
         for _ in 0..worker_count {
             scope.spawn(|_| {
                 loop {
-                    let (start, slots, results) = {
+                    let (first_source_index, slots, results) = {
                         let mut remaining = remaining.lock().expect("bitmask work queue poisoned");
-                        let (start, slots, results) = &mut *remaining;
-                        if *start >= min_err_idx.load(Ordering::Relaxed) {
+                        let (first_source_index, slots, results) = &mut *remaining;
+                        if *first_source_index
+                            >= earliest_error_source_index.load(Ordering::Relaxed)
+                        {
                             break;
                         }
 
-                        let mut bytes = 0;
-                        let mut end = *start;
-                        for source in &sources[*start..] {
-                            bytes += source.len().max(1);
-                            end += 1;
-                            if bytes >= target_bytes {
+                        let mut batch_byte_count = 0;
+                        let mut end_source_index = *first_source_index;
+                        for source in &sources[*first_source_index..] {
+                            batch_byte_count += source.len().max(1);
+                            end_source_index += 1;
+                            if batch_byte_count >= target_batch_byte_count {
                                 break;
                             }
                         }
-                        let len = end - *start;
+                        let batch_source_count = end_source_index - *first_source_index;
                         let (batch_slots, remaining_slots) =
-                            std::mem::take(slots).split_at_mut(len);
+                            std::mem::take(slots).split_at_mut(batch_source_count);
                         let (batch_results, remaining_results) =
-                            std::mem::take(results).split_at_mut(len);
+                            std::mem::take(results).split_at_mut(batch_source_count);
                         *slots = remaining_slots;
                         *results = remaining_results;
-                        (std::mem::replace(start, end), batch_slots, batch_results)
+                        (
+                            std::mem::replace(first_source_index, end_source_index),
+                            batch_slots,
+                            batch_results,
+                        )
                     };
 
                     for (offset, (slot, result)) in slots.iter_mut().zip(results).enumerate() {
-                        let index = start + offset;
-                        if index >= min_err_idx.load(Ordering::Relaxed) {
+                        let source_index = first_source_index + offset;
+                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                             break;
                         }
-                        let scanned = index_unit_bitmask_reusing(sources[index], slot);
+                        let scanned = index_unit_bitmask_reusing(sources[source_index], slot);
                         if scanned.is_err() {
-                            min_err_idx.fetch_min(index, Ordering::Relaxed);
+                            earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
                         }
                         *result = Some(scanned);
                     }
@@ -620,15 +626,18 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
         }
     });
 
-    let first_error = min_err_idx.into_inner();
-    if first_error < count {
-        let error = results[first_error].take().unwrap().unwrap_err();
+    let first_error_source_index = earliest_error_source_index.into_inner();
+    if first_error_source_index < count {
+        let error = results[first_error_source_index]
+            .take()
+            .unwrap()
+            .unwrap_err();
         for (result, slot) in results.into_iter().zip(&mut scratch.slots) {
             if let Some(Ok(index)) = result {
                 index.recycle(slot);
             }
         }
-        return Err((first_error, error));
+        return Err((first_error_source_index, error));
     }
 
     Ok(results
@@ -644,38 +653,41 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
 /// Splits `0..sources.len()` into up to `worker_count` non-empty contiguous ranges with balanced
 /// total byte volume, avoiding mutexes and scatter/gather on multi-core runs.
 pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec<(usize, usize)> {
-    let n = sources.len();
-    let workers = worker_count.max(1).min(n);
+    let source_count = sources.len();
+    let workers = worker_count.max(1).min(source_count);
     let total_bytes: usize = sources.iter().map(|s| s.len().max(1)).sum();
     let mut ranges = Vec::with_capacity(workers);
-    let mut start = 0usize;
+    let mut first_source_index = 0usize;
     let mut remaining_bytes = total_bytes;
 
-    for w in 0..workers {
-        let remaining_workers = workers - w;
+    for worker_index in 0..workers {
+        let remaining_workers = workers - worker_index;
         if remaining_workers == 1 {
-            ranges.push((start, n));
+            ranges.push((first_source_index, source_count));
             break;
         }
-        let target = remaining_bytes / remaining_workers;
-        let max_end = n - (remaining_workers - 1);
-        let mut end = start;
-        let mut acc = 0usize;
-        while end < max_end {
-            let sz = sources[end].len().max(1);
-            if end > start && acc + sz > target && (acc + sz - target) > target.saturating_sub(acc)
+        let target_byte_count = remaining_bytes / remaining_workers;
+        let max_end_source_index = source_count - (remaining_workers - 1);
+        let mut end_source_index = first_source_index;
+        let mut batch_byte_count = 0usize;
+        while end_source_index < max_end_source_index {
+            let source_byte_count = sources[end_source_index].len().max(1);
+            if end_source_index > first_source_index
+                && batch_byte_count + source_byte_count > target_byte_count
+                && (batch_byte_count + source_byte_count - target_byte_count)
+                    > target_byte_count.saturating_sub(batch_byte_count)
             {
                 break;
             }
-            acc += sz;
-            end += 1;
-            if acc >= target {
+            batch_byte_count += source_byte_count;
+            end_source_index += 1;
+            if batch_byte_count >= target_byte_count {
                 break;
             }
         }
-        ranges.push((start, end));
-        remaining_bytes = remaining_bytes.saturating_sub(acc);
-        start = end;
+        ranges.push((first_source_index, end_source_index));
+        remaining_bytes = remaining_bytes.saturating_sub(batch_byte_count);
+        first_source_index = end_source_index;
     }
     ranges
 }

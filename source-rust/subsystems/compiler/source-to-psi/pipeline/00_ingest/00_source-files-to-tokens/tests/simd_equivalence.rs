@@ -604,27 +604,30 @@ fn byte_batched_bitmask_workers_preserve_order_and_first_error() {
     sources[1] = &bad_large;
     sources[73] = "\"unterminated";
 
-    for threads in [0, 1, 2, 4, 8] {
-        let expected = lex_unit_scalar_oracle(&bad_large, &mut oracle_scratch).unwrap_err();
+    for requested_thread_count in [0, 1, 2, 4, 8] {
+        let expected_source_error =
+            lex_unit_scalar_oracle(&bad_large, &mut oracle_scratch).unwrap_err();
         assert_eq!(
-            index_units_bitmask_parallel_reusing(&sources, threads, &mut scratch).unwrap_err(),
-            (1, expected),
+            index_units_bitmask_parallel_reusing(&sources, requested_thread_count, &mut scratch)
+                .unwrap_err(),
+            (1, expected_source_error),
         );
     }
 
     sources[1] = "0o78";
     sources[73] = "";
-    for threads in [0, 1, 2, 4, 8] {
-        let indices =
-            index_units_bitmask_parallel_reusing(&sources, threads, &mut scratch).unwrap();
-        assert_eq!(indices.len(), sources.len());
-        for (index, source) in indices.iter().zip(&sources) {
+    for requested_thread_count in [0, 1, 2, 4, 8] {
+        let token_indexes =
+            index_units_bitmask_parallel_reusing(&sources, requested_thread_count, &mut scratch)
+                .unwrap();
+        assert_eq!(token_indexes.len(), sources.len());
+        for (index, source) in token_indexes.iter().zip(&sources) {
             assert_eq!(index.source(), *source);
             let oracle = lex_unit_scalar_oracle(source, &mut oracle_scratch).unwrap();
             assert_bitmask_matches_scalar(index, &oracle, "byte-batched worker");
             oracle.recycle(&mut oracle_scratch);
         }
-        scratch.recycle(indices);
+        scratch.recycle(token_indexes);
     }
 }
 
