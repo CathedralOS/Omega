@@ -11,6 +11,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_artifact_wire" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../optimization-selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declaration-encoding" }));
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
     _ = builder.tests.group::<|cvtest|::CallValidationTests::run, |cvtest|::with_call_validation_bufs>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run, |pstest|::with_proof_scope_bufs>();

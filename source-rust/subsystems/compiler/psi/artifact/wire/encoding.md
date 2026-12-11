@@ -33,6 +33,15 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
+The semantic header places the little-endian format and vocabulary markers
+after the eight magic bytes. The next field is the optional entry. Tag 0
+omits it. Tag 1 precedes a callable tag (1 for machine or 2 for boundary)
+and its nonzero little-endian `u64` identity. The interned identity table
+follows. Its `u32` entry count includes the required empty string at index
+zero. Each following string has a `u32` byte length, holds at most 1 MiB
+of UTF-8, and is nonempty and bytewise unique. Indices preserve wire order.
+The theorem parameter table begins immediately after the last identity string.
+
 ### Term tables
 
 Scalar terms, integer math terms, propositions, proof terms, capacity scalars

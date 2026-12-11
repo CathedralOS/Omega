@@ -1,0 +1,243 @@
+// The first fields of Rust module_wire::Module, up to the first theorem table.
+// On success, next points at the first theorem table. Remaining semantic tables and
+// publication evidence require separate validation. The caller provides two scratch
+// slots per encoded identity, reused on each invocation.
+use {psi_declaration_encoding}/wire.omg as records;
+use {psi_declaration_encoding}/error.omg as err;
+use {wire}/cursor.omg;
+use {wire}/fnv1a.omg as fnv;
+use loading_and_sections.omg as loading;
+
+public data CallableEntry {
+    case None;
+    case Machine(id: u64);
+    case Boundary(id: u64);
+}
+public data PrefixResult {
+    case Decoded(entry: CallableEntry, identity_count: u64, next: u64);
+    case InvalidHeader;
+    case InvalidEntry;
+    case InvalidIdentities;
+    case Truncated;
+    case ResourceLimit;
+}
+public data IdentitySlot [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine decode_semantic_prefix(
+    encoded: @[u8],
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> PrefixResult
+    terminates?
+{
+    mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
+    let magic: [u8; 8] = "PSITERM\0";
+    // The generic header reads one little-endian u32. Here it contains two u16 markers.
+    let markers: u32 = 321u32 | (143u32 << 16u32);
+    let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable pos, @magic, markers);
+    transition header.status {
+        |cursor|::HEADER_OK -> {
+            mutable records_pos: |records|::WireReader = |records|::WireReader { offset: pos.offset };
+            read_entry(encoded, @mutable records_pos, slots, work)
+        },
+        |cursor|::HEADER_TRUNCATED -> PrefixResult::Truncated,
+        _ -> PrefixResult::InvalidHeader
+    }
+}
+
+machine read_entry(
+    encoded: @[u8],
+    pos: @mutable |records|::WireReader,
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> PrefixResult
+    terminates?
+{
+    let present: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
+    transition {
+        present.status != |err|::CODEC_OK -> PrefixResult::Truncated,
+        present.value == 0 -> read_count(encoded, pos, slots, work, CallableEntry::None),
+        present.value == 1 -> read_callable(encoded, pos, slots, work),
+        _ -> PrefixResult::InvalidEntry
+    }
+}
+
+machine read_callable(
+    encoded: @[u8],
+    pos: @mutable |records|::WireReader,
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> PrefixResult
+    terminates?
+{
+    let tag: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
+    transition {
+        tag.status != |err|::CODEC_OK -> PrefixResult::Truncated,
+        tag.value != 1 && tag.value != 2 -> PrefixResult::InvalidEntry,
+        _ -> {
+            let id: |records|::ReadU64Result = |records|::read_id(pos, encoded);
+            transition {
+                id.status == |err|::CODEC_ERR_UNEXPECTED_END -> PrefixResult::Truncated,
+                id.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
+                tag.value == 1 -> read_count(encoded, pos, slots, work, CallableEntry::Machine { id: id.value }),
+                _ -> read_count(encoded, pos, slots, work, CallableEntry::Boundary { id: id.value })
+            }
+        }
+    }
+}
+
+machine charge(
+    work: @mutable |loading|::LoadAccount,
+    units: u64
+) -> bool {
+    let res: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
+    $work = res.account;
+    res.status == |loading|::LOAD_OK
+}
+
+machine read_count(
+    encoded: @[u8],
+    pos: @mutable |records|::WireReader,
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount,
+    entry: CallableEntry
+) -> PrefixResult
+    terminates?
+{
+    let n: |records|::ReadU32Result = |records|::read_u32(pos, encoded);
+    let count: u64 = n.value as u64;
+    transition {
+        n.status != |err|::CODEC_OK || count > |records|::reader_remaining(pos, encoded) / 4 -> PrefixResult::Truncated,
+        count == 0 -> PrefixResult::InvalidIdentities,
+        _ -> {
+            let size: u64 = count * 2;
+            transition {
+                size == 0 || size > slots.length -> PrefixResult::ResourceLimit,
+                charge(work, size) -> {
+                    clear_slots(@mutable slots[0..size], 0);
+                    read_identities(encoded, pos, @mutable slots[0..size], work, entry, count, 0)
+                },
+                _ -> PrefixResult::ResourceLimit
+            }
+        }
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [IdentitySlot],
+    index: u64
+)
+    terminates?
+{
+    transition index < slots.length {
+        true -> {
+            slots[index] = IdentitySlot { start: 0, end: 0 };
+            clear_slots(slots, index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine read_identities(
+    encoded: @[u8],
+    pos: @mutable |records|::WireReader,
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount,
+    entry: CallableEntry,
+    count: u64,
+    index: u64
+) -> PrefixResult
+    requires slots.length > 0
+    terminates?
+{
+    transition index < count {
+        true -> {
+            // Debit the byte scan before the declaration reader checks UTF-8.
+            mutable peek: |records|::WireReader = |records|::WireReader { offset: pos.offset };
+            let len: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
+            transition {
+                len.status != |err|::CODEC_OK -> PrefixResult::Truncated,
+                (len.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (index == 0) != (len.value == 0) -> PrefixResult::InvalidIdentities,
+                (len.value as u64) > |records|::reader_remaining(@peek, encoded) -> PrefixResult::Truncated,
+                !charge(work, len.value as u64) -> PrefixResult::ResourceLimit,
+                _ -> {
+                    let span: |records|::ReadSpanResult = |records|::read_string_span(pos, encoded);
+                    let end: u64 = pos.offset;
+                    transition {
+                        span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
+                        index == 0 -> read_identities(encoded, pos, slots, work, entry, count, index + 1),
+                        _ -> {
+                            mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+                            |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
+                            let bucket: u64 = |fnv|::fnv1a_finish(hash) % slots.length;
+                            let status: InsertResult = insert(encoded, span.start, end, slots, bucket, work);
+                            match status {
+                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, index + 1),
+                                InsertResult::Duplicate -> PrefixResult::InvalidIdentities,
+                                InsertResult::Exhausted -> PrefixResult::ResourceLimit
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> PrefixResult::Decoded { entry: entry, identity_count: count, next: pos.offset }
+    }
+}
+
+data InsertResult {
+    case Added;
+    case Duplicate;
+    case Exhausted;
+}
+machine insert(
+    encoded: @[u8],
+    start: u64,
+    end: u64,
+    slots: @mutable [IdentitySlot],
+    slot: u64,
+    work: @mutable |loading|::LoadAccount
+) -> InsertResult
+    requires start <= end && end <= encoded.length && slot < slots.length
+    terminates?
+{
+    let prior: IdentitySlot = slots[slot];
+    transition {
+        !charge(work, 1) -> InsertResult::Exhausted,
+        prior.end == 0 -> {
+            slots[slot] = IdentitySlot { start: start, end: end };
+            InsertResult::Added
+        },
+        prior.start > prior.end || prior.end > encoded.length -> InsertResult::Exhausted,
+        _ -> {
+            let same_len: bool = prior.end - prior.start == end - start;
+            transition {
+                same_len && !charge(work, end - start) -> InsertResult::Exhausted,
+                same_len && same_bytes(@encoded[start..end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
+                slot + 1 < slots.length -> insert(encoded, start, end, slots, slot + 1, work),
+                _ -> insert(encoded, start, end, slots, 0, work)
+            }
+        }
+    }
+}
+
+machine same_bytes(
+    a: @[u8],
+    b: @[u8],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i < a.length && i < b.length {
+        true ->
+            match a[i] == b[i] {
+                true -> same_bytes(a, b, i + 1),
+                _ -> false
+            },
+        _ -> (a.length == b.length)
+    }
+}
