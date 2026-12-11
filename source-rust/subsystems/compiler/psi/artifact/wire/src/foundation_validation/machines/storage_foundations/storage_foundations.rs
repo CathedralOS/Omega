@@ -50,9 +50,13 @@ fn reference_store_carrier<'path>(
         path,
         field,
     )?;
-    let mut written = path.to_vec();
-    written.push(StructuralPathSegment::Field(member.identity));
     let preserves = |whole: &[_], projected: &[_]| {
+        if whole.is_empty() && projected.is_empty() {
+            return true;
+        }
+        let mut written = Vec::with_capacity(path.len() + 1);
+        written.extend_from_slice(path);
+        written.push(StructuralPathSegment::Field(member.identity));
         structural_memberships_disjoint_from_write(whole, projected, &written)
     };
     let (multiplicity, access) = if let Some(parameter) = machine.structural_parameter(destination)
@@ -65,15 +69,32 @@ fn reference_store_carrier<'path>(
         }
         (parameter.multiplicity, parameter.access)
     } else {
-        let result = machine
-            .operations()
-            .filter_map(|operation| operation.result.structural())
-            .find(|result| {
-                result.place == destination
-                    && result.structural_type == structural_type
-                    && preserves(&result.qualifications, &result.projected_qualifications)
-                    && result.claims.is_empty()
-            })?;
+        let result = match machine
+            .structural_place(destination)
+            .map(|place| place.kind)
+        {
+            Some(StructuralPlaceKind::OperationResult { producer, .. }) => machine
+                .operation(producer)
+                .and_then(|operation| operation.result.structural())
+                .filter(|result| {
+                    result.place == destination
+                        && result.structural_type == structural_type
+                        && preserves(&result.qualifications, &result.projected_qualifications)
+                        && result.claims.is_empty()
+                }),
+            _ => None,
+        }
+        .or_else(|| {
+            machine
+                .operations()
+                .filter_map(|operation| operation.result.structural())
+                .find(|result| {
+                    result.place == destination
+                        && result.structural_type == structural_type
+                        && preserves(&result.qualifications, &result.projected_qualifications)
+                        && result.claims.is_empty()
+                })
+        })?;
         (result.multiplicity, StructuralAccess::Owned)
     };
     if !reference_source_projection_accessible(
@@ -384,26 +405,29 @@ pub(crate) fn validate_establish_reference(
     };
     let ancestors_preserved = *access == StructuralAccess::SharedBorrow
         || declared_memberships(machine, source.place).is_some_and(|(whole, projected)| {
-            reference_preserves_ancestor_qualifications(
-                module.types.structural_types.iter(),
-                module.types.structural_domains.iter(),
-                &module.identities,
-                whole,
-                projected,
-                source_path,
-                *access,
-            ) && store_preserves_content(
-                module.types.structural_types.iter(),
-                module.types.structural_domains.iter(),
-                &module.identities,
-                source_type,
-                source.place,
-                machine
-                    .content_entry_claims
-                    .iter()
-                    .filter(|claim| claim.input.segments.len() < source_path.len()),
-                source_path,
-            )
+            ((whole.is_empty() && projected.is_empty())
+                || reference_preserves_ancestor_qualifications(
+                    module.types.structural_types.iter(),
+                    module.types.structural_domains.iter(),
+                    &module.identities,
+                    whole,
+                    projected,
+                    source_path,
+                    *access,
+                ))
+                && (machine.content_entry_claims.is_empty()
+                    || store_preserves_content(
+                        module.types.structural_types.iter(),
+                        module.types.structural_domains.iter(),
+                        &module.identities,
+                        source_type,
+                        source.place,
+                        machine
+                            .content_entry_claims
+                            .iter()
+                            .filter(|claim| claim.input.segments.len() < source_path.len()),
+                        source_path,
+                    ))
         });
     if !ancestors_preserved {
         return malformed("reference establishment cannot preserve source ancestor obligations");
@@ -476,6 +500,15 @@ fn field_store_carrier<'path>(
     field: StructuralFieldId,
 ) -> Result<(StructuralTypeId, &'path [StructuralPathSegment]), CodecError> {
     let preserves = |root, whole: &[_], projected: &[_]| {
+        if whole.is_empty() && projected.is_empty() {
+            return projected_field_declaration(
+                module.types.structural_types.iter(),
+                root,
+                path,
+                field,
+            )
+            .is_some();
+        }
         scalar_field_store_preserves_domain_content(
             module.types.structural_types.iter(),
             module.types.structural_domains.iter(),
@@ -524,16 +557,27 @@ fn field_store_carrier<'path>(
     let Some(content_root) = structural_place_type(machine, destination) else {
         return malformed("structural field store has no declared content root");
     };
-    if !scalar_field_store_preserves_content(
-        module.types.structural_types.iter(),
-        module.types.structural_domains.iter(),
-        &module.identities,
-        content_root,
-        destination,
-        machine.content_entry_claims.iter(),
-        path,
-        field,
-    ) {
+    let content_ok = if machine.content_entry_claims.is_empty() {
+        projected_field_declaration(
+            module.types.structural_types.iter(),
+            content_root,
+            path,
+            field,
+        )
+        .is_some()
+    } else {
+        scalar_field_store_preserves_content(
+            module.types.structural_types.iter(),
+            module.types.structural_domains.iter(),
+            &module.identities,
+            content_root,
+            destination,
+            machine.content_entry_claims.iter(),
+            path,
+            field,
+        )
+    };
+    if !content_ok {
         return malformed("structural scalar field store changes conserved content");
     }
     let carrier_path = reference.map_or(path, |(_, suffix)| suffix);
@@ -625,7 +669,9 @@ pub(crate) fn validate_hardware_array_loan(
         ),
     )?;
     let preserves = |whole: &[_], projected: &[_]| {
-        !writes || structural_memberships_disjoint_from_write(whole, projected, &source.path)
+        !writes
+            || (whole.is_empty() && projected.is_empty())
+            || structural_memberships_disjoint_from_write(whole, projected, &source.path)
     };
     let (multiplicity, access) = if let Some(parameter) = arrival_parameter(machine, source.place) {
         if !preserves(
@@ -638,13 +684,25 @@ pub(crate) fn validate_hardware_array_loan(
         }
         (parameter.multiplicity, parameter.access)
     } else {
-        let result = machine
-            .operations()
-            .filter_map(|row| row.result.structural())
-            .find(|result| result.place == source.place && result.structural_type == root)
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "descriptor-table operand has no retained producer",
-            ))?;
+        let result = match machine
+            .structural_place(source.place)
+            .map(|place| place.kind)
+        {
+            Some(StructuralPlaceKind::OperationResult { producer, .. }) => machine
+                .operation(producer)
+                .and_then(|row| row.result.structural())
+                .filter(|result| result.place == source.place && result.structural_type == root),
+            _ => None,
+        }
+        .or_else(|| {
+            machine
+                .operations()
+                .filter_map(|row| row.result.structural())
+                .find(|result| result.place == source.place && result.structural_type == root)
+        })
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "descriptor-table operand has no retained producer",
+        ))?;
         if !preserves(&result.qualifications, &result.projected_qualifications)
             || (writes && !result.claims.is_empty())
         {
@@ -655,6 +713,7 @@ pub(crate) fn validate_hardware_array_loan(
         (result.multiplicity, StructuralAccess::Owned)
     };
     if writes
+        && !machine.content_entry_claims.is_empty()
         && !store_preserves_content(
             module.types.structural_types.iter(),
             module.types.structural_domains.iter(),

@@ -1,0 +1,257 @@
+use storage_foundations.omg as sf;
+
+public trait StorageFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reference_and_native_borrow_validators()
+    satisfies StorageFoundationsTests::run
+    crashes? Trap
+{
+    require_true(|sf|::validate_unsigned_result(true, true, 16u16, 16u16) == |sf|::ERR_OK);
+    require_true(|sf|::validate_unsigned_result(true, true, 8u16, 16u16) == |sf|::ERR_UNSIGNED_RESULT);
+
+    let clean_affine: |sf|::StructuralResultSummary = |sf|::StructuralResultSummary {
+        is_structural: true,
+        multiplicity: |sf|::MULT_AFFINE,
+        has_quals: false,
+        has_projected_quals: false,
+        has_additional_quals: false,
+        has_qual_establishments: false,
+        has_claims: false
+    };
+    let clean_shared: |sf|::StructuralResultSummary = |sf|::StructuralResultSummary {
+        is_structural: true,
+        multiplicity: |sf|::MULT_UNRESTRICTED,
+        has_quals: false,
+        has_projected_quals: false,
+        has_additional_quals: false,
+        has_qual_establishments: false,
+        has_claims: false
+    };
+
+    require_true(|sf|::validate_establish_access_reference(clean_affine, true, true) == |sf|::ERR_OK);
+    require_true(|sf|::validate_establish_access_reference(clean_shared, true, true) == |sf|::ERR_ACCESS_REF_OBLIGATIONS);
+
+    require_true(|sf|::validate_native_borrow(clean_affine, true, true, true, true, false) == |sf|::ERR_OK);
+    require_true(|sf|::validate_native_borrow(clean_affine, true, true, true, false, false) == |sf|::ERR_NATIVE_BORROW_AT);
+    require_true(|sf|::validate_native_borrow(clean_affine, true, false, false, false, true) == |sf|::ERR_OK);
+    require_true(|sf|::validate_native_borrow(clean_affine, true, false, false, false, false) == |sf|::ERR_NATIVE_UPGRADE);
+
+    // Shared unrestricted copyable reference succeeds
+    require_true(|sf|::validate_establish_reference(
+        clean_shared,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        |sf|::ACCESS_SHARED_BORROW,
+        true,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        true
+    ) == |sf|::ERR_OK);
+    // Exclusive borrow with empty quals & empty content claims passes ancestor check via fast path
+    require_true(|sf|::validate_establish_reference(
+        clean_affine,
+        true,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false
+    ) == |sf|::ERR_OK);
+    // Storage view without window_end requires zero offset
+    require_true(|sf|::validate_establish_reference(
+        clean_affine,
+        true,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+    ) == |sf|::ERR_EST_REF_ZERO_OFFSET);
+
+    let ok_steps: [u32; 2] = [|sf|::STEP_CASE, |sf|::STEP_FIELD];
+    let bad_steps: [u32; 1] = [|sf|::STEP_OTHER];
+    require_true(|sf|::validate_release_reference(true, true, true, @ok_steps[..], true) == |sf|::ERR_OK);
+    require_true(|sf|::validate_release_reference(true, true, true, @bad_steps[..], true) == |sf|::ERR_RELEASE_OWNED_UNIT);
+    require_true(|sf|::validate_release_reference(true, true, true, @ok_steps[..], false) == |sf|::ERR_RELEASE_NOT_BORROWED);
+}
+
+public machine test_hardware_loans_and_descriptor_ops()
+    satisfies StorageFoundationsTests::run
+    crashes? Trap
+{
+    let byte10_loan: |sf|::HardwareArrayLoanSpec = |sf|::HardwareArrayLoanSpec {
+        has_storage: true,
+        has_producer: true,
+        is_parameter: true,
+        has_quals: false,
+        has_claims: false,
+        disjoint_from_write: true,
+        has_content_claims: false,
+        content_preserved: true,
+        projection_accessible: true,
+        has_byte_predicates: false,
+        decl_is_plain: true,
+        shape_kind: |sf|::SHAPE_BYTE_BOUNDED,
+        capacity_or_len: 10u64,
+        elem_is_plain: true,
+        elem_is_non_addr_unsigned: true,
+        elem_bits: 8u16
+    };
+    let fx512_loan: |sf|::HardwareArrayLoanSpec = |sf|::HardwareArrayLoanSpec {
+        has_storage: true,
+        has_producer: true,
+        is_parameter: true,
+        has_quals: false,
+        has_claims: false,
+        disjoint_from_write: true,
+        has_content_claims: false,
+        content_preserved: true,
+        projection_accessible: true,
+        has_byte_predicates: false,
+        decl_is_plain: true,
+        shape_kind: |sf|::SHAPE_BYTE_BOUNDED,
+        capacity_or_len: 512u64,
+        elem_is_plain: true,
+        elem_is_non_addr_unsigned: true,
+        elem_bits: 8u16
+    };
+    let gdt4_loan: |sf|::HardwareArrayLoanSpec = |sf|::HardwareArrayLoanSpec {
+        has_storage: true,
+        has_producer: true,
+        is_parameter: true,
+        has_quals: false,
+        has_claims: false,
+        disjoint_from_write: true,
+        has_content_claims: false,
+        content_preserved: true,
+        projection_accessible: true,
+        has_byte_predicates: false,
+        decl_is_plain: true,
+        shape_kind: |sf|::SHAPE_FIXED_ARRAY,
+        capacity_or_len: 4u64,
+        elem_is_plain: true,
+        elem_is_non_addr_unsigned: true,
+        elem_bits: 64u16
+    };
+    let tss104_loan: |sf|::HardwareArrayLoanSpec = |sf|::HardwareArrayLoanSpec {
+        has_storage: true,
+        has_producer: true,
+        is_parameter: true,
+        has_quals: false,
+        has_claims: false,
+        disjoint_from_write: true,
+        has_content_claims: false,
+        content_preserved: true,
+        projection_accessible: true,
+        has_byte_predicates: false,
+        decl_is_plain: true,
+        shape_kind: |sf|::SHAPE_BYTE_BOUNDED,
+        capacity_or_len: 104u64,
+        elem_is_plain: true,
+        elem_is_non_addr_unsigned: true,
+        elem_bits: 8u16
+    };
+
+    require_true(|sf|::validate_global_descriptor_table(true, true, true, |sf|::ACCESS_MUTABLE_BORROW, byte10_loan) == |sf|::ERR_OK);
+    require_true(|sf|::validate_global_descriptor_table(true, true, true, |sf|::ACCESS_SHARED_BORROW, byte10_loan) == |sf|::ERR_GDT_HEADER);
+    require_true(|sf|::validate_fx_state(true, false, |sf|::ACCESS_SHARED_BORROW, fx512_loan) == |sf|::ERR_OK);
+    require_true(|sf|::validate_fx_state(true, false, |sf|::ACCESS_SHARED_BORROW, byte10_loan) == |sf|::ERR_HW_LOAN_SHAPE);
+
+    require_true(|sf|::validate_descriptor_operation(
+        |sf|::DESC_READ_TASK_REG,
+        true,
+        true,
+        16u16,
+        0u16,
+        0u32,
+        0u32,
+        0u32,
+        false,
+        gdt4_loan,
+        tss104_loan,
+        byte10_loan
+    ) == |sf|::ERR_OK);
+    require_true(|sf|::validate_descriptor_operation(
+        |sf|::DESC_RELOAD_SEG,
+        true,
+        true,
+        8u16,
+        4u16,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        0u32,
+        true,
+        gdt4_loan,
+        tss104_loan,
+        byte10_loan
+    ) == |sf|::ERR_OK);
+    require_true(|sf|::validate_descriptor_operation(
+        |sf|::DESC_ACTIVATE_TASK,
+        true,
+        true,
+        8u16,
+        4u16,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_SHARED_BORROW,
+        true,
+        gdt4_loan,
+        tss104_loan,
+        byte10_loan
+    ) == |sf|::ERR_OK);
+    require_true(|sf|::validate_descriptor_operation(
+        |sf|::DESC_ACTIVATE_TASK,
+        true,
+        true,
+        8u16,
+        1u16,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        |sf|::ACCESS_SHARED_BORROW,
+        true,
+        gdt4_loan,
+        tss104_loan,
+        byte10_loan
+    ) == |sf|::ERR_DESC_ACTIVATE_ARGS);
+}
