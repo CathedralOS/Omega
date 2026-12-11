@@ -2724,6 +2724,56 @@ machine uniform_index_initializer(
     }
 }
 
+// Follow a scalar projection through whole-record transfers at the point
+// each value was captured. Never look through a join or an indirect write.
+machine transferred_scalar(
+    prog: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    place: u64,
+    before: u64,
+    offset: u64,
+    scalar: u16
+) -> u64
+    terminates?
+{
+    transition before > 1 && before <= |psi|::MAX_INSTS && place > 0 && place < |psi|::MAX_PLACES {
+        true -> {
+            let instruction: |psi|::Inst = body.insts[before - 1];
+            let field: bool = instruction.op == |psi|::OP_FIELD_WRITE;
+            let start: u64 = match field {
+                true -> instruction.imm,
+                _ -> 0
+            };
+            let value: u64 = instruction.arg0;
+            transition {
+                instruction.dst == place && (field || instruction.op == |psi|::OP_STORE) && value > 0 && value < |psi|::MAX_VALS -> {
+                    let layout: |cmem|::LayoutTypeInfo = |cmem|::type_layout_info(prog, instruction.type_id, 0, 1);
+                    let definition: u64 = body.vals[value].def_inst;
+                    transition {
+                        start == offset && instruction.type_id == scalar -> value,
+                        !layout.ok || layout.byte_size == 0 -> 0,
+                        field && (offset < start || offset - start >= layout.byte_size) -> transferred_scalar(prog, body, place, before - 1, offset, scalar),
+                        offset >= start && offset - start < layout.byte_size && |psi|::is_data_type(instruction.type_id) && definition > 0 && definition < before - 1 && definition < |psi|::MAX_INSTS -> {
+                            let capture: |psi|::Inst = body.insts[definition];
+                            transition capture.type_id == instruction.type_id && (capture.op == |psi|::OP_READ || (capture.op == |psi|::OP_MOVE
+                                    && capture.arg1 == |psi|::FIELD_WHOLE)) {
+                                true -> transferred_scalar(prog, body, capture.arg0, definition, offset - start, scalar),
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP || instruction.op == |psi|::OP_CALL || instruction.op == |psi|::OP_DEREF_WRITE || instruction.op == |psi|::OP_DEREF_FIELD_WRITE || instruction.op == |psi|::OP_SLICE_WRITE || instruction.op == |psi|::OP_INDEX_WRITE ->
+                    0,
+                |cint|::is_non_mutating_for_place(body, instruction, place) -> transferred_scalar(prog, body, place, before - 1, offset, scalar),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine check_index_read_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2969,7 +3019,13 @@ public machine check_index_read_inst(
                     _ -> 0
                 };
                 let same_snapshot_block: bool = copy_block > 0 && read_instruction >= copy_block && k >= copy_block;
+                let transferred: u64 = match off_ok && !saw_cf && ins.dst == pid && (ins.op == |psi|::OP_STORE || ins.op == |psi|::OP_FIELD_WRITE)
+                        && |psi|::is_data_type(ins.type_id) && |cint|::is_interval_int_ty(eff_ty) {
+                    true -> transferred_scalar(prog, ir, pid, k + 1, target_off, eff_ty),
+                    _ -> 0
+                };
                 transition {
+                    transferred > 0 && transferred < |psi|::MAX_VALS && cs.val_known[transferred] == 1 -> copy_const_val(dst, transferred, cmin, cmax, cs),
                     (fw_hit || fw_off_hit) && ins.arg0 < 1024 -> copy_const_val(dst, ins.arg0, cmin, cmax, cs),
                     iw_hit && ins.arg1 < 1024 -> copy_const_val(dst, ins.arg1, cmin, cmax, cs),
                     (ir_hit || fr_hit) && ins.dst < 1024 -> copy_const_val(dst, ins.dst, cmin, cmax, cs),
