@@ -1,0 +1,263 @@
+/*
+    Finite generic value-family tuple extraction, row deduplication,
+    free outer lifetime collection, and cycle-guarded record-field alias
+    unwrapping (`callables/finite_family.rs`).
+*/
+
+public const EXPR_EQ: u8 = 0u8;
+public const EXPR_AND: u8 = 1u8;
+public const EXPR_OR: u8 = 2u8;
+public const EXPR_PARAM: u8 = 3u8;
+public const EXPR_LITERAL: u8 = 4u8;
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public data FamilyExprRow [copy] {
+    kind: u8;
+    left: u32;
+    right: u32;
+    param_or_value: u64;
+}
+
+public data FamilyTuple2 [copy] {
+    v0: u64;
+    v1: u64;
+}
+
+public data DisjunctExtractResult [copy] {
+    valid: bool;
+    tuple: FamilyTuple2;
+}
+
+public data FreeLifetimeRow [copy] {
+    name_id: u32;
+    has_region: bool;
+    region_decl: u32;
+}
+
+/*
+    Flatten left/right associative `AND` or `OR` binary trees iteratively using
+    an explicit workstack into `out` (`collect_binary_parts`).
+*/
+machine flatten_binary_workstack_loop(
+    exprs: @[FamilyExprRow],
+    op_kind: u8,
+    work: @mutable [u32],
+    sp: u64,
+    out: @mutable [u32],
+    written: u64,
+    remaining: u64
+) -> u64
+    requires sp <= work.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match sp == 0u64 || remaining == 0u64 {
+        true -> written,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let handle: u32 = work[top];
+            let idx: u64 = handle as u64;
+            match idx < exprs.length {
+                false -> flatten_binary_workstack_loop(exprs, op_kind, work, top, out, written, remaining - 1u64),
+                true -> {
+                    let row: FamilyExprRow = exprs[idx];
+                    match row.kind == op_kind {
+                        true ->
+                            match top + 1u64 < work.length {
+                                false -> written,
+                                true -> {
+                                    // Push right first so left is popped and emitted first.
+                                    work[top] = row.right;
+                                    work[top + 1u64] = row.left;
+                                    flatten_binary_workstack_loop(exprs, op_kind, work, top + 2u64, out, written, remaining - 1u64)
+                                }
+                            },
+                        false ->
+                            match written < out.length {
+                                false -> written,
+                                true -> {
+                                    out[written] = handle;
+                                    flatten_binary_workstack_loop(exprs, op_kind, work, top, out, written + 1u64, remaining - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flatten_binary_parts(
+    exprs: @[FamilyExprRow],
+    root: u32,
+    op_kind: u8,
+    work: @mutable [u32],
+    out: @mutable [u32]
+) -> u64
+    requires work.length >= 2u64
+    ensures result <= out.length
+{
+    work[0u64] = root;
+    flatten_binary_workstack_loop(exprs, op_kind, work, 1u64, out, 0u64, 64u64)
+}
+
+/*
+    Extract a complete 2-parameter `(p0, p1)` tuple from a conjunction of
+    `param == literal` equalities, rejecting contradictions or missing
+    parameters (`extract_disjunct_tuple`).
+*/
+machine bind_tuple_parts_loop(
+    exprs: @[FamilyExprRow],
+    parts: @[u32],
+    part_len: u64,
+    idx: u64,
+    has0: bool,
+    val0: u64,
+    has1: bool,
+    val1: u64
+) -> DisjunctExtractResult
+    requires part_len <= parts.length
+    requires idx <= part_len
+    terminates by part_len - idx
+{
+    match idx < part_len {
+        false -> DisjunctExtractResult {
+                valid: has0 && has1,
+                tuple: FamilyTuple2 { v0: val0, v1: val1 }
+            },
+        true -> {
+            let pidx: u64 = parts[idx] as u64;
+            match pidx < exprs.length {
+                false -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                true -> {
+                    let eq_row: FamilyExprRow = exprs[pidx];
+                    match eq_row.kind == EXPR_EQ {
+                        false -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                        true -> {
+                            let li: u64 = eq_row.left as u64;
+                            let ri: u64 = eq_row.right as u64;
+                            match li < exprs.length && ri < exprs.length {
+                                false -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                                true -> {
+                                    let lrow: FamilyExprRow = exprs[li];
+                                    let rrow: FamilyExprRow = exprs[ri];
+                                    let left_param: bool = lrow.kind == EXPR_PARAM && rrow.kind == EXPR_LITERAL;
+                                    let right_param: bool = rrow.kind == EXPR_PARAM && lrow.kind == EXPR_LITERAL;
+                                    match left_param || right_param {
+                                        false -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                                        true -> {
+                                            let param_slot: u64 = match left_param {
+                                                true -> lrow.param_or_value,
+                                                false -> rrow.param_or_value
+                                            };
+                                            let lit_val: u64 = match left_param {
+                                                true -> rrow.param_or_value,
+                                                false -> lrow.param_or_value
+                                            };
+                                            match param_slot == 0u64 {
+                                                true ->
+                                                    match has0 && val0 != lit_val {
+                                                        true -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                                                        false -> bind_tuple_parts_loop(exprs, parts, part_len, idx + 1u64, true, lit_val, has1, val1)
+                                                    },
+                                                false ->
+                                                    match param_slot == 1u64 {
+                                                        true ->
+                                                            match has1 && val1 != lit_val {
+                                                                true -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } },
+                                                                false -> bind_tuple_parts_loop(exprs, parts, part_len, idx + 1u64, has0, val0, true, lit_val)
+                                                            },
+                                                        false -> DisjunctExtractResult { valid: false, tuple: FamilyTuple2 { v0: 0u64, v1: 0u64 } }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_disjunct_tuple2(
+    exprs: @[FamilyExprRow],
+    disjunct: u32,
+    work: @mutable [u32],
+    parts: @mutable [u32]
+) -> DisjunctExtractResult
+    requires work.length >= 2u64
+{
+    let part_len: u64 = flatten_binary_parts(exprs, disjunct, EXPR_AND, work, parts);
+    bind_tuple_parts_loop(exprs, parts, part_len, 0u64, false, 0u64, false, 0u64)
+}
+
+/*
+    Record a free outer lifetime in deterministic first-appearance order,
+    upgrading an absent region when a later occurrence retains one
+    (`TypedTrees::record_free_lifetime`).
+*/
+machine find_free_lifetime_loop(
+    free: @[FreeLifetimeRow],
+    len: u64,
+    name_id: u32,
+    idx: u64
+) -> u64
+    requires len <= free.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> len,
+        true ->
+            match free[idx].name_id == name_id {
+                true -> idx,
+                false -> find_free_lifetime_loop(free, len, name_id, idx + 1u64)
+            }
+    }
+}
+
+public machine record_free_lifetime(
+    free: @mutable [FreeLifetimeRow],
+    len: u64,
+    name_id: u32,
+    has_region: bool,
+    region_decl: u32
+) -> u64
+    requires len <= free.length
+    ensures result <= free.length
+{
+    let pos: u64 = find_free_lifetime_loop(free, len, name_id, 0u64);
+    match pos < len {
+        true -> {
+            let existing: FreeLifetimeRow = free[pos];
+            match !existing.has_region && has_region {
+                true -> {
+                    free[pos] = FreeLifetimeRow {
+                        name_id: existing.name_id,
+                        has_region: true,
+                        region_decl: region_decl
+                    };
+                    len
+                },
+                false -> len
+            }
+        },
+        false ->
+            match len < free.length {
+                true -> {
+                    free[len] = FreeLifetimeRow {
+                        name_id: name_id,
+                        has_region: has_region,
+                        region_decl: region_decl
+                    };
+                    len + 1u64
+                },
+                false -> len
+            }
+    }
+}

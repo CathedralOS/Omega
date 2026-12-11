@@ -1,0 +1,70 @@
+/*
+    Closed private callback slot admission rules: operand closure, core
+    `PrivateCallbackSlot` memberless conformance check, layout-owner match
+    (fail-fast before commitment hashing), and boundary trait requirement
+    validation (`callables/private_callback_slots.rs`).
+*/
+
+public const SLOT_OK: u8 = 0u8;
+public const SLOT_ERR_NOT_CLOSED_NAMED: u8 = 1u8;
+public const SLOT_ERR_NOT_CORE_MEMBERLESS: u8 = 2u8;
+public const SLOT_ERR_BAD_ARITY: u8 = 3u8;
+public const SLOT_ERR_LAYOUT_MISMATCH: u8 = 4u8;
+public const SLOT_ERR_NOT_BOUNDARY_REQ: u8 = 5u8;
+public const SLOT_ERR_WRONG_OWNER_POLICY: u8 = 6u8;
+
+public data PrivateCallbackSlotCandidate [copy] {
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    has_application: bool;
+    has_authored_machine_app: bool;
+    is_core_private_callback_slot: bool;
+    type_param_count: u32;
+    lifetime_param_count: u32;
+    trait_lifetime_arg_count: u32;
+    row_count: u32;
+    trait_arg_count: u32;
+    layout_matches_semantic: bool;
+    requirement_is_state: bool;
+    owner_is_boundary_trait: bool;
+    layout_symbol: u32;
+}
+
+/*
+    Validate private callback slot closure and layout ownership
+    (`TypedTrees::close_private_callback_slot`).
+*/
+public machine validate_private_callback_slot(
+    cand: PrivateCallbackSlotCandidate,
+    has_expected_layout: bool,
+    expected_layout: u32
+) -> u8 {
+    let not_closed_named: bool = cand.has_const_literal || cand.has_evidence_projection || cand.has_application || cand.has_authored_machine_app;
+    match not_closed_named {
+        true -> SLOT_ERR_NOT_CLOSED_NAMED,
+        false -> {
+            let valid_core_memberless: bool = cand.is_core_private_callback_slot && cand.type_param_count == 0u32 && cand.lifetime_param_count == 0u32
+                && cand.trait_lifetime_arg_count == 0u32 && cand.row_count == 0u32;
+            match !valid_core_memberless {
+                true -> SLOT_ERR_NOT_CORE_MEMBERLESS,
+                false ->
+                    match cand.trait_arg_count != 3u32 {
+                        true -> SLOT_ERR_BAD_ARITY,
+                        false ->
+                            match !cand.layout_matches_semantic {
+                                true -> SLOT_ERR_LAYOUT_MISMATCH,
+                                false ->
+                                    match !cand.requirement_is_state || !cand.owner_is_boundary_trait {
+                                        true -> SLOT_ERR_NOT_BOUNDARY_REQ,
+                                        false ->
+                                            match has_expected_layout && expected_layout != cand.layout_symbol {
+                                                true -> SLOT_ERR_WRONG_OWNER_POLICY,
+                                                false -> SLOT_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

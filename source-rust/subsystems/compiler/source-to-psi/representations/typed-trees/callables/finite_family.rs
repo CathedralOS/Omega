@@ -231,14 +231,19 @@ impl TypedTrees {
         &self,
         mut ty: TypeReferenceHandle,
     ) -> Option<&[Identifier]> {
-        let mut seen = Vec::new();
-        while ty.is_valid()
-            && self.type_reference_table.contains_type_reference(ty)
-            && !seen.contains(&ty)
-        {
-            seen.push(ty);
+        if self.finite_family_tables.records.is_empty() {
+            return None;
+        }
+        let mut seen: Vec<TypeReferenceHandle> = Vec::new();
+        while ty.is_valid() && self.type_reference_table.contains_type_reference(ty) {
             match self.type_reference_table.type_reference(ty) {
-                TypeReferenceNode::Constrained { base_type, .. } => ty = *base_type,
+                TypeReferenceNode::Constrained { base_type, .. } => {
+                    if seen.contains(&ty) {
+                        return None;
+                    }
+                    seen.push(ty);
+                    ty = *base_type;
+                }
                 TypeReferenceNode::Named { symbol, .. } => {
                     if let Some(fields) = self.finite_family_tables.record_fields(*symbol) {
                         return Some(fields);
@@ -246,13 +251,14 @@ impl TypedTrees {
                     let alias = self.type_aliases().iter().find(|alias| {
                         alias.symbol == *symbol && alias.type_parameters.is_empty()
                     })?;
+                    if seen.contains(&ty) {
+                        return None;
+                    }
+                    seen.push(ty);
                     ty = alias.expansion;
                 }
                 TypeReferenceNode::Generic { base_symbol, .. } => {
-                    if let Some(fields) = self.finite_family_tables.record_fields(*base_symbol) {
-                        return Some(fields);
-                    }
-                    return None;
+                    return self.finite_family_tables.record_fields(*base_symbol);
                 }
                 _ => return None,
             }
@@ -294,12 +300,24 @@ impl TypedTrees {
         }
         visited_contracts.push(contract);
         let signature = &self.runtime_callable_contracts.get(contract).signature;
-        let mut bound = outer_bound.to_vec();
-        bound.extend(signature.lifetime_parameters.iter().cloned());
+        let combined_bound = if outer_bound.is_empty() || signature.lifetime_parameters.is_empty() {
+            None
+        } else {
+            let mut bound =
+                Vec::with_capacity(outer_bound.len() + signature.lifetime_parameters.len());
+            bound.extend_from_slice(outer_bound);
+            bound.extend(signature.lifetime_parameters.iter().cloned());
+            Some(bound)
+        };
+        let bound: &[Identifier] = match &combined_bound {
+            Some(bound) => bound,
+            None if outer_bound.is_empty() => &signature.lifetime_parameters,
+            None => outer_bound,
+        };
         for param in self.state_signature_parameters(signature) {
-            self.collect_type_free_lifetimes(param.type_reference, &bound, visited_contracts, free);
+            self.collect_type_free_lifetimes(param.type_reference, bound, visited_contracts, free);
         }
-        self.collect_type_free_lifetimes(signature.return_type, &bound, visited_contracts, free);
+        self.collect_type_free_lifetimes(signature.return_type, bound, visited_contracts, free);
     }
 
     fn record_free_lifetime(
@@ -325,7 +343,7 @@ impl TypedTrees {
 
     fn collect_type_free_lifetimes(
         &self,
-        ty: TypeReferenceHandle,
+        mut ty: TypeReferenceHandle,
         bound: &[Identifier],
         visited_contracts: &mut Vec<RuntimeCallableContractHandle>,
         free: &mut Vec<(
@@ -333,66 +351,78 @@ impl TypedTrees {
             Option<crate::source_state::type_identity::LifetimeParameterIdentity>,
         )>,
     ) {
-        if !ty.is_valid() || !self.type_reference_table.contains_type_reference(ty) {
-            return;
-        }
-        let retained = self.type_reference_table.operand_lifetimes(ty);
-        let owner = self.type_reference_table.operand_lifetime_owner(ty);
-        let resolve_region = |slot: usize, lt: &Identifier| {
-            retained
-                .get(slot)
-                .copied()
-                .filter(|r| r.declaration.is_valid())
-                .or_else(|| {
-                    owner.is_valid().then(|| {
-                        crate::source_state::type_identity::lifetime_parameter_identity(
-                            self,
-                            owner,
-                            lt.as_str(),
-                        )
-                    })?
-                })
-        };
-        match self.type_reference_table.type_reference(ty) {
-            TypeReferenceNode::Reference {
-                referee, lifetime, ..
-            } => {
-                if let Some(lt) = lifetime
-                    && lt.as_str() != "'static"
-                    && !bound.contains(lt)
-                {
-                    Self::record_free_lifetime(free, lt, resolve_region(0, lt));
-                }
-                self.collect_type_free_lifetimes(*referee, bound, visited_contracts, free);
+        loop {
+            if !ty.is_valid() || !self.type_reference_table.contains_type_reference(ty) {
+                return;
             }
-            TypeReferenceNode::Generic {
-                lifetime_arguments,
-                arguments,
-                ..
-            } => {
-                for (slot, lt) in lifetime_arguments.iter().enumerate() {
-                    if lt.as_str() != "'static" && !bound.contains(lt) {
-                        Self::record_free_lifetime(free, lt, resolve_region(slot, lt));
+            match self.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Reference {
+                    referee, lifetime, ..
+                } => {
+                    if let Some(lt) = lifetime
+                        && lt.as_str() != "'static"
+                        && !bound.contains(lt)
+                    {
+                        let region = self.resolve_operand_lifetime_region(ty, 0, lt);
+                        Self::record_free_lifetime(free, lt, region);
                     }
+                    ty = *referee;
                 }
-                for &arg in self.type_reference_table.type_reference_handles(*arguments) {
-                    self.collect_type_free_lifetimes(arg, bound, visited_contracts, free);
+                TypeReferenceNode::Generic {
+                    lifetime_arguments,
+                    arguments,
+                    ..
+                } => {
+                    for (slot, lt) in lifetime_arguments.iter().enumerate() {
+                        if lt.as_str() != "'static" && !bound.contains(lt) {
+                            let region = self.resolve_operand_lifetime_region(ty, slot, lt);
+                            Self::record_free_lifetime(free, lt, region);
+                        }
+                    }
+                    for &arg in self.type_reference_table.type_reference_handles(*arguments) {
+                        self.collect_type_free_lifetimes(arg, bound, visited_contracts, free);
+                    }
+                    return;
                 }
+                TypeReferenceNode::Constrained { base_type, .. } => {
+                    ty = *base_type;
+                }
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => {
+                    ty = *element_type;
+                }
+                TypeReferenceNode::Callable { contract } => {
+                    self.collect_contract_free_lifetimes(*contract, bound, visited_contracts, free);
+                    return;
+                }
+                TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::Named { .. }
+                | TypeReferenceNode::Unit => return,
             }
-            TypeReferenceNode::Constrained { base_type, .. } => {
-                self.collect_type_free_lifetimes(*base_type, bound, visited_contracts, free);
-            }
-            TypeReferenceNode::FixedArray { element_type, .. }
-            | TypeReferenceNode::Slice { element_type } => {
-                self.collect_type_free_lifetimes(*element_type, bound, visited_contracts, free);
-            }
-            TypeReferenceNode::Callable { contract } => {
-                self.collect_contract_free_lifetimes(*contract, bound, visited_contracts, free);
-            }
-            TypeReferenceNode::ConstExpression(_)
-            | TypeReferenceNode::Named { .. }
-            | TypeReferenceNode::Unit => {}
         }
+    }
+
+    fn resolve_operand_lifetime_region(
+        &self,
+        ty: TypeReferenceHandle,
+        slot: usize,
+        lt: &Identifier,
+    ) -> Option<crate::source_state::type_identity::LifetimeParameterIdentity> {
+        let retained = self.type_reference_table.operand_lifetimes(ty);
+        retained
+            .get(slot)
+            .copied()
+            .filter(|r| r.declaration.is_valid())
+            .or_else(|| {
+                let owner = self.type_reference_table.operand_lifetime_owner(ty);
+                owner.is_valid().then(|| {
+                    crate::source_state::type_identity::lifetime_parameter_identity(
+                        self,
+                        owner,
+                        lt.as_str(),
+                    )
+                })?
+            })
     }
 
     /// Instantiate one closed row contract for a finite generic value family
@@ -592,6 +622,9 @@ impl TypedTrees {
         }
         let contracts = self.signature_contracts.span_or_empty(signature.contracts);
         let mut found: Option<Vec<FiniteFamilyRow>> = None;
+        let mut conjuncts = Vec::new();
+        let mut disjuncts = Vec::new();
+        let mut parts = Vec::new();
         for clause in contracts {
             if clause.kind != SignatureContractKind::Requires {
                 continue;
@@ -600,15 +633,17 @@ impl TypedTrees {
                 let ProofFact::Expression(root) = fact else {
                     continue;
                 };
-                let mut conjuncts = Vec::new();
+                conjuncts.clear();
                 collect_binary_parts(self, *root, BinaryOperator::And, &mut conjuncts);
-                for conjunct in conjuncts {
-                    let mut disjuncts = Vec::new();
+                for &conjunct in &conjuncts {
+                    disjuncts.clear();
                     collect_binary_parts(self, conjunct, BinaryOperator::Or, &mut disjuncts);
                     let mut rows: Vec<FiniteFamilyRow> = Vec::new();
                     let mut all_valid = !disjuncts.is_empty();
-                    for disjunct in disjuncts {
-                        if let Some(row) = extract_disjunct_tuple(self, disjunct, &parameters) {
+                    for &disjunct in &disjuncts {
+                        if let Some(row) =
+                            extract_disjunct_tuple(self, disjunct, &parameters, &mut parts)
+                        {
                             if !rows.contains(&row) {
                                 rows.push(row);
                             }
@@ -720,39 +755,7 @@ impl TypedTrees {
                 if name.as_str() == "false" && carrier == FiniteFamilyCarrier::Boolean {
                     return Some(FiniteFamilyValue::Boolean(false));
                 }
-                if symbol.is_valid()
-                    && let Some(decl) = self.const_declaration_by_symbol(*symbol)
-                    && let Some(evaluated) = &decl.evaluated_value
-                    && let Some(encoding) = evaluated.encoding()
-                    && let Some(decoded) =
-                        application_identity::const_value::CanonicalConstValue::new(
-                            "",
-                            encoding.to_owned(),
-                            "",
-                        )
-                        .decode_encoding()
-                {
-                    return match (decoded, carrier) {
-                        (
-                            application_identity::const_value::DecodedCanonicalConstValue::Boolean(
-                                value,
-                            ),
-                            FiniteFamilyCarrier::Boolean,
-                        ) => Some(FiniteFamilyValue::Boolean(value)),
-                        (
-                            application_identity::const_value::DecodedCanonicalConstValue::Integer {
-                                value,
-                                ..
-                            },
-                            FiniteFamilyCarrier::Integer(landed),
-                        ) => {
-                            fits_landed_integer(&value, landed)
-                                .then_some(FiniteFamilyValue::Integer(value))
-                        }
-                        _ => None,
-                    };
-                }
-                None
+                self.extract_const_symbol_family_value(*symbol, carrier)
             }
             _ => None,
         }
@@ -782,11 +785,12 @@ fn extract_disjunct_tuple(
     program: &TypedTrees,
     disjunct: ExpressionHandle,
     parameters: &[FiniteFamilyParameter],
+    parts: &mut Vec<ExpressionHandle>,
 ) -> Option<FiniteFamilyRow> {
-    let mut parts = Vec::new();
-    collect_binary_parts(program, disjunct, BinaryOperator::And, &mut parts);
+    parts.clear();
+    collect_binary_parts(program, disjunct, BinaryOperator::And, parts);
     let mut values: Vec<Option<FiniteFamilyValue>> = vec![None; parameters.len()];
-    for part in parts {
+    for &part in parts.iter() {
         let ExpressionNode::Binary(binary) = program.expression_table.expression(part) else {
             return None;
         };
