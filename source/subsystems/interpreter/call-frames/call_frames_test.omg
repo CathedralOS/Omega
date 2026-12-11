@@ -2,10 +2,11 @@
 // affine-frontier cloning, nominal component path rehoming, and borrowed
 // scalar loan alias & deduplicating address-map insertion.
 
+use call_arguments_and_references.omg as car;
 use call_frames.omg as cf;
 use component_contents.omg as cc;
 use component_scalar_args.omg as csa;
-use call_arguments_and_references.omg as car;
+use owned_cleanup_and_opened_contracts.omg as oc;
 
 public trait InterpreterCallFramesTests {
     machine run()
@@ -305,4 +306,199 @@ machine test_call_arguments_element_views_and_component_references()
     ];
     let selected: |car|::ComponentReferenceSourceMatch = |car|::select_component_reference_source(@candidates[..], 2u64, |car|::ARG_ACCESS_SHARED_BORROW);
     assert_true(selected.found && selected.selected_candidate_index == 1u64);
+}
+
+machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
+    satisfies InterpreterCallFramesTests::run
+    crashes? Trap
+{
+    // 1. Owned nominal cleanup target validation.
+    let valid_cleanup: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+        has_nominal_cleanup_selection: true,
+        selection_cleanup_machine_id: 77u64,
+        invocation_cleanup_machine_id: 77u64,
+        selection_declaration_identity: 501u64,
+        declaration_identity: 501u64,
+        subject_access: |oc|::ACCESS_OWNED,
+        declaration_type_id: 12u64,
+        declaration_multiplicity: |oc|::MULT_AFFINE,
+        target_result_is_unit: true,
+        target_scalar_parameter_count: 0u64,
+        target_structural_parameter_count: 1u64,
+        target_parameter_position: 0u64,
+        target_parameter_type_id: 12u64,
+        target_parameter_access: |oc|::ACCESS_OWNED,
+        target_parameter_multiplicity: |oc|::MULT_AFFINE
+    };
+    assert_true(|oc|::validate_owned_cleanup_target(valid_cleanup) == |oc|::CLEANUP_OK);
+
+    let no_selection: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+        has_nominal_cleanup_selection: false,
+        selection_cleanup_machine_id: 77u64,
+        invocation_cleanup_machine_id: 77u64,
+        selection_declaration_identity: 501u64,
+        declaration_identity: 501u64,
+        subject_access: |oc|::ACCESS_OWNED,
+        declaration_type_id: 12u64,
+        declaration_multiplicity: |oc|::MULT_AFFINE,
+        target_result_is_unit: true,
+        target_scalar_parameter_count: 0u64,
+        target_structural_parameter_count: 1u64,
+        target_parameter_position: 0u64,
+        target_parameter_type_id: 12u64,
+        target_parameter_access: |oc|::ACCESS_OWNED,
+        target_parameter_multiplicity: |oc|::MULT_AFFINE
+    };
+    assert_true(|oc|::validate_owned_cleanup_target(no_selection) == |oc|::CLEANUP_NO_SELECTION);
+
+    let borrowed_subject: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+        has_nominal_cleanup_selection: true,
+        selection_cleanup_machine_id: 77u64,
+        invocation_cleanup_machine_id: 77u64,
+        selection_declaration_identity: 501u64,
+        declaration_identity: 501u64,
+        subject_access: |oc|::ACCESS_MUTABLE_BORROW,
+        declaration_type_id: 12u64,
+        declaration_multiplicity: |oc|::MULT_AFFINE,
+        target_result_is_unit: true,
+        target_scalar_parameter_count: 0u64,
+        target_structural_parameter_count: 1u64,
+        target_parameter_position: 0u64,
+        target_parameter_type_id: 12u64,
+        target_parameter_access: |oc|::ACCESS_OWNED,
+        target_parameter_multiplicity: |oc|::MULT_AFFINE
+    };
+    assert_true(|oc|::validate_owned_cleanup_target(borrowed_subject) == |oc|::CLEANUP_SELECTION_MISMATCH);
+
+    let bad_multiplicity: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
+        has_nominal_cleanup_selection: true,
+        selection_cleanup_machine_id: 77u64,
+        invocation_cleanup_machine_id: 77u64,
+        selection_declaration_identity: 501u64,
+        declaration_identity: 501u64,
+        subject_access: |oc|::ACCESS_OWNED,
+        declaration_type_id: 12u64,
+        declaration_multiplicity: |oc|::MULT_AFFINE,
+        target_result_is_unit: true,
+        target_scalar_parameter_count: 0u64,
+        target_structural_parameter_count: 1u64,
+        target_parameter_position: 0u64,
+        target_parameter_type_id: 12u64,
+        target_parameter_access: |oc|::ACCESS_OWNED,
+        target_parameter_multiplicity: |oc|::MULT_LINEAR
+    };
+    assert_true(|oc|::validate_owned_cleanup_target(bad_multiplicity) == |oc|::CLEANUP_BAD_TARGET_SIGNATURE);
+
+    // 2. Opened callable contract public-to-concrete structural result remap.
+    let remap_apply: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+        has_opened_contract: true,
+        public_type_id: 10u64,
+        concrete_type_id: 11u64,
+        result_type_id: 10u64,
+        result_multiplicity: |oc|::MULT_LINEAR,
+        public_multiplicity: |oc|::MULT_LINEAR,
+        qualifications_match_public: true,
+        projected_qualifications_match_public: true,
+        qualification_establishments_empty: true,
+        public_declaration_identity_present: true,
+        public_declaration_identity: 900u64,
+        concrete_declaration_identity: 900u64,
+        public_shape_is_record: true
+    };
+    assert_true(|oc|::validate_opened_contract_result_remap(remap_apply) == |oc|::OPENED_REMAP_APPLY);
+
+    let remap_same_type: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+        has_opened_contract: true,
+        public_type_id: 10u64,
+        concrete_type_id: 10u64,
+        result_type_id: 10u64,
+        result_multiplicity: |oc|::MULT_LINEAR,
+        public_multiplicity: |oc|::MULT_LINEAR,
+        qualifications_match_public: true,
+        projected_qualifications_match_public: true,
+        qualification_establishments_empty: true,
+        public_declaration_identity_present: true,
+        public_declaration_identity: 900u64,
+        concrete_declaration_identity: 900u64,
+        public_shape_is_record: true
+    };
+    assert_true(|oc|::validate_opened_contract_result_remap(remap_same_type) == |oc|::OPENED_REMAP_SKIP);
+
+    let remap_identity_mismatch: |oc|::OpenedContractResultCheck = |oc|::OpenedContractResultCheck {
+        has_opened_contract: true,
+        public_type_id: 10u64,
+        concrete_type_id: 11u64,
+        result_type_id: 10u64,
+        result_multiplicity: |oc|::MULT_LINEAR,
+        public_multiplicity: |oc|::MULT_LINEAR,
+        qualifications_match_public: true,
+        projected_qualifications_match_public: true,
+        qualification_establishments_empty: true,
+        public_declaration_identity_present: true,
+        public_declaration_identity: 900u64,
+        concrete_declaration_identity: 901u64,
+        public_shape_is_record: true
+    };
+    assert_true(|oc|::validate_opened_contract_result_remap(remap_identity_mismatch) == |oc|::OPENED_REMAP_MALFORMED);
+
+    // 3. Byte-sequence argument binding routes.
+    let skip_borrowed_storage: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+        is_byte_sequence_shape: true,
+        is_borrowed_storage_parameter: true,
+        has_stored_reference_access: true,
+        has_borrowed_reference_ceiling: false,
+        has_owned_descriptor_binding: false,
+        has_borrowed_descriptor_binding: false,
+        is_bounded_owned_carrier: false,
+        parameter_access: |oc|::ACCESS_SHARED_BORROW,
+        argument_access: |oc|::ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        type_ids_match: true,
+        projected_qualifications_empty: true,
+        argument_path_empty: true,
+        snapshot_length: 0u64,
+        carrier_capacity: 0u64,
+        qualifications_hold: true
+    };
+    assert_true(|oc|::classify_byte_sequence_argument_route(skip_borrowed_storage) == |oc|::BYTE_ARG_ROUTE_SKIP);
+
+    let bounded_ok: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+        is_byte_sequence_shape: true,
+        is_borrowed_storage_parameter: false,
+        has_stored_reference_access: false,
+        has_borrowed_reference_ceiling: false,
+        has_owned_descriptor_binding: false,
+        has_borrowed_descriptor_binding: false,
+        is_bounded_owned_carrier: true,
+        parameter_access: |oc|::ACCESS_OWNED,
+        argument_access: |oc|::ACCESS_OWNED,
+        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        type_ids_match: true,
+        projected_qualifications_empty: true,
+        argument_path_empty: true,
+        snapshot_length: 12u64,
+        carrier_capacity: 16u64,
+        qualifications_hold: true
+    };
+    assert_true(|oc|::classify_byte_sequence_argument_route(bounded_ok) == |oc|::BYTE_ARG_ROUTE_BOUNDED_OWNED);
+
+    let bounded_over_capacity: |oc|::ByteSequenceArgumentRouteCheck = |oc|::ByteSequenceArgumentRouteCheck {
+        is_byte_sequence_shape: true,
+        is_borrowed_storage_parameter: false,
+        has_stored_reference_access: false,
+        has_borrowed_reference_ceiling: false,
+        has_owned_descriptor_binding: false,
+        has_borrowed_descriptor_binding: false,
+        is_bounded_owned_carrier: true,
+        parameter_access: |oc|::ACCESS_OWNED,
+        argument_access: |oc|::ACCESS_OWNED,
+        parameter_multiplicity: |oc|::MULT_UNRESTRICTED,
+        type_ids_match: true,
+        projected_qualifications_empty: true,
+        argument_path_empty: true,
+        snapshot_length: 17u64,
+        carrier_capacity: 16u64,
+        qualifications_hold: true
+    };
+    assert_true(|oc|::classify_byte_sequence_argument_route(bounded_over_capacity) == |oc|::BYTE_ARG_ROUTE_MALFORMED);
 }

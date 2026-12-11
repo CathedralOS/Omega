@@ -26,7 +26,7 @@ fn is_direct_borrowed_rebinding(
     >,
 ) -> bool {
     parameter.structural_type == resolved.structural_type
-        && terminal_semantics::view_descriptor_parameter(parameter, declarations.values())
+        && terminal_semantics::view_descriptor_parameter(parameter, *declarations)
         && parameter.access == argument.access
         && matches!(
             parameter.access,
@@ -73,6 +73,33 @@ fn retire_transferred_call_sources(
     values: &mut RuntimeRows<PlaceId, TerminalStructuralValue>,
 ) -> Result<(), TerminalInterpretError> {
     if arguments.is_empty() {
+        return Ok(());
+    }
+    let mut single_source: Option<PlaceId> = None;
+    let mut multiple_sources = false;
+    for (argument, parameter) in arguments.iter().zip(parameters) {
+        if argument.access == StructuralAccess::Owned
+            && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            && argument.path.is_empty()
+        {
+            match single_source {
+                None => single_source = Some(argument.place),
+                Some(first) if first == argument.place => {}
+                Some(_) => {
+                    multiple_sources = true;
+                    break;
+                }
+            }
+        }
+    }
+    if !multiple_sources {
+        if let Some(place) = single_source
+            && values.remove(&place).is_none()
+        {
+            return Err(TerminalInterpretError::VerifiedStructuralPlaceMissing(
+                place,
+            ));
+        }
         return Ok(());
     }
     for place in transferred_call_sources(arguments, parameters, values)? {
@@ -504,9 +531,11 @@ impl TerminalExecution<'_> {
         continuation: crate::engine::execution::CleanupContinuation,
     ) -> Result<(), TerminalInterpretError> {
         let program = std::sync::Arc::clone(&self.program);
-        let callee = terminal_semantics::nominal_cleanup::owned_target(
-            program.structural_types(),
-            program.machines().values(),
+        let declaration = program.structural_declaration(cleanup.structural_type)?;
+        let callee = program.verified_machine(cleanup.cleanup_machine)?;
+        terminal_semantics::nominal_cleanup::validate_owned_cleanup_target(
+            declaration,
+            callee,
             cleanup,
         )
         .map_err(|_| malformed())?;
