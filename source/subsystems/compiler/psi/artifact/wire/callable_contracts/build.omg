@@ -1,0 +1,8 @@
+use callable_contracts_test.omg as cctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_callable_contracts" };
+    _ = builder.tests.group::<|cctest|::CallableContractsTests::run>();
+}

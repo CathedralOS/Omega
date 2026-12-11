@@ -114,28 +114,33 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
             return malformed("named callable envelope has no exact checked machine declaration");
         }
     }
-    let mut boundaries: Vec<_> = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .map(|boundary| (boundary.id, boundary))
-        .collect();
-    if !boundaries.is_sorted_by_key(|&(id, _)| id) {
-        boundaries.sort_by_key(|&(id, _)| id);
-    }
-    // Preserve last-wins semantics if duplicate IDs appear in an untrusted wire module.
-    if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        let mut write = 0usize;
-        for read in 0..boundaries.len() {
-            if write > 0 && boundaries[write - 1].0 == boundaries[read].0 {
-                boundaries[write - 1] = boundaries[read];
-            } else {
-                boundaries[write] = boundaries[read];
-                write += 1;
-            }
+    let raw_boundaries = &module.interfaces.boundary_machines;
+    let boundaries_strict = raw_boundaries
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id);
+    let deduped_boundaries = (!boundaries_strict).then(|| {
+        let mut boundaries: Vec<_> = raw_boundaries
+            .iter()
+            .map(|boundary| (boundary.id, boundary))
+            .collect();
+        if !boundaries.is_sorted_by_key(|&(id, _)| id) {
+            boundaries.sort_by_key(|&(id, _)| id);
         }
-        boundaries.truncate(write);
-    }
+        // Preserve last-wins semantics if duplicate IDs appear in an untrusted wire module.
+        if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            let mut write = 0usize;
+            for read in 0..boundaries.len() {
+                if write > 0 && boundaries[write - 1].0 == boundaries[read].0 {
+                    boundaries[write - 1] = boundaries[read];
+                } else {
+                    boundaries[write] = boundaries[read];
+                    write += 1;
+                }
+            }
+            boundaries.truncate(write);
+        }
+        boundaries
+    });
     for (ordinal, row) in module
         .execution
         .callables
@@ -149,10 +154,24 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
         if usize::try_from(row.boundary.get() - 1).ok() != Some(ordinal) {
             return malformed("boundary callable envelope has a stale catalog coordinate");
         }
-        let Ok(slot) = boundaries.binary_search_by_key(&row.boundary, |&(id, _)| id) else {
-            return malformed("boundary callable envelope has no exact boundary declaration");
+        let boundary = match &deduped_boundaries {
+            Some(boundaries) => {
+                let Ok(slot) = boundaries.binary_search_by_key(&row.boundary, |&(id, _)| id) else {
+                    return malformed(
+                        "boundary callable envelope has no exact boundary declaration",
+                    );
+                };
+                boundaries[slot].1
+            }
+            None => {
+                let Ok(slot) = raw_boundaries.binary_search_by_key(&row.boundary, |b| b.id) else {
+                    return malformed(
+                        "boundary callable envelope has no exact boundary declaration",
+                    );
+                };
+                &raw_boundaries[slot]
+            }
         };
-        let boundary = boundaries[slot].1;
         let Some(declaration) = boundary.declaration.as_ref() else {
             return malformed("boundary callable envelope has no checked source declaration");
         };
@@ -179,7 +198,7 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
             return malformed("boundary callable envelope differs from its checked publication");
         }
     }
-    for &(_, boundary) in &boundaries {
+    let check_boundary_has_envelope = |boundary: &terminal_psi::BoundaryMachineDeclaration| {
         if boundary.declaration.is_some()
             && module
                 .execution
@@ -188,6 +207,19 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
                 .is_none()
         {
             return malformed("checked boundary declaration has no complete callable envelope");
+        }
+        Ok(())
+    };
+    match &deduped_boundaries {
+        Some(boundaries) => {
+            for &(_, boundary) in boundaries {
+                check_boundary_has_envelope(boundary)?;
+            }
+        }
+        None => {
+            for boundary in raw_boundaries {
+                check_boundary_has_envelope(boundary)?;
+            }
         }
     }
     for domain in &module.types.scalar_qualifications.domains {
@@ -249,10 +281,23 @@ fn validate_contract_formals(
     use semantic_vocabulary::{PropositionContext, StructuralPlaceKind};
     use terminal_psi::TerminalMachineResult;
 
-    let places = contract
-        .structural_parameters
+    let has_crash_predicates = contract
+        .crash_routes
         .iter()
-        .map(|parameter| {
+        .chain(contract.declared_crash_routes.iter().flatten())
+        .any(|bucket| {
+            bucket
+                .alternatives
+                .iter()
+                .any(|guard| matches!(guard, terminal_psi::CrashRouteGuard::Predicate(_)))
+        });
+    let has_input_clauses = !contract.requires.is_empty()
+        || !contract.source_checked_requires.is_empty()
+        || has_crash_predicates;
+    let has_result_binding = contract.result.scalar_ref().is_some()
+        || matches!(contract.result, TerminalMachineResult::Structural(_));
+    let places_iter = || {
+        contract.structural_parameters.iter().map(|parameter| {
             (
                 parameter.place,
                 StructuralPlaceKind::Parameter {
@@ -260,16 +305,22 @@ fn validate_contract_formals(
                 },
             )
         })
-        .collect::<Vec<_>>();
-    let requires = PropositionContext::from_value_types_and_places(
-        contract
-            .parameters
-            .iter()
-            .chain(&contract.erased_scalar_formals)
-            .map(|formal| (formal.id, formal.scalar_type)),
-        places.iter().copied(),
-    )
-    .map_err(CodecError::MalformedProposition)?;
+    };
+    let requires = if has_input_clauses || !has_result_binding {
+        Some(
+            PropositionContext::from_value_types_and_places(
+                contract
+                    .parameters
+                    .iter()
+                    .chain(&contract.erased_scalar_formals)
+                    .map(|formal| (formal.id, formal.scalar_type)),
+                places_iter(),
+            )
+            .map_err(CodecError::MalformedProposition)?,
+        )
+    } else {
+        None
+    };
     let input_root = |place| {
         terminal_psi::StructuralParameterDeclaration::find_by_place(
             &contract.structural_parameters,
@@ -288,6 +339,8 @@ fn validate_contract_formals(
     };
     let validate_input = |proposition: &semantic_vocabulary::Proposition| {
         requires
+            .as_ref()
+            .expect("input context built when input clauses exist")
             .validate(proposition)
             .map_err(CodecError::MalformedProposition)?;
         scalar_observations::validate(analyses, owner, proposition, &input_root, &input_value)
@@ -314,19 +367,27 @@ fn validate_contract_formals(
         }
         _ => None,
     };
-    let ensures = PropositionContext::from_value_types_and_places(
-        contract
-            .parameters
-            .iter()
-            .chain(&contract.erased_scalar_formals)
-            .chain(contract.result.scalar_ref())
-            .map(|formal| (formal.id, formal.scalar_type)),
-        places
-            .iter()
-            .copied()
-            .chain(result_place.map(|(place, _)| (place, StructuralPlaceKind::Result))),
-    )
-    .map_err(CodecError::MalformedProposition)?;
+    let ensures_owned = if has_result_binding {
+        Some(
+            PropositionContext::from_value_types_and_places(
+                contract
+                    .parameters
+                    .iter()
+                    .chain(&contract.erased_scalar_formals)
+                    .chain(contract.result.scalar_ref())
+                    .map(|formal| (formal.id, formal.scalar_type)),
+                places_iter()
+                    .chain(result_place.map(|(place, _)| (place, StructuralPlaceKind::Result))),
+            )
+            .map_err(CodecError::MalformedProposition)?,
+        )
+    } else {
+        None
+    };
+    let ensures = ensures_owned
+        .as_ref()
+        .or(requires.as_ref())
+        .expect("ensures context available");
     for (proposition, normal_return) in contract
         .ensures
         .iter()
@@ -365,25 +426,27 @@ fn validate_contract_formals(
             },
         )?;
     }
-    for bucket in contract
-        .crash_routes
-        .iter()
-        .chain(contract.declared_crash_routes.iter().flatten())
-    {
-        for guard in &bucket.alternatives {
-            if let terminal_psi::CrashRouteGuard::Predicate(predicate) = guard {
-                validate_input(predicate.proposition())?;
+    if has_crash_predicates {
+        for bucket in contract
+            .crash_routes
+            .iter()
+            .chain(contract.declared_crash_routes.iter().flatten())
+        {
+            for guard in &bucket.alternatives {
+                if let terminal_psi::CrashRouteGuard::Predicate(predicate) = guard {
+                    validate_input(predicate.proposition())?;
+                }
             }
         }
     }
     for claim in &contract.entry_claims {
-        let parameter = contract
-            .structural_parameters
-            .iter()
-            .find(|parameter| parameter.place == claim.input)
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "public contract claim has no structural formal",
-            ))?;
+        let parameter = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &contract.structural_parameters,
+            claim.input,
+        )
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "public contract claim has no structural formal",
+        ))?;
         if parameter.multiplicity == StructuralMultiplicity::Unrestricted {
             return malformed("public contract claim cannot bind an unrestricted formal");
         }
@@ -405,26 +468,30 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
-    // Existing bodies are addressed by MachineId, even when an older producer
-    // reused a contract coordinate. A new declaration-only coordinate must
-    // never alias one of those body-owned contracts.
-    let mut body_contracts = module
-        .machines
-        .iter()
-        .map(|machine| machine.contract.id)
-        .collect::<Vec<_>>();
-    body_contracts.sort_unstable();
-    for contract in &module.execution.declaration_contracts {
-        if body_contracts.binary_search(&contract.id).is_ok() {
-            return malformed("bodyless contract aliases a body-owned contract identity");
-        }
-    }
     if module
         .machines
         .iter()
         .any(|machine| machine.contract.selected_application.is_some())
     {
         return malformed("a physical body contract carries an invocation-specific selection");
+    }
+    // Existing bodies are addressed by MachineId, even when an older producer
+    // reused a contract coordinate. A new declaration-only coordinate must
+    // never alias one of those body-owned contracts.
+    if !module.execution.declaration_contracts.is_empty() && !module.machines.is_empty() {
+        let mut body_contracts = module
+            .machines
+            .iter()
+            .map(|machine| machine.contract.id)
+            .collect::<Vec<_>>();
+        if !body_contracts.is_sorted() {
+            body_contracts.sort_unstable();
+        }
+        for contract in &module.execution.declaration_contracts {
+            if body_contracts.binary_search(&contract.id).is_ok() {
+                return malformed("bodyless contract aliases a body-owned contract identity");
+            }
+        }
     }
     for (contract, application, owner) in module
         .execution
