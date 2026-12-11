@@ -24,9 +24,7 @@
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/descriptor_results.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/storage/borrowed_storage/borrowed_storage.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/primitive_place.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/static_path.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/structural_window.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/structural_claims.rs
 2 source-rust/subsystems/compiler/psi/types/descriptor_locations.rs
 2 source-rust/subsystems/compiler/psi/types/qualifications/mod.rs

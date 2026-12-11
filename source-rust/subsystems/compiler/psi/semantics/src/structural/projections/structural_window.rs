@@ -1,10 +1,7 @@
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
 
-pub struct StructuralWindowProjection {
-    pub path: Vec<StructuralPathSegment>,
-    pub structural_type: StructuralTypeId,
-}
+use super::record_field::StructuralCarrier;
 
 pub fn structural_window_origins<'parameters>(
     parameters: impl Iterator<Item = &'parameters terminal_psi::StructuralParameterDeclaration> + Clone,
@@ -52,7 +49,7 @@ pub fn structural_window_projection<'types>(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
-) -> Option<StructuralWindowProjection> {
+) -> Option<StructuralCarrier> {
     let extra_field = match field {
         Some(identity) => {
             let field = crate::projected_field_declaration(types.clone(), root, path, identity)?;
@@ -97,7 +94,7 @@ pub fn structural_window_projection<'types>(
             _ => false,
         },
     )??;
-    Some(StructuralWindowProjection {
+    Some(StructuralCarrier {
         path: complete,
         structural_type,
     })

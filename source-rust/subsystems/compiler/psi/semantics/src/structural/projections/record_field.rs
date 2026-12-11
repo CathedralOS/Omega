@@ -48,7 +48,8 @@ pub fn sequence_field_allows_observation<'types>(
     observation == SequenceFieldObservation::Length || access != StructuralAccess::WriteOnlyBorrow
 }
 
-pub struct RecordFieldCarrier {
+/// A selected structural type and its runtime path from the supplied root.
+pub struct StructuralCarrier {
     pub structural_type: StructuralTypeId,
     pub path: Vec<StructuralPathSegment>,
 }
@@ -57,14 +58,14 @@ pub fn record_field_carrier<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
-) -> Option<RecordFieldCarrier> {
+) -> Option<StructuralCarrier> {
     let mut runtime_path = Vec::with_capacity(path.len());
     let (structural_type, _) =
         walk_record_fields_with(types.clone(), root, path, Some(&mut runtime_path))?;
     crate::structural_shape(types.clone(), structural_type)?
         .direct_fields()
         .is_some()
-        .then_some(RecordFieldCarrier {
+        .then_some(StructuralCarrier {
             structural_type,
             path: runtime_path,
         })

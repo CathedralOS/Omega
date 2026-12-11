@@ -370,8 +370,8 @@ pub fn canonical_read_projection<'a>(
     Some((projection, tip))
 }
 
-pub enum Position<Scalar = ScalarType> {
-    Declared(StructuralTypeId),
+pub enum Position<Scalar = ScalarType, Carrier = StructuralTypeId> {
+    Declared(Carrier),
     ScalarField(Scalar),
     ByteElement,
 }
@@ -756,11 +756,7 @@ pub fn stored_descriptor_paths<'a>(
     Some(candidates)
 }
 
-enum ProjectionTip<'a> {
-    Declared(&'a StructuralTypeDeclaration),
-    ScalarField(Option<ScalarType>),
-    ByteElement,
-}
+type ProjectionTip<'a> = Position<Option<ScalarType>, &'a StructuralTypeDeclaration>;
 
 fn plain_scalar_field(field: &StructuralFieldType) -> Option<ScalarType> {
     match field {
@@ -797,7 +793,7 @@ pub(crate) fn byte_carrier_geometry_matches(
     }
 }
 
-impl ProjectionTip<'_> {
+impl Position<Option<ScalarType>, &StructuralTypeDeclaration> {
     fn primitive_scalar(&self) -> Option<ScalarType> {
         match self {
             Self::ScalarField(scalar) => *scalar,
