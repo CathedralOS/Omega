@@ -1,0 +1,540 @@
+public data StorageMultiplicityKind [copy] {
+    case Unrestricted;
+    case Affine;
+    case Linear;
+}
+
+public data StorageAccessKind [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public data DeferredLocalEntry [copy] {
+    dest_id: u64;
+    establish_op: u64;
+    store_op: u64;
+    source_id: u64;
+}
+
+public data PointerBinding [copy] {
+    slot_id: u64;
+    register_id: u64;
+}
+
+public data OptionalU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data FragmentLocation [copy] {
+    is_register_or_stack: bool;
+    is_gpr: bool;
+    value_byte_offset: u64;
+    byte_size: u64;
+}
+
+public data TransportFragmentEntry [copy] {
+    slot_id: u64;
+    byte_offset: u64;
+    byte_size: u64;
+    register_id: u64;
+    class_matches: bool;
+}
+
+public data LeafCopyStrategy [copy] {
+    case SharedParameterAlias;
+    case ImmutableCopyAlias;
+    case FragmentCopyAlias;
+    case SameBlockLeafCopyAlias;
+    case StackSlotByteCopy;
+}
+
+public data DeferredReseatOutcome [copy] {
+    case ZeroSizeElided;
+    case PointerForwarded;
+    case FragmentsForwarded;
+    case PackedVectorForwarded;
+    case FullStore;
+}
+
+public machine is_aliasing_multiplicity(
+    kind: StorageMultiplicityKind
+) -> bool {
+    match kind {
+        StorageMultiplicityKind::Unrestricted -> true,
+        StorageMultiplicityKind::Affine -> true,
+        StorageMultiplicityKind::Linear -> false
+    }
+}
+
+machine lower_bound_u64_loop(
+    sorted: @[u64],
+    low_index: u64,
+    high_index: u64,
+    remaining: u64,
+    target: u64
+) -> u64
+    requires high_index <= sorted.length
+    requires low_index <= high_index
+    ensures result <= sorted.length
+    terminates by remaining
+{
+    match low_index < high_index {
+        false -> low_index,
+        true ->
+            match remaining > 0u64 {
+                false -> low_index,
+                true -> {
+                    let span: u64 = high_index - low_index;
+                    let mid: u64 = low_index + (span / 2u64);
+                    let next_rem: u64 = remaining - 1u64;
+                    match sorted[mid] < target {
+                        true -> lower_bound_u64_loop(sorted, mid + 1u64, high_index, next_rem, target),
+                        false -> lower_bound_u64_loop(sorted, low_index, mid, next_rem, target)
+                    }
+                }
+            }
+    }
+}
+
+public machine lower_bound_u64(
+    sorted: @[u64],
+    target: u64
+) -> u64
+    ensures result <= sorted.length
+{
+    lower_bound_u64_loop(sorted, 0u64, sorted.length, sorted.length, target)
+}
+
+public machine sorted_contains_u64(
+    sorted: @[u64],
+    target: u64
+) -> bool {
+    let idx: u64 = lower_bound_u64(sorted, target);
+    match idx < sorted.length {
+        false -> false,
+        true -> sorted[idx] == target
+    }
+}
+
+public machine has_sole_store_sorted(
+    sorted_stored_ids: @[u64],
+    target: u64
+) -> bool {
+    let idx: u64 = lower_bound_u64(sorted_stored_ids, target);
+    match idx < sorted_stored_ids.length {
+        false -> false,
+        true ->
+            match sorted_stored_ids[idx] == target {
+                false -> false,
+                true -> {
+                    let next_idx: u64 = idx + 1u64;
+                    match next_idx < sorted_stored_ids.length {
+                        false -> true,
+                        true -> sorted_stored_ids[next_idx] != target
+                    }
+                }
+            }
+    }
+}
+
+machine find_deferred_loop(
+    entries: @[DeferredLocalEntry],
+    low_index: u64,
+    high_index: u64,
+    remaining: u64,
+    dest_id: u64
+) -> OptionalU64
+    requires high_index <= entries.length
+    requires low_index <= high_index
+    ensures !result.found || result.value < entries.length
+    terminates by remaining
+{
+    match low_index < high_index {
+        false -> OptionalU64 { found: false, value: 0u64 },
+        true ->
+            match remaining > 0u64 {
+                false -> OptionalU64 { found: false, value: 0u64 },
+                true -> {
+                    let span: u64 = high_index - low_index;
+                    let mid: u64 = low_index + (span / 2u64);
+                    let next_rem: u64 = remaining - 1u64;
+                    let candidate: u64 = entries[mid].dest_id;
+                    match candidate == dest_id {
+                        true -> OptionalU64 { found: true, value: mid },
+                        false ->
+                            match candidate < dest_id {
+                                true -> find_deferred_loop(entries, mid + 1u64, high_index, next_rem, dest_id),
+                                false -> find_deferred_loop(entries, low_index, mid, next_rem, dest_id)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_immutable_source(
+    sorted_mutated: @[u64],
+    sorted_deferred: @[DeferredLocalEntry],
+    slot_id: u64
+) -> bool {
+    match sorted_contains_u64(sorted_mutated, slot_id) {
+        false -> true,
+        true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id).found
+    }
+}
+
+public machine is_fragment_eligible(
+    sorted_mutated: @[u64],
+    sorted_needs_memory_home: @[u64],
+    slot_id: u64
+) -> bool {
+    match sorted_contains_u64(sorted_mutated, slot_id) {
+        true -> false,
+        false -> !sorted_contains_u64(sorted_needs_memory_home, slot_id)
+    }
+}
+
+public machine is_deferred_establish(
+    sorted_deferred: @[DeferredLocalEntry],
+    op_id: u64,
+    slot_id: u64
+) -> bool {
+    let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, slot_id);
+    match found.found {
+        false -> false,
+        true -> sorted_deferred[found.value].establish_op == op_id
+    }
+}
+
+public machine is_deferred_store(
+    sorted_deferred: @[DeferredLocalEntry],
+    op_id: u64,
+    dest_id: u64,
+    src_id: u64
+) -> bool {
+    let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, sorted_deferred.length, dest_id);
+    match found.found {
+        false -> false,
+        true -> sorted_deferred[found.value].store_op == op_id && sorted_deferred[found.value].source_id == src_id
+    }
+}
+
+public machine is_direct_fragment_scalar_read_lane_ok(
+    byte_offset: u64,
+    byte_size: u64
+) -> bool
+    requires byte_offset <= 1073741824u64
+    requires byte_size <= 1073741824u64
+{
+    match byte_size > 0u64 {
+        false -> false,
+        true -> {
+            let last_byte: u64 = byte_offset + byte_size - 1u64;
+            (byte_offset / 8u64) == (last_byte / 8u64)
+        }
+    }
+}
+
+machine call_arg_locations_ok_loop(
+    locations: @[FragmentLocation],
+    total_bytes: u64,
+    idx: u64
+) -> bool
+    requires idx <= locations.length
+    requires total_bytes <= 16u64
+    terminates by locations.length - idx
+{
+    match idx < locations.length {
+        false -> true,
+        true -> {
+            let ok: bool = match locations[idx].is_register_or_stack {
+                false -> false,
+                true -> {
+                    let off: u64 = locations[idx].value_byte_offset;
+                    let sz: u64 = locations[idx].byte_size;
+                    match off <= total_bytes && sz > 0u64 && sz <= total_bytes {
+                        false -> false,
+                        true -> {
+                            let end: u64 = off + sz;
+                            match end <= total_bytes {
+                                false -> false,
+                                true -> (off / 8u64) == ((end - 1u64) / 8u64)
+                            }
+                        }
+                    }
+                }
+            };
+            match ok {
+                false -> false,
+                true -> call_arg_locations_ok_loop(locations, total_bytes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_fragment_compatible_call_argument(
+    total_bytes: u64,
+    is_indirect: bool,
+    locations: @[FragmentLocation]
+) -> bool {
+    match total_bytes == 0u64 || total_bytes > 16u64 {
+        true -> false,
+        false ->
+            match is_indirect {
+                true -> true,
+                false -> call_arg_locations_ok_loop(locations, total_bytes, 0u64)
+            }
+    }
+}
+
+machine return_locations_ok_loop(
+    locations: @[FragmentLocation],
+    total_bytes: u64,
+    idx: u64
+) -> bool
+    requires idx <= locations.length
+    requires total_bytes > 0u64 && total_bytes <= 16u64
+    terminates by locations.length - idx
+{
+    match idx < locations.length {
+        false -> true,
+        true -> {
+            let low_size: u64 = match total_bytes < 8u64 {
+                true -> total_bytes,
+                false -> 8u64
+            };
+            let off: u64 = locations[idx].value_byte_offset;
+            let sz: u64 = locations[idx].byte_size;
+            let low_match: bool = off == 0u64 && sz == low_size;
+            let high_match: bool = off == 8u64 && total_bytes > 8u64 && sz == (total_bytes - 8u64);
+            let ok: bool = locations[idx].is_register_or_stack && (low_match || high_match);
+            match ok {
+                false -> false,
+                true -> return_locations_ok_loop(locations, total_bytes, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine is_return_placement_fragment_compatible(
+    is_direct_fragments: bool,
+    is_indirect_result: bool,
+    total_bytes: u64,
+    locations: @[FragmentLocation]
+) -> bool {
+    match !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 {
+        true -> false,
+        false -> return_locations_ok_loop(locations, total_bytes, 0u64)
+    }
+}
+
+public machine is_packed_gpr_return_layout(
+    result_bytes: u64,
+    locations: @[FragmentLocation]
+) -> bool {
+    match result_bytes == 16u64 {
+        true ->
+            match locations.length == 2u64 {
+                false -> false,
+                true ->
+                    locations[0u64].is_gpr && locations[0u64].value_byte_offset == 0u64 && locations[0u64].byte_size == 8u64 && locations[1u64].is_gpr
+                        && locations[1u64].value_byte_offset == 8u64 && locations[1u64].byte_size == 8u64
+            },
+        false ->
+            match result_bytes == 8u64 || result_bytes == 4u64 {
+                false -> false,
+                true ->
+                    match locations.length == 1u64 {
+                        false -> false,
+                        true -> locations[0u64].is_gpr && locations[0u64].value_byte_offset == 0u64 && locations[0u64].byte_size == result_bytes
+                    }
+            }
+    }
+}
+
+public machine same_block_leaf_copy_last_use_safe(
+    last_mutates_memory: bool,
+    last_is_call: bool,
+    all_call_args_owned: bool,
+    has_access_binding: bool
+) -> bool {
+    match last_mutates_memory {
+        false -> true,
+        true -> last_is_call && all_call_args_owned && !has_access_binding
+    }
+}
+
+machine unique_pointer_loop(
+    pointers: @[PointerBinding],
+    target_slot: u64,
+    idx: u64,
+    found_count: u64,
+    found_reg: u64
+) -> OptionalU64
+    requires idx <= pointers.length
+    requires found_count <= idx
+    terminates by pointers.length - idx
+{
+    match idx < pointers.length {
+        false ->
+            match found_count == 1u64 {
+                true -> OptionalU64 { found: true, value: found_reg },
+                false -> OptionalU64 { found: false, value: 0u64 }
+            },
+        true ->
+            match pointers[idx].slot_id == target_slot {
+                false -> unique_pointer_loop(pointers, target_slot, idx + 1u64, found_count, found_reg),
+                true ->
+                    match found_count == 0u64 {
+                        true -> unique_pointer_loop(pointers, target_slot, idx + 1u64, 1u64, pointers[idx].register_id),
+                        false -> OptionalU64 { found: false, value: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine unique_pointer_for_slot(
+    pointers: @[PointerBinding],
+    target_slot: u64
+) -> OptionalU64 {
+    unique_pointer_loop(pointers, target_slot, 0u64, 0u64, 0u64)
+}
+
+public machine can_alias_immutable_copy(
+    is_whole: bool,
+    byte_offset: u64,
+    copy_bytes: u64,
+    copy_align: u64,
+    src_bytes: u64,
+    src_align: u64,
+    readable: bool,
+    has_pointer_slots: bool,
+    has_elements: bool
+) -> bool
+    requires byte_offset <= 1073741824u64
+    requires copy_bytes <= 1073741824u64
+{
+    match copy_bytes == 0u64 || copy_align == 0u64 || src_align < copy_align {
+        true -> false,
+        false ->
+            match is_whole {
+                true -> byte_offset == 0u64 && src_bytes >= copy_bytes,
+                false -> readable && !has_pointer_slots && !has_elements && (byte_offset + copy_bytes) <= src_bytes && (byte_offset % copy_align) == 0u64
+            }
+    }
+}
+
+machine validate_contiguous_fragments_loop(
+    sorted_fragments: @[TransportFragmentEntry],
+    target_slot: u64,
+    cursor: u64,
+    end_offset: u64,
+    idx: u64
+) -> bool
+    requires idx <= sorted_fragments.length
+    requires cursor <= end_offset
+    requires end_offset <= 1073741824u64
+    terminates by sorted_fragments.length - idx
+{
+    match idx < sorted_fragments.length {
+        false -> cursor == end_offset,
+        true ->
+            match sorted_fragments[idx].slot_id == target_slot {
+                false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, cursor, end_offset, idx + 1u64),
+                true -> {
+                    let f_off: u64 = sorted_fragments[idx].byte_offset;
+                    let f_sz: u64 = sorted_fragments[idx].byte_size;
+                    let class_ok: bool = sorted_fragments[idx].class_matches;
+                    match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset {
+                        true -> false,
+                        false -> {
+                            let f_end: u64 = f_off + f_sz;
+                            match f_end > end_offset {
+                                true -> false,
+                                false ->
+                                    match f_end <= cursor || f_off >= end_offset {
+                                        true -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, cursor, end_offset, idx + 1u64),
+                                        false ->
+                                            match f_off == cursor {
+                                                false -> false,
+                                                true -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, f_end, end_offset, idx + 1u64)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_contiguous_fragment_coverage(
+    sorted_fragments: @[TransportFragmentEntry],
+    target_slot: u64,
+    start_offset: u64,
+    total_bytes: u64
+) -> bool
+    requires start_offset <= 536870912u64
+    requires total_bytes <= 536870912u64
+{
+    match total_bytes == 0u64 {
+        true -> false,
+        false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, start_offset, start_offset + total_bytes, 0u64)
+    }
+}
+
+public machine select_leaf_copy_strategy(
+    shared_param_alias_ok: bool,
+    immutable_alias_ok: bool,
+    fragment_alias_ok: bool,
+    same_block_alias_ok: bool
+) -> LeafCopyStrategy {
+    match shared_param_alias_ok {
+        true -> LeafCopyStrategy::SharedParameterAlias,
+        false ->
+            match immutable_alias_ok {
+                true -> LeafCopyStrategy::ImmutableCopyAlias,
+                false ->
+                    match fragment_alias_ok {
+                        true -> LeafCopyStrategy::FragmentCopyAlias,
+                        false ->
+                            match same_block_alias_ok {
+                                true -> LeafCopyStrategy::SameBlockLeafCopyAlias,
+                                false -> LeafCopyStrategy::StackSlotByteCopy
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_deferred_reseat(
+    byte_size: u64,
+    is_deferred: bool,
+    has_unique_pointer: bool,
+    has_fragments: bool,
+    has_packed_vector: bool
+) -> DeferredReseatOutcome {
+    match byte_size == 0u64 {
+        true -> DeferredReseatOutcome::ZeroSizeElided,
+        false ->
+            match is_deferred {
+                false -> DeferredReseatOutcome::FullStore,
+                true ->
+                    match has_unique_pointer {
+                        true -> DeferredReseatOutcome::PointerForwarded,
+                        false ->
+                            match has_fragments {
+                                true -> DeferredReseatOutcome::FragmentsForwarded,
+                                false ->
+                                    match has_packed_vector {
+                                        true -> DeferredReseatOutcome::PackedVectorForwarded,
+                                        false -> DeferredReseatOutcome::FullStore
+                                    }
+                            }
+                    }
+            }
+    }
+}

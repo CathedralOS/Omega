@@ -1,0 +1,148 @@
+use storage_aliasing_and_leaf_copy.omg as aliasing;
+
+public trait StorageAliasingAndLeafCopyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_aliasing_facts_and_sole_store()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let stored: [u64; 4] = [2u64, 5u64, 5u64, 9u64];
+    let mutated: [u64; 3] = [1u64, 5u64, 9u64];
+    let mem_home: [u64; 2] = [1u64, 3u64];
+    let deferred: [|aliasing|::DeferredLocalEntry; 2] = [
+        |aliasing|::DeferredLocalEntry {
+            dest_id: 5u64,
+            establish_op: 10u64,
+            store_op: 11u64,
+            source_id: 2u64
+        },
+        |aliasing|::DeferredLocalEntry {
+            dest_id: 9u64,
+            establish_op: 20u64,
+            store_op: 21u64,
+            source_id: 4u64
+        }
+    ];
+
+    assert_true(|aliasing|::has_sole_store_sorted(@stored[..], 2u64));
+    assert_true(!|aliasing|::has_sole_store_sorted(@stored[..], 5u64));
+    assert_true(|aliasing|::has_sole_store_sorted(@stored[..], 9u64));
+    assert_true(!|aliasing|::has_sole_store_sorted(@stored[..], 7u64));
+
+    assert_true(|aliasing|::is_immutable_source(@mutated[..], @deferred[..], 2u64));
+    assert_true(|aliasing|::is_immutable_source(@mutated[..], @deferred[..], 5u64));
+    assert_true(!|aliasing|::is_immutable_source(@mutated[..], @deferred[..], 1u64));
+
+    assert_true(|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 4u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 3u64));
+    assert_true(!|aliasing|::is_fragment_eligible(@mutated[..], @mem_home[..], 5u64));
+
+    assert_true(|aliasing|::is_deferred_establish(@deferred[..], 10u64, 5u64));
+    assert_true(!|aliasing|::is_deferred_establish(@deferred[..], 11u64, 5u64));
+    assert_true(|aliasing|::is_deferred_store(@deferred[..], 21u64, 9u64, 4u64));
+    assert_true(!|aliasing|::is_deferred_store(@deferred[..], 21u64, 9u64, 2u64));
+
+    assert_true(|aliasing|::is_direct_fragment_scalar_read_lane_ok(4u64, 4u64));
+    assert_true(!|aliasing|::is_direct_fragment_scalar_read_lane_ok(6u64, 4u64));
+    assert_true(|aliasing|::same_block_leaf_copy_last_use_safe(true, true, true, false));
+    assert_true(!|aliasing|::same_block_leaf_copy_last_use_safe(true, true, true, true));
+    assert_true(!|aliasing|::is_aliasing_multiplicity(|aliasing|::StorageMultiplicityKind::Linear));
+}
+
+public machine test_fragment_layouts_and_leaf_copy_strategies()
+    satisfies StorageAliasingAndLeafCopyTests::run
+    crashes? Trap
+{
+    let locs16: [|aliasing|::FragmentLocation; 2] = [
+        |aliasing|::FragmentLocation {
+            is_register_or_stack: true,
+            is_gpr: true,
+            value_byte_offset: 0u64,
+            byte_size: 8u64
+        },
+        |aliasing|::FragmentLocation {
+            is_register_or_stack: true,
+            is_gpr: true,
+            value_byte_offset: 8u64,
+            byte_size: 8u64
+        }
+    ];
+    let locs_cross: [|aliasing|::FragmentLocation; 1] = [|aliasing|::FragmentLocation { is_register_or_stack: true, is_gpr: true, value_byte_offset: 6u64, byte_size: 4u64 }];
+    assert_true(|aliasing|::is_fragment_compatible_call_argument(16u64, false, @locs16[..]));
+    assert_true(!|aliasing|::is_fragment_compatible_call_argument(16u64, false, @locs_cross[..]));
+    assert_true(|aliasing|::is_return_placement_fragment_compatible(true, false, 16u64, @locs16[..]));
+    assert_true(|aliasing|::is_packed_gpr_return_layout(16u64, @locs16[..]));
+
+    let ptrs: [|aliasing|::PointerBinding; 3] = [
+        |aliasing|::PointerBinding { slot_id: 10u64, register_id: 42u64 },
+        |aliasing|::PointerBinding { slot_id: 20u64, register_id: 7u64 },
+        |aliasing|::PointerBinding { slot_id: 20u64, register_id: 8u64 }
+    ];
+    let p10: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@ptrs[..], 10u64);
+    assert_true(p10.found && p10.value == 42u64);
+    let p20: |aliasing|::OptionalU64 = |aliasing|::unique_pointer_for_slot(@ptrs[..], 20u64);
+    assert_true(!p20.found);
+
+    assert_true(|aliasing|::can_alias_immutable_copy(false, 8u64, 8u64, 8u64, 24u64, 8u64, true, false, false));
+    assert_true(!|aliasing|::can_alias_immutable_copy(false, 4u64, 8u64, 8u64, 24u64, 8u64, true, false, false));
+
+    let frags: [|aliasing|::TransportFragmentEntry; 3] = [
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 1u64,
+            class_matches: true
+        },
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 9u64,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            register_id: 2u64,
+            class_matches: true
+        },
+        |aliasing|::TransportFragmentEntry {
+            slot_id: 7u64,
+            byte_offset: 8u64,
+            byte_size: 4u64,
+            register_id: 3u64,
+            class_matches: true
+        }
+    ];
+    assert_true(|aliasing|::validate_contiguous_fragment_coverage(@frags[..], 7u64, 0u64, 12u64));
+    assert_true(!|aliasing|::validate_contiguous_fragment_coverage(@frags[..], 7u64, 0u64, 16u64));
+
+    let strat: |aliasing|::LeafCopyStrategy = |aliasing|::select_leaf_copy_strategy(false, false, true, true);
+    match strat {
+        |aliasing|::LeafCopyStrategy::FragmentCopyAlias -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let outcome: |aliasing|::DeferredReseatOutcome = |aliasing|::classify_deferred_reseat(16u64, true, false, true, false);
+    match outcome {
+        |aliasing|::DeferredReseatOutcome::FragmentsForwarded -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

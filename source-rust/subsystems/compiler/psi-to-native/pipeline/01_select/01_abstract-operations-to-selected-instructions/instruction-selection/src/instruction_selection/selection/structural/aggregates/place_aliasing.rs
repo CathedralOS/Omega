@@ -63,7 +63,7 @@ impl PlaceAliasingFacts {
         let mut mutated: Vec<PlaceId> = Vec::new();
         let mut needs_memory_home: Vec<PlaceId> = Vec::new();
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
-        let mut store_counts: Vec<(PlaceId, u32)> = Vec::new();
+        let mut stored_places: Vec<PlaceId> = Vec::new();
         let mut other_mutated: Vec<PlaceId> = Vec::new();
 
         let mark = |list: &mut Vec<PlaceId>, place: PlaceId| {
@@ -280,12 +280,7 @@ impl PlaceAliasingFacts {
                         let dest = destination.place();
                         mutated.push(dest);
                         needs_memory_home.push(dest);
-                        if let Some((_, count)) = store_counts.iter_mut().find(|(p, _)| *p == dest)
-                        {
-                            *count = count.saturating_add(1);
-                        } else {
-                            store_counts.push((dest, 1));
-                        }
+                        stored_places.push(dest);
                     }
                     Kind::StructuralScalarFieldStore { destination, .. }
                     | Kind::WriteOnlyPrimitiveStore { destination, .. } => {
@@ -845,6 +840,7 @@ impl PlaceAliasingFacts {
         mutated.dedup();
         other_mutated.sort_unstable();
         other_mutated.dedup();
+        stored_places.sort_unstable();
         pointer_backed.sort_unstable_by_key(|(place, _)| *place);
         pointer_backed.dedup_by_key(|(place, _)| *place);
 
@@ -890,8 +886,14 @@ impl PlaceAliasingFacts {
         // 5. Identify single-overwrite structural locals eligible for deferred aliasing
         //    and locals whose initial zero-fill is unconditionally overwritten before
         //    any mention by a full-extent `StoreStructuralField`.
+        let has_sole_store = |dest: PlaceId| -> bool {
+            let idx = stored_places.partition_point(|&place| place < dest);
+            stored_places.get(idx) == Some(&dest) && stored_places.get(idx + 1) != Some(&dest)
+        };
         let mut deferred_locals = Vec::new();
         let mut overwritten_before_read = Vec::new();
+        let mut visited_stamp: Vec<u32> = Vec::new();
+        let mut walk_stamp: u32 = 0;
         for (start_block, block) in source.blocks.iter().enumerate() {
             for (i, row) in block.instructions.iter().enumerate() {
                 let (result, dest_shape) = match &row.kind {
@@ -911,9 +913,7 @@ impl PlaceAliasingFacts {
                     )
                     && !is_view_descriptor(source, result.structural_type)
                     && other_mutated.binary_search(&dest).is_err()
-                    && store_counts
-                        .iter()
-                        .any(|&(p, count)| p == dest && count == 1);
+                    && has_sole_store(dest);
                 // Walk straight-line single-predecessor blocks after `(start_block, i)`
                 // until the first full-extent `StoreStructuralField` of `dest` or an
                 // intervening mention of `dest`.
@@ -921,8 +921,7 @@ impl PlaceAliasingFacts {
                 let mut found_full_overwrite = false;
                 let mut cur_block = start_block;
                 let mut start_idx = i + 1;
-                let mut visited = vec![false; block_count];
-                visited[start_block] = true;
+                let mut crossed_jump = false;
                 'walk: loop {
                     for later in &source.blocks[cur_block].instructions[start_idx..] {
                         if let Kind::StoreStructuralField {
@@ -992,13 +991,27 @@ impl PlaceAliasingFacts {
                         break 'walk;
                     };
                     if pred_counts[next_block] != 1
-                        || visited[next_block]
                         || source.blocks[next_block].id == source.entry_block
                         || !source.blocks[next_block].structural_parameters.is_empty()
                     {
                         break 'walk;
                     }
-                    visited[next_block] = true;
+                    if !crossed_jump {
+                        crossed_jump = true;
+                        if visited_stamp.is_empty() {
+                            visited_stamp.resize(block_count, 0);
+                        }
+                        walk_stamp = walk_stamp.wrapping_add(1);
+                        if walk_stamp == 0 {
+                            visited_stamp.fill(0);
+                            walk_stamp = 1;
+                        }
+                        visited_stamp[start_block] = walk_stamp;
+                    }
+                    if visited_stamp[next_block] == walk_stamp {
+                        break 'walk;
+                    }
+                    visited_stamp[next_block] = walk_stamp;
                     cur_block = next_block;
                     start_idx = 0;
                 }
@@ -1686,71 +1699,7 @@ impl PlaceAliasingFacts {
                 {
                     return false;
                 }
-                let terminator_mentions = match &block.terminator {
-                    LegalizedScalarTerminator::Return(returned) => {
-                        return_value_mentions_place(&returned.value, current)
-                    }
-                    LegalizedScalarTerminator::Jump { successor, .. } => {
-                        successor_mentions_place(successor, current)
-                    }
-                    LegalizedScalarTerminator::Conditional {
-                        when_true,
-                        when_false,
-                        ..
-                    } => {
-                        successor_mentions_place(when_true, current)
-                            || successor_mentions_place(when_false, current)
-                    }
-                    LegalizedScalarTerminator::StructuralCase {
-                        source: subject,
-                        cases,
-                        ..
-                    } => {
-                        let subject_place = match subject {
-                            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
-                                result,
-                                ..
-                            } => result.place,
-                            legalized_operations::LegalizedStructuralCaseSource::Parameter {
-                                declaration,
-                            }
-                            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
-                                declaration,
-                            }
-                            | legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
-                                declaration,
-                                ..
-                            } => declaration.place,
-                        };
-                        subject_place == current
-                            || cases.iter().any(|case| {
-                                case.structural_bindings
-                                    .iter()
-                                    .any(|b| b.semantic.argument.place == current)
-                                    || case
-                                        .cleanup_calls
-                                        .iter()
-                                        .any(|(_, call)| call_mentions_place(call, current))
-                            })
-                    }
-                    LegalizedScalarTerminator::ReturnCleanup {
-                        returned, calls, ..
-                    } => {
-                        calls
-                            .iter()
-                            .any(|(_, call)| call_mentions_place(call, current))
-                            || return_value_mentions_place(&returned.value, current)
-                    }
-                    LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-                        call_mentions_place(call, current)
-                    }
-                    LegalizedScalarTerminator::PrivilegeExit {
-                        restored_registers: Some(regs),
-                        ..
-                    } => regs.source == current,
-                    _ => false,
-                };
-                if terminator_mentions {
+                if terminator_mentions_place(&block.terminator, current) {
                     return false;
                 }
             }
