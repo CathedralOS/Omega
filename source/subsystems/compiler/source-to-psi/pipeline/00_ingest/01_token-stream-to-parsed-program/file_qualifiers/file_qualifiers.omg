@@ -1,0 +1,278 @@
+use {omega}/language/core/math/nat.omg;
+
+// Internal qualifier use kinds matching `QualifierUse` in `file_qualifiers.rs`.
+public const QUALIFIER_USE_HOST: u64 = 1u64;
+public const QUALIFIER_USE_PRODUCT: u64 = 2u64;
+public const QUALIFIER_USE_ROOT_OPERAND_UNBOUND: u64 = 3u64;
+public const QUALIFIER_USE_ROOT_OPERAND_SCHEMA: u64 = 4u64;
+public const QUALIFIER_USE_DESCRIPTION: u64 = 5u64;
+public const QUALIFIER_USE_SERVICE: u64 = 6u64;
+
+// Resolved public qualifier roles matching `FileQualifierRole`.
+public const QUALIFIER_ROLE_CODE: u64 = 1u64;
+public const QUALIFIER_ROLE_PRODUCT: u64 = 2u64;
+public const QUALIFIER_ROLE_DESCRIPTION: u64 = 3u64;
+
+public data QualifierOccurrence [copy] {
+    byte_offset: u64;
+    use_kind: u64;
+    schema_or_api_hash: u64;
+    has_declaration_owner: bool;
+    in_machine_body: bool;
+}
+
+public data RootScanRequirements [copy] {
+    needs_description_apis: bool;
+    needs_root_operand_traits: bool;
+}
+
+public data ClosedDeclarationSummary [copy] {
+    attributed_count: u64;
+    in_body_count: u64;
+}
+
+// Single-pass check for whether `occurrences()` must scan root items for
+// `reflect` imports (`Description`) or `Build` traits/conformances (`RootOperand`).
+public machine analyze_root_scan_requirements(
+    occurrences: [QualifierOccurrence; 12],
+    occurrence_count: u64
+) -> RootScanRequirements
+    requires occurrence_count <= 12u64
+{
+    scan_occurrences(occurrences, occurrence_count, 0u64, false, false)
+
+    machine scan_occurrences(
+        entries: [QualifierOccurrence; 12],
+        count: u64,
+        occurrence_index: u64,
+        needs_description: bool,
+        needs_root_operand: bool
+    ) -> RootScanRequirements
+        requires count <= 12u64
+        requires occurrence_index <= count
+        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+    {
+        transition occurrence_index == count || (needs_description && needs_root_operand) {
+            true -> {
+                RootScanRequirements {
+                    needs_description_apis: needs_description,
+                    needs_root_operand_traits: needs_root_operand
+                }
+            },
+            false -> {
+                let entry: QualifierOccurrence = entries[occurrence_index];
+                transition entry.use_kind {
+                    // QUALIFIER_USE_DESCRIPTION
+                    5u64 -> {
+                        scan_occurrences(entries, count, occurrence_index + 1u64, true, needs_root_operand)
+                    },
+                    // QUALIFIER_USE_ROOT_OPERAND_UNBOUND | QUALIFIER_USE_ROOT_OPERAND_SCHEMA
+                    3u64 -> {
+                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, true)
+                    },
+                    4u64 -> {
+                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, true)
+                    },
+                    _ -> {
+                        scan_occurrences(entries, count, occurrence_index + 1u64, needs_description, needs_root_operand)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pre-check before scanning generic bounds/parameters in `record_build_binder`:
+// returns true only if at least one occurrence inside `[body_start, body_end)`
+// is an unresolved `RootOperand(None)`.
+public machine has_unresolved_root_operand_in_range(
+    occurrences: [QualifierOccurrence; 12],
+    occurrence_count: u64,
+    body_start: u64,
+    body_end: u64
+) -> bool
+    requires occurrence_count <= 12u64
+{
+    scan_range(occurrences, occurrence_count, body_start, body_end, 0u64)
+
+    machine scan_range(
+        entries: [QualifierOccurrence; 12],
+        count: u64,
+        range_start: u64,
+        range_end: u64,
+        occurrence_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires occurrence_index <= count
+        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+    {
+        transition occurrence_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                let entry: QualifierOccurrence = entries[occurrence_index];
+                transition entry.byte_offset >= range_end {
+                    true -> {
+                        false
+                    },
+                    false -> {
+                        transition entry.byte_offset >= range_start && entry.use_kind == QUALIFIER_USE_ROOT_OPERAND_UNBOUND {
+                            true -> {
+                                true
+                            },
+                            false -> {
+                                scan_range(entries, count, range_start, range_end, occurrence_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Count unowned occurrences inside `[declaration_start, declaration_end)` that
+// `close_declaration` attributes, plus how many lie inside `[body_start, body_end)`.
+public machine summarize_declaration_closure(
+    occurrences: [QualifierOccurrence; 12],
+    occurrence_count: u64,
+    declaration_start: u64,
+    declaration_end: u64,
+    has_body: bool,
+    body_start: u64,
+    body_end: u64
+) -> ClosedDeclarationSummary
+    requires occurrence_count <= 12u64
+{
+    scan_span(occurrences, occurrence_count, declaration_start, declaration_end, has_body, body_start, body_end, 0u64, 0u64, 0u64)
+
+    machine scan_span(
+        entries: [QualifierOccurrence; 12],
+        count: u64,
+        span_start: u64,
+        span_end: u64,
+        with_body: bool,
+        inner_body_start: u64,
+        inner_body_end: u64,
+        occurrence_index: u64,
+        attributed_count: u64,
+        in_body_count: u64
+    ) -> ClosedDeclarationSummary
+        requires count <= 12u64
+        requires occurrence_index <= count
+        requires attributed_count <= occurrence_index
+        requires in_body_count <= attributed_count
+        terminates by (count - occurrence_index) -> |nat|::Nat::Descending
+    {
+        transition occurrence_index == count {
+            true -> {
+                ClosedDeclarationSummary {
+                    attributed_count: attributed_count,
+                    in_body_count: in_body_count
+                }
+            },
+            false -> {
+                let entry: QualifierOccurrence = entries[occurrence_index];
+                transition entry.byte_offset >= span_end {
+                    true -> {
+                        ClosedDeclarationSummary {
+                            attributed_count: attributed_count,
+                            in_body_count: in_body_count
+                        }
+                    },
+                    false -> {
+                        let newly_owned: bool = entry.byte_offset >= span_start && !entry.has_declaration_owner;
+                        transition newly_owned {
+                            false -> {
+                                scan_span(
+                                    entries,
+                                    count,
+                                    span_start,
+                                    span_end,
+                                    with_body,
+                                    inner_body_start,
+                                    inner_body_end,
+                                    occurrence_index + 1u64,
+                                    attributed_count,
+                                    in_body_count
+                                )
+                            },
+                            true -> {
+                                let inside_body: bool = with_body && entry.byte_offset >= inner_body_start && entry.byte_offset < inner_body_end;
+                                transition inside_body {
+                                    true -> {
+                                        scan_span(
+                                            entries,
+                                            count,
+                                            span_start,
+                                            span_end,
+                                            with_body,
+                                            inner_body_start,
+                                            inner_body_end,
+                                            occurrence_index + 1u64,
+                                            attributed_count + 1u64,
+                                            in_body_count + 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        scan_span(
+                                            entries,
+                                            count,
+                                            span_start,
+                                            span_end,
+                                            with_body,
+                                            inner_body_start,
+                                            inner_body_end,
+                                            occurrence_index + 1u64,
+                                            attributed_count + 1u64,
+                                            in_body_count
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve a recorded qualifier's public `FileQualifierRole` matching `FileQualifiers::occurrences`.
+public machine resolve_file_qualifier_role(
+    use_kind: u64,
+    api_matches_reflect_import: bool,
+    has_local_build_record: bool,
+    schema_matches_local_trait: bool
+) -> u64 {
+    match use_kind {
+        // QUALIFIER_USE_PRODUCT
+        2u64 -> QUALIFIER_ROLE_PRODUCT,
+        // QUALIFIER_USE_HOST
+        1u64 -> QUALIFIER_ROLE_CODE,
+        // QUALIFIER_USE_SERVICE
+        6u64 -> QUALIFIER_ROLE_DESCRIPTION,
+        // QUALIFIER_USE_DESCRIPTION
+        5u64 -> {
+            match api_matches_reflect_import {
+                true -> QUALIFIER_ROLE_DESCRIPTION,
+                false -> QUALIFIER_ROLE_CODE
+            }
+        },
+        // QUALIFIER_USE_ROOT_OPERAND_UNBOUND | QUALIFIER_USE_ROOT_OPERAND_SCHEMA
+        3u64 -> {
+            match !has_local_build_record {
+                true -> QUALIFIER_ROLE_PRODUCT,
+                false -> QUALIFIER_ROLE_CODE
+            }
+        },
+        4u64 -> {
+            match !has_local_build_record && !schema_matches_local_trait {
+                true -> QUALIFIER_ROLE_PRODUCT,
+                false -> QUALIFIER_ROLE_CODE
+            }
+        },
+        _ -> QUALIFIER_ROLE_CODE
+    }
+}

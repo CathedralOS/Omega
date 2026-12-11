@@ -1,0 +1,8 @@
+use file_qualifiers_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_file_qualifiers" };
+    _ = builder.tests.group::<|file_qualifiers_test|::Stage01FileQualifiersTests::run>();
+}
