@@ -1,0 +1,237 @@
+// Verification suite for Stage 06 parameter-width endpoints, offset isolation,
+// bitwise prefix range propagation, and quotient/remainder arithmetic rules.
+
+use widths.omg as wd;
+use ranges.omg as rg;
+
+public trait ArithmeticTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_lit(
+    v: i64
+) -> |wd|::WidthTermNode {
+    |wd|::WidthTermNode {
+        kind: |wd|::WT_LITERAL,
+        value_id: 0u64,
+        lit_val: v,
+        carrier_kind: |wd|::CARRIER_MATHEMATICAL,
+        is_param_width: false,
+        is_width_binder: false,
+        bit_width: 0u64,
+        left: |wd|::NO_NODE,
+        right: |wd|::NO_NODE
+    }
+}
+
+machine mk_param_val(
+    id: u64,
+    is_binder: bool,
+    is_param: bool,
+    bits: u64
+) -> |wd|::WidthTermNode {
+    |wd|::WidthTermNode {
+        kind: |wd|::WT_VALUE,
+        value_id: id,
+        lit_val: 0i64,
+        carrier_kind: |wd|::CARRIER_FIXED,
+        is_param_width: is_param,
+        is_width_binder: is_binder,
+        bit_width: bits,
+        left: |wd|::NO_NODE,
+        right: |wd|::NO_NODE
+    }
+}
+
+machine mk_bin(
+    k: u8,
+    l: u64,
+    r: u64
+) -> |wd|::WidthTermNode {
+    |wd|::WidthTermNode {
+        kind: k,
+        value_id: 0u64,
+        lit_val: 0i64,
+        carrier_kind: |wd|::CARRIER_MATHEMATICAL,
+        is_param_width: false,
+        is_width_binder: false,
+        bit_width: 0u64,
+        left: l,
+        right: r
+    }
+}
+
+public machine test_width_power_endpoints_and_monotonicity()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsigned u<N> upper = 2^N - 1; from N >= 1, 2 <= 2^N so 1 <= 2^N - 1 holds.
+    let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
+    let one: |wd|::WidthLinearBound = |wd|::literal_width_bound(1i64);
+    assert_true(|wd|::width_linear_le(one, u_max, 1u64));
+    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(2i64), u_max, 1u64));
+    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(3i64), u_max, 2u64));
+
+    // Signed i<N> upper = 2^(N-1) - 1; from N >= 1, 2^(N-1) >= 1 so 1 need NOT inhabit i<N>,
+    // whereas from N >= 2, 2^(N-1) >= 2 so 1 <= 2^(N-1) - 1 holds!
+    let i_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_UPPER);
+    let i_min: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_LOWER);
+    assert_true(!|wd|::width_linear_le(one, i_max, 1u64));
+    assert_true(|wd|::width_linear_le(one, i_max, 2u64));
+    assert_true(|wd|::width_linear_le(i_min, |wd|::literal_width_bound(-1i64), 1u64));
+
+    // Sum composition: (u_max - 1) + 1 == u_max <= u_max holds for all N >= 1.
+    let minus_one: |wd|::WidthLinearBound = |wd|::literal_width_bound(-1i64);
+    let x_hi: |wd|::WidthLinearBound = |wd|::combine_add_bounds(u_max, minus_one);
+    let sum_hi: |wd|::WidthLinearBound = |wd|::combine_add_bounds(x_hi, one);
+    assert_true(|wd|::width_linear_le(sum_hi, u_max, 1u64));
+
+    // Symbolic goal coverage on `x + 1 <= (1 << N) - 1`.
+    mutable nodes: [|wd|::WidthTermNode; 16];
+    // 0: N (width binder), 1: lit(1), 2: 1 << N, 3: (1 << N) - 1, 4: x (u<N>), 5: x + 1
+    nodes[0u64] = mk_param_val(10u64, true, false, 64u64);
+    nodes[1u64] = mk_lit(1i64);
+    nodes[2u64] = mk_bin(|wd|::WT_SHIFT_LEFT, 1u64, 0u64);
+    nodes[3u64] = mk_bin(|wd|::WT_SUB, 2u64, 1u64);
+    nodes[4u64] = mk_param_val(20u64, false, true, 0u64);
+    nodes[5u64] = mk_bin(|wd|::WT_ADD, 4u64, 1u64);
+    let binders: [u64; 1] = [10u64];
+    assert_true(|wd|::width_exponent(@nodes[..], 6u64, 0u64) == 10u64);
+    assert_true(|wd|::mentions_parameter_width(@nodes[..], 6u64, 3u64, @binders[..]));
+    assert_true(|wd|::width_goal_covered(@nodes[..], 6u64, 5u64, 3u64, @binders[..]));
+}
+
+public machine test_offset_isolation_from_sums_and_differences()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|wd|::WidthTermNode; 32];
+    // 0: subject x, 1: k1 (lit 3), 2: k2 (lit 5)
+    // 3: k1 + x, 4: (k1 + x) + k2, 5: k1 - x (invalid: x negated), 6: x - k1
+    nodes[0u64] = mk_param_val(1u64, false, false, 64u64);
+    nodes[1u64] = mk_lit(3i64);
+    nodes[2u64] = mk_lit(5i64);
+    nodes[3u64] = mk_bin(|wd|::WT_ADD, 1u64, 0u64);
+    nodes[4u64] = mk_bin(|wd|::WT_ADD, 3u64, 2u64);
+    nodes[5u64] = mk_bin(|wd|::WT_SUB, 1u64, 0u64);
+    nodes[6u64] = mk_bin(|wd|::WT_SUB, 0u64, 1u64);
+
+    // Identical term -> found with zero offset.
+    let r_self: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from(@mutable nodes[..], 7u64, 0u64, 0u64);
+    assert_true(r_self.found && r_self.has_zero_offset);
+
+    // (k1 + x) + k2 -> offset is k2 + k1 (an ADD node combining siblings 2 and 1).
+    let r_nested: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from(@mutable nodes[..], 7u64, 4u64, 0u64);
+    assert_true(r_nested.found && !r_nested.has_zero_offset);
+    let r_off: u64 = r_nested.offset_root;
+    let r_len: u64 = r_nested.next_len;
+    match r_off < 32u64 && r_len <= 32u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            assert_true(nodes[r_off].kind == |wd|::WT_ADD);
+            assert_true(nodes[r_off].left == 2u64 && nodes[r_off].right == 1u64);
+
+            // k1 - x does NOT isolate x with positive sign.
+            let r_neg: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from(@mutable nodes[..], r_len, 5u64, 0u64);
+            assert_true(!r_neg.found);
+
+            // x - k1 isolates offset `0 - k1`.
+            let r_sub: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from(@mutable nodes[..], r_len, 6u64, 0u64);
+            assert_true(r_sub.found && !r_sub.has_zero_offset);
+            let sub_root: u64 = r_sub.offset_root;
+            match sub_root < 32u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    assert_true(nodes[sub_root].kind == |wd|::WT_SUB);
+                    assert_true(nodes[sub_root].right == 1u64);
+                }
+            }
+        }
+    }
+}
+
+public machine test_bitwise_prefix_and_chain_operands()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact spec example from `ranges.rs`: 112 <= raw <= 127 gives 48 <= raw & 63 <= 63.
+    let and_r: |rg|::UnsignedRange = |rg|::bitwise_and_within_prefix(112u64, 127u64, 63u64);
+    assert_true(and_r.valid);
+    assert_true(and_r.low == 48u64 && and_r.high == 63u64);
+
+    // Or example: 112 <= raw <= 127 gives 120 <= raw | 8 <= 127.
+    let or_r: |rg|::UnsignedRange = |rg|::bitwise_or_within_prefix(112u64, 127u64, 8u64);
+    assert_true(or_r.valid);
+    assert_true(or_r.low == 120u64 && or_r.high == 127u64);
+
+    // Reversed interval is rejected.
+    let bad_r: |rg|::UnsignedRange = |rg|::bitwise_and_within_prefix(20u64, 10u64, 63u64);
+    assert_true(!bad_r.valid);
+
+    // Chain operand routing modes.
+    assert_true(|rg|::chain_operand_mode(|rg|::OP_WRAP_ADD) == |rg|::CHAIN_BOTH_SIDES);
+    assert_true(|rg|::chain_operand_mode(|rg|::OP_BIT_AND) == |rg|::CHAIN_BOTH_SIDES);
+    assert_true(|rg|::chain_operand_mode(|rg|::OP_EXACT_DIV) == |rg|::CHAIN_LEFT_ONLY);
+    assert_true(|rg|::chain_operand_mode(|rg|::OP_EXACT_SHL) == |rg|::CHAIN_LEFT_ONLY);
+    assert_true(|rg|::chain_operand_mode(|rg|::OP_OTHER) == |rg|::CHAIN_NONE);
+}
+
+public machine test_quotient_remainder_and_multiple_divisibility()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+    terminates?
+{
+    // Remainder within dividend: positive dividend [5, 20] with divisor >= 1 -> [0, 20].
+    let rem_pos: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(5i64, 20i64, 1i64, 10i64);
+    assert_true(rem_pos.valid && rem_pos.low == 0i64 && rem_pos.high == 20i64);
+
+    // Negative dividend [-15, -3] with divisor <= -2 -> [-15, 0].
+    let rem_neg: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(-15i64, -3i64, -8i64, -2i64);
+    assert_true(rem_neg.valid && rem_neg.low == -15i64 && rem_neg.high == 0i64);
+
+    // Divisor range containing 0 or -1 is refused.
+    let rem_bad: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(0i64, 10i64, -1i64, 4i64);
+    assert_true(!rem_bad.valid);
+
+    // Unsigned remainder below divisor.
+    let urem: |rg|::UnsignedRange = |rg|::unsigned_remainder_below_divisor(1u64, 16u64);
+    assert_true(urem.valid && urem.low == 0u64 && urem.high == 15u64);
+    assert_true(!|rg|::unsigned_remainder_below_divisor(0u64, 16u64).valid);
+
+    // Quotient order rules.
+    assert_true(|rg|::quotient_order_admitted(0i64, 1i64, false));
+    assert_true(!|rg|::quotient_order_admitted(0i64, 1i64, true));
+    assert_true(!|rg|::quotient_order_admitted(1i64, 1i64, true));
+    assert_true(|rg|::quotient_order_admitted(1i64, 2i64, true));
+
+    // Multiple remainder divisibility: 8*x - 16*y + 24 is divisible by 8, not by 16; -1 and 0 refused.
+    let coeffs: [i64; 2] = [8i64, -16i64];
+    assert_true(|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 8i64));
+    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 16i64));
+    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, -1i64));
+    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 0i64));
+}
