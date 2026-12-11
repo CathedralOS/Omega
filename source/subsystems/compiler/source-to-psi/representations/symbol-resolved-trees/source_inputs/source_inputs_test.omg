@@ -1,0 +1,139 @@
+use source_inputs.omg as si;
+
+public trait SourceInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_visibility_and_stratum_rules()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let files: [|si|::SourceFileMeta; 3] = [
+        |si|::SourceFileMeta {
+            source_id: 0u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 10u64,
+            package_root_id: 1u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 1u64,
+            dependency_scope: |si|::SCOPE_PRODUCT,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_CURRENT_ACTIVATION,
+            has_package_identity: true,
+            package_identity: 10u64,
+            package_root_id: 1u64
+        },
+        |si|::SourceFileMeta {
+            source_id: 2u64,
+            dependency_scope: |si|::SCOPE_BUILD,
+            origin: |si|::ORIGIN_USER,
+            resolution_stratum: |si|::STRATUM_BASE,
+            has_package_identity: true,
+            package_identity: 10u64,
+            package_root_id: 1u64
+        }
+    ];
+    let flags: [bool; 3] = [true, true, false];
+
+    // Product sees CurrentActivationExtension; Build does not cross dependency scopes.
+    require_true(|si|::reference_can_see_declaration(@files[..], true, @flags[..], 0u64, true, 1u64));
+    require_true(!|si|::reference_can_see_declaration(@files[..], true, @flags[..], 2u64, true, 0u64));
+    require_true(!|si|::reference_can_see_stratum_at(|si|::SCOPE_BUILD, |si|::STRATUM_CURRENT_ACTIVATION));
+    // Explicit selection excludes unselected source 2 even on empty reference span.
+    require_true(!|si|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 2u64));
+    require_true(|si|::reference_can_see_declaration(@files[..], false, @flags[..], 0u64, false, 1u64));
+}
+
+public machine test_package_instance_and_rejoin_rules()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let prod_a: |si|::SourceFileMeta = |si|::SourceFileMeta {
+        source_id: 0u64,
+        dependency_scope: |si|::SCOPE_PRODUCT,
+        origin: |si|::ORIGIN_USER,
+        resolution_stratum: |si|::STRATUM_BASE,
+        has_package_identity: true,
+        package_identity: 42u64,
+        package_root_id: 1u64
+    };
+    let build_a: |si|::SourceFileMeta = |si|::SourceFileMeta {
+        source_id: 1u64,
+        dependency_scope: |si|::SCOPE_BUILD,
+        origin: |si|::ORIGIN_USER,
+        resolution_stratum: |si|::STRATUM_BASE,
+        has_package_identity: true,
+        package_identity: 42u64,
+        package_root_id: 1u64
+    };
+    let dep_pub: |si|::SourceFileMeta = |si|::SourceFileMeta {
+        source_id: 2u64,
+        dependency_scope: |si|::SCOPE_PRODUCT,
+        origin: |si|::ORIGIN_USER,
+        resolution_stratum: |si|::STRATUM_BASE,
+        has_package_identity: true,
+        package_identity: 99u64,
+        package_root_id: 2u64
+    };
+
+    require_true(|si|::same_package_files(prod_a, build_a));
+    require_true(!|si|::same_checked_instance_files(prod_a, build_a));
+    require_true(|si|::same_checked_instance_files(prod_a, prod_a));
+
+    let deps: [u64; 2] = [77u64, 99u64];
+    require_true(|si|::product_description_visible(42u64, prod_a, true, false, @deps[..], 2u64));
+    require_true(|si|::product_description_visible(42u64, dep_pub, true, true, @deps[..], 2u64));
+    require_true(!|si|::product_description_visible(42u64, dep_pub, true, false, @deps[..], 2u64));
+
+    let flags: [bool; 3] = [false, true, true];
+    let rejoins: [|si|::SourceRejoin; 1] = [|si|::SourceRejoin { original: 0u64, selected: 2u64 }];
+    let joined: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 0u64);
+    let direct: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 1u64);
+    require_true(joined.found && joined.source_id == 2u64);
+    require_true(direct.found && direct.source_id == 1u64);
+}
+
+public machine test_sorted_toolchain_identities_and_root_bijection()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let zero_id: |si|::ToolchainIdentityRow = |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 };
+    mutable ids: [|si|::ToolchainIdentityRow; 5] = [zero_id, zero_id, zero_id, zero_id, zero_id];
+    let l1: u64 = |si|::insert_selected_toolchain_identity(@mutable ids[..], 0u64, |si|::ToolchainIdentityRow { source_id: 2u64, digest_tag: 20u64 });
+    let l2: u64 = |si|::insert_selected_toolchain_identity(@mutable ids[..], l1, |si|::ToolchainIdentityRow { source_id: 5u64, digest_tag: 50u64 });
+    let l3: u64 = |si|::insert_selected_toolchain_identity(@mutable ids[..], l2, |si|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 30u64 });
+    let l4: u64 = |si|::insert_selected_toolchain_identity(@mutable ids[..], l3, |si|::ToolchainIdentityRow { source_id: 3u64, digest_tag: 31u64 });
+    require_true(l4 == 3u64);
+    require_true(ids[0u64].source_id == 2u64 && ids[1u64].source_id == 3u64 && ids[1u64].digest_tag == 31u64 && ids[2u64].source_id == 5u64);
+
+    let zero_pair: |si|::RootPair = |si|::RootPair { left_root: 0u64, right_root: 0u64 };
+    mutable pairs: [|si|::RootPair; 4] = [zero_pair, zero_pair, zero_pair, zero_pair];
+    let b1: |si|::BijectionUpdate = |si|::record_root_bijection(@mutable pairs[..], 0u64, 10u64, 100u64);
+    require_true(b1.compatible && b1.new_len == 1u64);
+    let b2: |si|::BijectionUpdate = |si|::record_root_bijection(@mutable pairs[..], b1.new_len, 10u64, 100u64);
+    require_true(b2.compatible && b2.new_len == 1u64);
+    let b_conflict_r: |si|::BijectionUpdate = |si|::record_root_bijection(@mutable pairs[..], b2.new_len, 10u64, 200u64);
+    require_true(!b_conflict_r.compatible);
+    let b_conflict_l: |si|::BijectionUpdate = |si|::record_root_bijection(@mutable pairs[..], b2.new_len, 20u64, 100u64);
+    require_true(!b_conflict_l.compatible);
+}

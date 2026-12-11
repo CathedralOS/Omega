@@ -96,7 +96,13 @@ impl<K: Record + Ord, V: Record> Record for SortedKeyMap<K, V> {
         for _ in 0..length {
             let key = K::read(input)?;
             let value = V::read(input)?;
-            if values.insert(key, value).is_some() {
+            if values
+                .entries
+                .last()
+                .is_none_or(|(last_key, _)| *last_key < key)
+            {
+                values.entries.push((key, value));
+            } else if values.insert(key, value).is_some() {
                 return Err(input.error("duplicate map key"));
             }
         }
@@ -328,13 +334,13 @@ impl SourceCatalogue {
             let mut selected = selection
                 .selected_files()
                 .filter(|file| {
-                    file.path == path
-                        && file.source == source
-                        && file.package_root == package_root
-                        && file.package_identity == package_identity
+                    file.dependency_scope == dependency_scope
                         && file.origin == origin
                         && file.resolution_stratum == resolution_stratum
-                        && file.dependency_scope == dependency_scope
+                        && file.package_identity == package_identity
+                        && file.path == path
+                        && file.package_root == package_root
+                        && (Arc::ptr_eq(&file.source, &source) || file.source == source)
                 })
                 .map(|file| file.source_id);
             let existing = selected.next();
@@ -465,7 +471,7 @@ impl SourceMap {
     /// Checks that every selected file has a unique logical filename within its
     /// package and dependency scope.
     pub fn validate_logical_filenames(&self) -> Result<(), String> {
-        let mut names = Vec::new();
+        let mut names = Vec::with_capacity(self.files.len());
         for file in self.selected_files() {
             // Skip in-memory Build prelude/default entries that reuse the root path.
             if file.origin.is_toolchain() && file.path == file.package_root {
@@ -484,25 +490,26 @@ impl SourceMap {
                 .package_identity
                 .is_none()
                 .then_some((file.package_root.as_path(), file.origin));
-            let key = (file.package_identity, unnamed, file.dependency_scope, name);
-            let start = names.partition_point(
-                |existing: &(
-                    Option<PackageKeyIdentity>,
-                    Option<(&std::path::Path, SourceOrigin)>,
-                    DependencyScope,
-                    &str,
-                )| existing.3 < name,
-            );
-            if names[start..]
-                .iter()
-                .take_while(|existing| existing.3 == name)
-                .any(|existing| existing == &key)
-            {
-                return Err(format!(
-                    "more than one source was admitted as logical file `{name}` in the same package and source context"
-                ));
+            names.push((file.package_identity, unnamed, file.dependency_scope, name));
+        }
+        names.sort_unstable_by(|left, right| left.3.cmp(right.3));
+        let mut run_start = 0usize;
+        while run_start < names.len() {
+            let name = names[run_start].3;
+            let mut run_end = run_start + 1;
+            while run_end < names.len() && names[run_end].3 == name {
+                run_end += 1;
             }
-            names.insert(start, key);
+            for left in run_start..run_end {
+                for right in (left + 1)..run_end {
+                    if names[left] == names[right] {
+                        return Err(format!(
+                            "more than one source was admitted as logical file `{name}` in the same package and source context"
+                        ));
+                    }
+                }
+            }
+            run_start = run_end;
         }
         Ok(())
     }
@@ -716,7 +723,9 @@ impl SourceMap {
             remapped.push((file.source_id, new_id));
         }
         self.retain_selected_sources(|file| {
-            !remapped.iter().any(|(old_id, _)| *old_id == file.source_id)
+            remapped
+                .binary_search_by_key(&file.source_id.0, |&(old_id, _)| old_id.0)
+                .is_err()
         });
         for &(old_id, new_id) in &remapped {
             self.retain_source_rejoin(old_id, new_id)?;
@@ -761,8 +770,7 @@ impl SourceMap {
         });
     }
 
-    fn returned_product_of(&self, occurrence: SourceSpan) -> Option<&ReturnedBuildProduct> {
-        let file = self.file_at(occurrence)?;
+    fn returned_product_for_file(&self, file: &SourceFile) -> Option<&ReturnedBuildProduct> {
         self.returned_product.as_ref().filter(|returned| {
             self.source_is_selected(file.source_id)
                 && file.origin == SourceOrigin::User
@@ -770,6 +778,11 @@ impl SourceMap {
                 && file.package_root == returned.root
                 && file.package_identity == Some(returned.build)
         })
+    }
+
+    fn returned_product_of(&self, occurrence: SourceSpan) -> Option<&ReturnedBuildProduct> {
+        let file = self.file_at(occurrence)?;
+        self.returned_product_for_file(file)
     }
 
     pub(super) fn describes_own_product(
@@ -818,9 +831,8 @@ impl SourceMap {
         &self,
         overrides: &[(SourceId, Arc<str>)],
     ) -> Result<Self, String> {
-        let mut cloned = self.clone();
-        for (id, new_source) in overrides {
-            let Some(file) = cloned.files.get_mut(id.0) else {
+        for (id, _) in overrides {
+            let Some(file) = self.files.get(id.0) else {
                 return Err(format!("unknown source id {} in staged rewrite", id.0));
             };
             if file.origin != SourceOrigin::User
@@ -831,7 +843,10 @@ impl SourceMap {
                     file.path.display()
                 ));
             }
-            file.source = Arc::clone(new_source);
+        }
+        let mut cloned = self.clone();
+        for (id, new_source) in overrides {
+            cloned.files[id.0].source = Arc::clone(new_source);
         }
         Ok(cloned)
     }
@@ -856,7 +871,7 @@ impl SourceMap {
 
     pub fn product_owner_at(&self, occurrence: SourceSpan) -> Option<PackageKeyIdentity> {
         let file = self.file_at(occurrence)?;
-        self.returned_product_of(occurrence)
+        self.returned_product_for_file(file)
             .map(|returned| returned.product)
             .or(file.package_identity)
     }
@@ -876,7 +891,11 @@ impl SourceMap {
         occurrence: SourceSpan,
     ) -> Option<&DependencyEdges> {
         let file = self.file_at(occurrence)?;
-        if let Some(owner) = self.product_owner_at(occurrence) {
+        if let Some(owner) = self
+            .returned_product_for_file(file)
+            .map(|returned| returned.product)
+            .or(file.package_identity)
+        {
             return self.product_dependencies.get(&owner);
         }
         let (root, dependencies) = self.query_dependencies.as_ref()?;
@@ -1040,6 +1059,9 @@ impl SourceMap {
     }
 
     pub fn same_package(&self, left: SourceSpan, right: SourceSpan) -> bool {
+        if left.source_id == right.source_id {
+            return self.get(left.source_id).is_some();
+        }
         match (self.file_at(left), self.file_at(right)) {
             (Some(left), Some(right)) => same_package_files(left, right),
             _ => false,
@@ -1047,16 +1069,12 @@ impl SourceMap {
     }
 
     pub fn same_checked_instance(&self, left: SourceSpan, right: SourceSpan) -> bool {
+        if left.source_id == right.source_id {
+            return self.get(left.source_id).is_some();
+        }
         match (self.file_at(left), self.file_at(right)) {
             (Some(left), Some(right)) => {
-                left.dependency_scope == right.dependency_scope
-                    && match (left.package_identity, right.package_identity) {
-                        (Some(left), Some(right)) => left == right,
-                        (None, None) => {
-                            left.origin == right.origin && left.package_root == right.package_root
-                        }
-                        _ => false,
-                    }
+                left.dependency_scope == right.dependency_scope && same_package_files(left, right)
             }
             _ => false,
         }
@@ -1358,7 +1376,7 @@ impl SourceMap {
     /// reuse, allowing relocated non-toolchain `package_root`s under a strict
     /// bijection with identical logical filenames and contents.
     pub fn equivalent_for_core_reuse(&self, other: &Self) -> bool {
-        if std::ptr::eq(self, other) || self == other {
+        if std::ptr::eq(self, other) {
             return true;
         }
         if self.files.len() != other.files.len()
@@ -1375,7 +1393,7 @@ impl SourceMap {
                 || left.dependency_scope != right.dependency_scope
                 || left.resolution_stratum != right.resolution_stratum
                 || left.package_identity != right.package_identity
-                || left.source != right.source
+                || (!Arc::ptr_eq(&left.source, &right.source) && left.source != right.source)
             {
                 return false;
             }
@@ -1453,21 +1471,30 @@ impl SourceMap {
     /// replacing unselected slots with neutral placeholders so `SourceId`s stay aligned
     /// without baking local paths or temporary root package keys into base keys.
     pub fn masked_for_base(&self, mut keep: impl FnMut(&SourceFile) -> bool) -> Self {
-        let mut kept_flags = Vec::with_capacity(self.files.len());
-        let mut files = Vec::with_capacity(self.files.len());
+        let len = self.files.len();
+        let mut kept_flags = Vec::with_capacity(len);
+        let mut files = Vec::with_capacity(len);
+        let mut bundled_files = Vec::with_capacity(len);
+        let mut toolchain_digests = Vec::with_capacity(len);
+        let mut logical_filenames = Vec::with_capacity(len);
         let mut kept_packages = Vec::new();
-        for file in &self.files {
+        let empty_source: Arc<str> = Arc::from("");
+        let mut placeholder_logical_filename: Option<Result<String, String>> = None;
+        for (index, file) in self.files.iter().enumerate() {
             let selected = self.source_is_selected(file.source_id) && keep(file);
             kept_flags.push(selected);
             if selected {
                 if let Some(pkg) = file.package_identity
-                    && !kept_packages.contains(&pkg)
+                    && let Err(slot) = kept_packages.binary_search(&pkg)
                 {
-                    kept_packages.push(pkg);
+                    kept_packages.insert(slot, pkg);
                 }
                 files.push(file.clone());
+                bundled_files.push(self.bundled_files[index]);
+                toolchain_digests.push(self.toolchain_digests[index].clone());
+                logical_filenames.push(self.logical_filenames[index].clone());
             } else {
-                files.push(SourceFile {
+                let placeholder = SourceFile {
                     source_id: file.source_id,
                     path: PathBuf::new(),
                     package_root: PathBuf::new(),
@@ -1475,13 +1502,17 @@ impl SourceMap {
                     dependency_scope: DependencyScope::Product,
                     origin: SourceOrigin::User,
                     resolution_stratum: SourceResolutionStratum::Base,
-                    source: Arc::from(""),
-                });
+                    source: Arc::clone(&empty_source),
+                };
+                let logical = placeholder_logical_filename
+                    .get_or_insert_with(|| placeholder.logical_filename())
+                    .clone();
+                files.push(placeholder);
+                bundled_files.push(None);
+                toolchain_digests.push(None);
+                logical_filenames.push(logical);
             }
         }
-        let bundled_files = files.iter().map(recognize_bundled_file).collect();
-        let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
-        let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
         let selection = SourceSelection::Explicit(kept_flags);
         let selected_toolchain_identities =
             build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
@@ -1491,12 +1522,14 @@ impl SourceMap {
             .copied()
             .filter(|(orig, sel)| selection.includes(*orig) && selection.includes(*sel))
             .collect();
-        let product_dependencies = self
-            .product_dependencies
-            .iter()
-            .filter(|(pkg, _)| kept_packages.contains(pkg))
-            .map(|(pkg, edges)| (*pkg, edges.clone()))
-            .collect();
+        let product_dependencies = ProductDependencies {
+            entries: self
+                .product_dependencies
+                .iter()
+                .filter(|(pkg, _)| kept_packages.binary_search(pkg).is_ok())
+                .map(|(pkg, edges)| (*pkg, edges.clone()))
+                .collect(),
+        };
         Self {
             files,
             bundled_files,
@@ -1533,18 +1566,15 @@ impl SourceMap {
                 return false;
             }
             if let Some(pkg) = left.package_identity
-                && !kept_packages.contains(&pkg)
+                && let Err(slot) = kept_packages.binary_search(&pkg)
             {
-                kept_packages.push(pkg);
+                kept_packages.insert(slot, pkg);
             }
         }
-        let mut matching_dependencies = ProductDependencies::new();
-        for (pkg, edges) in other.product_dependencies.iter() {
-            if kept_packages.contains(pkg) {
-                matching_dependencies.insert(*pkg, edges.clone());
-            }
-        }
-        self.product_dependencies == matching_dependencies
+        self.product_dependencies.iter().eq(other
+            .product_dependencies
+            .iter()
+            .filter(|(pkg, _)| kept_packages.binary_search(pkg).is_ok()))
     }
 }
 
