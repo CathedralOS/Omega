@@ -610,32 +610,32 @@ where
     body_res.expect("body succeeded")
 }
 
-/// Execute `len` indexed work items in chunks of `step` across the current
+/// Execute `item_count` indexed work items in chunks of `items_per_claim` across the current
 /// budget's workers using dynamic work claiming and cooperative helping.
-pub(crate) fn execute_indexed<W>(len: usize, step: usize, run_worker: W)
+pub(crate) fn execute_indexed<W>(item_count: usize, items_per_claim: usize, run_worker: W)
 where
     W: Fn(&AtomicUsize, usize, usize) + Sync,
 {
-    if len == 0 {
+    if item_count == 0 {
         return;
     }
-    let step = step.max(1);
+    let items_per_claim = items_per_claim.max(1);
     let Some(pool) = current_pool().filter(|p| p.workers > 1) else {
-        let next = AtomicUsize::new(0);
-        run_worker(&next, len, step);
+        let next_item_index = AtomicUsize::new(0);
+        run_worker(&next_item_index, item_count, items_per_claim);
         return;
     };
-    let total_chunks = len.div_ceil(step);
-    if total_chunks <= 1 {
-        let next = AtomicUsize::new(0);
-        run_worker(&next, len, step);
+    let claim_count = item_count.div_ceil(items_per_claim);
+    if claim_count <= 1 {
+        let next_item_index = AtomicUsize::new(0);
+        run_worker(&next_item_index, item_count, items_per_claim);
         return;
     }
 
     struct BatchShared<'a, W> {
-        next_idx: AtomicUsize,
-        len: usize,
-        step: usize,
+        next_item_index: AtomicUsize,
+        item_count: usize,
+        items_per_claim: usize,
         remaining_helpers: AtomicUsize,
         panic: Mutex<Option<Box<dyn Any + Send>>>,
         done_mu: Mutex<bool>,
@@ -646,15 +646,21 @@ where
     unsafe fn run_helper<W: Fn(&AtomicUsize, usize, usize) + Sync>(ptr: *mut ()) {
         // SAFETY: Caller waits until `*done == true` under `done_mu` before returning.
         let shared = unsafe { &*ptr.cast::<BatchShared<'_, W>>() };
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (shared.run_worker)(&shared.next_idx, shared.len, shared.step);
+        let helper_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (shared.run_worker)(
+                &shared.next_item_index,
+                shared.item_count,
+                shared.items_per_claim,
+            );
         }));
-        if let Err(payload) = res {
+        if let Err(payload) = helper_result {
             let mut slot = shared.panic.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 *slot = Some(payload);
             }
-            shared.next_idx.store(shared.len, Ordering::Relaxed);
+            shared
+                .next_item_index
+                .store(shared.item_count, Ordering::Relaxed);
         }
         if shared.remaining_helpers.fetch_sub(1, Ordering::AcqRel) == 1 {
             let mut done = shared.done_mu.lock().unwrap_or_else(|e| e.into_inner());
@@ -663,11 +669,11 @@ where
         }
     }
 
-    let helpers = total_chunks.min(pool.worker_count()) - 1;
+    let helpers = claim_count.min(pool.worker_count()) - 1;
     let shared = BatchShared {
-        next_idx: AtomicUsize::new(0),
-        len,
-        step,
+        next_item_index: AtomicUsize::new(0),
+        item_count,
+        items_per_claim,
         remaining_helpers: AtomicUsize::new(helpers),
         panic: Mutex::new(None),
         done_mu: Mutex::new(false),
@@ -680,11 +686,11 @@ where
         data: ptr,
     });
 
-    let caller_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_worker(&shared.next_idx, len, step);
+    let caller_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_worker(&shared.next_item_index, item_count, items_per_claim);
     }));
-    if caller_res.is_err() {
-        shared.next_idx.store(len, Ordering::Relaxed);
+    if caller_result.is_err() {
+        shared.next_item_index.store(item_count, Ordering::Relaxed);
     }
 
     while shared.remaining_helpers.load(Ordering::Acquire) > 0 {
@@ -706,7 +712,7 @@ where
         done = shared.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
     }
 
-    if let Err(payload) = caller_res {
+    if let Err(payload) = caller_result {
         std::panic::resume_unwind(payload);
     }
     if let Some(payload) = shared
