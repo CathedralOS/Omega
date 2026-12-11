@@ -244,18 +244,39 @@ pub(super) fn eliminate_redundant_spill_reloads(
 
 pub(super) fn build_successors(fragment: &FunctionFragment) -> Vec<Vec<usize>> {
     let n = fragment.blocks.len();
-    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = fragment
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(idx, block)| (block.block, idx))
-        .collect();
-    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
+    let id_to_idx: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
+        Vec::new()
+    } else {
+        let mut positions: Vec<(SelectedBlockId, usize)> = fragment
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_pos, block)| (block.block, block_pos))
+            .collect();
+        positions.sort_unstable_by_key(|&(id, _)| id);
+        positions
+    };
     let index_of = |id: SelectedBlockId| -> Option<usize> {
-        id_to_idx
-            .binary_search_by_key(&id, |&(bid, _)| bid)
-            .ok()
-            .map(|pos| id_to_idx[pos].1)
+        if blocks_sorted {
+            let direct = id.0 as usize;
+            if fragment
+                .blocks
+                .get(direct)
+                .is_some_and(|block| block.block == id)
+            {
+                return Some(direct);
+            }
+            fragment
+                .blocks
+                .binary_search_by_key(&id, |block| block.block)
+                .ok()
+        } else {
+            id_to_idx
+                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .ok()
+                .map(|pos| id_to_idx[pos].1)
+        }
     };
 
     let mut succs = vec![Vec::new(); n];

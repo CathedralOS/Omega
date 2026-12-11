@@ -38,7 +38,10 @@ impl ResolvedControls {
         Self { base, overrides }
     }
 
-    pub(crate) fn get(&self, instruction: SelectedInstructionId) -> Option<&EncodedControlAlternatives> {
+    pub(crate) fn get(
+        &self,
+        instruction: SelectedInstructionId,
+    ) -> Option<&EncodedControlAlternatives> {
         if let Ok(idx) = self
             .overrides
             .binary_search_by_key(&instruction, |(id, _)| *id)

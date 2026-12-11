@@ -265,7 +265,9 @@ fn function_unwinds(
                 .epilogue_offsets
                 .push(u32::try_from(epilogue.function_offset).map_err(|_| Error::Overflow)?);
         }
-        frame.epilogue_offsets.sort_unstable();
+        if !frame.epilogue_offsets.is_sorted() {
+            frame.epilogue_offsets.sort_unstable();
+        }
         unwinds.push(crate::FunctionUnwindPlan {
             symbol: function.symbol,
             frame,

@@ -55,18 +55,39 @@ pub(crate) fn compute_block_order(
         return identity();
     }
 
-    let mut block_index: Vec<(SelectedBlockId, usize)> = fragment
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(idx, block)| (block.block, idx))
-        .collect();
-    block_index.sort_unstable_by_key(|(id, _)| *id);
+    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
+    let block_index: Vec<(SelectedBlockId, usize)> = if blocks_sorted {
+        Vec::new()
+    } else {
+        let mut positions: Vec<(SelectedBlockId, usize)> = fragment
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_pos, block)| (block.block, block_pos))
+            .collect();
+        positions.sort_unstable_by_key(|(id, _)| *id);
+        positions
+    };
     let index_of = |id: SelectedBlockId| -> Option<usize> {
-        block_index
-            .binary_search_by_key(&id, |(bid, _)| *bid)
-            .ok()
-            .map(|pos| block_index[pos].1)
+        if blocks_sorted {
+            let direct = id.0 as usize;
+            if fragment
+                .blocks
+                .get(direct)
+                .is_some_and(|block| block.block == id)
+            {
+                return Some(direct);
+            }
+            fragment
+                .blocks
+                .binary_search_by_key(&id, |block| block.block)
+                .ok()
+        } else {
+            block_index
+                .binary_search_by_key(&id, |(bid, _)| *bid)
+                .ok()
+                .map(|pos| block_index[pos].1)
+        }
     };
 
     // Extract CFG terminator structure and seed mandatory conditional fallthrough chains.
@@ -477,7 +498,9 @@ fn rebuild_reordered_fragment(
         .map(|ep| ((ep.block, ep.return_instruction), Some(ep)))
         .collect();
     if old_epilogues.len() > 1 {
-        old_epilogues.sort_unstable_by_key(|&(key, _)| key);
+        if !old_epilogues.is_sorted_by_key(|&(key, _)| key) {
+            old_epilogues.sort_unstable_by_key(|&(key, _)| key);
+        }
         if old_epilogues.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
         }
