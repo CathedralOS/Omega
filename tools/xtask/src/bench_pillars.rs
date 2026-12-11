@@ -1583,7 +1583,7 @@ fn run_pillar_proofs(
         return Err("omega_proofs contains no .omg files".to_owned());
     }
 
-    // Pass 1: stage every shimmed_proof_source proof file first so cross-file `use` imports resolve.
+    // Pass 1: stage every shimmed proof file first so cross-file `use` imports resolve.
     let mut staged = Vec::with_capacity(files.len());
     for (proof_relative_path, original_proof_path) in &files {
         let original_proof_source = fs::read_to_string(original_proof_path)
