@@ -24,9 +24,7 @@ public machine selected_application_commitment(
     lifecycle: u8,
     copy_disposition: u8,
     origin: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, @DOMAIN_OPAQUE_REP_APP[..]);
     |dde|::dde_u16(enc, OPAQUE_REP_SCHEMA_VERSION);
     |dde|::dde_byte(enc, origin);

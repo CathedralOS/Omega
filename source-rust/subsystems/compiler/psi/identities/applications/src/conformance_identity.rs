@@ -100,9 +100,78 @@ impl ConformanceByteSink for StreamingCommitments {
 
 impl ConformanceIdentityDescription<'_> {
     pub fn encoded_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(self.encoded_len());
         self.encode_into(&mut bytes);
         bytes
+    }
+
+    fn encoded_len(&self) -> usize {
+        let mut total = 0usize;
+        for singleton in [self.declaration, self.trait_name] {
+            total += 8 + framed_text_len(singleton) + 1;
+        }
+        for lane in [
+            self.lifetime_arguments,
+            self.type_arguments,
+            self.trait_lifetime_arguments,
+            self.trait_arguments,
+        ] {
+            total += 8 + 1;
+            for item in lane {
+                total += framed_text_len(item);
+            }
+        }
+        total += 8;
+        for argument in &self.const_arguments {
+            total += 1 + 1;
+            match argument {
+                ConformanceConstIdentity::Evaluated {
+                    parameter_carrier,
+                    declared_carrier,
+                    value_type,
+                    value_encoding,
+                } => {
+                    total += framed_text_len(parameter_carrier)
+                        + framed_text_len(declared_carrier)
+                        + framed_text_len(value_type)
+                        + framed_text_len(value_encoding);
+                }
+                ConformanceConstIdentity::CallerBinder {
+                    parameter_carrier,
+                    binder_carrier,
+                    binder_identity,
+                } => {
+                    total += framed_text_len(parameter_carrier)
+                        + framed_text_len(binder_carrier)
+                        + framed_text_len(binder_identity);
+                }
+                ConformanceConstIdentity::CallerExpression {
+                    parameter_carrier,
+                    expression_identity,
+                } => {
+                    total +=
+                        framed_text_len(parameter_carrier) + framed_text_len(expression_identity);
+                }
+            }
+        }
+        for machine in &self.machine_arguments {
+            total += framed_text_len(machine);
+        }
+        total += 8;
+        for operand in &self.machine_operands {
+            total += operand.encoded_len();
+        }
+        for row in &self.rows {
+            total += framed_text_len(row.declaring_trait)
+                + framed_text_len(row.requirement)
+                + framed_text_len(row.realization)
+                + 1
+                + 1;
+            if let Some(signature) = &row.requirement_signature {
+                total += 8 + signature.len();
+            }
+        }
+        total
     }
 
     fn encode_into(&self, sink: &mut impl ConformanceByteSink) {
@@ -314,6 +383,26 @@ pub fn source_identity_commitments(bytes: &[u8]) -> (u64, [u8; 32]) {
 }
 
 impl MachineOperandIdentity {
+    fn encoded_len(&self) -> usize {
+        let identity = match &self.selection {
+            MachineOperandSelectionIdentity::Const(identity)
+            | MachineOperandSelectionIdentity::Type(identity)
+            | MachineOperandSelectionIdentity::Conformance(identity)
+            | MachineOperandSelectionIdentity::Machine(identity) => identity,
+        };
+        let mut total = 1 + framed_text_len(identity) + 1;
+        if let Some(application) = &self.application {
+            total += 8 + 8;
+            for lifetime in &application.lifetime_arguments {
+                total += framed_text_len(lifetime);
+            }
+            for argument in &application.arguments {
+                total += argument.encoded_len();
+            }
+        }
+        total
+    }
+
     fn encode_into(&self, sink: &mut impl ConformanceByteSink) {
         let (tag, identity) = match &self.selection {
             MachineOperandSelectionIdentity::Const(identity) => (1, identity),
@@ -338,6 +427,11 @@ impl MachineOperandIdentity {
             None => sink.push_byte(0),
         }
     }
+}
+
+#[inline]
+fn framed_text_len(text: &str) -> usize {
+    8 + text.len()
 }
 
 fn append_text(sink: &mut impl ConformanceByteSink, text: &str) {

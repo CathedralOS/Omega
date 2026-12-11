@@ -45,6 +45,26 @@ fn related_carriers_compare_the_whole_application_not_their_outer_name() {
     );
 }
 
+#[test]
+fn compiler_type_identity_round_trips_plain_and_escaped_atoms() {
+    use crate::type_identity::{
+        compiler_type_atom, compiler_type_identity, compiler_type_name,
+        encoding::{atom, compound},
+        vocabulary::{Label, NameForm, TypeForm},
+    };
+    for sample in ["u64", "bool", "a(b),c\\d", "((,))\\\\"] {
+        let expected_name = compound(NameForm::CompilerType, [atom(Label::Atom, sample)]);
+        assert_eq!(compiler_type_name(sample), expected_name);
+        let expected_identity = compound(TypeForm::Named, [atom(Label::Name, &expected_name)]);
+        let actual_identity = compiler_type_identity(sample);
+        assert_eq!(actual_identity, expected_identity);
+        assert_eq!(
+            compiler_type_atom(&actual_identity).as_deref(),
+            Some(sample)
+        );
+    }
+}
+
 mod array_extent_identity;
 
 mod type_identity;
