@@ -73,18 +73,14 @@ public data BlockPlacePair [copy] {
 
 public machine is_reading_borrow(
     access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     access == ACCESS_SHARED || access == ACCESS_MUTABLE
 }
 
 public machine access_admits_referent(
     outer: u8,
     ceiling: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (ceiling == ACCESS_NONE) {
         true -> false,
         false -> {
@@ -110,7 +106,7 @@ machine find_unique_type_loop(
     requires idx <= types.length
     requires found_idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> {
@@ -136,9 +132,7 @@ machine find_unique_type_loop(
 machine descriptor_value_access_for(
     meta: TypeDescriptorMeta,
     multiplicity: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (multiplicity == MULT_UNRESTRICTED) {
         true -> meta.descriptor_value_access_unrestricted,
         false -> {
@@ -153,9 +147,7 @@ machine descriptor_value_access_for(
 public machine view_descriptor_parameter_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
-) -> bool
-    terminates?
-{
+) -> bool {
     let reading: bool = is_reading_borrow(param.access);
     let mult_ok: bool = param.multiplicity == MULT_UNRESTRICTED || param.multiplicity == MULT_AFFINE;
     let proj_ok: bool = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
@@ -167,9 +159,7 @@ public machine view_descriptor_parameter_for_decl(
 public machine view_descriptor_parameter(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (!is_reading_borrow(param.access) || (param.multiplicity != MULT_UNRESTRICTED && param.multiplicity != MULT_AFFINE)) {
         true -> false,
         false -> {
@@ -185,18 +175,14 @@ public machine view_descriptor_parameter(
 public machine borrowed_storage_parameter_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
-) -> bool
-    terminates?
-{
+) -> bool {
     param.access != ACCESS_OWNED && param.multiplicity == MULT_UNRESTRICTED && !meta.is_canonical_view_descriptor
 }
 
 public machine borrowed_view_payload_parameter(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
-) -> bool
-    terminates?
-{
+) -> bool {
     let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
     transition (tidx == types.length) {
         true -> false,
@@ -210,9 +196,7 @@ public machine borrowed_view_payload_parameter(
 public machine borrowed_storage_reference_ceiling_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (!borrowed_storage_parameter_for_decl(param, meta) || meta.stored_ref_access == ACCESS_NONE) {
         true -> ACCESS_NONE,
         false -> {
@@ -237,9 +221,7 @@ public machine borrowed_storage_reference_ceiling_for_decl(
 public machine descriptor_parameter_access(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let tidx: u64 = find_unique_type_loop(types, param.structural_type, 0u64, types.length, 0u64);
     transition (tidx == types.length) {
         true -> ACCESS_NONE,
@@ -277,7 +259,7 @@ machine find_block_param_pos_loop(
 ) -> u64
     requires idx <= places.length
     ensures result <= places.length
-    terminates?
+    terminates by places.length - idx
 {
     transition (idx == places.length) {
         true -> places.length,
@@ -303,7 +285,7 @@ machine scan_forwards_loop(
     cur_tag: u64
 ) -> ProjectionBeforeResult
     requires idx <= forwards.length
-    terminates?
+    terminates by forwards.length - idx
 {
     transition (idx == forwards.length) {
         true -> ProjectionBeforeResult {
@@ -349,9 +331,7 @@ public machine projection_before_edge(
     block_id: u64,
     pred_block_id: u64,
     place_id: u64
-) -> ProjectionBeforeResult
-    terminates?
-{
+) -> ProjectionBeforeResult {
     let pidx: u64 = find_block_param_pos_loop(places, block_id, place_id, 0u64);
     transition (pidx == places.length) {
         true -> ProjectionBeforeResult {
@@ -373,7 +353,7 @@ machine has_pair_loop(
 ) -> bool
     requires count <= pairs.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> false,
@@ -400,7 +380,7 @@ machine enqueue_preds_loop(
     requires edge_idx <= edges.length
     requires pending_count <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by edges.length - edge_idx
 {
     transition (edge_idx == edges.length) {
         true -> pending_count,
@@ -437,7 +417,7 @@ machine storage_names_loop(
     requires pending_count <= pending.length
     requires behind_count <= behind.length
     ensures result <= behind.length
-    terminates?
+    terminates by fuel
 {
     transition (pending_count == 0u64 || fuel == 0u64) {
         true -> behind_count,
@@ -462,7 +442,7 @@ machine has_incoming_edge_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates?
+    terminates by edges.length - idx
 {
     transition (idx == edges.length) {
         true -> false,
@@ -486,7 +466,6 @@ public machine collect_storage_names(
     fuel: u64
 ) -> u64
     ensures result <= behind.length
-    terminates?
 {
     transition (behind.length == 0u64) {
         true -> 0u64,

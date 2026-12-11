@@ -4,15 +4,13 @@ use calling_storage.omg as calling;
 
 public trait PsiSemanticsArrivalCallingStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine zero_valid_and_descriptor_access_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
-    terminates?
 {
     let plain_scalar: |zero|::ZeroValidScalarDecl = |zero|::ZeroValidScalarDecl {
         shape_kind: |zero|::SHAPE_PRIMITIVE_SCALAR,
@@ -100,7 +97,6 @@ machine zero_valid_and_descriptor_access_test()
 machine arrival_storage_names_and_forwarding_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
-    terminates?
 {
     let places: [|arrival|::PlaceDecl; 2] = [
         |arrival|::PlaceDecl {
@@ -154,7 +150,6 @@ machine arrival_storage_names_and_forwarding_test()
 machine calling_storage_extents_and_slots_test()
     satisfies PsiSemanticsArrivalCallingStorageTests::run
     crashes? Trap
-    terminates?
 {
     // Type 1: Record with 2 fields -> Type 2 (FixedArray app=77 -> Type 3 leaf) & Type 4 (FixedArray app=55 -> Type 3)
     // Type 5: Record with private_callback_demands = true (nested inside Type 1 via field 2)

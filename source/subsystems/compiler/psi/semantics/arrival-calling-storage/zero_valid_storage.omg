@@ -12,8 +12,6 @@ public data ZeroValidScalarDecl [copy] {
 
 public machine scalar_declaration_accepts_zero(
     decl: ZeroValidScalarDecl
-) -> bool
-    terminates?
-{
+) -> bool {
     decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && (!decl.has_scalar_restriction || decl.restriction_accepts_zero)
 }

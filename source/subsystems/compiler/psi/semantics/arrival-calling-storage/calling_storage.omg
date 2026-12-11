@@ -63,7 +63,7 @@ machine find_type_row_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> types.length,
@@ -83,7 +83,7 @@ machine reverse_stack_slice_loop(
 )
     requires lo <= stack.length
     requires hi <= stack.length
-    terminates?
+    terminates by hi
 {
     transition (lo >= hi || hi == 0u64) {
         true -> {
@@ -116,7 +116,7 @@ machine push_record_children_loop(
     requires end <= fields.length
     requires sp <= stack.length
     ensures result.count <= stack.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> ExtentDepResult { error: EXT_OK, count: sp },
@@ -152,7 +152,7 @@ machine dfs_extent_loop(
     requires sp <= stack.length
     requires app_count <= apps.length
     ensures result.count <= apps.length
-    terminates?
+    terminates by fuel
 {
     transition (sp == 0u64) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
@@ -356,7 +356,7 @@ machine insert_u64(
     pos: u64
 )
     requires pos < arr.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -384,7 +384,7 @@ machine sort_u64_loop(
 )
     requires count <= arr.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -407,7 +407,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= arr.length
-    terminates?
+    terminates by count - read_idx
 {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
@@ -447,7 +447,7 @@ machine run_roots_loop(
     requires ridx <= roots.length
     requires app_count <= apps.length
     ensures result.count <= apps.length
-    terminates?
+    terminates by roots.length - ridx
 {
     transition (ridx == roots.length) {
         true -> ExtentDepResult { error: EXT_OK, count: app_count },
@@ -478,7 +478,6 @@ public machine foreign_storage_extent_dependencies(
 ) -> ExtentDepResult
     requires states.length == types.length
     ensures result.count <= apps.length
-    terminates?
 {
     transition (roots.length == 0u64) {
         true -> ExtentDepResult { error: EXT_OK, count: 0u64 },
@@ -509,7 +508,7 @@ machine contains_id_loop(
 ) -> bool
     requires count <= arr.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> false,
@@ -536,7 +535,7 @@ machine slot_stack_contains_loop(
 ) -> bool
     requires depth <= stack.length
     requires idx <= depth
-    terminates?
+    terminates by depth - idx
 {
     transition (idx == depth) {
         true -> false,
@@ -560,7 +559,7 @@ machine callback_slots_dfs_loop(
 ) -> u8
     requires depth <= stack.length
     requires clear_count <= clear.length
-    terminates?
+    terminates by fuel
 {
     transition (depth == 0u64) {
         true -> SLOT_FALSE,
@@ -660,9 +659,7 @@ public machine callback_storage_has_slots(
     stack: @mutable [SlotFrame],
     clear: @mutable [u64],
     fuel: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let ridx: u64 = find_type_row_loop(types, record_id, 0u64);
     transition (ridx == types.length) {
         true -> SLOT_ERR_MISSING,

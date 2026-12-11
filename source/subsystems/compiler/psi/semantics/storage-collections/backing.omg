@@ -73,7 +73,7 @@ machine find_unique_decl_loop(
     requires idx <= types.length
     requires found_idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> {
@@ -103,7 +103,7 @@ machine find_first_decl_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> types.length,
@@ -124,9 +124,7 @@ public machine collection_view_descriptor(
     region: u8,
     last_segment_is_fixed_range: bool,
     element_is_unrestricted_u8: bool
-) -> ViewDescriptorResult
-    terminates?
-{
+) -> ViewDescriptorResult {
     transition (shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTES_BORROWED_VIEW) {
         true -> ViewDescriptorResult { kind: VIEW_DESC_STORED_LENGTH, declared_length: 0u64 },
         false -> {
@@ -143,9 +141,7 @@ public machine collection_shape_backing(
     types: @[CollectionTypeDecl],
     decl: CollectionTypeDecl,
     element_id: u64
-) -> CollectionBacking
-    terminates?
-{
+) -> CollectionBacking {
     transition (decl.shape_kind == SHAPE_ELEMENT_VIEW && decl.element_id == element_id) {
         true -> CollectionBacking {
                 found: true,
@@ -240,9 +236,7 @@ public machine collection_backing(
     types: @[CollectionTypeDecl],
     collection_id: u64,
     element_id: u64
-) -> CollectionBacking
-    terminates?
-{
+) -> CollectionBacking {
     let idx: u64 = find_unique_decl_loop(types, collection_id, 0u64, types.length, 0u64);
     transition (idx == types.length) {
         true -> no_backing(),
@@ -255,9 +249,7 @@ public machine collection_view_preserves_coordinates(
     collection_id: u64,
     element_id: u64,
     region: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (region != REGION_WHOLE_COLLECTION) {
         true -> false,
         false -> collection_backing(types, collection_id, element_id).found

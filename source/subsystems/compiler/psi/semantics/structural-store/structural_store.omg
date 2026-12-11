@@ -86,7 +86,7 @@ machine find_unique_type_step(
 ) -> TypeLookup
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> TypeLookup { unique: found_count == 1u64, index: first_idx },
@@ -112,7 +112,7 @@ machine visiting_contains_step(
 ) -> bool
     requires idx <= sp
     requires sp <= frames.length
-    terminates?
+    terminates by sp - idx
 {
     transition idx == sp {
         true -> false,
@@ -129,9 +129,7 @@ machine visiting_contains_step(
 machine classify_leaf_disposable(
     row: StructuralTypeRow,
     descriptor_cleanup: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition row.shape == SHAPE_OPAQUE {
         true -> {
             match row.no_code_affine_cleanup {
@@ -189,7 +187,7 @@ machine disposable_dfs_step(
 ) -> bool
     requires types_len <= types.length
     requires sp <= frames.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> false,
@@ -430,7 +428,6 @@ public machine discardable_store_value(
     has_claims: bool
 ) -> bool
     requires types_len <= types.length
-    terminates?
 {
     transition has_claims {
         true -> false,
@@ -514,7 +511,7 @@ machine find_unique_place_step(
 ) -> TypeLookup
     requires idx <= len
     requires len <= decls.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> TypeLookup { unique: found_count == 1u64, index: first_idx },
@@ -540,7 +537,7 @@ machine slice_contains_u32_step(
 ) -> bool
     requires idx <= len
     requires len <= items.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -570,7 +567,7 @@ machine validate_stores_step(
     requires entry_claims_len <= entry_claimed_places.length
     requires idx <= stores_len
     requires stores_len <= stores.length
-    terminates?
+    terminates by stores_len - idx
 {
     transition idx == stores_len {
         true -> STORE_OK,
@@ -633,7 +630,6 @@ public machine validate_structural_store_values(
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
     requires stores_len <= stores.length
-    terminates?
 {
     validate_stores_step(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, 0u64, stores_len)
 }

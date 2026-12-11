@@ -5,15 +5,13 @@ use scalar_conditions.omg as conds;
 
 public trait PsiSemanticsScalarOriginsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine atomic_update_rmw_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
-    terminates?
 {
     let u8_250: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
@@ -84,7 +81,6 @@ machine atomic_update_rmw_test()
 machine float_meaning_sources_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
-    terminates?
 {
     let machine_params: [|floats|::ValueParamDecl; 2] = [
         |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
@@ -184,7 +180,6 @@ machine float_meaning_sources_test()
 machine unchanged_scalar_and_conditions_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
-    terminates?
 {
     // 1 -> Known(42), 2 -> Incoming([1]) (1-hop fast path), 3 -> Incoming([2, 1]) (join -> 42), 4 -> Incoming([4]) (cycle -> None)
     let nodes: [|unchanged|::ScalarOriginNode; 4] = [

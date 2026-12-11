@@ -36,7 +36,7 @@ machine find_type_idx_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> types.length,
@@ -55,7 +55,7 @@ machine has_dup_type_inner(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> false,
@@ -73,7 +73,7 @@ machine has_dup_type_loop(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> false,
@@ -97,7 +97,7 @@ machine scan_ops_loop(
     requires has_bound.length == types.length
     requires max_bound.length == types.length
     requires idx <= ops.length
-    terminates?
+    terminates by ops.length - idx
 {
     transition (idx == ops.length) {
         true -> {
@@ -154,7 +154,7 @@ machine collect_bounds_loop(
     requires idx <= types.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> SeqBoundsResult { error: SEQ_OK, count: count },
@@ -182,7 +182,7 @@ machine is_sorted_bounds_loop(
 ) -> bool
     requires count <= rows.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> true,
@@ -201,7 +201,7 @@ machine insert_bound_row(
     pos: u64
 )
     requires pos < rows.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -229,7 +229,7 @@ machine sort_bounds_loop(
 )
     requires count <= rows.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -252,7 +252,6 @@ public machine closed_owned_sequence_bounds(
     requires has_bound.length == types.length
     requires max_bound.length == types.length
     ensures result.count <= out.length
-    terminates?
 {
     transition (has_dup_type_loop(types, 0u64)) {
         true -> SeqBoundsResult { error: SEQ_ERR_DUP_TYPE, count: 0u64 },

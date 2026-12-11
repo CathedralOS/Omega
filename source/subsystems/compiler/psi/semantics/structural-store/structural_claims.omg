@@ -28,9 +28,7 @@ public data ReturnEdgeRange [copy] {
 machine seg_eq(
     a: ClaimPathSeg,
     b: ClaimPathSeg
-) -> bool
-    terminates?
-{
+) -> bool {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -46,7 +44,7 @@ machine path_prefix_step(
     requires prefix_len <= segs.length - a_start
     requires b_start <= segs.length
     requires prefix_len <= segs.length - b_start
-    terminates?
+    terminates by prefix_len - idx
 {
     transition idx == prefix_len {
         true -> true,
@@ -63,9 +61,7 @@ public machine claim_paths_equal(
     segs: @[ClaimPathSeg],
     a: ClaimPathRange,
     b: ClaimPathRange
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.len != b.len {
         true -> false,
         false -> {
@@ -98,9 +94,7 @@ public machine claim_paths_may_overlap(
     segs: @[ClaimPathSeg],
     left: ClaimPathRange,
     right: ClaimPathRange
-) -> bool
-    terminates?
-{
+) -> bool {
     let min_len: u64 = match left.len <= right.len {
         true -> left.len,
         false -> right.len
@@ -136,7 +130,7 @@ machine pair_overlap_inner_step(
     requires i < len
     requires j <= len
     requires len <= paths.length
-    terminates?
+    terminates by len - j
 {
     transition j == len {
         true -> false,
@@ -157,7 +151,7 @@ machine pair_overlap_outer_step(
 ) -> bool
     requires i <= len
     requires len <= paths.length
-    terminates?
+    terminates by len - i
 {
     transition i == len {
         true -> false,
@@ -176,7 +170,6 @@ public machine catalogue_has_overlapping_paths(
     segs: @[ClaimPathSeg]
 ) -> bool
     requires len <= paths.length
-    terminates?
 {
     pair_overlap_outer_step(paths, 0u64, len, segs)
 }
@@ -188,7 +181,7 @@ machine path_has_case_step(
 ) -> bool
     requires idx <= end
     requires end <= segs.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -204,9 +197,7 @@ machine path_has_case_step(
 machine path_is_unconditional(
     segs: @[ClaimPathSeg],
     p: ClaimPathRange
-) -> bool
-    terminates?
-{
+) -> bool {
     transition p.start <= segs.length {
         false -> false,
         true -> {
@@ -229,7 +220,7 @@ machine catalogue_contains_path_step(
 ) -> bool
     requires idx <= len
     requires len <= cat.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -250,7 +241,7 @@ machine catalogue_has_dups_step(
 ) -> bool
     requires i <= len
     requires len <= cat.length
-    terminates?
+    terminates by len - i
 {
     transition i == len {
         true -> false,
@@ -272,7 +263,7 @@ machine count_unconditional_step(
 ) -> u64
     requires idx <= len
     requires len <= cat.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> acc,
@@ -299,7 +290,7 @@ machine return_has_dup_path_before_step(
 ) -> bool
     requires idx <= end
     requires end <= bindings.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -331,7 +322,7 @@ machine check_one_return_step(
     requires start <= idx
     requires idx <= end
     requires end <= bindings.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> {
@@ -408,7 +399,7 @@ machine check_returns_step(
     requires cat_len <= cat.length
     requires idx <= ret_ranges_len
     requires ret_ranges_len <= ret_ranges.length
-    terminates?
+    terminates by ret_ranges_len - idx
 {
     transition idx == ret_ranges_len {
         true -> true,
@@ -456,7 +447,6 @@ public machine result_claim_paths_match_returns(
 ) -> bool
     requires cat_len <= cat.length
     requires ret_ranges_len <= ret_ranges.length
-    terminates?
 {
     transition catalogue_has_dups_step(cat, 0u64, cat_len, segs) {
         true -> false,

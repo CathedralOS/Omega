@@ -52,7 +52,7 @@ machine find_origin_loop(
 ) -> u64
     requires idx <= nodes.length
     ensures result <= nodes.length
-    terminates?
+    terminates by nodes.length - idx
 {
     transition (idx == nodes.length) {
         true -> nodes.length,
@@ -73,7 +73,7 @@ machine stack_contains_loop(
 ) -> bool
     requires depth <= stack.length
     requires idx <= depth
-    terminates?
+    terminates by depth - idx
 {
     transition (idx == depth) {
         true -> false,
@@ -95,7 +95,7 @@ machine find_completed_loop(
     requires count <= completed.length
     requires idx <= count
     ensures result <= completed.length
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> completed.length,
@@ -142,7 +142,7 @@ machine dfs_step(
     requires depth <= stack.length
     requires completed_count <= completed.length
     ensures result.completed_count <= completed.length
-    terminates?
+    terminates by fuel
 {
     transition (depth == 0u64) {
         true -> IdentityResult {
@@ -320,7 +320,6 @@ public machine unchanged_scalar_identity(
     fuel: u64
 ) -> IdentityResult
     ensures result.completed_count <= completed.length
-    terminates?
 {
     let root_idx: u64 = find_origin_loop(nodes, root_value, 0u64);
     transition (root_idx == nodes.length) {

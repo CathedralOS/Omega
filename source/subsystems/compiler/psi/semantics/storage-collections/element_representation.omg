@@ -38,9 +38,7 @@ public machine scalar_size(
     scalar_kind: u8,
     bits: u8,
     is_address: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (scalar_kind == SCALAR_BOOL) {
         true -> 1u64,
         false -> {
@@ -84,9 +82,7 @@ public machine scalar_size(
 
 public machine mask_for_byte_size(
     bytes: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (bytes == 1u64) {
         true -> 255u64,
         false -> {
@@ -110,9 +106,7 @@ public machine mask_for_byte_size(
 
 public machine leaf_bit_intervals(
     leaf: RepLeaf
-) -> BitIntervals
-    terminates?
-{
+) -> BitIntervals {
     let size: u64 = scalar_size(leaf.scalar_kind, leaf.bits, leaf.is_address);
     transition (size == 0u64) {
         true -> BitIntervals {
@@ -202,9 +196,7 @@ machine range_covered_by(
     lo: u64,
     hi: u64,
     target: BitIntervals
-) -> bool
-    terminates?
-{
+) -> bool {
     let cov0: bool = target.count >= 1u8 && target.lo0 <= lo && hi <= target.hi0;
     let cov1: bool = target.count == 2u8 && target.lo1 <= lo && hi <= target.hi1;
     cov0 || cov1
@@ -213,9 +205,7 @@ machine range_covered_by(
 public machine intervals_subset(
     source: BitIntervals,
     target: BitIntervals
-) -> bool
-    terminates?
-{
+) -> bool {
     let ok0: bool = source.count < 1u8 || range_covered_by(source.lo0, source.hi0, target);
     let ok1: bool = source.count < 2u8 || range_covered_by(source.lo1, source.hi1, target);
     source.valid && target.valid && ok0 && ok1
@@ -224,9 +214,7 @@ public machine intervals_subset(
 public machine intervals_equal(
     a: BitIntervals,
     b: BitIntervals
-) -> bool
-    terminates?
-{
+) -> bool {
     a.valid == b.valid && a.count == b.count && a.lo0 == b.lo0 && a.hi0 == b.hi0 && a.lo1 == b.lo1 && a.hi1 == b.hi1
 }
 
@@ -238,7 +226,7 @@ machine leaves_relation_loop(
 ) -> bool
     requires src.length == dst.length
     requires idx <= src.length
-    terminates?
+    terminates by src.length - idx
 {
     transition (idx == src.length) {
         true -> true,
@@ -271,9 +259,7 @@ public machine check_element_representation_relation(
     dst_align: u64,
     dst_leaves: @[RepLeaf],
     access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ((access != ACCESS_SHARED && access != ACCESS_MUTABLE) || src_size == 0u64 || src_leaves.length == 0u64 || src_size != dst_size
             || src_align != dst_align || src_leaves.length != dst_leaves.length) {
         true -> false,
