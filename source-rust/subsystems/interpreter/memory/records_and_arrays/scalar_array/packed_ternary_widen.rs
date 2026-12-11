@@ -20,25 +20,6 @@ fn signed_byte_dot_add(left: [i64; 16], right: [i64; 16], accumulator: [i64; 4])
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::signed_byte_dot_add;
-
-    #[test]
-    fn signed_byte_dot_preserves_full_products_and_wraps_only_the_accumulator() {
-        let left = [
-            -128, -128, -128, -128, 127, -128, 0, 7, -128, -128, 127, 127, 1, 2, 3, 4,
-        ];
-        let right = [
-            -128, -128, -128, -128, -128, 127, -128, 2, 127, 127, -128, -128, 4, 3, 2, 1,
-        ];
-        assert_eq!(
-            signed_byte_dot_add(left, right, [i64::from(i32::MAX), 0, 0, -20]),
-            [i32::MIN + 65535, -32498, -65024, 0]
-        );
-    }
-}
-
 impl TerminalExecution<'_> {
     pub(super) fn execute_packed_integer_ternary(
         &mut self,
@@ -1531,5 +1512,24 @@ pub(super) fn ieee_max_num_f64(a: f64, b: f64) -> f64 {
         a
     } else {
         b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signed_byte_dot_add;
+
+    #[test]
+    fn signed_byte_dot_preserves_full_products_and_wraps_only_the_accumulator() {
+        let left = [
+            -128, -128, -128, -128, 127, -128, 0, 7, -128, -128, 127, 127, 1, 2, 3, 4,
+        ];
+        let right = [
+            -128, -128, -128, -128, -128, 127, -128, 2, 127, 127, -128, -128, 4, 3, 2, 1,
+        ];
+        assert_eq!(
+            signed_byte_dot_add(left, right, [i64::from(i32::MAX), 0, 0, -20]),
+            [i32::MIN + 65535, -32498, -65024, 0]
+        );
     }
 }
