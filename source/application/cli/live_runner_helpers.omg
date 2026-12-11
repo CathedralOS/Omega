@@ -575,7 +575,7 @@ public machine write_err_u64(
 public machine report_err_source_context(
     src: @[u8],
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState
 )
     reaches |process_authority|::StandardError
