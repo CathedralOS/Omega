@@ -10,7 +10,7 @@ mod ubc_check;
 
 const BLOCK_SIZE: usize = 64;
 const STATE_LEN: usize = 5;
-const INITIAL_H: [u32; STATE_LEN] = [
+const INITIAL_CHAINING_STATE: [u32; STATE_LEN] = [
     0x6745_2301,
     0xEFCD_AB89,
     0x98BA_DCFE,
@@ -53,10 +53,10 @@ impl Default for DetectionState {
 /// SHA-1 streaming hasher with Marc Stevens collision detection enabled.
 #[derive(Clone)]
 pub struct Sha1 {
-    h: [u32; STATE_LEN],
-    block_count: u64,
+    chaining_state: [u32; STATE_LEN],
+    compressed_block_count: u64,
     buffer: [u8; BLOCK_SIZE],
-    buffer_len: usize,
+    buffered_byte_count: usize,
     detection: DetectionState,
 }
 
@@ -102,10 +102,10 @@ impl Sha1 {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            h: INITIAL_H,
-            block_count: 0,
+            chaining_state: INITIAL_CHAINING_STATE,
+            compressed_block_count: 0,
             buffer: [0u8; BLOCK_SIZE],
-            buffer_len: 0,
+            buffered_byte_count: 0,
             detection: DetectionState::default(),
         }
     }
@@ -117,29 +117,39 @@ impl Sha1 {
             return;
         }
 
-        if self.buffer_len > 0 {
-            let buffer_fill_byte_count = (BLOCK_SIZE - self.buffer_len).min(remaining_input.len());
-            self.buffer[self.buffer_len..self.buffer_len + buffer_fill_byte_count]
+        if self.buffered_byte_count > 0 {
+            let buffer_fill_byte_count =
+                (BLOCK_SIZE - self.buffered_byte_count).min(remaining_input.len());
+            self.buffer
+                [self.buffered_byte_count..self.buffered_byte_count + buffer_fill_byte_count]
                 .copy_from_slice(&remaining_input[..buffer_fill_byte_count]);
-            self.buffer_len += buffer_fill_byte_count;
+            self.buffered_byte_count += buffer_fill_byte_count;
             remaining_input = &remaining_input[buffer_fill_byte_count..];
-            if self.buffer_len == BLOCK_SIZE {
+            if self.buffered_byte_count == BLOCK_SIZE {
                 let completed_block = self.buffer;
-                self.block_count += 1;
-                compress::compress(&mut self.h, &mut self.detection, &[completed_block]);
-                self.buffer_len = 0;
+                self.compressed_block_count += 1;
+                compress::compress(
+                    &mut self.chaining_state,
+                    &mut self.detection,
+                    &[completed_block],
+                );
+                self.buffered_byte_count = 0;
             }
         }
 
         let (complete_blocks, trailing_bytes) = remaining_input.as_chunks::<BLOCK_SIZE>();
         if !complete_blocks.is_empty() {
-            self.block_count += complete_blocks.len() as u64;
-            compress::compress(&mut self.h, &mut self.detection, complete_blocks);
+            self.compressed_block_count += complete_blocks.len() as u64;
+            compress::compress(
+                &mut self.chaining_state,
+                &mut self.detection,
+                complete_blocks,
+            );
         }
 
         if !trailing_bytes.is_empty() {
             self.buffer[..trailing_bytes.len()].copy_from_slice(trailing_bytes);
-            self.buffer_len = trailing_bytes.len();
+            self.buffered_byte_count = trailing_bytes.len();
         }
     }
 
@@ -147,16 +157,20 @@ impl Sha1 {
     #[must_use]
     pub fn try_finalize(mut self) -> CollisionResult {
         compress::finalize(
-            &mut self.h,
-            (BLOCK_SIZE as u64) * self.block_count,
-            &self.buffer[..self.buffer_len],
+            &mut self.chaining_state,
+            (BLOCK_SIZE as u64) * self.compressed_block_count,
+            &self.buffer[..self.buffered_byte_count],
             &mut self.detection,
         );
 
         let mut digest_bytes = [0u8; 20];
-        for (digest_word_bytes, word) in digest_bytes.as_chunks_mut::<4>().0.iter_mut().zip(self.h)
+        for (digest_word_bytes, chaining_word) in digest_bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.chaining_state)
         {
-            *digest_word_bytes = word.to_be_bytes();
+            *digest_word_bytes = chaining_word.to_be_bytes();
         }
 
         if self.detection.found_collision {
