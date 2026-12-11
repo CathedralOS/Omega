@@ -49,11 +49,11 @@ impl NamedConformanceCaptureIndex {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -90,17 +90,17 @@ impl NamedConformanceCaptureIndex {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, known)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, known)) = &mut self.slots[slot_index] {
             if existing == &key {
                 if *known != Some(handle) {
                     *known = None;
                 }
                 return Ok(());
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, Some(handle)));
+        self.slots[slot_index] = Some((key, Some(handle)));
         self.len += 1;
         Ok(())
     }
@@ -199,14 +199,14 @@ impl NamedConformanceCaptureIndex {
             return Ok(None);
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, entry)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, entry)) = &self.slots[slot_index] {
             if *existing == key {
                 return entry
                     .ok_or("named application has ambiguous captured bodies")
                     .map(Some);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         Ok(None)
     }
