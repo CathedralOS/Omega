@@ -198,6 +198,23 @@ pub(super) fn thread_boolean_joins(
         work: Vec<operation_evidence::provenance::WorkSettlement>,
     }
 
+    let max_settlement_idx: Vec<Option<usize>> = if function.boundary_settlements.is_empty() {
+        Vec::new()
+    } else {
+        let mut table = vec![None; function.blocks.len()];
+        for settlement in &function.boundary_settlements {
+            let pos = id_to_pos
+                .get(settlement.block.0 as usize)
+                .copied()
+                .unwrap_or(usize::MAX);
+            if pos != usize::MAX {
+                let idx = settlement.instruction_index as usize;
+                table[pos] = Some(table[pos].map_or(idx, |prev: usize| prev.max(idx)));
+            }
+        }
+        table
+    };
+
     let mut joins: Vec<BooleanJoin> = Vec::new();
     for (j_pos, block) in function.blocks.iter().enumerate() {
         if removed[j_pos]
@@ -205,10 +222,7 @@ pub(super) fn thread_boolean_joins(
             || !matches!(block.origin, SelectedBlockOrigin::Source(_))
             || block_param_counts[j_pos] != 1
             || pred_counts[j_pos] == 0
-            || function
-                .boundary_settlements
-                .iter()
-                .any(|s| s.block == block.id)
+            || max_settlement_idx.get(j_pos).copied().flatten().is_some()
         {
             continue;
         }
@@ -439,11 +453,11 @@ pub(super) fn thread_boolean_joins(
         let Some(mat_idx) = scan.checked_sub(1) else {
             continue;
         };
-        let p_id = function.blocks[p_pos].id;
-        if function
-            .boundary_settlements
-            .iter()
-            .any(|s| s.block == p_id && s.instruction_index as usize >= mat_idx)
+        if max_settlement_idx
+            .get(p_pos)
+            .copied()
+            .flatten()
+            .is_some_and(|max_idx| max_idx >= mat_idx)
         {
             continue;
         }
@@ -694,12 +708,26 @@ pub(super) fn fuse_materialized_boolean_branches(
             *slot = true;
         }
     }
-    let settlement_blocks: Vec<(SelectedBlockId, u32)> = function
-        .boundary_settlements
-        .iter()
-        .map(|s| (s.block, s.instruction_index))
-        .collect();
+    let max_settlement_by_block_id: Vec<Option<usize>> = if function.boundary_settlements.is_empty()
+    {
+        Vec::new()
+    } else {
+        let max_block_id = function
+            .boundary_settlements
+            .iter()
+            .map(|s| s.block.0 as usize)
+            .max()
+            .unwrap_or(0);
+        let mut table = vec![None; max_block_id + 1];
+        for settlement in &function.boundary_settlements {
+            let slot = &mut table[settlement.block.0 as usize];
+            let idx = settlement.instruction_index as usize;
+            *slot = Some(slot.map_or(idx, |prev: usize| prev.max(idx)));
+        }
+        table
+    };
 
+    let mut copy_chain: Vec<(usize, SelectedInstructionId, VirtualRegisterId)> = Vec::new();
     let mut any_fused = false;
     for (pos, block) in function.blocks.iter_mut().enumerate() {
         if removed[pos] {
@@ -743,7 +771,7 @@ pub(super) fn fuse_materialized_boolean_branches(
             continue;
         }
         let mut cur_reg = cmp_zero.operands[0].virtual_register;
-        let mut copy_chain: Vec<(usize, SelectedInstructionId, VirtualRegisterId)> = Vec::new();
+        copy_chain.clear();
         let mut scan = cmp_zero_idx;
         while scan > 0 {
             let prev = &block.instructions[scan - 1];
@@ -770,9 +798,11 @@ pub(super) fn fuse_materialized_boolean_branches(
         let Some(mat_idx) = scan.checked_sub(1) else {
             continue;
         };
-        if settlement_blocks
-            .iter()
-            .any(|&(b, idx)| b == block.id && idx as usize >= mat_idx)
+        if max_settlement_by_block_id
+            .get(block.id.0 as usize)
+            .copied()
+            .flatten()
+            .is_some_and(|max_idx| max_idx >= mat_idx)
         {
             continue;
         }
@@ -919,7 +949,16 @@ pub(super) fn fuse_materialized_boolean_branches(
 
         // Replace terminator with the fused condition preserving `when_true`
         // (`when_nonzero` of the original `CompareI64Zero` branch) and `when_false`.
-        let placeholder_inst = terminator_instruction(&block.terminator).clone();
+        let placeholder_inst = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: terminator_instruction(&block.terminator).constraint,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
         let old_term = std::mem::replace(
             &mut block.terminator,
             SelectedTerminator::Return {

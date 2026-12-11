@@ -1,0 +1,171 @@
+use boolean_branch_fusion.omg as bbf;
+
+public trait BooleanBranchFusionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_node(
+    kind: u64,
+    src0: u64,
+    src1: u64,
+    dst: u64,
+    imm: u64,
+    inst_origin: bool
+) -> |bbf|::InstNode {
+    |bbf|::InstNode {
+        kind: kind,
+        src0: src0,
+        src1: src1,
+        dst: dst,
+        imm_value: imm,
+        has_fixed_or_tied: false,
+        has_obligations: false,
+        has_mem_access: false,
+        dst_is_inst_origin: inst_origin
+    }
+}
+
+public machine test_thread_boolean_join_and_settlement_guard()
+    satisfies BooleanBranchFusionTests::run
+    crashes? Trap
+{
+    assert_true(|bbf|::is_conditional_branch(|bbf|::TERM_COND_NONZERO));
+    assert_true(|bbf|::is_conditional_branch(|bbf|::TERM_COND_U64_GT));
+    assert_true(!|bbf|::is_conditional_branch(|bbf|::TERM_JUMP));
+    assert_true(!|bbf|::is_conditional_branch(|bbf|::TERM_RETURN));
+
+    // Predecessor materializes 1 -> v1, copies v1 -> v2, jumps to join (true->10, false->20).
+    let insts: [|bbf|::InstNode; 2] = [
+        make_node(|bbf|::OP_MATERIALIZE_I64, 0u64, 0u64, 1u64, 1u64, true),
+        make_node(|bbf|::OP_COPY_I64, 1u64, 0u64, 2u64, 0u64, true)
+    ];
+    let uses: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
+
+    let ok: |bbf|::ThreadResult = |bbf|::thread_boolean_join_predecessor(@insts[..], 2u64, @uses[..], 2u64, |bbf|::NO_INDEX, 10u64, 20u64, 1u64);
+    assert_true(ok.threaded && ok.new_len == 0u64 && ok.new_target == 10u64 && ok.join_removed);
+
+    // False constant routes to when_false=20 and preserves join when pred_count=2.
+    let insts_false: [|bbf|::InstNode; 1] = [make_node(|bbf|::OP_MATERIALIZE_I64, 0u64, 0u64, 1u64, 0u64, true)];
+    let ok_f: |bbf|::ThreadResult = |bbf|::thread_boolean_join_predecessor(@insts_false[..], 1u64, @uses[..], 1u64, |bbf|::NO_INDEX, 10u64, 20u64, 2u64);
+    assert_true(ok_f.threaded && ok_f.new_len == 0u64 && ok_f.new_target == 20u64 && !ok_f.join_removed);
+
+    // Boundary settlement at index >= mat_idx blocks threading.
+    let blocked: |bbf|::ThreadResult = |bbf|::thread_boolean_join_predecessor(@insts[..], 2u64, @uses[..], 2u64, 1u64, 10u64, 20u64, 1u64);
+    assert_true(!blocked.threaded && blocked.new_len == 2u64);
+}
+
+public machine test_fuse_materialized_boolean_branches_and_polarity()
+    satisfies BooleanBranchFusionTests::run
+    crashes? Trap
+{
+    let uses_dead: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
+
+    // 1. MaterializeBooleanEqual + CopyI64 + CompareI64Zero + ConditionalBranchZero (fallthrough=when_true=10)
+    //    -> keeps fallthrough=10 and flips taken branch to ConditionalBranchNonZero -> 20!
+    mutable b1: [|bbf|::InstNode; 3] = [
+        make_node(|bbf|::OP_MAT_BOOL_EQ, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COPY_I64, 1u64, 0u64, 2u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 2u64, 0u64, 0u64, 0u64, false)
+    ];
+    let r1: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b1[..],
+        3u64,
+        @uses_dead[..],
+        |bbf|::TERM_COND_ZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(r1.fused && r1.new_len == 0u64 && r1.new_term_kind == |bbf|::TERM_COND_NONZERO);
+    assert_true(r1.taken_target == 20u64 && r1.fallthrough_target == 10u64);
+
+    // 2. CompareI64(a=0, b=3) + MaterializeBooleanU64LessOrEqual -> swaps cmp operands + U64GreaterOrEqual!
+    mutable b2: [|bbf|::InstNode; 3] = [
+        make_node(|bbf|::OP_COMPARE_I64, 0u64, 3u64, 0u64, 0u64, false),
+        make_node(|bbf|::OP_MAT_BOOL_U64_LE, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 1u64, 0u64, 0u64, 0u64, false)
+    ];
+    let r2: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b2[..],
+        3u64,
+        @uses_dead[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(r2.fused && r2.new_len == 1u64 && r2.swapped_cmp && r2.new_term_kind == |bbf|::TERM_COND_U64_GE);
+    assert_true(b2[0u64].src0 == 3u64 && b2[0u64].src1 == 0u64);
+
+    // 3. CompareI64Immediate(41) + MaterializeBooleanI64LessOrEqual -> bumps imm to 42 + I64LessThan!
+    mutable b3: [|bbf|::InstNode; 3] = [
+        make_node(|bbf|::OP_COMPARE_I64_IMM, 0u64, 0u64, 0u64, 41u64, false),
+        make_node(|bbf|::OP_MAT_BOOL_I64_LE, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 1u64, 0u64, 0u64, 0u64, false)
+    ];
+    let r3: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b3[..],
+        3u64,
+        @uses_dead[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(r3.fused && r3.bumped_imm && r3.new_imm == 42u64 && b3[0u64].imm_value == 42u64);
+    assert_true(r3.new_term_kind == |bbf|::TERM_COND_I64_LT);
+
+    // 4. Live boolean use (uses[1]=2): MaterializeBooleanEqual still fuses branch but preserves mat inst!
+    let uses_live: [u64; 4] = [0u64, 2u64, 1u64, 0u64];
+    mutable b4: [|bbf|::InstNode; 2] = [
+        make_node(|bbf|::OP_MAT_BOOL_EQ, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 1u64, 0u64, 0u64, 0u64, false)
+    ];
+    let r4: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b4[..],
+        2u64,
+        @uses_live[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(r4.fused && r4.new_len == 1u64 && r4.new_term_kind == |bbf|::TERM_COND_ZERO);
+
+    // 5. Live boolean use on U64LessOrEqual rejects fusion because compare mutation would corrupt the live bool.
+    mutable b5: [|bbf|::InstNode; 3] = [
+        make_node(|bbf|::OP_COMPARE_I64, 0u64, 3u64, 0u64, 0u64, false),
+        make_node(|bbf|::OP_MAT_BOOL_U64_LE, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 1u64, 0u64, 0u64, 0u64, false)
+    ];
+    let r5: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b5[..],
+        3u64,
+        @uses_live[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(!r5.fused && r5.new_len == 3u64);
+}

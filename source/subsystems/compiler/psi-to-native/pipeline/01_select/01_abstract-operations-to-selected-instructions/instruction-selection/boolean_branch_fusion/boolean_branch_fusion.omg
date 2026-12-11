@@ -1,0 +1,430 @@
+// 1:1 port of instruction-selection `selection/transport/jump_contraction/boolean_branch_fusion.rs`:
+//   - Conditional branch classification (`is_conditional_branch`).
+//   - Short-circuit boolean join threading (`thread_boolean_join_predecessor`):
+//     threads constant `MaterializeI64 -> CopyI64* -> Jump(join)` arms directly
+//     to the join's matching target with O(1) max-settlement checks.
+//   - Materialized boolean branch fusion (`fuse_materialized_boolean_branch`):
+//     fuses `MaterializeBoolean* -> CopyI64* -> CompareI64Zero -> CondBranch`
+//     including `<=` operand-swap and immediate-bump rewrites while preserving
+//     fallthrough polarity.
+
+public const NO_INDEX: u64 = 18446744073709551615u64;
+
+public const TERM_JUMP: u64 = 0u64;
+public const TERM_RETURN: u64 = 1u64;
+public const TERM_COND_NONZERO: u64 = 2u64;
+public const TERM_COND_ZERO: u64 = 3u64;
+public const TERM_COND_U64_LT: u64 = 4u64;
+public const TERM_COND_I64_LT: u64 = 5u64;
+public const TERM_COND_U64_GE: u64 = 6u64;
+public const TERM_COND_I64_GE: u64 = 7u64;
+public const TERM_COND_U64_LE: u64 = 8u64;
+public const TERM_COND_U64_GT: u64 = 9u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_COPY_I64: u64 = 1u64;
+public const OP_MATERIALIZE_I64: u64 = 2u64;
+public const OP_COMPARE_I64_ZERO: u64 = 3u64;
+public const OP_COMPARE_I64: u64 = 4u64;
+public const OP_COMPARE_I64_IMM: u64 = 5u64;
+public const OP_MAT_BOOL_EQ: u64 = 6u64;
+public const OP_MAT_BOOL_U64_LT: u64 = 7u64;
+public const OP_MAT_BOOL_I64_LT: u64 = 8u64;
+public const OP_MAT_BOOL_U64_LE: u64 = 9u64;
+public const OP_MAT_BOOL_I64_LE: u64 = 10u64;
+
+public data InstNode [copy] {
+    kind: u64;
+    src0: u64;
+    src1: u64;
+    dst: u64;
+    imm_value: u64;
+    has_fixed_or_tied: bool;
+    has_obligations: bool;
+    has_mem_access: bool;
+    dst_is_inst_origin: bool;
+}
+
+public data ThreadResult [copy] {
+    threaded: bool;
+    new_len: u64;
+    new_target: u64;
+    join_removed: bool;
+}
+
+public data FuseResult [copy] {
+    fused: bool;
+    new_len: u64;
+    new_term_kind: u64;
+    taken_target: u64;
+    fallthrough_target: u64;
+    swapped_cmp: bool;
+    bumped_imm: bool;
+    new_imm: u64;
+}
+
+public machine is_conditional_branch(
+    term_kind: u64
+) -> bool {
+    term_kind >= TERM_COND_NONZERO && term_kind <= TERM_COND_U64_GT
+}
+
+machine walk_thread_copy_chain_loop(
+    insts: @[InstNode],
+    uses: @[u64],
+    scan: u64,
+    cur_reg: u64
+) -> u64
+    requires scan <= insts.length
+    terminates by scan
+{
+    match scan == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev_idx: u64 = scan - 1u64;
+            let prev: InstNode = insts[prev_idx];
+            let single_use: bool = cur_reg < uses.length && uses[cur_reg] == 1u64;
+            match prev.kind == OP_COPY_I64 && prev.dst == cur_reg && !prev.has_fixed_or_tied && !prev.has_obligations && !prev.has_mem_access
+                    && prev.dst_is_inst_origin && single_use {
+                true -> walk_thread_copy_chain_loop(insts, uses, prev_idx, prev.src0),
+                false -> scan
+            }
+        }
+    }
+}
+
+machine resolve_thread_reg_loop(
+    insts: @[InstNode],
+    uses: @[u64],
+    scan: u64,
+    cur_reg: u64
+) -> u64
+    requires scan <= insts.length
+    terminates by scan
+{
+    match scan == 0u64 {
+        true -> cur_reg,
+        false -> {
+            let prev_idx: u64 = scan - 1u64;
+            let prev: InstNode = insts[prev_idx];
+            let single_use: bool = cur_reg < uses.length && uses[cur_reg] == 1u64;
+            match prev.kind == OP_COPY_I64 && prev.dst == cur_reg && !prev.has_fixed_or_tied && !prev.has_obligations && !prev.has_mem_access
+                    && prev.dst_is_inst_origin && single_use {
+                true -> resolve_thread_reg_loop(insts, uses, prev_idx, prev.src0),
+                false -> cur_reg
+            }
+        }
+    }
+}
+
+public machine thread_boolean_join_predecessor(
+    insts: @[InstNode],
+    len: u64,
+    uses: @[u64],
+    arg_reg: u64,
+    max_settlement_idx: u64,
+    join_when_true: u64,
+    join_when_false: u64,
+    join_pred_count: u64
+) -> ThreadResult
+    requires len <= insts.length
+{
+    let after_copies: u64 = walk_thread_copy_chain_loop(insts, uses, len, arg_reg);
+    let mat_reg: u64 = resolve_thread_reg_loop(insts, uses, len, arg_reg);
+    match after_copies == 0u64 || after_copies > len {
+        true -> ThreadResult {
+                threaded: false,
+                new_len: len,
+                new_target: 0u64,
+                join_removed: false
+            },
+        false -> {
+            let mat_idx: u64 = after_copies - 1u64;
+            let settlement_blocks: bool = max_settlement_idx != NO_INDEX && max_settlement_idx >= mat_idx;
+            let mat: InstNode = insts[mat_idx];
+            let single_use: bool = mat_reg < uses.length && uses[mat_reg] == 1u64;
+            match settlement_blocks || mat.kind != OP_MATERIALIZE_I64 || mat.dst != mat_reg || mat.has_fixed_or_tied || mat.has_obligations || mat.has_mem_access
+                    || !mat.dst_is_inst_origin || !single_use {
+                true -> ThreadResult {
+                        threaded: false,
+                        new_len: len,
+                        new_target: 0u64,
+                        join_removed: false
+                    },
+                false -> {
+                    let target: u64 = match mat.imm_value != 0u64 {
+                        true -> join_when_true,
+                        false -> join_when_false
+                    };
+                    ThreadResult {
+                        threaded: true,
+                        new_len: mat_idx,
+                        new_target: target,
+                        join_removed: join_pred_count <= 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ChainWalk [copy] {
+    scan: u64;
+    cur_reg: u64;
+    copy_count: u64;
+    dead_copies: u64;
+    dead_chain_alive: bool;
+}
+
+machine walk_fuse_copy_chain_loop(
+    insts: @[InstNode],
+    uses: @[u64],
+    scan: u64,
+    cur_reg: u64,
+    copy_count: u64,
+    dead_copies: u64,
+    dead_chain_alive: bool
+) -> ChainWalk
+    requires scan <= insts.length
+    terminates by scan
+{
+    match scan == 0u64 {
+        true -> ChainWalk {
+                scan: 0u64,
+                cur_reg: cur_reg,
+                copy_count: copy_count,
+                dead_copies: dead_copies,
+                dead_chain_alive: dead_chain_alive
+            },
+        false -> {
+            let prev_idx: u64 = scan - 1u64;
+            let prev: InstNode = insts[prev_idx];
+            match prev.kind == OP_COPY_I64 && prev.dst == cur_reg && !prev.has_fixed_or_tied && !prev.has_mem_access {
+                false -> ChainWalk {
+                        scan: scan,
+                        cur_reg: cur_reg,
+                        copy_count: copy_count,
+                        dead_copies: dead_copies,
+                        dead_chain_alive: dead_chain_alive
+                    },
+                true -> {
+                    let is_dead: bool = dead_chain_alive && prev.dst_is_inst_origin && cur_reg < uses.length && uses[cur_reg] == 1u64;
+                    let next_dead: u64 = match is_dead && dead_copies < 1000000u64 {
+                        true -> dead_copies + 1u64,
+                        false -> dead_copies
+                    };
+                    let next_count: u64 = match copy_count < 1000000u64 {
+                        true -> copy_count + 1u64,
+                        false -> copy_count
+                    };
+                    walk_fuse_copy_chain_loop(insts, uses, prev_idx, prev.src0, next_count, next_dead, is_dead)
+                }
+            }
+        }
+    }
+}
+
+machine invert_branch_kind(
+    kind: u64
+) -> u64 {
+    match kind == TERM_COND_ZERO {
+        true -> TERM_COND_NONZERO,
+        false ->
+            match kind == TERM_COND_U64_LT {
+                true -> TERM_COND_U64_GE,
+                false ->
+                    match kind == TERM_COND_I64_LT {
+                        true -> TERM_COND_I64_GE,
+                        false ->
+                            match kind == TERM_COND_U64_GE {
+                                true -> TERM_COND_U64_LT,
+                                false -> TERM_COND_I64_LT
+                            }
+                    }
+            }
+    }
+}
+
+machine no_fuse(
+    len: u64,
+    term_kind: u64,
+    when_true: u64,
+    when_false: u64
+) -> FuseResult {
+    FuseResult {
+        fused: false,
+        new_len: len,
+        new_term_kind: term_kind,
+        taken_target: when_true,
+        fallthrough_target: when_false,
+        swapped_cmp: false,
+        bumped_imm: false,
+        new_imm: 0u64
+    }
+}
+
+public machine fuse_materialized_boolean_branch(
+    insts: @mutable [InstNode],
+    len: u64,
+    uses: @[u64],
+    term_kind: u64,
+    both_semantic: bool,
+    when_true: u64,
+    when_false: u64,
+    max_settlement_idx: u64
+) -> FuseResult
+    requires len <= insts.length
+{
+    let is_zero_or_nz: bool = term_kind == TERM_COND_NONZERO || term_kind == TERM_COND_ZERO;
+    match !both_semantic || !is_zero_or_nz || len == 0u64 {
+        true -> no_fuse(len, term_kind, when_true, when_false),
+        false -> {
+            let cmp_zero_idx: u64 = len - 1u64;
+            let cmp_zero: InstNode = insts[cmp_zero_idx];
+            match cmp_zero.kind != OP_COMPARE_I64_ZERO || cmp_zero.has_fixed_or_tied || cmp_zero.has_mem_access {
+                true -> no_fuse(len, term_kind, when_true, when_false),
+                false -> {
+                    let walk: ChainWalk = walk_fuse_copy_chain_loop(insts, uses, cmp_zero_idx, cmp_zero.src0, 0u64, 0u64, true);
+                    match walk.scan == 0u64 || walk.scan > len {
+                        true -> no_fuse(len, term_kind, when_true, when_false),
+                        false -> {
+                            let mat_idx: u64 = walk.scan - 1u64;
+                            let settlement_blocks: bool = max_settlement_idx != NO_INDEX && max_settlement_idx >= mat_idx;
+                            let mat: InstNode = insts[mat_idx];
+                            let is_mat_bool: bool = mat.kind >= OP_MAT_BOOL_EQ && mat.kind <= OP_MAT_BOOL_I64_LE;
+                            match settlement_blocks || !is_mat_bool || mat.dst != walk.cur_reg || mat.has_fixed_or_tied || mat.has_mem_access {
+                                true -> no_fuse(len, term_kind, when_true, when_false),
+                                false -> {
+                                    let mat_is_dead: bool = walk.dead_copies == walk.copy_count && mat.dst_is_inst_origin && walk.cur_reg < uses.length
+                                        && uses[walk.cur_reg] == 1u64;
+                                    let mut_plan_ok: bool = true;
+                                    mutable base_branch: u64 = 0u64;
+                                    mutable swapped_cmp: bool = false;
+                                    mutable bumped_imm: bool = false;
+                                    mutable new_imm: u64 = 0u64;
+                                    mutable valid_plan: bool = mut_plan_ok;
+                                    match mat.kind == OP_MAT_BOOL_EQ {
+                                        true -> {
+                                            base_branch = TERM_COND_ZERO;
+                                        },
+                                        false ->
+                                            match mat.kind == OP_MAT_BOOL_U64_LT {
+                                                true -> {
+                                                    base_branch = TERM_COND_U64_LT;
+                                                },
+                                                false ->
+                                                    match mat.kind == OP_MAT_BOOL_I64_LT {
+                                                        true -> {
+                                                            base_branch = TERM_COND_I64_LT;
+                                                        },
+                                                        false ->
+                                                            match !mat_is_dead || mat_idx == 0u64 {
+                                                                true -> {
+                                                                    valid_plan = false;
+                                                                },
+                                                                false -> {
+                                                                    let signed: bool = mat.kind == OP_MAT_BOOL_I64_LE;
+                                                                    let prev_cmp_idx: u64 = mat_idx - 1u64;
+                                                                    let prev_cmp: InstNode = insts[prev_cmp_idx];
+                                                                    match prev_cmp.kind == OP_COMPARE_I64 && !prev_cmp.has_fixed_or_tied {
+                                                                        true -> {
+                                                                            insts[prev_cmp_idx] = InstNode {
+                                                                                kind: prev_cmp.kind,
+                                                                                src0: prev_cmp.src1,
+                                                                                src1: prev_cmp.src0,
+                                                                                dst: prev_cmp.dst,
+                                                                                imm_value: prev_cmp.imm_value,
+                                                                                has_fixed_or_tied: prev_cmp.has_fixed_or_tied,
+                                                                                has_obligations: prev_cmp.has_obligations,
+                                                                                has_mem_access: prev_cmp.has_mem_access,
+                                                                                dst_is_inst_origin: prev_cmp.dst_is_inst_origin
+                                                                            };
+                                                                            swapped_cmp = true;
+                                                                            base_branch = match signed {
+                                                                                true -> TERM_COND_I64_GE,
+                                                                                false -> TERM_COND_U64_GE
+                                                                            };
+                                                                        },
+                                                                        false ->
+                                                                            match prev_cmp.kind == OP_COMPARE_I64_IMM && prev_cmp.imm_value < 4095u64 {
+                                                                                true -> {
+                                                                                    let bumped: u64 = prev_cmp.imm_value + 1u64;
+                                                                                    insts[prev_cmp_idx] = InstNode {
+                                                                                        kind: prev_cmp.kind,
+                                                                                        src0: prev_cmp.src0,
+                                                                                        src1: prev_cmp.src1,
+                                                                                        dst: prev_cmp.dst,
+                                                                                        imm_value: bumped,
+                                                                                        has_fixed_or_tied: prev_cmp.has_fixed_or_tied,
+                                                                                        has_obligations: prev_cmp.has_obligations,
+                                                                                        has_mem_access: prev_cmp.has_mem_access,
+                                                                                        dst_is_inst_origin: prev_cmp.dst_is_inst_origin
+                                                                                    };
+                                                                                    bumped_imm = true;
+                                                                                    new_imm = bumped;
+                                                                                    base_branch = match signed {
+                                                                                        true -> TERM_COND_I64_LT,
+                                                                                        false -> TERM_COND_U64_LT
+                                                                                    };
+                                                                                },
+                                                                                false ->
+                                                                                    match prev_cmp.kind == OP_COMPARE_I64_ZERO && !signed {
+                                                                                        true -> {
+                                                                                            base_branch = TERM_COND_ZERO;
+                                                                                        },
+                                                                                        false -> {
+                                                                                            valid_plan = false;
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    };
+                                    match !valid_plan {
+                                        true -> no_fuse(len, term_kind, when_true, when_false),
+                                        false -> {
+                                            let remove_from: u64 = match mat_is_dead {
+                                                true -> mat_idx,
+                                                false ->
+                                                    match walk.dead_copies > 0u64 && walk.dead_copies <= cmp_zero_idx {
+                                                        true -> cmp_zero_idx - walk.dead_copies,
+                                                        false -> cmp_zero_idx
+                                                    }
+                                            };
+                                            let fallthrough_is_true: bool = term_kind == TERM_COND_ZERO;
+                                            let fused_kind: u64 = match fallthrough_is_true {
+                                                true -> invert_branch_kind(base_branch),
+                                                false -> base_branch
+                                            };
+                                            let taken: u64 = match fallthrough_is_true {
+                                                true -> when_false,
+                                                false -> when_true
+                                            };
+                                            let fallthrough: u64 = match fallthrough_is_true {
+                                                true -> when_true,
+                                                false -> when_false
+                                            };
+                                            FuseResult {
+                                                fused: true,
+                                                new_len: remove_from,
+                                                new_term_kind: fused_kind,
+                                                taken_target: taken,
+                                                fallthrough_target: fallthrough,
+                                                swapped_cmp: swapped_cmp,
+                                                bumped_imm: bumped_imm,
+                                                new_imm: new_imm
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
