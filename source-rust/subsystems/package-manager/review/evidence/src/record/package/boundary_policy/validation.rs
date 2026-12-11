@@ -39,12 +39,15 @@ impl PackagePolicyBoundaryApplications {
         package: PackageKeyIdentity,
         target: TargetProfile,
         providers: &PackagePolicySelectedProviders,
+        provider_rows_sorted: bool,
     ) -> Result<(), &'static str> {
         if providers.package() != package || providers.target() != target {
             return Err("D29 provider policy has a different package or target");
         }
-        for plan in providers.plans() {
-            ordered_by(plan.rows(), |a, b| a.requirement().cmp(b.requirement()))?;
+        if !provider_rows_sorted {
+            for plan in providers.plans() {
+                ordered_by(plan.rows(), |a, b| a.requirement().cmp(b.requirement()))?;
+            }
         }
         ordered(&self.demands)?;
         for demand in &self.demands {

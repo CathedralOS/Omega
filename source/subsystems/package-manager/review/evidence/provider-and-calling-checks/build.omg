@@ -1,0 +1,8 @@
+use provider_and_calling_checks_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_provider_and_calling_checks" };
+    _ = builder.tests.group::<|provider_and_calling_checks_test|::ProviderAndCallingChecksTests::run>();
+}

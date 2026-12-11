@@ -287,12 +287,23 @@ impl PackagePolicyServiceMethod {
         {
             return Err("provider method has inconsistent identity, signature, or claims");
         }
+        let mut calling_strictly_ascending = true;
         for (position, calling) in self.calling.iter().enumerate() {
-            if self.calling[..position]
-                .iter()
-                .any(|previous| previous.abi == calling.abi)
-            {
-                return Err("provider method repeats an exact declaration ABI application");
+            if position > 0 {
+                let previous_abi = &self.calling[position - 1].abi;
+                if calling_strictly_ascending && previous_abi < &calling.abi {
+                    // Strictly ascending ABI keys guarantee uniqueness in O(1).
+                } else if previous_abi == &calling.abi {
+                    return Err("provider method repeats an exact declaration ABI application");
+                } else {
+                    calling_strictly_ascending = false;
+                    if self.calling[..position]
+                        .iter()
+                        .any(|previous| previous.abi == calling.abi)
+                    {
+                        return Err("provider method repeats an exact declaration ABI application");
+                    }
+                }
             }
             calling.validate_for_service(self)?;
             if calling.target.profile.backend_profile() != target
@@ -330,13 +341,24 @@ pub(crate) fn validate_service_methods(
     if methods.is_empty() {
         return Err("service schema has no declared methods");
     }
-    for (index, method) in methods.iter().enumerate() {
+    let mut requirements_strictly_ascending = true;
+    for (method_index, method) in methods.iter().enumerate() {
         method.validate_service_structure(schema, target)?;
-        if methods[..index]
-            .iter()
-            .any(|prior| prior.requirement == method.requirement)
-        {
-            return Err("service schema repeats an exact requirement");
+        if method_index > 0 {
+            let previous_requirement = &methods[method_index - 1].requirement;
+            if requirements_strictly_ascending && previous_requirement < &method.requirement {
+                // Strictly ascending requirements guarantee uniqueness in O(1).
+            } else if previous_requirement == &method.requirement {
+                return Err("service schema repeats an exact requirement");
+            } else {
+                requirements_strictly_ascending = false;
+                if methods[..method_index]
+                    .iter()
+                    .any(|prior| prior.requirement == method.requirement)
+                {
+                    return Err("service schema repeats an exact requirement");
+                }
+            }
         }
     }
     Ok(())

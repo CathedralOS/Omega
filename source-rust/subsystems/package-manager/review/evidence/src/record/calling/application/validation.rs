@@ -12,7 +12,8 @@ use crate::record::{
     PackagePolicyTypeParameterKind, PackageReviewBoundaryShapeClass,
 };
 use application_identity::callback_declarations::BOUNDARY_CALLBACK_CAPACITY;
-use application_identity::type_identity::encoding::{CoordinateTag, atom, compound};
+use application_identity::type_identity::encoding::CoordinateTag;
+use application_identity::type_identity::vocabulary::Spelled;
 
 impl PackagePolicyCallingPlan {
     pub(crate) fn lifetime_scope(&self) -> Result<(u32, u32), &'static str> {
@@ -107,29 +108,45 @@ impl PackagePolicyCallingPlan {
         }
         // Dispatch uses the ordinary type identities in the method census.
         // The exact-owner semantic signature is checked separately.
-        let parameters = method
+        let parameter_count = method
+            .signature
+            .parameters
+            .len()
+            .min(method.parameter_type_identities.len());
+        let parameter_tag = CoordinateTag::Parameter.spelling();
+        let mutable_tag = CoordinateTag::Mutable.spelling();
+        let const_tag = CoordinateTag::Const.spelling();
+        let per_parameter_overhead = parameter_tag.len() + mutable_tag.len() + const_tag.len() + 14;
+        let capacity = method
+            .parameter_type_identities
+            .iter()
+            .take(parameter_count)
+            .map(|type_identity| type_identity.len() + per_parameter_overhead)
+            .sum();
+        let mut parameters = String::with_capacity(capacity);
+        for (parameter_index, (parameter, type_identity)) in method
             .signature
             .parameters
             .iter()
             .zip(&method.parameter_type_identities)
-            .map(|(parameter, type_identity)| {
-                compound(
-                    CoordinateTag::Parameter,
-                    [
-                        atom(
-                            CoordinateTag::Mutable,
-                            if parameter.is_mutable { "yes" } else { "no" },
-                        ),
-                        atom(
-                            CoordinateTag::Const,
-                            if parameter.is_const { "yes" } else { "no" },
-                        ),
-                        type_identity.clone(),
-                    ],
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+            .enumerate()
+        {
+            if parameter_index > 0 {
+                parameters.push(',');
+            }
+            parameters.push_str(parameter_tag);
+            parameters.push('(');
+            parameters.push_str(mutable_tag);
+            parameters.push('(');
+            parameters.push_str(if parameter.is_mutable { "yes" } else { "no" });
+            parameters.push_str("),");
+            parameters.push_str(const_tag);
+            parameters.push('(');
+            parameters.push_str(if parameter.is_const { "yes" } else { "no" });
+            parameters.push_str("),");
+            parameters.push_str(type_identity);
+            parameters.push(')');
+        }
         let Some(result_dispatch) = self
             .requirement
             .extract_named_callable_result_dispatch(&self.abi.requirement_identity, &parameters)
@@ -179,13 +196,26 @@ impl PackagePolicyCallingPlan {
         }
         shapes::validate(self)?;
         let mut semantic_native_counts = [0u16; 256];
+        let mut names_strictly_ascending = true;
         for (ordinal, parameter) in self.native_parameters.iter().enumerate() {
-            if parameter.name.is_empty()
-                || self.native_parameters[..ordinal]
-                    .iter()
-                    .any(|prior| prior.name == parameter.name)
-            {
+            if parameter.name.is_empty() {
                 return Err("calling native names are empty or repeated");
+            }
+            if ordinal > 0 {
+                let previous_name = &self.native_parameters[ordinal - 1].name;
+                if names_strictly_ascending && previous_name < &parameter.name {
+                    // Strictly ascending prefix guarantees uniqueness in O(1).
+                } else if previous_name == &parameter.name {
+                    return Err("calling native names are empty or repeated");
+                } else {
+                    names_strictly_ascending = false;
+                    if self.native_parameters[..ordinal]
+                        .iter()
+                        .any(|prior| prior.name == parameter.name)
+                    {
+                        return Err("calling native names are empty or repeated");
+                    }
+                }
             }
             let placement = &self.physical.parameters[ordinal];
             let (byte_size, alignment) = match parameter.origin {
