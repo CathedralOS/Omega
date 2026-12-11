@@ -95,17 +95,25 @@ impl<'a> Paths<'a> {
         })
     }
 
-    pub(super) fn path(
+    pub(super) fn path_at(
         &self,
+        start: usize,
         key: &PackageKey,
         budget: &mut Budget,
     ) -> Result<PackagePolicyDependencyPath, Error> {
         let packages = self.subject.packages();
-        let mut current = packages
-            .binary_search_by(|package| package.key().cmp(key))
-            .map_err(|_| Error::InvalidSourcePath {
-                package: Box::new(key.clone()),
-            })?;
+        let mut current = if packages
+            .get(start)
+            .is_some_and(|package| package.key() == key)
+        {
+            start
+        } else {
+            packages
+                .binary_search_by(|package| package.key().cmp(key))
+                .map_err(|_| Error::InvalidSourcePath {
+                    package: Box::new(key.clone()),
+                })?
+        };
         if current == self.root {
             return Ok(PackagePolicyDependencyPath {
                 root: self.root_identity,

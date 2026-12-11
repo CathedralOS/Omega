@@ -16,6 +16,7 @@ use crate::review::CompilerIssuedPackageReview;
 pub(super) fn packages(
     accepted: Option<&PackageLockTarget>,
     source: &CanonicalSourceClosureSubject,
+    new_roster: &PackageOccurrenceRoster,
     reviews: &[&CompilerIssuedPackageReview],
     budget: &mut Budget,
     context: &mut wire::crypto::blake3::Hasher,
@@ -27,7 +28,6 @@ pub(super) fn packages(
     let old_roster = accepted
         .map(|old| PackageOccurrenceRoster::derive(old.source()))
         .transpose()?;
-    let new_roster = PackageOccurrenceRoster::derive(source)?;
     let old_sources = accepted.map_or(&[][..], |old| old.source().packages());
     let new_sources = source.packages();
     let mut shared_count = 0usize;
@@ -111,7 +111,6 @@ pub(super) fn packages(
             for row in retained {
                 budget.context(row.canonical_text().len())?;
             }
-            let old_rows = retained.to_vec();
             let new_rows = review
                 .map(|value| projection::rows(key, value.policy(), budget))
                 .transpose()?
@@ -122,7 +121,7 @@ pub(super) fn packages(
                 context,
                 key,
                 baseline_context,
-                &old_rows,
+                retained,
                 review,
                 &new_rows,
             );
@@ -134,7 +133,7 @@ pub(super) fn packages(
                         || !review.policy().representation().demands().is_empty()
                 });
             merge::append_rows(
-                old_rows,
+                retained,
                 new_rows,
                 old.is_some(),
                 baseline_context,
@@ -148,10 +147,12 @@ pub(super) fn packages(
                 old_paths
                     .as_ref()
                     .expect("old package has paths")
-                    .path(key, budget)
+                    .path_at(old_index, key, budget)
             })
             .transpose()?;
-        let candidate_path = new.map(|_| new_paths.path(key, budget)).transpose()?;
+        let candidate_path = new
+            .map(|_| new_paths.path_at(new_index, key, budget))
+            .transpose()?;
         budget.key(key)?;
         let source_changed =
             old.map(|value| value.resolution()) != new.map(|value| value.resolution());

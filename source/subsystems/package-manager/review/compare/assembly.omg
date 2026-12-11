@@ -14,6 +14,18 @@ public const BROKEN_CONTRACT_NONE: u8 = 0u8;
 public const BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY: u8 = 1u8;
 public const BROKEN_CONTRACT_APPLICATION_ACTIVATION: u8 = 2u8;
 
+public const PACKAGE_INDEX_ABSENT: u64 = 18446744073709551615u64;
+
+public data AlignedPackagePair [copy] {
+    old_package_index: u64;
+    new_package_index: u64;
+}
+
+data FlagPair [copy] {
+    audit_recommended: bool;
+    requires_decision: bool;
+}
+
 public data PackageChangeSummary [copy] {
     source_changed: bool;
     source_association_changed: bool;
@@ -103,6 +115,100 @@ public machine count_sorted_package_union(
     }
 }
 
+// Mirrors `assembly.rs` sorted package union alignment with direct O(1) old/new
+// package indices (passed directly to `Paths::path_at` without re-searching).
+public machine align_sorted_package_union(
+    old_digests: @[[u8; 32]],
+    new_digests: @[[u8; 32]],
+    aligned_out: @mutable [AlignedPackagePair]
+) -> u64 {
+    match old_digests.length <= |lim|::U64_MAX - new_digests.length {
+        false -> 0u64,
+        _ -> align_loop(old_digests, new_digests, 0u64, 0u64, 0u64, old_digests.length + new_digests.length, aligned_out)
+    }
+
+    machine align_loop(
+        old_digests: @[[u8; 32]],
+        new_digests: @[[u8; 32]],
+        old_index: u64,
+        new_index: u64,
+        written_count: u64,
+        remaining_steps: u64,
+        aligned_out: @mutable [AlignedPackagePair]
+    ) -> u64
+        requires old_index <= old_digests.length
+        requires new_index <= new_digests.length
+        requires written_count <= aligned_out.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && written_count < aligned_out.length && (old_index < old_digests.length || new_index < new_digests.length) {
+            true ->
+                match old_index < old_digests.length && new_index < new_digests.length {
+                    true -> {
+                        let cmp: i8 = |rep|::digest32_cmp(@old_digests[old_index], @new_digests[new_index]);
+                        match cmp < 0i8 {
+                            true -> {
+                                aligned_out[written_count] = AlignedPackagePair {
+                                    old_package_index: old_index,
+                                    new_package_index: PACKAGE_INDEX_ABSENT
+                                };
+                                align_loop(old_digests, new_digests, old_index + 1u64, new_index, written_count + 1u64, remaining_steps - 1u64, aligned_out)
+                            },
+                            _ ->
+                                match cmp > 0i8 {
+                                    true -> {
+                                        aligned_out[written_count] = AlignedPackagePair {
+                                            old_package_index: PACKAGE_INDEX_ABSENT,
+                                            new_package_index: new_index
+                                        };
+                                        align_loop(
+                                            old_digests,
+                                            new_digests,
+                                            old_index,
+                                            new_index + 1u64,
+                                            written_count + 1u64,
+                                            remaining_steps - 1u64,
+                                            aligned_out
+                                        )
+                                    },
+                                    _ -> {
+                                        aligned_out[written_count] = AlignedPackagePair { old_package_index: old_index, new_package_index: new_index };
+                                        align_loop(
+                                            old_digests,
+                                            new_digests,
+                                            old_index + 1u64,
+                                            new_index + 1u64,
+                                            written_count + 1u64,
+                                            remaining_steps - 1u64,
+                                            aligned_out
+                                        )
+                                    }
+                                }
+                        }
+                    },
+                    _ ->
+                        match old_index < old_digests.length {
+                            true -> {
+                                aligned_out[written_count] = AlignedPackagePair {
+                                    old_package_index: old_index,
+                                    new_package_index: PACKAGE_INDEX_ABSENT
+                                };
+                                align_loop(old_digests, new_digests, old_index + 1u64, new_index, written_count + 1u64, remaining_steps - 1u64, aligned_out)
+                            },
+                            _ -> {
+                                aligned_out[written_count] = AlignedPackagePair {
+                                    old_package_index: PACKAGE_INDEX_ABSENT,
+                                    new_package_index: new_index
+                                };
+                                align_loop(old_digests, new_digests, old_index, new_index + 1u64, written_count + 1u64, remaining_steps - 1u64, aligned_out)
+                            }
+                        }
+                },
+            _ -> written_count
+        }
+    }
+}
+
 // Mirrors `assembly.rs:129-168` and `compare.rs::PackagePolicyPackageChange::requires_decision`.
 public machine classify_package_change(
     has_accepted_baseline: bool,
@@ -114,65 +220,49 @@ public machine classify_package_change(
     diff_rows: @[|mrg|::PolicyRowChangeRecord]
 ) -> PackageChangeSummary {
     let audit_present: bool = has_slack_or_repr_demands || any_candidate_audit(candidate_rows, 0u64);
-    let diff_audit: bool = any_diff_audit(diff_rows, 0u64);
-    let diff_decision: bool = any_diff_decision(diff_rows, 0u64);
-    let audit_rec: bool = audit_present || diff_audit || (has_accepted_baseline && (source_changed || source_association_changed || occurrence_contexts_changed));
+    let diff_flags: FlagPair = scan_diff_flags(diff_rows, 0u64, false, false);
+    let audit_rec: bool = audit_present || diff_flags.audit_recommended || (has_accepted_baseline && (source_changed || source_association_changed
+        || occurrence_contexts_changed));
     PackageChangeSummary {
         source_changed: source_changed,
         source_association_changed: source_association_changed,
         occurrence_contexts_changed: occurrence_contexts_changed,
         audit_recommended: audit_rec,
-        requires_decision: diff_decision
+        requires_decision: diff_flags.requires_decision
     }
 
     machine any_candidate_audit(
         rows: @[|mrg|::AcceptanceRowRecord],
-        i: u64
+        row_index: u64
     ) -> bool
-        requires i <= rows.length
-        terminates by rows.length - i
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
+        transition row_index < rows.length {
             true ->
-                match rows[i].audit_recommended_when_present {
+                match rows[row_index].audit_recommended_when_present {
                     true -> true,
-                    _ -> any_candidate_audit(rows, i + 1u64)
+                    _ -> any_candidate_audit(rows, row_index + 1u64)
                 },
             _ -> false
         }
     }
 
-    machine any_diff_audit(
+    machine scan_diff_flags(
         rows: @[|mrg|::PolicyRowChangeRecord],
-        i: u64
-    ) -> bool
-        requires i <= rows.length
-        terminates by rows.length - i
+        row_index: u64,
+        audit_seen: bool,
+        decision_seen: bool
+    ) -> FlagPair
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
-            true ->
-                match rows[i].audit_recommended {
-                    true -> true,
-                    _ -> any_diff_audit(rows, i + 1u64)
-                },
-            _ -> false
-        }
-    }
-
-    machine any_diff_decision(
-        rows: @[|mrg|::PolicyRowChangeRecord],
-        i: u64
-    ) -> bool
-        requires i <= rows.length
-        terminates by rows.length - i
-    {
-        transition i < rows.length {
-            true ->
-                match rows[i].requires_decision {
-                    true -> true,
-                    _ -> any_diff_decision(rows, i + 1u64)
-                },
-            _ -> false
+        transition row_index < rows.length && !(audit_seen && decision_seen) {
+            true -> scan_diff_flags(rows, row_index + 1u64, audit_seen || rows[row_index].audit_recommended, decision_seen || rows[row_index].requires_decision),
+            _ -> FlagPair {
+                    audit_recommended: audit_seen,
+                    requires_decision: decision_seen
+                }
         }
     }
 }
@@ -192,46 +282,35 @@ public machine summarize_change_set(
     let root_key_changed: bool = has_baseline && |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
     let root_changed: bool = root_key_changed || (has_baseline && old_role != new_role);
     let broken_contract: u8 = detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role);
-    let pkg_decision: bool = any_pkg_decision(packages, 0u64);
-    let pkg_audit: bool = any_pkg_audit(packages, 0u64);
+    let pkg_flags: FlagPair = scan_package_flags(packages, 0u64, false, false);
     ChangeSetSummary {
         root_changed: root_changed,
         broken_root_role_contract: broken_contract,
-        requires_decision: broken_contract != BROKEN_CONTRACT_NONE || replacement_count > 0u64 || pkg_decision,
-        audit_recommended: source_subject_changed || pkg_audit
+        requires_decision: broken_contract != BROKEN_CONTRACT_NONE || replacement_count > 0u64 || pkg_flags.requires_decision,
+        audit_recommended: source_subject_changed || pkg_flags.audit_recommended
     }
 
-    machine any_pkg_decision(
+    machine scan_package_flags(
         pkgs: @[PackageChangeSummary],
-        i: u64
-    ) -> bool
-        requires i <= pkgs.length
-        terminates by pkgs.length - i
+        package_index: u64,
+        audit_seen: bool,
+        decision_seen: bool
+    ) -> FlagPair
+        requires package_index <= pkgs.length
+        terminates by pkgs.length - package_index
     {
-        transition i < pkgs.length {
+        transition package_index < pkgs.length && !(audit_seen && decision_seen) {
             true ->
-                match pkgs[i].requires_decision {
-                    true -> true,
-                    _ -> any_pkg_decision(pkgs, i + 1u64)
-                },
-            _ -> false
-        }
-    }
-
-    machine any_pkg_audit(
-        pkgs: @[PackageChangeSummary],
-        i: u64
-    ) -> bool
-        requires i <= pkgs.length
-        terminates by pkgs.length - i
-    {
-        transition i < pkgs.length {
-            true ->
-                match pkgs[i].audit_recommended {
-                    true -> true,
-                    _ -> any_pkg_audit(pkgs, i + 1u64)
-                },
-            _ -> false
+                scan_package_flags(
+                    pkgs,
+                    package_index + 1u64,
+                    audit_seen || pkgs[package_index].audit_recommended,
+                    decision_seen || pkgs[package_index].requires_decision
+                ),
+            _ -> FlagPair {
+                    audit_recommended: audit_seen,
+                    requires_decision: decision_seen
+                }
         }
     }
 }

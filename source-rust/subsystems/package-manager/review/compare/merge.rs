@@ -12,7 +12,7 @@ use crate::lock::{PackageAcceptanceRow, PackageCheckedContext};
 use std::cmp::Ordering;
 
 pub(super) fn append_rows(
-    baseline: Vec<PackageAcceptanceRow>,
+    baseline: &[PackageAcceptanceRow],
     candidate: Vec<PackageAcceptanceRow>,
     existing_package: bool,
     baseline_context: Option<PackageCheckedContext>,
@@ -23,7 +23,7 @@ pub(super) fn append_rows(
     let occurrence_changed = baseline_context != candidate_context;
     let mut count = 0usize;
     let mut bytes = 0usize;
-    walk(&baseline, &candidate, |old, new| {
+    walk(baseline, &candidate, |old, new| {
         if old == new && !occurrence_changed {
             return Ok(());
         }
@@ -36,26 +36,27 @@ pub(super) fn append_rows(
         Ok(())
     })?;
     budget.changed(count, bytes)?;
+    if count == 0 {
+        return Ok(());
+    }
     super::limits::reserve(&mut *result, count)?;
-    let mut old = baseline.into_iter().peekable();
+    let mut old = baseline.iter().peekable();
     let mut new = candidate.into_iter().peekable();
     while old.peek().is_some() || new.peek().is_some() {
-        let order = compare(old.peek(), new.peek());
+        let order = compare(old.peek().copied(), new.peek());
         let previous = if order.is_gt() { None } else { old.next() };
         let current = if order.is_lt() { None } else { new.next() };
-        if previous == current && !occurrence_changed {
+        if previous == current.as_ref() && !occurrence_changed {
             continue;
         }
-        let change = match (&previous, &current) {
+        let change = match (previous, &current) {
             (None, Some(_)) => PackagePolicyChangeKind::Added,
             (Some(_), None) => PackagePolicyChangeKind::Removed,
             (Some(_), Some(_)) => PackagePolicyChangeKind::Changed,
             (None, None) => unreachable!("row union contains one side"),
         };
         let requires_decision = if existing_package {
-            previous
-                .as_ref()
-                .is_some_and(PackageAcceptanceRow::update_requires_decision)
+            previous.is_some_and(PackageAcceptanceRow::update_requires_decision)
                 || current
                     .as_ref()
                     .is_some_and(PackageAcceptanceRow::update_requires_decision)
@@ -65,15 +66,14 @@ pub(super) fn append_rows(
                 .is_some_and(PackageAcceptanceRow::initial_requires_decision)
         };
         let audit_recommended = previous
-            .as_ref()
             .is_some_and(PackageAcceptanceRow::audit_recommended_on_change)
             || current
                 .as_ref()
                 .is_some_and(PackageAcceptanceRow::audit_recommended_on_change);
         result.push(PackagePolicyRowChange {
-            baseline_context: previous.as_ref().and(baseline_context),
+            baseline_context: previous.and(baseline_context),
             candidate_context: current.as_ref().and(candidate_context),
-            baseline: previous,
+            baseline: previous.cloned(),
             candidate: current,
             change,
             requires_decision,

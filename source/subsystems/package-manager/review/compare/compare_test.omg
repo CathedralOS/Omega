@@ -495,6 +495,23 @@ public machine test_package_union_root_role_breaks_and_change_summary(
     bufs.new_pkgs[3u64] = make_digest(5u8);
     assert_true(|asm|::count_sorted_package_union(@bufs.old_pkgs[0u64..3u64], @bufs.new_pkgs[0u64..4u64]) == 5u64);
 
+    // Direct-index union alignment matches {1: (0,ABSENT), 2: (1,0), 3: (ABSENT,1), 4: (2,2), 5: (ABSENT,3)}.
+    mutable aligned: [|asm|::AlignedPackagePair; 6] = [
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 },
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 },
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 },
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 },
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 },
+        |asm|::AlignedPackagePair { old_package_index: 0u64, new_package_index: 0u64 }
+    ];
+    let aligned_count: u64 = |asm|::align_sorted_package_union(@bufs.old_pkgs[0u64..3u64], @bufs.new_pkgs[0u64..4u64], @mutable aligned[..]);
+    assert_true(aligned_count == 5u64);
+    assert_true(aligned[0u64].old_package_index == 0u64 && aligned[0u64].new_package_index == |asm|::PACKAGE_INDEX_ABSENT);
+    assert_true(aligned[1u64].old_package_index == 1u64 && aligned[1u64].new_package_index == 0u64);
+    assert_true(aligned[2u64].old_package_index == |asm|::PACKAGE_INDEX_ABSENT && aligned[2u64].new_package_index == 1u64);
+    assert_true(aligned[3u64].old_package_index == 2u64 && aligned[3u64].new_package_index == 2u64);
+    assert_true(aligned[4u64].old_package_index == |asm|::PACKAGE_INDEX_ABSENT && aligned[4u64].new_package_index == 3u64);
+
     let root_a: [u8; 32] = make_digest(1u8);
     let root_b: [u8; 32] = make_digest(2u8);
     assert_true(|asm|::detect_root_role_contract_break(true, @root_a, @root_a, |asm|::ROLE_PACKAGE, |asm|::ROLE_APPLICATION) == |asm|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);

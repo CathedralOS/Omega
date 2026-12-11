@@ -173,13 +173,21 @@ pub(crate) fn compare_package_policy_changes(
     let source =
         CanonicalSourceClosureSubject::from_resolved(candidate_sources, budget.subject_limits())
             .map_err(PackagePolicyChangeError::SourceSubject)?;
-    let reviews = projection::candidate(candidate, candidate_sources, &source, &mut budget)?;
+    let (reviews, candidate_roster) =
+        projection::candidate(candidate, candidate_sources, &source, &mut budget)?;
     budget.context(source.canonical_bytes().len())?;
     if let Some(old) = accepted {
         budget.context(old.source().canonical_bytes().len())?;
     }
     let mut context = fingerprints::context(accepted, &source);
-    let mut packages = assembly::packages(accepted, &source, &reviews, &mut budget, &mut context)?;
+    let mut packages = assembly::packages(
+        accepted,
+        &source,
+        &candidate_roster,
+        &reviews,
+        &mut budget,
+        &mut context,
+    )?;
     let fingerprint = PackagePolicyChangeFingerprint(context.finalize().into());
     for package in &mut packages {
         fingerprints::finish_package(fingerprint, package);
