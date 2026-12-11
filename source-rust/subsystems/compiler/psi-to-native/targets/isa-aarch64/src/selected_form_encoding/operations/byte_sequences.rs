@@ -184,9 +184,14 @@ pub(in crate::selected_form_encoding) fn try_encode(
     operands: &[RegisterViewId],
 ) -> Option<Result<Encoded, Error>> {
     let (bytes, reads, mem) = match kind {
-        Kind::CopyBytes => {
+        Kind::CopyBytes | Kind::StreamingCopy => {
+            let family = if kind == Kind::StreamingCopy {
+                Fam::StreamingCopy
+            } else {
+                Fam::CopyBytes
+            };
             let [src, dst, count, cur, byte] =
-                match request_registers::<5>(physical, alternative, Fam::CopyBytes, operands, 3) {
+                match request_registers::<5>(physical, alternative, family, operands, 3) {
                     Ok(r) => r,
                     Err(e) => return Some(Err(e)),
                 };
@@ -214,8 +219,32 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 enc::cmp_reg(cur, count),              // 15: cur vs count
                 enc::b_cond(enc::NE, -4),              // 16: if cur != count -> byte_loop (12)
             ];
+            let bytes = if kind == Kind::StreamingCopy {
+                let pair_word = |base, pointer: u8, scaled_offset: u32| {
+                    base | (scaled_offset << 15)
+                        | (u32::from(cur) << 10)
+                        | (u32::from(pointer) << 5)
+                        | u32::from(byte)
+                };
+                let prefix = [
+                    enc::rri12(0xf100_0000, enc::ZR, count, 16),
+                    enc::b_cond(enc::EQ, 5), // 1 -> 6
+                    enc::rri12(0xf100_0000, enc::ZR, count, 32),
+                    enc::b_cond(enc::NE, 6), // 3 -> 9 (ordinary copy)
+                    pair_word(0xa940_0000, src, 2),
+                    pair_word(0xa800_0000, dst, 2),
+                    pair_word(0xa940_0000, src, 0),
+                    pair_word(0xa800_0000, dst, 0),
+                    0x1400_0012, // 8 -> 26 (end)
+                ];
+                let mut bytes = enc::to_bytes(&prefix);
+                bytes.extend(enc::to_bytes(&words));
+                bytes
+            } else {
+                enc::to_bytes(&words)
+            };
             (
-                enc::to_bytes(&words),
+                bytes,
                 3,
                 MemEff::CopyBytesV1 {
                     source_pointer_operand: 0,

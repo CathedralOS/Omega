@@ -1222,8 +1222,34 @@ fn fence_event_identity_keeps_target_mask_and_authority_separate() {
         assert!(contract.clobbers.is_empty() && contract.operands.is_empty());
         assert_eq!(contract.target, kind.target());
     }
-    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x506), None);
+    assert_eq!(AsmRegisterOperation::from_catalog_tag(0x509), None);
     for option in ["ish", "osh", "nsh", "0", "", "SY"] {
         assert_eq!(AsmFenceKind::from_aarch64_option(option), None);
+    }
+}
+
+#[test]
+fn cpu_hint_event_tags_are_portable_and_authority_free() {
+    use super::AsmRegisterOperation;
+
+    for (tag, operation) in [
+        (0x506, AsmRegisterOperation::CpuPause),
+        (
+            0x507,
+            AsmRegisterOperation::PrefetchRead { streaming: false },
+        ),
+        (
+            0x508,
+            AsmRegisterOperation::PrefetchRead { streaming: true },
+        ),
+    ] {
+        assert_eq!(operation.catalog_tag(), tag);
+        assert_eq!(AsmRegisterOperation::from_catalog_tag(tag), Some(operation));
+        assert_eq!(
+            operation.target_applicability(),
+            AsmTargetApplicability::Any
+        );
+        assert!(!operation.requires_service_authority());
+        assert!(operation.result_carrier().is_none());
     }
 }

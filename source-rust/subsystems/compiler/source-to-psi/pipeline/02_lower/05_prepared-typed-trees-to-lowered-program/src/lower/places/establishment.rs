@@ -286,6 +286,7 @@ impl<'a> Lowering<'a> {
                         operation,
                         None,
                         OperationKind::StoreStructuralField {
+                            streaming: false,
                             disposition: StructuralStoreDisposition::ReplaceDiscardable,
                             destination: root,
                             path,

@@ -285,19 +285,31 @@ impl<'a> AuthorityGraph<'a> {
                             port_value,
                             operation,
                         } => {
-                            if !matches!(
-                                (
-                                    register_operation.target_applicability(),
-                                    self.target_profile.native_target().architecture
-                                ),
-                                (
-                                    RegisterTargetApplicability::Aarch64,
-                                    target::Architecture::Aarch64
-                                ) | (
-                                    RegisterTargetApplicability::X86_64,
-                                    target::Architecture::X86_64
+                            let target_architecture =
+                                self.target_profile.native_target().architecture;
+                            let portable_cpu_hint = matches!(
+                                register_operation,
+                                terminal_psi::RegisterOperation::CpuPause
+                                    | terminal_psi::RegisterOperation::PrefetchRead { .. }
+                            ) && matches!(
+                                target_architecture,
+                                target::Architecture::X86_64 | target::Architecture::Aarch64
+                            );
+                            if !portable_cpu_hint
+                                && !matches!(
+                                    (
+                                        register_operation.target_applicability(),
+                                        target_architecture,
+                                    ),
+                                    (
+                                        RegisterTargetApplicability::Aarch64,
+                                        target::Architecture::Aarch64
+                                    ) | (
+                                        RegisterTargetApplicability::X86_64,
+                                        target::Architecture::X86_64
+                                    )
                                 )
-                            ) {
+                            {
                                 let architecture = register_operation
                                     .target_applicability()
                                     .architecture_name();

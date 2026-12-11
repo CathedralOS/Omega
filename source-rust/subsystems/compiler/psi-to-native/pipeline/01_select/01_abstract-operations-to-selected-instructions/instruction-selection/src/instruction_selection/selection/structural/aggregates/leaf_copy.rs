@@ -657,6 +657,7 @@ pub(crate) fn reseat(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StoreStructuralField {
+        streaming,
         destination,
         path,
         field,
@@ -815,18 +816,24 @@ pub(crate) fn reseat(
     let Some(home) = home else {
         return copy_from_fragments(source, row, value, destination, 0, *shape, &[], builder);
     };
-    copy_bytes(
-        builder,
-        row,
-        CopyEnd {
-            place: *value,
-            pointer: home,
-            byte_offset: 0,
-            elements: &[],
-        },
-        destination,
-        shape.byte_size,
-    )
+    let from = CopyEnd {
+        place: *value,
+        pointer: home,
+        byte_offset: 0,
+        elements: &[],
+    };
+    if *streaming && builder.constraints.keys.streaming_copy.is_some() {
+        return super::super::byte_copy::bulk(
+            builder,
+            crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+            provenance(row),
+            from,
+            destination,
+            shape.byte_size,
+            true,
+        );
+    }
+    copy_bytes(builder, row, from, destination, shape.byte_size)
 }
 
 pub(crate) use super::super::byte_copy::CopyEnd;

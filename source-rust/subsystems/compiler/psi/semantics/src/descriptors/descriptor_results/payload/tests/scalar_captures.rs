@@ -157,6 +157,7 @@ fn sequence_capture_module() -> TerminalModule {
             OperationId::new(4).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(3).unwrap(),
                 path: Vec::new(),
@@ -1062,6 +1063,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             OperationId::new(2).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(1).unwrap(),
                 path: vec![StructuralPathSegment::Referent],
@@ -1173,6 +1175,7 @@ fn stored_sequence_reference_capture_keeps_the_referent_live() {
             OperationId::new(operation).unwrap(),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: PlaceId::new(1).unwrap(),
                 path,

@@ -1,0 +1,20 @@
+use {omega}/language/core/hardware/cache_memory.omg as hints;
+
+// Request a read prefetch with temporal locality.
+public machine prefetch_read_t0(
+    source: @[u8]
+) {
+    |hints|::prefetch_read_t0(source);
+}
+
+// Request a read prefetch for a streaming access.
+public machine prefetch_read_nta(
+    source: @[u8]
+) {
+    |hints|::prefetch_read_nta(source);
+}
+
+// Hint that the current thread is waiting in a spin loop.
+public machine cpu_pause() {
+    |hints|::cpu_pause();
+}

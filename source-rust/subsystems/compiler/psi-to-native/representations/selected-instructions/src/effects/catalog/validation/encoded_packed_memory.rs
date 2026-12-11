@@ -596,8 +596,10 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::CopyBytes
-            && declaration.memory == crate::MachineMemoryEffect::CopyBytesV1
+        ) if matches!(
+            declaration.semantic,
+            MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy
+        ) && declaration.memory == crate::MachineMemoryEffect::CopyBytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1, 2]

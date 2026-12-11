@@ -1324,7 +1324,10 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                 expression(end, false, sites);
             }
         }
-        ExpressionKind::PackedInteger {
+        ExpressionKind::CpuHint {
+            operands: elements, ..
+        }
+        | ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {

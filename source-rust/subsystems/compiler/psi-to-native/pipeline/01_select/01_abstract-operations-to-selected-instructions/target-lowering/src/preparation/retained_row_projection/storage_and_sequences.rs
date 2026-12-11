@@ -191,6 +191,7 @@ fn retained_storage_copies_stores_and_tag_tests_project_without_bodies() {
     assert!(project_structural_leaf_copy(machine(), facts, &foreign).is_err());
 
     let store = TargetUnitOperation::StoreStructuralField {
+        streaming: false,
         psi_operation: op(2),
         destination: abstract_operations::StructuralWindowRoot::Parameter(parameter(ty(1))),
         path,

@@ -12,6 +12,7 @@ macro_rules! bundled_library_files {
             CoreAssemblyPackedInteger => "core/hardware/assembly_packed_integer.omg",
             CoreAtomic => "core/concurrency/atomic.omg",
             CoreByteObservation => "core/collections/byte_observation.omg",
+            CoreCacheMemory => "core/hardware/cache_memory.omg",
             CoreCodeLayout => "core/hardware/code_layout.omg",
             CoreCodeSegment => "core/hardware/code_segment.omg",
             CoreContent => "core/memory/content.omg",

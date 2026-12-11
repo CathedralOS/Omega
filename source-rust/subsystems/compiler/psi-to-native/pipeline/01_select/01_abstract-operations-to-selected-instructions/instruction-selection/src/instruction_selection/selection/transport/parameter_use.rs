@@ -35,6 +35,9 @@ pub(crate) fn referent_used(
         })
         || source.instructions()
             .any(|row| match &row.kind {
+                LegalizedScalarInstructionKind::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. }, ..
+                } => *source == place,
                 LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
                 | LegalizedScalarInstructionKind::ByteSequenceSubslice { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewSubslice { source, .. }

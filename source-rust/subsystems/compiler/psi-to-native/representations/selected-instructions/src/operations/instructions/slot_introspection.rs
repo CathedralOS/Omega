@@ -453,6 +453,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
         | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
         | SelectedInstructionKind::CopyBytes
+        | SelectedInstructionKind::StreamingCopy
         | SelectedInstructionKind::ZeroBytes
         | SelectedInstructionKind::LoadEncodedScalar
         | SelectedInstructionKind::StoreEncodedScalar

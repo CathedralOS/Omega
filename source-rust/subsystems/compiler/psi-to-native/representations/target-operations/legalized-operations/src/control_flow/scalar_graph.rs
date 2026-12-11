@@ -946,6 +946,7 @@ pub enum LegalizedScalarInstructionKind {
         indices: Vec<LegalizedRuntimeIndexOperand>, // Resolved operands for `RuntimeIndex` segments in path order.
     },
     StoreStructuralField {
+        streaming: bool,
         destination: operation_operands::structural_stores::StructuralWindowRoot,
         path: Vec<terminal_psi::StructuralPathSegment>,
         field: Option<semantic_vocabulary::StructuralFieldId>,

@@ -897,7 +897,11 @@ fn is_plain_store_with_explicit_writes(
     if is_plain_store_instruction(kind) {
         return true;
     }
-    if kind == SelectedInstructionKind::CopyBytes || is_packed_memory_write_instruction(kind) {
+    if matches!(
+        kind,
+        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+    ) || is_packed_memory_write_instruction(kind)
+    {
         return indices.iter().any(|&idx| {
             matches!(
                 all_accesses[idx].role,

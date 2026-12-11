@@ -265,7 +265,10 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, argument)?;
             }
         }
-        ExpressionKind::PackedInteger {
+        ExpressionKind::CpuHint {
+            operands: elements, ..
+        }
+        | ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {

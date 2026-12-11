@@ -184,13 +184,20 @@ pub(crate) fn encode_store_structural_field(
     writer: &mut Writer,
     destination: PlaceId,
     disposition: StructuralStoreDisposition,
+    streaming: bool,
     path: Vec<StructuralPathSegment>,
     field: Option<StructuralFieldId>,
     value: StructuralArgument,
 ) -> Result<(), CodecError> {
-    writer.u8(match disposition {
-        StructuralStoreDisposition::Vacant => 78,
-        StructuralStoreDisposition::ReplaceDiscardable => 118,
+    writer.u8(match (disposition, streaming) {
+        (StructuralStoreDisposition::Vacant, false) => 78,
+        (StructuralStoreDisposition::ReplaceDiscardable, false) => 118,
+        (StructuralStoreDisposition::ReplaceDiscardable, true) => 157,
+        (StructuralStoreDisposition::Vacant, true) => {
+            return crate::codec_error::malformed(
+                "streaming store must replace discardable storage",
+            );
+        }
     });
     writer.id(destination);
     <Path as Field<_>>::write(writer, &path)?;
@@ -201,9 +208,11 @@ pub(crate) fn encode_store_structural_field(
 pub(crate) fn decode_store_structural_field(
     reader: &mut Reader<'_>,
     disposition: StructuralStoreDisposition,
+    streaming: bool,
 ) -> Result<OperationKind, CodecError> {
     Ok(OperationKind::StoreStructuralField {
         disposition,
+        streaming,
         destination: reader.id("PlaceId")?,
         path: decode_structural_path(reader)?,
         field: OptionalField::read(reader)?,

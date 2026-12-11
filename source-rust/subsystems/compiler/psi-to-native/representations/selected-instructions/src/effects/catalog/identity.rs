@@ -817,6 +817,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedReduceIntReg => 682,
             $enum::PackedReduceFloatReg => 683,
             $enum::CopyBytes => 59,
+            $enum::StreamingCopy => 1904,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,
             $enum::StoreEncodedScalar => 237,
@@ -989,6 +990,8 @@ macro_rules! effect_tag_arms {
             $enum::ControlRegisterWrite => 255,
             $enum::InterruptControl => 256,
             $enum::MemoryFence => 257,
+            $enum::CpuPause => 1902,
+            $enum::PrefetchRead => 1903,
             $enum::InvokeNoNormal => 258,
 
             $enum::AtomicFence => 238,

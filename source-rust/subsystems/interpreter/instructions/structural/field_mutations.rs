@@ -441,7 +441,8 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => StoreStructuralField {
-            disposition, destination, ref path, field, ref value
+            disposition, destination, ref path, field, ref value,
+            ..
         });
         if !matches!(operation.result, terminal_psi::OperationResult::Unit)
             || value.access != StructuralAccess::Owned

@@ -34,6 +34,10 @@ impl AsmRegisterCarrier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum AsmRegisterOperation {
+    CpuPause,
+    PrefetchRead {
+        streaming: bool,
+    },
     ProcessorHalt, // Stop instruction execution until the architecture's admitted wake event.
     SwapGsBase, // Exchange active GS.base and IA32_KERNEL_GS_BASE on x86-64 privilege boundaries.
     InterruptControl(AsmInterruptControlKind),
@@ -77,6 +81,8 @@ impl AsmRegisterOperation {
             Self::SegmentRead(register) => 0x620 | register.code() as u16,
             Self::GlobalDescriptorTable(AsmGlobalDescriptorTableOperation::Store) => 0x600,
             Self::GlobalDescriptorTable(AsmGlobalDescriptorTableOperation::Load) => 0x601,
+            Self::CpuPause => 0x506,
+            Self::PrefetchRead { streaming } => 0x507 + streaming as u16,
             Self::ProcessorHalt => 0x400,
             Self::InterruptControl(AsmInterruptControlKind::Disable) => 0x401,
             Self::InterruptControl(AsmInterruptControlKind::Enable) => 0x402,
@@ -143,6 +149,12 @@ impl AsmRegisterOperation {
                     AsmGlobalDescriptorTableOperation::Load,
                 ));
             }
+            0x506 => return Some(Self::CpuPause),
+            0x507 | 0x508 => {
+                return Some(Self::PrefetchRead {
+                    streaming: tag == 0x508,
+                });
+            }
             0x400 => return Some(Self::ProcessorHalt),
             0x401 => return Some(Self::InterruptControl(AsmInterruptControlKind::Disable)),
             0x402 => return Some(Self::InterruptControl(AsmInterruptControlKind::Enable)),
@@ -206,6 +218,8 @@ impl AsmRegisterOperation {
             self,
             Self::SystemRead(AsmSystemRegister::Rflags)
                 | Self::TimeStampCounterRead
+                | Self::CpuPause
+                | Self::PrefetchRead { .. }
                 | Self::MemoryFence(_)
                 | Self::FxState(_)
         )
@@ -234,11 +248,15 @@ impl AsmRegisterOperation {
             Self::SystemRead(_)
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
+            | Self::CpuPause
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_) => &[],
-            Self::SystemWrite(_) | Self::GlobalDescriptorTable(_) | Self::FxState(_) => &[U64],
+            Self::SystemWrite(_)
+            | Self::GlobalDescriptorTable(_)
+            | Self::FxState(_)
+            | Self::PrefetchRead { .. } => &[U64],
             Self::PortRead | Self::PortRead16 | Self::PortRead32 => &[U16],
             Self::PortWrite => &[U16, U8],
             Self::PortWrite16 => &[U16, U16],
@@ -270,6 +288,7 @@ impl AsmRegisterOperation {
                 register.target_applicability()
             }
             Self::MemoryFence(kind) => kind.target(),
+            Self::CpuPause | Self::PrefetchRead { .. } => AsmTargetApplicability::Any,
             _ => AsmTargetApplicability::X86_64,
         }
     }
@@ -286,10 +305,12 @@ impl AsmRegisterOperation {
             | Self::ModelSpecificRead
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
+            | Self::CpuPause
             | Self::SwapGsBase
             | Self::SoftwareInterrupt(_)
             | Self::InterruptControl(_)
             | Self::MemoryFence(_)
+            | Self::PrefetchRead { .. }
             | Self::ModelSpecificWrite
             | Self::ModelSpecificEntryWrite
             | Self::GlobalDescriptorTable(_)

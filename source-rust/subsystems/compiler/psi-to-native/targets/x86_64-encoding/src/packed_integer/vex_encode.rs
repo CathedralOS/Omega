@@ -87,6 +87,16 @@ impl Instruction {
                 disp,
                 source_xmm,
             } => mem(2, 0x7f, source_xmm, base, disp),
+            Self::VmovntdqStore {
+                base,
+                disp,
+                source_xmm,
+            } => mem(1, 0xe7, source_xmm, base, disp),
+            Self::VmovntpsYmmStore {
+                base,
+                disp,
+                source_ymm,
+            } => mem_256(0, 0x2b, source_ymm, base, disp),
             Self::VmovqLoad {
                 destination_xmm,
                 base,

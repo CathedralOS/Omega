@@ -864,6 +864,16 @@ pub(crate) fn validate_register_access(
     {
         return malformed("register access disagrees with its exact scalar signature");
     }
+    if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = event
+        && !machine
+            .structural_place_type(*source)
+            .and_then(|ty| module.structural_type(ty))
+            .is_some_and(|ty| {
+                matches!(ty.shape, terminal_psi::StructuralTypeShape::ByteSequence(_))
+            })
+    {
+        return malformed("prefetch requires a declared byte-sequence place");
+    }
     if let terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { target, .. } = event
         && module.machine(*target).is_none()
     {

@@ -851,6 +851,7 @@ pub enum SelectedInstructionKind {
     PackedInterleave4U8x16RegsToMem,
     PackedInterleave4U8x8RegsToMem,
     CopyBytes,
+    StreamingCopy,
     ZeroBytes,
     LoadEncodedScalar,
     StoreEncodedScalar,
@@ -1687,6 +1688,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
             | $crate::SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
             | $crate::SelectedInstructionKind::CopyBytes
+            | $crate::SelectedInstructionKind::StreamingCopy
             | $crate::SelectedInstructionKind::ZeroBytes
             | $crate::SelectedInstructionKind::ScanByteSequence { .. }
             | $crate::SelectedInstructionKind::LoadEncodedScalar

@@ -287,6 +287,33 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 0xfb
             }])
         }
+        Operation::PrefetchRead { streaming } => {
+            let &[base] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if base > 15 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::with_capacity(5);
+            if base >= 8 {
+                bytes.push(0x41);
+            }
+            let hint = u8::from(!streaming); // /0 = NTA and /1 = T0.
+            let low_base = base & 7;
+            bytes.extend([0x0f, 0x18, modrm(u8::from(low_base == 5), hint, base)]);
+            match low_base {
+                4 => bytes.push(0x24),
+                5 => bytes.push(0),
+                _ => {}
+            }
+            Ok(bytes)
+        }
+        Operation::CpuPause => {
+            if !regs.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            Ok(vec![0xf3, 0x90])
+        }
         Operation::ProcessorHalt => {
             if !regs.is_empty() {
                 return Err(Error::OperandCountMismatch);

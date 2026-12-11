@@ -931,6 +931,7 @@ fn resolve_unchanged_profile_producer(
                                 path,
                                 field: None,
                                 value,
+                                ..
                             } if *destination == location.root
                                 && path.is_empty()
                                 && value.access == StructuralAccess::Owned

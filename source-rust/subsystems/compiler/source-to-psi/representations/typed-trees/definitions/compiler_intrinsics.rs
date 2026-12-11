@@ -88,6 +88,14 @@ impl TypedTrees {
             )
             .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
+        if let CompilerPrimitive::CpuHint(primitive) = operation
+            && !cache_memory_header(self, machine, primitive)
+        {
+            return Err(Diagnostic::error(
+                "sealed cache operation differs from its loan, array or effect contract",
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
+        }
         if let CompilerPrimitive::NativeBorrow(borrow) = operation
             && !native_borrow_header(self, machine, borrow)
         {
@@ -890,6 +898,82 @@ fn byte_word_access_header(
     } else {
         is_builtin(entry.return_type, word_atom)
     }
+}
+
+fn cache_memory_header(
+    program: &TypedTrees,
+    machine: &Machine,
+    primitive: language_core::sealed_intrinsics::CpuHintPrimitive,
+) -> bool {
+    use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
+    use language_core::ReferenceAccess;
+    use language_core::sealed_intrinsics::CpuHintPrimitive::*;
+    use symbols::BuiltinTypeAtom;
+
+    let (arity, atom, lanes) = match primitive {
+        StoreStreamU8x16 => (2, BuiltinTypeAtom::U8, Some(16)),
+        StoreStreamF32x8 => (2, BuiltinTypeAtom::F32, Some(8)),
+        PrefetchReadT0 | PrefetchReadNta => (1, BuiltinTypeAtom::U8, None),
+        CpuPause => (0, BuiltinTypeAtom::U8, None),
+    };
+    let Some(entry) = pure_runtime_entry(program, machine, arity, 0) else {
+        return false;
+    };
+    let table = &program.type_reference_table;
+    if entry.return_type.is_valid()
+        && (!table.contains_type_reference(entry.return_type)
+            || !matches!(
+                table.type_reference(entry.return_type),
+                TypeReferenceNode::Unit
+            ))
+    {
+        return false;
+    }
+    let Some(formals) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
+    else {
+        return false;
+    };
+    formals.len() == arity
+        && formals.iter().enumerate().all(|(index, formal)| {
+            let writes = index == 0 && arity == 2;
+            let expected_access = if writes {
+                ReferenceAccess::Mutable
+            } else {
+                ReferenceAccess::Shared
+            };
+            if formal.is_const
+                || formal.is_mutable != writes
+                || formal.relevance != language_core::BindingRelevance::Relevant
+                || !table.contains_type_reference(formal.type_reference)
+            {
+                return false;
+            }
+            let TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime: Some(_),
+            } = table.type_reference(formal.type_reference)
+            else {
+                return false;
+            };
+            if *access != expected_access || !table.contains_type_reference(*referee) {
+                return false;
+            }
+            let element = match (table.type_reference(*referee), lanes) {
+                (
+                    TypeReferenceNode::FixedArray {
+                        element_type,
+                        length: FixedArrayLength::Literal(actual),
+                    },
+                    Some(expected),
+                ) if *actual == expected => *element_type,
+                (TypeReferenceNode::Slice { element_type }, None) => *element_type,
+                _ => return false,
+            };
+            table.contains_type_reference(element)
+                && matches!(table.type_reference(element), TypeReferenceNode::Named { symbol, .. }
+                if program.symbols.builtin_type_atom(*symbol) == Some(atom))
+        })
 }
 
 fn packed_integer_header(

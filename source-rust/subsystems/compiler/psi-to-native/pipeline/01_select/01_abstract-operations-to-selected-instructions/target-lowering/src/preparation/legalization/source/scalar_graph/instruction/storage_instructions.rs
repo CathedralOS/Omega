@@ -106,6 +106,7 @@ pub(crate) fn project_structural_field_store(
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
     let target_operations::TargetUnitOperation::StoreStructuralField {
+        streaming,
         psi_operation,
         destination,
         path,
@@ -119,6 +120,7 @@ pub(crate) fn project_structural_field_store(
         return Err(Error::custody());
     };
     Ok(LegalizedScalarInstructionKind::StoreStructuralField {
+        streaming: *streaming,
         destination: destination.clone(),
         path: path.clone(),
         field: *field,

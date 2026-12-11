@@ -26,41 +26,7 @@ pub(crate) fn copy(
     byte_size: u32,
 ) -> Result<(), SelectedInstructionError> {
     if byte_size > extent_copy::INLINE_MAX_BYTES {
-        let source = address(builder, &from, provenance.clone())?;
-        let destination = address(builder, &to, provenance.clone())?;
-        let count = transport_register(builder, to.place, 0)?;
-        builder.emit_materialize_i64(
-            IntegerValue::Unsigned(u128::from(byte_size)),
-            count,
-            provenance.clone(),
-        )?;
-        let key = builder.constraints.keys.copy_bytes.ok_or_else(|| {
-            SelectedInstructionError::custody_because(
-                "exact extent copy has no admitted byte-copy form",
-            )
-        })?;
-        let instruction = selected_instructions::SelectedInstructionId(
-            builder
-                .instructions
-                .len()
-                .try_into()
-                .map_err(|_| SelectedInstructionError::custody())?,
-        );
-        let operands = extent_copy::bulk_operands(
-            instruction,
-            [source, destination, count],
-            key,
-            builder.catalog,
-            &mut builder.registers,
-        )?;
-        access(builder, origin, &from, 0, byte_size, Written::None)?;
-        access(builder, origin, &to, 0, byte_size, Written::Structural)?;
-        return builder.emit(
-            SelectedInstructionKind::CopyBytes,
-            key,
-            &operands,
-            provenance,
-        );
+        return bulk(builder, origin, provenance, from, to, byte_size, false);
     }
     let vector128_keys = (builder.allow_vector128_copy
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES
@@ -165,6 +131,58 @@ pub(crate) fn copy(
         builder.emit_store(displacement, width, output, value, provenance.clone())?;
     }
     Ok(())
+}
+
+pub(crate) fn bulk(
+    builder: &mut Builder<'_>,
+    origin: SelectedMemoryAccessOrigin,
+    provenance: SelectedInstructionProvenance,
+    from: CopyEnd<'_>,
+    to: CopyEnd<'_>,
+    byte_size: u32,
+    streaming: bool,
+) -> Result<(), SelectedInstructionError> {
+    let source = address(builder, &from, provenance.clone())?;
+    let destination = address(builder, &to, provenance.clone())?;
+    let count = transport_register(builder, to.place, 0)?;
+    builder.emit_materialize_i64(
+        IntegerValue::Unsigned(u128::from(byte_size)),
+        count,
+        provenance.clone(),
+    )?;
+    let (kind, key) = if streaming {
+        (
+            SelectedInstructionKind::StreamingCopy,
+            builder.constraints.keys.streaming_copy,
+        )
+    } else {
+        (
+            SelectedInstructionKind::CopyBytes,
+            builder.constraints.keys.copy_bytes,
+        )
+    };
+    let key = key.ok_or_else(|| {
+        SelectedInstructionError::custody_because(
+            "exact extent copy has no admitted byte-copy form",
+        )
+    })?;
+    let instruction = selected_instructions::SelectedInstructionId(
+        builder
+            .instructions
+            .len()
+            .try_into()
+            .map_err(|_| SelectedInstructionError::custody())?,
+    );
+    let operands = extent_copy::bulk_operands(
+        instruction,
+        [source, destination, count],
+        key,
+        builder.catalog,
+        &mut builder.registers,
+    )?;
+    access(builder, origin, &from, 0, byte_size, Written::None)?;
+    access(builder, origin, &to, 0, byte_size, Written::Structural)?;
+    builder.emit(kind, key, &operands, provenance)
 }
 
 pub(crate) fn vector128_transport_register(

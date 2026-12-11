@@ -1432,6 +1432,55 @@ impl<'t> Program<'t> {
         source: SourceOrigin,
     ) -> Checked<CallBinding<'t>> {
         let invocation = self.static_invocation(call);
+        let target = self
+            .entered_machine(invocation.target)
+            .unwrap_or(invocation.target);
+        use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+        if let Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(primitive))) =
+            self.typed.sealed_callable(target)
+        {
+            if invocation.unsupported
+                || invocation.runtime_receiver
+                || invocation.has_evidence_arguments
+            {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "cache operation requires a direct call",
+                ));
+            }
+            self.direct_selection(
+                id,
+                invocation.target,
+                invocation.selection,
+                invocation.binding,
+            )?;
+            self.visible_to(id, target)?;
+            self.applies_nothing(
+                id,
+                invocation.target,
+                invocation.application,
+                invocation.authored_arguments,
+            )?;
+            let signature = self.cache_memory_signature(id, target)?;
+            let operands = self.read_primitive_loans(
+                id,
+                slots,
+                target,
+                &signature,
+                invocation.arguments,
+                source,
+            )?;
+            return Ok(CallBinding::Generic(Expression {
+                kind: ExpressionKind::CpuHint {
+                    primitive,
+                    operands,
+                },
+                result: None,
+                source,
+                call_context: None,
+            }));
+        }
         if let Some(formed) = self.native_borrow(id, slots, &invocation, source)? {
             return Ok(CallBinding::Generic(formed));
         }

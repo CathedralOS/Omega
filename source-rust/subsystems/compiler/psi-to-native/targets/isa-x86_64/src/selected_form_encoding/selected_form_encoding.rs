@@ -520,7 +520,18 @@ pub fn encode_x86_64_selected_form(
     if installed_interrupt::Form::from_kind(kind).is_some() {
         return installed_interrupt::encode(physical, kind, alternative, operands);
     }
-    if kind == SelectedInstructionKind::CopyBytes {
+    if matches!(
+        kind,
+        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+    ) {
+        let family = if kind == SelectedInstructionKind::StreamingCopy {
+            MachineAlternativeFamily::StreamingCopy
+        } else {
+            MachineAlternativeFamily::CopyBytes
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
         return copy_bytes::encode(physical, alternative, operands, 0);
     }
     if is_packed_simd(kind) {
@@ -580,7 +591,18 @@ pub fn validate_x86_64_selected_form_encoding(
     if let SelectedInstructionKind::PortWrite { .. } = kind {
         return port_write::validate(physical, kind, alternative, operands, bytes);
     }
-    if kind == SelectedInstructionKind::CopyBytes {
+    if matches!(
+        kind,
+        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+    ) {
+        let family = if kind == SelectedInstructionKind::StreamingCopy {
+            MachineAlternativeFamily::StreamingCopy
+        } else {
+            MachineAlternativeFamily::CopyBytes
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
         return copy_bytes::validate(physical, alternative, operands, 0, bytes);
     }
     if is_packed_simd(kind) {

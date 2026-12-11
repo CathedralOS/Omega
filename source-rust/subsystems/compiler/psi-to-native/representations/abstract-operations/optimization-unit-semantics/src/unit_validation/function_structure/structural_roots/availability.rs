@@ -119,7 +119,11 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         O::ElementViewWrite { destination, .. } | O::ByteSequenceWrite { destination, .. } => {
             vec![destination.place]
         }
-        O::ReleaseReference { source, .. } => vec![*source],
+        O::ReleaseReference { source, .. }
+        | O::RegisterAccess {
+            event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
+            ..
+        } => vec![*source],
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
         | O::StructuralByteSequenceFieldByteStore {
             destination: source,

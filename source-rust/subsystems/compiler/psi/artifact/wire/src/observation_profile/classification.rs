@@ -34,6 +34,12 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         FxState { .. } => OperationObservation::Unsupported("FxState"),
         ReadSegmentSelector { .. } => OperationObservation::Unsupported("ReadSegmentSelector"),
         ReadTaskRegister { .. } => OperationObservation::Unsupported("ReadTaskRegister"),
+        RegisterAccess {
+            event:
+                terminal_psi::RegisterAccessEvent::CpuPause
+                | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
+            ..
+        } => OperationObservation::Internal,
         RegisterAccess { .. } => OperationObservation::Unsupported("RegisterAccess"),
         ReloadSegmentDescriptors { .. } => {
             OperationObservation::Unsupported("ReloadSegmentDescriptors")

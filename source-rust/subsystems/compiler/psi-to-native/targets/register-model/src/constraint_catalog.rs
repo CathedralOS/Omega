@@ -108,6 +108,8 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub time_stamp_counter_read: Option<RegisterConstraintKey>,
     pub software_interrupt: Option<RegisterConstraintKey>,
     pub interrupt_control: Option<RegisterConstraintKey>,
+    pub prefetch_read: Option<RegisterConstraintKey>,
+    pub cpu_pause: Option<RegisterConstraintKey>,
     pub memory_fence: Option<RegisterConstraintKey>,
     pub atomic_fence: Option<RegisterConstraintKey>,
     pub atomic_load: Option<RegisterConstraintKey>,
@@ -435,6 +437,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_deinterleave4_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
     pub packed_interleave4_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
     pub packed_interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
+    pub streaming_copy: Option<RegisterConstraintKey>,
     pub copy_bytes: Option<RegisterConstraintKey>,
     pub zero_bytes: Option<RegisterConstraintKey>, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
     pub scan_byte_sequence: Option<RegisterConstraintKey>, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.

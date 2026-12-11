@@ -424,6 +424,7 @@ impl Trace {
             path,
             field: None,
             value,
+            ..
         } = &operation.kind
         {
             // A move into a fresh local is a change of home for this exact

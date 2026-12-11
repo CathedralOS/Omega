@@ -67,6 +67,15 @@ pub fn aarch64_machine_effect_catalog(
             .declaration_keys()
             .into_iter()
             .map(|(semantic, constraint)| {
+                if semantic == MachineSemanticKind::PrefetchRead {
+                    return Ok(MachineEffectDeclaration::prefetch_read(
+                        constraint,
+                        MachineSizeKnowledge::ExactBytes(4),
+                    ));
+                }
+                if semantic == MachineSemanticKind::CpuPause {
+                    return Ok(MachineEffectDeclaration::cpu_pause(constraint, 4));
+                }
                 if semantic == MachineSemanticKind::MemoryFence {
                     return Ok(crate::form_effects::memory_fence::declaration(constraint));
                 }
@@ -202,7 +211,10 @@ fn declaration(
             } else {
                 MachineMemoryEffect::ReadPointerV1
             }
-        } else if semantic == MachineSemanticKind::CopyBytes {
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy
+        ) {
             MachineMemoryEffect::CopyBytesV1
         } else if semantic == MachineSemanticKind::ZeroBytes {
             MachineMemoryEffect::ZeroBytesV1
@@ -450,6 +462,7 @@ fn declaration(
             semantic,
             MachineSemanticKind::AccessorScalarAccess(_)
                 | MachineSemanticKind::CopyBytes
+                | MachineSemanticKind::StreamingCopy
                 | MachineSemanticKind::ZeroBytes
                 | MachineSemanticKind::Load8
                 | MachineSemanticKind::Load16
@@ -820,6 +833,8 @@ fn encoded_effects(
         S::SystemRegisterRead => crate::form_effects::register_access::effects(true),
         S::SystemRegisterWrite => crate::form_effects::register_access::effects(false),
         S::MemoryFence => MachineEncodedEffects::catalog_fence_v1(),
+        S::CpuPause => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+        S::PrefetchRead => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
         S::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
         S::AtomicAccess(form) => crate::form_effects::atomic::effects(form),
         S::NearestIeeeFloatArithmetic(form) => {
@@ -837,7 +852,7 @@ fn encoded_effects(
                 load(u16::from(form.bytes), vec![1])
             }
         }
-        S::CopyBytes => bulk(
+        S::CopyBytes | S::StreamingCopy => bulk(
             vec![0, 1, 2],
             vec![3, 4],
             MachineEncodedMemoryEffect::CopyBytesV1 {
@@ -2064,6 +2079,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
             }
         }
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+        MachineSemanticKind::StreamingCopy => MachineSizeKnowledge::ExactBytes(104),
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
         MachineSemanticKind::PackedLoad128Pair | MachineSemanticKind::PackedStore128Pair => {
             MachineSizeKnowledge::ExactBytes(4)

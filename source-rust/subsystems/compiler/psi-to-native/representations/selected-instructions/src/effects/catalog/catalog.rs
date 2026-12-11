@@ -477,6 +477,7 @@ machine_semantic_kinds! {
     { fixed PackedInterleave4U8x16RegsToMem },
     { fixed PackedInterleave4U8x8RegsToMem },
     { fixed CopyBytes },
+    { fixed StreamingCopy },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
     { fixed CallAggregate },
@@ -649,6 +650,8 @@ machine_semantic_kinds! {
     { fixed SoftwareInterrupt },
     { fixed InterruptControl },
     { fixed MemoryFence },
+    { fixed CpuPause },
+    { fixed PrefetchRead },
     { fixed ControlRegisterRead },
     { fixed ControlRegisterWrite },
     { fixed GlobalDescriptorTableLoad },
@@ -776,6 +779,8 @@ pub enum MachineAlternativeFamily {
     SoftwareInterrupt,
     InterruptControl,
     MemoryFence,
+    CpuPause,
+    PrefetchRead,
 
     AtomicFence,
     AtomicAccess(AtomicForm),
@@ -1139,6 +1144,7 @@ pub enum MachineAlternativeFamily {
     PackedInterleave4U8x16RegsToMem,
     PackedInterleave4U8x8RegsToMem,
     CopyBytes,
+    StreamingCopy,
     BitwiseAndI64,
     BitwiseXorI64,
     CallAggregate,
@@ -1339,6 +1345,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::SoftwareInterrupt => Self::SoftwareInterrupt,
             MachineSemanticKind::InterruptControl => Self::InterruptControl,
             MachineSemanticKind::MemoryFence => Self::MemoryFence,
+            MachineSemanticKind::CpuPause => Self::CpuPause,
+            MachineSemanticKind::PrefetchRead => Self::PrefetchRead,
 
             MachineSemanticKind::PackedAddI16x8 => Self::PackedAddI16x8,
             MachineSemanticKind::PackedLoad128FramePair => Self::PackedLoad128FramePair,
@@ -1809,6 +1817,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedInterleave4U8x8RegsToMem
             }
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
+            MachineSemanticKind::StreamingCopy => Self::StreamingCopy,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
             MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,
             MachineSemanticKind::CallAggregate => Self::CallAggregate,
@@ -2288,6 +2297,35 @@ pub struct MachineEffectDeclaration {
 }
 
 impl MachineEffectDeclaration {
+    pub fn prefetch_read(
+        constraint: register_model::RegisterConstraintKey,
+        size: MachineSizeKnowledge,
+    ) -> Self {
+        Self::single(
+            MachineSemanticKind::PrefetchRead,
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::PrefetchRead,
+            size,
+            MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
+        )
+    }
+
+    pub fn cpu_pause(constraint: register_model::RegisterConstraintKey, byte_count: u8) -> Self {
+        Self::single(
+            MachineSemanticKind::CpuPause,
+            constraint,
+            MachineMemoryEffect::NoneV1,
+            MachineTrapBehavior::NeverV1,
+            MachineBarrier::ExternalEffect,
+            MachineAlternativeFamily::CpuPause,
+            MachineSizeKnowledge::ExactBytes(byte_count.into()),
+            MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+        )
+    }
+
     pub fn map_alternatives<E>(
         &mut self,
         mut f: impl FnMut(&mut MachineAlternative) -> Result<(), E>,

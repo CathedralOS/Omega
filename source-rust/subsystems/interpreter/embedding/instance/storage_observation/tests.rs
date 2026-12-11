@@ -257,6 +257,7 @@ fn whole_borrowed_marker_copies_keep_the_issued_value_and_distinct_homes() {
             semantic_vocabulary::OperationId::new(1).unwrap(),
             terminal_psi::OperationResult::Unit,
             terminal_psi::OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination,
                 path: Vec::new(),

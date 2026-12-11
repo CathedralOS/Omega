@@ -1,10 +1,15 @@
 use language_core::inline_assembly::{
     AsmInterruptControlKind, AsmRegisterOperation, AsmSystemRegister,
 };
-use semantic_vocabulary::{MachineId, ValueId};
+use semantic_vocabulary::{MachineId, PlaceId, ValueId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterAccessEvent<Operand = ValueId> {
+    CpuPause,
+    PrefetchRead {
+        source: PlaceId,
+        streaming: bool,
+    },
     ProcessorHalt,
     SwapGsBase,
     SoftwareInterrupt {
@@ -63,6 +68,10 @@ impl<Operand> RegisterAccessEvent<Operand> {
     pub const fn operation(&self) -> AsmRegisterOperation {
         match self {
             Self::ProcessorHalt => AsmRegisterOperation::ProcessorHalt,
+            Self::CpuPause => AsmRegisterOperation::CpuPause,
+            Self::PrefetchRead { streaming, .. } => AsmRegisterOperation::PrefetchRead {
+                streaming: *streaming,
+            },
             Self::SwapGsBase => AsmRegisterOperation::SwapGsBase,
             Self::SoftwareInterrupt { vector } => AsmRegisterOperation::SoftwareInterrupt(*vector),
             Self::MemoryFence { kind } => AsmRegisterOperation::MemoryFence(*kind),
@@ -87,6 +96,8 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::Read { .. }
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
+            | Self::CpuPause
+            | Self::PrefetchRead { .. }
             | Self::SwapGsBase
             | Self::SoftwareInterrupt { .. }
             | Self::InterruptControl { .. }
@@ -112,6 +123,11 @@ impl<Operand> RegisterAccessEvent<Operand> {
     ) -> Result<RegisterAccessEvent<Other>, Error> {
         Ok(match self {
             Self::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
+            Self::CpuPause => RegisterAccessEvent::CpuPause,
+            Self::PrefetchRead { source, streaming } => RegisterAccessEvent::PrefetchRead {
+                source: *source,
+                streaming: *streaming,
+            },
             Self::SwapGsBase => RegisterAccessEvent::SwapGsBase,
             Self::SoftwareInterrupt { vector } => {
                 RegisterAccessEvent::SoftwareInterrupt { vector: *vector }
@@ -163,7 +179,9 @@ impl<Operand> RegisterAccessEvent<Operand> {
 impl<Operand: Copy> RegisterAccessEvent<Operand> {
     pub fn map_operands(&mut self, mut map: impl FnMut(Operand) -> Operand) {
         match self {
-            Self::ProcessorHalt
+            Self::CpuPause
+            | Self::PrefetchRead { .. }
+            | Self::ProcessorHalt
             | Self::SwapGsBase
             | Self::SoftwareInterrupt { .. }
             | Self::MemoryFence { .. }

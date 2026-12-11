@@ -1041,6 +1041,72 @@ impl Lowering<'_> {
                 value,
                 bits,
             } => self.write_byte_word(base, index, value, *bits, source),
+            ExpressionKind::CpuHint {
+                primitive,
+                operands,
+            } => {
+                use language_core::ReferenceAccess;
+                use language_core::sealed_intrinsics::CpuHintPrimitive::*;
+                match (primitive, operands.as_slice()) {
+                    (StoreStreamU8x16 | StoreStreamF32x8, [destination, value]) => {
+                        let (
+                            ExpressionKind::Borrow {
+                                access: ReferenceAccess::Mutable,
+                                place: destination,
+                                ..
+                            },
+                            ExpressionKind::Borrow {
+                                access: ReferenceAccess::Shared,
+                                place: value,
+                                ..
+                            },
+                        ) = (&destination.kind, &value.kind)
+                        else {
+                            return Err(self.internal("streaming store lost its checked loans"));
+                        };
+                        continuing!(self.store_with_streaming(destination, value, source, true,));
+                        Ok(Reached::Value(Value::Unit))
+                    }
+                    (PrefetchReadT0 | PrefetchReadNta, [operand]) => {
+                        let ExpressionKind::Borrow {
+                            access: ReferenceAccess::Shared,
+                            place,
+                            ..
+                        } = &operand.kind
+                        else {
+                            return Err(self.internal("prefetch lost its checked shared loan"));
+                        };
+                        let backing = continuing!(self.record(place));
+                        let id = self.operation_identity(source);
+                        self.emit(
+                            id,
+                            None,
+                            OperationKind::RegisterAccess {
+                                service: None,
+                                event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                                    source: backing,
+                                    streaming: *primitive == PrefetchReadNta,
+                                },
+                            },
+                        )?;
+                        self.retire_homes(&[backing], source)?;
+                        Ok(Reached::Value(Value::Unit))
+                    }
+                    (CpuPause, []) => {
+                        let id = self.operation_identity(source);
+                        self.emit(
+                            id,
+                            None,
+                            OperationKind::RegisterAccess {
+                                service: None,
+                                event: terminal_psi::RegisterAccessEvent::CpuPause,
+                            },
+                        )?;
+                        Ok(Reached::Value(Value::Unit))
+                    }
+                    _ => Err(self.internal("cache operation has no checked realization")),
+                }
+            }
             ExpressionKind::CollectionSubslice { .. } | ExpressionKind::CollectionView { .. } => {
                 Err(self.internal("a byte descriptor is used as a scalar"))
             }

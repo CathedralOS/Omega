@@ -88,6 +88,8 @@ fn build_x86_64_selected_constraint_keys(
             time_stamp_counter_read: Some(crate::X86_64_TIME_STAMP_COUNTER_READ),
             software_interrupt: Some(crate::X86_64_SOFTWARE_INTERRUPT),
             interrupt_control: Some(crate::X86_64_INTERRUPT_CONTROL),
+            prefetch_read: Some(crate::X86_64_PREFETCH_READ),
+            cpu_pause: Some(crate::X86_64_CPU_PAUSE),
             memory_fence: Some(crate::X86_64_MEMORY_FENCE),
             atomic_fence: Some(crate::X86_64_ATOMIC_FENCE),
             access_read: Some(crate::X86_64_ACCESSOR_READ),
@@ -522,6 +524,7 @@ fn build_x86_64_selected_constraint_keys(
             packed_interleave4_u8x8_regs_to_mem: Some(
                 crate::X86_64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
             ),
+            streaming_copy: Some(crate::X86_64_STREAMING_COPY),
             copy_bytes: Some(crate::X86_64_COPY_BYTES),
             zero_bytes: Some(crate::X86_64_ZERO_BYTES),
             scan_byte_sequence: Some(crate::X86_64_SCAN_BYTE_SEQUENCE),

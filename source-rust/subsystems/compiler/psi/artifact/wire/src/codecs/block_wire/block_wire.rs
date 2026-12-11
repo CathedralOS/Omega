@@ -396,9 +396,9 @@ operation_wire! {
                 writer, destination, value, path, range_obligation,
             )?
         },
-        OperationKind::StoreStructuralField { disposition, destination, path, field, value } => {
+        OperationKind::StoreStructuralField { streaming, disposition, destination, path, field, value } => {
             storage_operations::encode_store_structural_field(
-                writer, destination, disposition, path, field, value,
+                writer, destination, disposition, streaming, path, field, value,
             )?
         },
         OperationKind::ElementViewRead { source, index, length, obligation, path } => {
@@ -461,8 +461,9 @@ operation_wire! {
             value: reader.id("ValueId")?,
             range_obligation: Some(reader.id("ObligationId")?),
         },
-        78 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::Vacant)?,
-        118 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::ReplaceDiscardable)?,
+        78 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::Vacant, false)?,
+        118 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::ReplaceDiscardable, false)?,
+        157 => storage_operations::decode_store_structural_field(reader, terminal_psi::StructuralStoreDisposition::ReplaceDiscardable, true)?,
         81 => storage_operations::decode_element_view_read(reader, false)?,
         92 => storage_operations::decode_element_view_read(reader, true)?,
         121 => call_operations::decode_register_access(reader, true)?,

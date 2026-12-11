@@ -1,21 +1,36 @@
-use simd/f32x4.omg as f32x4;
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
+use simd/f32x4.omg;
+use simd/mask.omg;
+use simd/simd.omg;
+use {omega}/language/core/hardware/cache_memory.omg as hints;
 
 // Portable 8-lane IEEE binary32 SIMD operations (256-bit width).
 // Core arithmetic (`splat`, `add`, `sub`, `mul`, `fma`, `reduce_sum`) lowers
 // directly to hardware 256-bit AVX/FMA3 YMM instructions on x86-64 and paired
 // 128-bit NEON instructions on AArch64.
 
-public machine low(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 4> {
+public machine low(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 4> {
     |simd|::Lanes {
-        values: [input.values[0], input.values[1], input.values[2], input.values[3]]
+        values: [
+            input.values[0],
+            input.values[1],
+            input.values[2],
+            input.values[3]
+        ]
     }
 }
 
-public machine high(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 4> {
+public machine high(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 4> {
     |simd|::Lanes {
-        values: [input.values[4], input.values[5], input.values[6], input.values[7]]
+        values: [
+            input.values[4],
+            input.values[5],
+            input.values[6],
+            input.values[7]
+        ]
     }
 }
 
@@ -25,29 +40,54 @@ public machine from_halves(
 ) -> |simd|::Lanes<f32, 8> {
     |simd|::Lanes {
         values: [
-            lo.values[0], lo.values[1], lo.values[2], lo.values[3],
-            hi.values[0], hi.values[1], hi.values[2], hi.values[3]
+            lo.values[0],
+            lo.values[1],
+            lo.values[2],
+            lo.values[3],
+            hi.values[0],
+            hi.values[1],
+            hi.values[2],
+            hi.values[3]
         ]
     }
 }
 
-public machine load(source: @[f32; 8]) -> |simd|::Lanes<f32, 8> {
+public machine load(
+    source: @[f32; 8]
+) -> |simd|::Lanes<f32, 8> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [f32; 8], value: @|simd|::Lanes<f32, 8>) {
+public machine store(
+    destination: @mutable [f32; 8],
+    value: @|simd|::Lanes<f32, 8>
+) {
     $destination = value.values;
 }
 
-public machine splat(value: f32) -> |simd|::Lanes<f32, 8> {
+// Store eight binary32 values with a non-temporal hint for write-once buffers.
+public machine store_stream(
+    destination: @mutable [f32; 8],
+    value: @|simd|::Lanes<f32, 8>
+) {
+    |hints|::store_stream_f32x8(destination, @value.values);
+}
+
+public machine splat(
+    value: f32
+) -> |simd|::Lanes<f32, 8> {
     let src: [f32; 1] = [value];
     mutable values: [f32; 8];
     asm { splat_f32x8 values, src }
     |simd|::Lanes { values: values }
 }
 
-public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<f32, 8>
-requires source.length >= 32u64 && offset <= source.length - 32u64 {
+public machine from_le_bytes(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<f32, 8>
+    requires source.length >= 32u64 && offset <= source.length - 32u64
+{
     let lo: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(source, offset);
     let hi: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(source, offset + 16u64);
     from_halves(@lo, @hi)
@@ -58,28 +98,55 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f32, 8>
 )
-requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64
+{
     let lo: |simd|::Lanes<f32, 4> = low(value);
     let hi: |simd|::Lanes<f32, 4> = high(value);
     |f32x4|::store_le_bytes(destination, offset, @lo);
     |f32x4|::store_le_bytes(destination, offset + 16u64, @hi);
 }
 
-public machine to_le_bytes(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<u8, 32> {
+public machine to_le_bytes(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<u8, 32> {
     let lo: |simd|::Lanes<f32, 4> = low(input);
     let hi: |simd|::Lanes<f32, 4> = high(input);
     let b0: |simd|::Lanes<u8, 16> = |f32x4|::to_le_bytes(@lo);
     let b1: |simd|::Lanes<u8, 16> = |f32x4|::to_le_bytes(@hi);
     |simd|::Lanes {
         values: [
-            b0.values[0], b0.values[1], b0.values[2], b0.values[3],
-            b0.values[4], b0.values[5], b0.values[6], b0.values[7],
-            b0.values[8], b0.values[9], b0.values[10], b0.values[11],
-            b0.values[12], b0.values[13], b0.values[14], b0.values[15],
-            b1.values[0], b1.values[1], b1.values[2], b1.values[3],
-            b1.values[4], b1.values[5], b1.values[6], b1.values[7],
-            b1.values[8], b1.values[9], b1.values[10], b1.values[11],
-            b1.values[12], b1.values[13], b1.values[14], b1.values[15]
+            b0.values[0],
+            b0.values[1],
+            b0.values[2],
+            b0.values[3],
+            b0.values[4],
+            b0.values[5],
+            b0.values[6],
+            b0.values[7],
+            b0.values[8],
+            b0.values[9],
+            b0.values[10],
+            b0.values[11],
+            b0.values[12],
+            b0.values[13],
+            b0.values[14],
+            b0.values[15],
+            b1.values[0],
+            b1.values[1],
+            b1.values[2],
+            b1.values[3],
+            b1.values[4],
+            b1.values[5],
+            b1.values[6],
+            b1.values[7],
+            b1.values[8],
+            b1.values[9],
+            b1.values[10],
+            b1.values[11],
+            b1.values[12],
+            b1.values[13],
+            b1.values[14],
+            b1.values[15]
         ]
     }
 }
@@ -135,7 +202,9 @@ public machine div(
     from_halves(@o0, @o1)
 }
 
-public machine sqrt(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
+public machine sqrt(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);
     let o0: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@l0);
@@ -143,32 +212,54 @@ public machine sqrt(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
     from_halves(@o0, @o1)
 }
 
-public machine from_i32x8(input: @|simd|::Lanes<i32, 8>) -> |simd|::Lanes<f32, 8> {
+public machine from_i32x8(
+    input: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<f32, 8> {
     let lo: |simd|::Lanes<i32, 4> = |simd|::Lanes {
-        values: [input.values[0], input.values[1], input.values[2], input.values[3]]
+        values: [
+            input.values[0],
+            input.values[1],
+            input.values[2],
+            input.values[3]
+        ]
     };
     let hi: |simd|::Lanes<i32, 4> = |simd|::Lanes {
-        values: [input.values[4], input.values[5], input.values[6], input.values[7]]
+        values: [
+            input.values[4],
+            input.values[5],
+            input.values[6],
+            input.values[7]
+        ]
     };
     let o0: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@lo);
     let o1: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@hi);
     from_halves(@o0, @o1)
 }
 
-public machine to_i32x8_saturating(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<i32, 8> {
+public machine to_i32x8_saturating(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<i32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);
     let o0: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l0);
     let o1: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l1);
     |simd|::Lanes {
         values: [
-            o0.values[0], o0.values[1], o0.values[2], o0.values[3],
-            o1.values[0], o1.values[1], o1.values[2], o1.values[3]
+            o0.values[0],
+            o0.values[1],
+            o0.values[2],
+            o0.values[3],
+            o1.values[0],
+            o1.values[1],
+            o1.values[2],
+            o1.values[3]
         ]
     }
 }
 
-public machine neg(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
+public machine neg(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);
     let o0: |simd|::Lanes<f32, 4> = |f32x4|::neg(@l0);
@@ -176,7 +267,9 @@ public machine neg(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
     from_halves(@o0, @o1)
 }
 
-public machine abs(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
+public machine abs(
+    input: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);
     let o0: |simd|::Lanes<f32, 4> = |f32x4|::abs(@l0);
@@ -305,7 +398,9 @@ public machine select(
     |mask|::select_f32x8(m, when_true, when_false)
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<f32, 8>) -> f32 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<f32, 8>
+) -> f32 {
     mutable out: [f32; 1];
     asm { hsum_f32x8 out, input.values }
     out[0]

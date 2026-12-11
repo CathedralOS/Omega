@@ -304,6 +304,16 @@ pub enum Instruction {
         disp: i32,
         source_xmm: u8,
     },
+    VmovntdqStore {
+        base: u8,
+        disp: i32,
+        source_xmm: u8,
+    },
+    VmovntpsYmmStore {
+        base: u8,
+        disp: i32,
+        source_ymm: u8,
+    },
     VmovqLoad {
         destination_xmm: u8,
         base: u8,

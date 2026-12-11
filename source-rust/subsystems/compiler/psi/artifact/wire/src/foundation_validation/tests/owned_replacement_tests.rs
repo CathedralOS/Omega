@@ -62,6 +62,7 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
         suspension_crossing: None,
         result: OperationResult::Unit,
         kind: OperationKind::StoreStructuralField {
+            streaming: false,
             disposition: StructuralStoreDisposition::ReplaceDiscardable,
             destination,
             path: Vec::new(),

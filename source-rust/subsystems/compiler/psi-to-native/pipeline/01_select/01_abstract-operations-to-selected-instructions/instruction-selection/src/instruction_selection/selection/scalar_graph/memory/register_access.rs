@@ -5,6 +5,38 @@ use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructio
 use semantic_vocabulary::IntegerSign;
 use terminal_psi::RegisterOperation;
 
+pub(crate) fn emit_prefetch(
+    function: usize,
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<bool, SelectedInstructionError> {
+    let LegalizedScalarInstructionKind::RegisterAccess { event, .. } = row.kind else {
+        return Ok(false);
+    };
+    let operation = event.operation();
+    if let terminal_psi::RegisterAccessEvent::PrefetchRead { source: place, .. } = event {
+        if row.result.is_some() {
+            return Err(SelectedInstructionError::custody());
+        }
+        let key = builder
+            .constraints
+            .keys
+            .prefetch_read
+            .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
+        let register =
+            super::super::structural::byte_views::backing_pointer(source, builder, row, place)?;
+        builder.emit(
+            SelectedInstructionKind::RegisterAccess { operation },
+            key,
+            &[register],
+            operation_provenance(row, vec![]),
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(crate) fn emit(
     function: usize,
     row: &LegalizedScalarInstruction,
@@ -123,6 +155,8 @@ pub(crate) fn emit(
         RegisterOperation::ModelSpecificRead => keys.model_specific_read,
         RegisterOperation::ModelSpecificWrite => keys.model_specific_write,
         RegisterOperation::TimeStampCounterRead => keys.time_stamp_counter_read,
+        RegisterOperation::PrefetchRead { .. } => unreachable!(),
+        RegisterOperation::CpuPause => keys.cpu_pause,
         RegisterOperation::ProcessorHalt => keys.processor_halt,
         RegisterOperation::SwapGsBase => keys.swap_gs_base,
         RegisterOperation::SoftwareInterrupt(_) => keys.software_interrupt,

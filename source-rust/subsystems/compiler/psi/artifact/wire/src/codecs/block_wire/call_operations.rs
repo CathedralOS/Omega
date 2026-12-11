@@ -25,6 +25,9 @@ pub(crate) fn encode_register_access(
     for value in event.inputs() {
         writer.id(*value);
     }
+    if let RegisterAccessEvent::PrefetchRead { source, .. } = event {
+        writer.id(source);
+    }
     if let RegisterAccessEvent::ModelSpecificEntryWrite { target, .. } = event {
         writer.id(target);
     }
@@ -59,6 +62,11 @@ pub(crate) fn decode_register_access(
             );
         }
         RegisterOperation::MemoryFence(kind) => RegisterAccessEvent::MemoryFence { kind },
+        RegisterOperation::CpuPause => RegisterAccessEvent::CpuPause,
+        RegisterOperation::PrefetchRead { streaming } => RegisterAccessEvent::PrefetchRead {
+            source: reader.id("PlaceId")?,
+            streaming,
+        },
         RegisterOperation::ProcessorHalt => RegisterAccessEvent::ProcessorHalt,
         RegisterOperation::SwapGsBase => RegisterAccessEvent::SwapGsBase,
         RegisterOperation::SoftwareInterrupt(vector) => {

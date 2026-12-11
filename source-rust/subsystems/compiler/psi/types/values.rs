@@ -426,6 +426,10 @@ pub(crate) mod places {
                     }
                     derivations.sort();
                 }
+                Self::RegisterAccess {
+                    event: crate::RegisterAccessEvent::PrefetchRead { source, .. },
+                    ..
+                } => *source = map(*source, crate::StructuralAccess::SharedBorrow),
                 Self::ReleaseActivationClaim { source, .. }
                 | Self::SplitActivationClaim { source, .. }
                 | Self::StorageAddress { source }
@@ -993,6 +997,10 @@ pub(crate) mod places {
                         Some(Read),
                     );
                 }
+                Self::RegisterAccess {
+                    event: crate::RegisterAccessEvent::PrefetchRead { source, .. },
+                    ..
+                } => push(StructuralStorageUse::Place(*source), Some(Read)),
                 Self::ByteSequenceWrite { destination, .. } => {
                     push(argument_projection(destination).into(), Some(Write))
                 }
@@ -1491,6 +1499,7 @@ pub(crate) mod places {
         #[test]
         fn structural_use_mapping_distinguishes_stores_from_establishments() {
             let mut store = OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: crate::StructuralStoreDisposition::Vacant,
                 destination: place(1),
                 path: vec![runtime()],

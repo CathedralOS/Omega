@@ -248,6 +248,7 @@ impl<'a> Lowering<'a> {
             store,
             None,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: StructuralStoreDisposition::Vacant,
                 destination: home,
                 path: Vec::new(),

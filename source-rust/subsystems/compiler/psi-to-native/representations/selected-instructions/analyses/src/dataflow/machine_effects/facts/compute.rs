@@ -415,6 +415,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::TimeStampCounterRead => {
                 MachineSemanticKind::TimeStampCounterRead
             }
+            selected_instructions::RegisterOperation::PrefetchRead { .. } => MachineSemanticKind::PrefetchRead,
+            selected_instructions::RegisterOperation::CpuPause => MachineSemanticKind::CpuPause,
             selected_instructions::RegisterOperation::ProcessorHalt => {
                 MachineSemanticKind::ProcessorHalt
             }
@@ -1375,6 +1377,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         }
         SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,
+        SelectedInstructionKind::StreamingCopy => MachineSemanticKind::StreamingCopy,
         SelectedInstructionKind::LoadEncodedScalar => MachineSemanticKind::LoadEncodedScalar,
         SelectedInstructionKind::StoreEncodedScalar => MachineSemanticKind::StoreEncodedScalar,
         SelectedInstructionKind::ZeroBytes => MachineSemanticKind::ZeroBytes,

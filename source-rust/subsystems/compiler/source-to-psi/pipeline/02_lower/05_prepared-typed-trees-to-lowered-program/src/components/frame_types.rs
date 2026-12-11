@@ -424,7 +424,8 @@ impl FrameTypeMap {
                     self.rebind_expression(end);
                 }
             }
-            ExpressionKind::PackedInteger { operands, .. } => {
+            ExpressionKind::CpuHint { operands, .. }
+            | ExpressionKind::PackedInteger { operands, .. } => {
                 for operand in operands {
                     self.rebind_expression(operand);
                 }

@@ -1314,6 +1314,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4), a, b, and c structural arguments |
+| 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1462,7 +1463,10 @@ carrier, with no scalar operands or result. Their `u16` identities are 0x500
 ordering mask; these are not aliases for ordinary `AtomicFence`. Unknown
 identities, service-bearing encodings and invented operands reject. Execution
 still needs an explicitly supplied compatible environment; wire admission
-supplies neither that environment nor access authority.
+supplies neither that environment nor access authority. The authority-free
+register event 0x506 is a CPU pause hint with no scalar operands or result.
+Events 0x507 and 0x508 prefetch a checked byte sequence for temporal and
+streaming reads respectively. Their only payload is the sequence place id.
 
 A byte-sequence operand is `u8` 2 + whole source structural argument + length value id,
 or `u8` 1 + source place id + structural access + structural path + field id

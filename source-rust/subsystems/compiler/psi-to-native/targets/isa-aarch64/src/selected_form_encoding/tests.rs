@@ -61,6 +61,9 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
     #[rustfmt::skip]
     let cases: Vec<(Kind, Fam, &[&str], &[u32], bool)> = vec![
         (Kind::AtomicFence, Fam::AtomicFence, &[], &[0xd503_3fbf], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::CpuPause }, Fam::CpuPause, &[], &[0xd503_203f], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::PrefetchRead { streaming: false } }, Fam::PrefetchRead, &["x3"], &[0xf980_0060], false),
+        (Kind::RegisterAccess { operation: RegisterOperation::PrefetchRead { streaming: true } }, Fam::PrefetchRead, &["x4"], &[0xf980_0081], false),
         (Kind::Crash, Fam::Crash, &[], &[0xd420_0000], false),
         (Kind::RegisterAccess { operation: RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Load) }, Fam::MemoryFence, &[], &[0xd503_3dbf], false),
         (Kind::RegisterAccess { operation: RegisterOperation::MemoryFence(MemoryFenceKind::Aarch64Store) }, Fam::MemoryFence, &[], &[0xd503_3ebf], false),
@@ -5053,4 +5056,32 @@ fn wave_z2_simd_reg_ops_and_half_width_broadcast_encode_exact_neon_words() {
             enc
         );
     }
+}
+
+#[test]
+fn streaming_copy_encodes_non_temporal_pairs() {
+    let physical = phys();
+    let kind = Kind::StreamingCopy;
+    let alternative = key(Fam::StreamingCopy);
+    let operands = vs(physical, &["x0", "x1", "x2", "x3", "x4"]);
+    let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operands).unwrap();
+    assert_eq!(encoded.bytes().len(), 104);
+    let pairs: Vec<_> = encoded.bytes()[16..32]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_le_bytes(*word))
+        .collect();
+    assert_eq!(pairs, [0xa941_0c04, 0xa801_0c24, 0xa940_0c04, 0xa800_0c24]);
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            physical,
+            kind,
+            alternative,
+            &operands,
+            encoded.bytes()
+        )
+        .unwrap(),
+        encoded
+    );
 }

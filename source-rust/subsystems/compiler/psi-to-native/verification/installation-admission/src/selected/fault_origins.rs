@@ -80,6 +80,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
         || matches!(
             *kind,
             Kind::CopyBytes
+                | Kind::StreamingCopy
                 | Kind::ZeroBytes
                 | Kind::LoadEncodedScalar
                 | Kind::StoreEncodedScalar

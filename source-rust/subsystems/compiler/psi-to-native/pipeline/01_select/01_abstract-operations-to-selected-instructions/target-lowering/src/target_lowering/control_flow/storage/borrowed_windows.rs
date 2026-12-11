@@ -115,6 +115,7 @@ pub(crate) fn store_field(
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::StoreStructuralField {
+        streaming,
         disposition,
         psi_operation,
         destination,
@@ -255,6 +256,7 @@ pub(crate) fn store_field(
     }
     super::references::relocate_leaves(live, storage, relocations, moved_leaves);
     operations.push(TargetUnitOperation::StoreStructuralField {
+        streaming: *streaming,
         psi_operation: *psi_operation,
         destination: destination.clone(),
         path: path.clone(),

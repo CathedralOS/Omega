@@ -1069,7 +1069,10 @@ impl Touches<'_> {
                 changes || *access != ReferenceAccess::Shared,
                 captures,
             ),
-            ExpressionKind::PackedInteger {
+            ExpressionKind::CpuHint {
+                operands: elements, ..
+            }
+            | ExpressionKind::PackedInteger {
                 operands: elements, ..
             }
             | ExpressionKind::Array { elements } => {
