@@ -25,8 +25,15 @@ pub(crate) fn stage_target_frame_layout(
     policy: TargetFrameLayoutPolicy,
     audit: bool,
 ) -> Result<ValidatedTargetFrameLayout, TargetFrameLayoutError> {
-    let plan = derive_frame_layout(machine, requirements, storage, environment, policy)?;
     let demands = Arc::new(prepare_frame_demands(machine, environment)?);
+    let plan = derive_frame_layout(
+        machine,
+        &demands,
+        requirements,
+        storage,
+        environment,
+        policy,
+    )?;
     if audit {
         validate_target_frame_demands(demands, requirements, storage, environment, plan)
     } else {
@@ -36,6 +43,7 @@ pub(crate) fn stage_target_frame_layout(
 
 fn derive_frame_layout(
     machine: &Arc<PostAllocationMachinePlan>,
+    demands: &machine_code::frame_demands::MachineFrameDemands,
     requirements: &AllocatedCalleeSavedRequirements,
     storage: &ValidatedNonAuthoritativeCalleeSaveStorage,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -74,20 +82,22 @@ fn derive_frame_layout(
         return Err(TargetFrameLayoutError::FunctionRosterMismatch);
     }
 
-    let layout_one = |((machine_function, requirement_function), storage_function): (
+    let layout_one = |(index, ((machine_function, requirement_function), storage_function)): (
+        usize,
         (
-            &post_allocation_machine::PostAllocationMachineFunction,
-            &FunctionAllocatedCalleeSavedRequirements,
+            (
+                &post_allocation_machine::PostAllocationMachineFunction,
+                &FunctionAllocatedCalleeSavedRequirements,
+            ),
+            &FunctionNonAuthoritativeCalleeSaveStorage,
         ),
-        &FunctionNonAuthoritativeCalleeSaveStorage,
     )| {
         if machine_function.machine != requirement_function.machine
             || machine_function.machine != storage_function.machine
         {
             return Err(TargetFrameLayoutError::FunctionRosterMismatch);
         }
-        let calls = contains_call(machine_function);
-        let loans = stable_address_loans(machine_function);
+        let demand = &demands.functions[index];
         let callee_save_slots = storage_function
             .slots
             .iter()
@@ -104,11 +114,12 @@ fn derive_frame_layout(
             requirement_plan.abi,
             policy,
             machine_function.machine,
-            calls,
-            body_writes_link_register(environment, machine_function)?,
+            demand.contains_call,
+            demand.writes_link_register,
             &machine_function.outgoing_arguments,
             &machine_function.local_storage_slots,
-            loans,
+            &demand.local_overlays,
+            demand.stable_address_loans.clone(),
             storage_function.abstract_area_bytes,
             callee_save_slots,
         )
@@ -120,6 +131,7 @@ fn derive_frame_layout(
             .par_iter()
             .zip(requirement_plan.functions.par_iter())
             .zip(storage_plan.functions.par_iter())
+            .enumerate()
             .map(layout_one)
             .collect::<Result<Vec<_>, _>>()?
     } else {
@@ -128,6 +140,7 @@ fn derive_frame_layout(
             .iter()
             .zip(&requirement_plan.functions)
             .zip(&storage_plan.functions)
+            .enumerate()
             .map(layout_one)
             .collect::<Result<Vec<_>, _>>()?
     };
@@ -157,6 +170,7 @@ fn function_layout(
     writes_link_register: bool,
     outgoing_arguments: &[selected_instructions::SelectedOutgoingArgumentSlot],
     local_storage: &[selected_instructions::SelectedLocalStorageSlot],
+    local_overlays: &[Option<usize>],
     stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
     callee_save_area_bytes: u64,
     mut callee_save_slots: Vec<CalleeSaveFrameSlot>,
@@ -251,7 +265,8 @@ fn function_layout(
         )?),
     };
     let mut local_extent = low_preservation.map_or(outgoing_extent, |area| area.locals_offset);
-    let mut local_storage_slots = Vec::with_capacity(local_storage.len());
+    let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
+        Vec::with_capacity(local_storage.len());
     for (index, slot) in local_storage.iter().enumerate() {
         if slot.byte_size == 0
             || !slot.alignment.is_power_of_two()
@@ -261,20 +276,46 @@ fn function_layout(
         {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
-        let frame_offset_bytes = align_up_frame(
-            local_extent,
-            u64::from(slot.alignment.min(call_site.stack_alignment_bytes)),
-        )?;
+        let backing = local_overlays.get(index).copied().flatten();
+        let frame_offset_bytes = if backing.is_some() {
+            // The largest compatible home can occur later in the logical roster.
+            0
+        } else {
+            align_up_frame(
+                local_extent,
+                u64::from(slot.alignment.min(call_site.stack_alignment_bytes)),
+            )?
+        };
         let placed = machine_code::LocalStorageFrameSlot {
             id: slot.id,
             frame_offset_bytes,
             size_bytes: slot.byte_size,
             alignment_bytes: slot.alignment,
         };
-        local_extent = frame_offset_bytes
-            .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
-            .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+        if backing.is_none() {
+            local_extent = frame_offset_bytes
+                .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
+                .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+        }
         local_storage_slots.push(placed);
+    }
+    for (i, owner) in local_overlays.iter().enumerate() {
+        let Some(owner) = *owner else {
+            continue;
+        };
+        let home = local_storage_slots
+            .get(owner)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        let member = local_storage
+            .get(i)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        if local_overlays.get(owner).copied().flatten().is_some()
+            || home.size_bytes < member.byte_size
+            || home.alignment_bytes < member.alignment
+        {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
+        local_storage_slots[i].frame_offset_bytes = home.frame_offset_bytes;
     }
     if stable_address_loans
         .iter()
@@ -415,7 +456,15 @@ fn function_layout(
     let slot_intervals: Vec<(selected_instructions::LocalStorageSlotId, u64, u64)> =
         local_storage_slots
             .iter()
-            .map(|slot| (slot.id, slot.frame_offset_bytes, u64::from(slot.size_bytes)))
+            .enumerate()
+            .filter(|(i, _)| local_overlays.get(*i).copied().flatten().is_none())
+            .map(|(_, slot)| {
+                (
+                    slot.id,
+                    slot.frame_offset_bytes,
+                    slot.reserved_size_bytes(call_site.stack_alignment_bytes),
+                )
+            })
             .collect();
     crate::allocation::verify_frame_layout_disjointness(machine, frame_size_bytes, &slot_intervals)
         .map_err(|_| TargetFrameLayoutError::NonCanonicalLayout)?;

@@ -119,10 +119,15 @@ pub fn validate_frame_root(
         };
         let mut local_ids: Vec<LocalStorageSlotId> =
             Vec::with_capacity(row.local_storage_slots.len());
-        for (placed, local) in row
+        let overlays = frame_admission::frame_layout::local_storage_overlays(
+            source,
+            machine.selected.function(source.machine),
+        );
+        for (index, (placed, local)) in row
             .local_storage_slots
             .iter()
             .zip(&source.local_storage_slots)
+            .enumerate()
         {
             if placed.id != local.id
                 || placed.size_bytes != local.byte_size
@@ -132,16 +137,26 @@ pub fn validate_frame_root(
                 || !placed.frame_offset_bytes.is_multiple_of(u64::from(
                     local.alignment.min(row.abi_stack_alignment_bytes),
                 ))
-                || placed
-                    .frame_offset_bytes
-                    .checked_sub(local_end)
-                    .is_none_or(|padding| {
-                        padding >= u64::from(local.alignment.min(row.abi_stack_alignment_bytes))
-                    })
             {
                 return Err(Error::ArtifactMismatch);
             }
             local_ids.push(local.id);
+            if let Some(backing) = overlays.get(index).copied().flatten() {
+                if row.local_storage_slots[backing].frame_offset_bytes != placed.frame_offset_bytes
+                {
+                    return Err(Error::ArtifactMismatch);
+                }
+                continue;
+            }
+            if placed
+                .frame_offset_bytes
+                .checked_sub(local_end)
+                .is_none_or(|padding| {
+                    padding >= u64::from(local.alignment.min(row.abi_stack_alignment_bytes))
+                })
+            {
+                return Err(Error::ArtifactMismatch);
+            }
             local_end = placed
                 .frame_offset_bytes
                 .checked_add(placed.reserved_size_bytes(row.abi_stack_alignment_bytes))

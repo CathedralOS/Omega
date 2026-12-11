@@ -166,6 +166,9 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         let signal = match target.architecture {
             target::Architecture::Aarch64 => 5,
             target::Architecture::X86_64 => 4,
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("foreign C shared-library adapter test requires a native host")
+            }
         };
         assert_eq!(
             output.status.signal(),

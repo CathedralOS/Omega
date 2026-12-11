@@ -1,0 +1,8 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "simultaneous_borrows" };
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}

@@ -5,6 +5,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+mod local_lifetimes;
+pub use local_lifetimes::local_storage_overlays;
+
 use std::sync::Arc;
 
 pub use machine_code::{
@@ -718,6 +721,10 @@ pub fn prepare_frame_demands(
                     writes_link_register: link_units
                         .is_some_and(|units| function_writes_units(function, units)),
                     stable_address_loans: stable_address_loans(function),
+                    local_overlays: local_storage_overlays(
+                        function,
+                        machine.selected.function(function.machine),
+                    ),
                     local_storage_slots: function.local_storage_slots.clone(),
                     outgoing_arguments: function.outgoing_arguments.clone(),
                 })
@@ -990,13 +997,32 @@ fn validate_frame_layout_plan(
                 || placed.id != local.id
                 || placed.size_bytes != local.byte_size
                 || placed.alignment_bytes != local.alignment
-                || !minimal_aligned_extent(
-                    local_extent,
-                    placed.frame_offset_bytes,
-                    u64::from(local.alignment.min(call_site.stack_alignment_bytes)),
-                    0,
-                )
             {
+                return Err(Error::NonCanonicalLayout);
+            }
+            if let Some(backing) = source.local_overlays.get(index).copied().flatten() {
+                if backing >= row.local_storage_slots.len()
+                    || source
+                        .local_overlays
+                        .get(backing)
+                        .copied()
+                        .flatten()
+                        .is_some()
+                    || row.local_storage_slots[backing].size_bytes < placed.size_bytes
+                    || row.local_storage_slots[backing].alignment_bytes < placed.alignment_bytes
+                    || placed.frame_offset_bytes
+                        != row.local_storage_slots[backing].frame_offset_bytes
+                {
+                    return Err(Error::NonCanonicalLayout);
+                }
+                continue;
+            }
+            if !minimal_aligned_extent(
+                local_extent,
+                placed.frame_offset_bytes,
+                u64::from(local.alignment.min(call_site.stack_alignment_bytes)),
+                0,
+            ) {
                 return Err(Error::NonCanonicalLayout);
             }
             local_extent = placed

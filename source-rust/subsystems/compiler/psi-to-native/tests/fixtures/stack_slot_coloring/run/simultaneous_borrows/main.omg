@@ -1,0 +1,30 @@
+// Expected exit: 0
+data Cell {
+    value: i64;
+}
+machine update(
+    first: @mutable Cell,
+    second: @mutable Cell
+) -> i64 {
+    first.value = 41;
+    second.value = 73;
+    first.value
+}
+machine main()
+    crashes? Trap
+{
+    mutable a: Cell = Cell { value: 1 };
+    mutable b: Cell = Cell { value: 2 };
+    let observed: i64 = update(@mutable a, @mutable b);
+    transition observed == 41 && a.value == 41 && b.value == 73 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
