@@ -1,0 +1,200 @@
+// Verification tests for Stage 06 storage establishment, projected domain
+// path matching, zero-establishment rules, owed_are_minted, and entry cells.
+
+use establishment.omg as est;
+use entry_cells.omg as ec;
+
+public trait StorageEstablishmentTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_subject_remap_recast_and_projected_domain_matching()
+    satisfies StorageEstablishmentTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|est|::remap_subject_root(42u64, 42u64) == |est|::SELF_PLACE_ID);
+    assert_true(|est|::remap_subject_root(42u64, 7u64) == |est|::NO_ID);
+
+    assert_true(|est|::is_deferred_recast_establishment(true, true, true, |est|::ACCESS_MUTABLE_BORROW));
+    assert_true(|est|::is_deferred_recast_establishment(true, true, true, |est|::ACCESS_WRITE_ONLY_BORROW));
+    assert_true(!|est|::is_deferred_recast_establishment(true, true, true, |est|::ACCESS_SHARED_BORROW));
+    assert_true(!|est|::is_deferred_recast_establishment(false, true, true, |est|::ACCESS_MUTABLE_BORROW));
+
+    // Owner path: [Field(2), AnyIndex, Field(9)] matches [Field(2), AllElements, Field(9)],
+    // does NOT match [Field(2), FixedIndex(0), Field(9)].
+    let owner_steps: [|est|::PathStep; 3] = [
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 2u64 },
+        |est|::PathStep { kind: |est|::STEP_ANY_INDEX, value: 0u64 },
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 9u64 }
+    ];
+    let decl_pool: [|est|::PathStep; 6] = [
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 2u64 },
+        |est|::PathStep { kind: |est|::STEP_ALL_ELEMENTS, value: 0u64 },
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 9u64 },
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 2u64 },
+        |est|::PathStep { kind: |est|::STEP_FIXED_INDEX, value: 0u64 },
+        |est|::PathStep { kind: |est|::STEP_FIELD, value: 9u64 }
+    ];
+    let q_all: |est|::ProjectedQualification = |est|::ProjectedQualification { path_offset: 0u64, path_len: 3u64, domain_id: 10u64 };
+    let q_fix: |est|::ProjectedQualification = |est|::ProjectedQualification { path_offset: 3u64, path_len: 3u64, domain_id: 11u64 };
+    assert_true(|est|::matches_projected_qualification(@owner_steps[..], 3u64, @decl_pool[..], q_all));
+    assert_true(!|est|::matches_projected_qualification(@owner_steps[..], 3u64, @decl_pool[..], q_fix));
+}
+
+public machine test_zero_case_and_zero_scalar_establishment_rules()
+    satisfies StorageEstablishmentTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_nodes: [|est|::ZeroPathNode; 3] = [
+        |est|::ZeroPathNode {
+            segment_kind: |est|::STEP_FIELD,
+            segment_value: 0u64,
+            owner_shape: |est|::SHAPE_RECORD,
+            has_zero_case: false,
+            zero_case_id: 0u64
+        },
+        |est|::ZeroPathNode {
+            segment_kind: |est|::STEP_CASE,
+            segment_value: 2u64,
+            owner_shape: |est|::SHAPE_SUM,
+            has_zero_case: true,
+            zero_case_id: 2u64
+        },
+        |est|::ZeroPathNode {
+            segment_kind: |est|::STEP_FIXED_INDEX,
+            segment_value: 1u64,
+            owner_shape: |est|::SHAPE_FIXED_ARRAY,
+            has_zero_case: false,
+            zero_case_id: 0u64
+        }
+    ];
+    let bad_case_nodes: [|est|::ZeroPathNode; 1] = [|est|::ZeroPathNode { segment_kind: |est|::STEP_CASE, segment_value: 3u64, owner_shape: |est|::SHAPE_SUM, has_zero_case: true, zero_case_id: 2u64 }];
+    assert_true(|est|::zero_case_resolved(@valid_nodes[..], 3u64, true, true, 5u64) == 5u64);
+    assert_true(|est|::zero_case_resolved(@bad_case_nodes[..], 1u64, true, true, 5u64) == |est|::NO_ID);
+    assert_true(|est|::zero_scalar_allowed(@valid_nodes[..], 3u64, |est|::SHAPE_SCALAR));
+    assert_true(!|est|::zero_scalar_allowed(@valid_nodes[..], 3u64, |est|::SHAPE_CALLABLE_SCALAR));
+    assert_true(!|est|::zero_scalar_allowed(@bad_case_nodes[..], 1u64, |est|::SHAPE_SCALAR));
+}
+
+public machine test_owed_are_minted_completeness_duplicate_and_missing_detection()
+    satisfies StorageEstablishmentTests::run
+    crashes? Trap
+    terminates?
+{
+    let ops: [|est|::OperationOwedRow; 2] = [
+        |est|::OperationOwedRow { operation_id: 10u64, owed_clause_count: 2u64 },
+        |est|::OperationOwedRow { operation_id: 20u64, owed_clause_count: 1u64 }
+    ];
+    let ok_rows: [|est|::DataDomainRow; 3] = [
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 1u64, clause_index: 0u64 },
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 2u64, clause_index: 1u64 },
+        |est|::DataDomainRow { operation_id: 20u64, obligation_id: 3u64, clause_index: 0u64 }
+    ];
+    let dup_rows: [|est|::DataDomainRow; 3] = [
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 1u64, clause_index: 0u64 },
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 2u64, clause_index: 0u64 },
+        |est|::DataDomainRow { operation_id: 20u64, obligation_id: 3u64, clause_index: 0u64 }
+    ];
+    let missing_rows: [|est|::DataDomainRow; 2] = [
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 1u64, clause_index: 0u64 },
+        |est|::DataDomainRow { operation_id: 10u64, obligation_id: 2u64, clause_index: 1u64 }
+    ];
+    mutable scratch: [bool; 4];
+
+    let r_ok: |est|::MintedCheckResult = |est|::verify_owed_are_minted(@ops[..], @ok_rows[..], @mutable scratch[..]);
+    assert_true(r_ok.status == |est|::MINTED_OK);
+
+    let r_dup: |est|::MintedCheckResult = |est|::verify_owed_are_minted(@ops[..], @dup_rows[..], @mutable scratch[..]);
+    assert_true(r_dup.status == |est|::MINTED_ERR_DUPLICATE_CLAUSE && r_dup.failing_operation_id == 10u64);
+
+    let r_miss: |est|::MintedCheckResult = |est|::verify_owed_are_minted(@ops[..], @missing_rows[..], @mutable scratch[..]);
+    assert_true(r_miss.status == |est|::MINTED_ERR_MISSING_CLAUSE && r_miss.failing_operation_id == 20u64);
+}
+
+public machine test_entry_cell_frozen_crossings_and_unwritten_observation_dominance()
+    satisfies StorageEstablishmentTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mutable input with SharedRef crossing at step 0 followed by RuntimeExtent at step 1 -> frozen!
+    let steps_frozen: [|ec|::ProjectionStepInfo; 2] = [
+        |ec|::ProjectionStepInfo {
+            is_extent: false,
+            is_runtime_extent: false,
+            crossing_kind: |ec|::CROSSING_SHARED_REF
+        },
+        |ec|::ProjectionStepInfo {
+            is_extent: false,
+            is_runtime_extent: true,
+            crossing_kind: |ec|::CROSSING_NONE
+        }
+    ];
+    // RuntimeExtent at step 0 BEFORE SharedRef at step 1 -> NOT frozen!
+    let steps_unfrozen: [|ec|::ProjectionStepInfo; 2] = [
+        |ec|::ProjectionStepInfo {
+            is_extent: false,
+            is_runtime_extent: true,
+            crossing_kind: |ec|::CROSSING_NONE
+        },
+        |ec|::ProjectionStepInfo {
+            is_extent: false,
+            is_runtime_extent: false,
+            crossing_kind: |ec|::CROSSING_SHARED_REF
+        }
+    ];
+    let mut_written_in: |ec|::EntryCellInput = |ec|::EntryCellInput {
+        is_formal_parameter: true,
+        input_access: |est|::ACCESS_MUTABLE_BORROW,
+        is_shared_view: false,
+        storage_ever_written: true,
+        contents_mode: |ec|::ENTRY_CONTENTS_UNWRITTEN,
+        expected_ty: 7u64,
+        actual_ty: 7u64
+    };
+    let out_frozen: |ec|::EntryCellOutcome = |ec|::evaluate_entry_cell(mut_written_in, @steps_frozen[..], 2u64);
+    assert_true(out_frozen.admitted && out_frozen.frozen && out_frozen.stable_for_entry_read);
+
+    let out_unfrozen: |ec|::EntryCellOutcome = |ec|::evaluate_entry_cell(mut_written_in, @steps_unfrozen[..], 2u64);
+    assert_true(out_unfrozen.admitted && !out_unfrozen.frozen && !out_unfrozen.stable_for_entry_read);
+
+    // Unwritten entry observation: overlapping write strictly after read in same block + dominated block -> allowed.
+    let later_writes: [|ec|::WriteDominanceRow; 2] = [
+        |ec|::WriteDominanceRow {
+            is_unknown_payload_write: false,
+            overlaps_leaf_root: true,
+            block_id: 1u64,
+            position: 5u64,
+            read_dominates_write_block: false
+        },
+        |ec|::WriteDominanceRow {
+            is_unknown_payload_write: true,
+            overlaps_leaf_root: false,
+            block_id: 2u64,
+            position: 1u64,
+            read_dominates_write_block: true
+        }
+    ];
+    let earlier_writes: [|ec|::WriteDominanceRow; 1] = [|ec|::WriteDominanceRow { is_unknown_payload_write: false, overlaps_leaf_root: true, block_id: 1u64, position: 2u64, read_dominates_write_block: false }];
+    assert_true(|ec|::unwritten_entry_observation_allowed(true, true, false, 1u64, 3u64, @later_writes[..], true, true));
+    assert_true(!|ec|::unwritten_entry_observation_allowed(true, true, true, 1u64, 3u64, @later_writes[..], true, true));
+    assert_true(!|ec|::unwritten_entry_observation_allowed(true, true, false, 1u64, 3u64, @earlier_writes[..], true, true));
+}
