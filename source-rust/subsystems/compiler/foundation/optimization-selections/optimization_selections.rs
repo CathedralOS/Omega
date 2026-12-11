@@ -76,24 +76,24 @@ macro_rules! optimization_vocabulary {
             const PHASE_MASKS: [u64; 8] = {
                 assert!($count <= 63, "Optimization bitmask fits in u64");
                 let mut masks = [0u64; 8];
-                let mut index = 0;
-                while index < Self::ALL.len() {
-                    let optimization = Self::ALL[index];
+                let mut optimization_index = 0;
+                while optimization_index < Self::ALL.len() {
+                    let optimization = Self::ALL[optimization_index];
                     masks[optimization.execution_phase() as usize] |= optimization.bit();
-                    index += 1;
+                    optimization_index += 1;
                 }
                 masks
             };
 
             const POST_TERMINAL_MASK: u64 = {
                 let mut mask = 0u64;
-                let mut index = 0;
-                while index < Self::ALL.len() {
-                    let optimization = Self::ALL[index];
+                let mut optimization_index = 0;
+                while optimization_index < Self::ALL.len() {
+                    let optimization = Self::ALL[optimization_index];
                     if optimization.execution_phase().is_post_terminal() {
                         mask |= optimization.bit();
                     }
-                    index += 1;
+                    optimization_index += 1;
                 }
                 mask
             };
@@ -371,6 +371,14 @@ impl OptimizationSelections {
     #[inline]
     pub fn contains(&self, optimization: Optimization) -> bool {
         (self.mask & optimization.bit()) != 0
+    }
+
+    pub fn partition_subtract(&self, removed: &Self) -> (Self, Self) {
+        let removed_mask = self.mask & removed.mask;
+        (
+            Self::from_mask(removed_mask),
+            Self::from_mask(self.mask ^ removed_mask),
+        )
     }
 
     pub fn for_phase(&self, phase: OptimizationExecutionPhase) -> Self {

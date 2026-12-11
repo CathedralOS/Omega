@@ -16,6 +16,8 @@ public const DEFAULT_PE_SUBSYSTEM: u16 = 3u16;
 // X86DeploymentClaim tags.
 public const X86_CLAIM_BASELINE: u8 = 0u8;
 public const X86_CLAIM_AVX_FMA3: u8 = 1u8;
+public const X86_CLAIM_AVX_VNNI: u8 = 2u8;
+public const X86_CLAIM_AVX_FMA3_AVX_VNNI: u8 = 3u8;
 
 // X86DeploymentClaim admission status.
 public const X86_CLAIM_ADMIT_NONE: u8 = 0u8;
@@ -66,45 +68,45 @@ machine empty_elf_plan(
 
 public machine elf_selections_empty(
 ) -> ElfInterpreterSelections {
-    let e: |el|::NormalizedElfInterpreterPlan = empty_elf_plan();
+    let empty_plan: |el|::NormalizedElfInterpreterPlan = empty_elf_plan();
     ElfInterpreterSelections {
         has_linux_arm64: false,
-        linux_arm64: e,
+        linux_arm64: empty_plan,
         has_linux_x64: false,
-        linux_x64: e
+        linux_x64: empty_plan
     }
 }
 
 public machine elf_selections_count(
-    sel: ElfInterpreterSelections
+    selections: ElfInterpreterSelections
 ) -> u64
     ensures result <= 2u64
 {
-    let a: u64 = match sel.has_linux_arm64 {
+    let arm64_count: u64 = match selections.has_linux_arm64 {
         true -> 1u64,
         _ -> 0u64
     };
-    let b: u64 = match sel.has_linux_x64 {
+    let x64_count: u64 = match selections.has_linux_x64 {
         true -> 1u64,
         _ -> 0u64
     };
-    a + b
+    arm64_count + x64_count
 }
 
 public machine elf_selections_explicit(
-    sel: ElfInterpreterSelections,
+    selections: ElfInterpreterSelections,
     target: u8
 ) -> OptElfInterpreterPlan {
     match target {
         1u8 -> {
-            match sel.has_linux_arm64 {
-                true -> OptElfInterpreterPlan { some: true, plan: sel.linux_arm64 },
+            match selections.has_linux_arm64 {
+                true -> OptElfInterpreterPlan { some: true, plan: selections.linux_arm64 },
                 _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
             }
         },
         2u8 -> {
-            match sel.has_linux_x64 {
-                true -> OptElfInterpreterPlan { some: true, plan: sel.linux_x64 },
+            match selections.has_linux_x64 {
+                true -> OptElfInterpreterPlan { some: true, plan: selections.linux_x64 },
                 _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
             }
         },
@@ -113,45 +115,47 @@ public machine elf_selections_explicit(
 }
 
 public machine elf_selections_effective(
-    sel: ElfInterpreterSelections,
+    selections: ElfInterpreterSelections,
     target: u8
 ) -> OptElfInterpreterPlan
     terminates?
 {
-    let exp: OptElfInterpreterPlan = elf_selections_explicit(sel, target);
-    transition exp.some {
-        true -> exp,
+    let explicit_plan: OptElfInterpreterPlan = elf_selections_explicit(selections, target);
+    transition explicit_plan.some {
+        true -> explicit_plan,
         _ -> {
-            let def: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(target);
-            match def.error == |el|::ELF_LOADER_OK {
-                true -> OptElfInterpreterPlan { some: true, plan: def },
-                _ -> OptElfInterpreterPlan { some: false, plan: def }
+            let default_plan: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(target);
+            match default_plan.error == |el|::ELF_LOADER_OK {
+                true -> OptElfInterpreterPlan { some: true, plan: default_plan },
+                _ -> OptElfInterpreterPlan { some: false, plan: default_plan }
             }
         }
     }
 }
 
 public machine elf_selections_set_explicit(
-    sel: ElfInterpreterSelections,
+    selections: ElfInterpreterSelections,
     plan: |el|::NormalizedElfInterpreterPlan
 ) -> ElfInterpreterSelections {
     transition plan.error != |el|::ELF_LOADER_OK {
-        true -> sel,
+        true -> selections,
         _ -> {
             match plan.target {
-                1u8 -> ElfInterpreterSelections {
+                1u8 ->
+                    ElfInterpreterSelections {
                         has_linux_arm64: true,
                         linux_arm64: plan,
-                        has_linux_x64: sel.has_linux_x64,
-                        linux_x64: sel.linux_x64
+                        has_linux_x64: selections.has_linux_x64,
+                        linux_x64: selections.linux_x64
                     },
-                2u8 -> ElfInterpreterSelections {
-                        has_linux_arm64: sel.has_linux_arm64,
-                        linux_arm64: sel.linux_arm64,
+                2u8 ->
+                    ElfInterpreterSelections {
+                        has_linux_arm64: selections.has_linux_arm64,
+                        linux_arm64: selections.linux_arm64,
                         has_linux_x64: true,
                         linux_x64: plan
                     },
-                _ -> sel
+                _ -> selections
             }
         }
     }
@@ -173,41 +177,42 @@ public machine evaluated_build_settings_default(
 }
 
 public machine x86_deployment_claim_admit_for(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    encoder: @mutable |dde|::DomainDigestEncoder,
     claim: u8,
     has_profile: bool,
     profile: u8
 ) -> X86DeploymentAdmitResult
     terminates?
 {
-    mutable zero_prov: |xf|::AdmittedX86ScalarFmaProvider;
-    transition claim != X86_CLAIM_AVX_FMA3 || !has_profile {
+    mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
+    let admits_scalar_fma: bool = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
+    transition !admits_scalar_fma || !has_profile {
         true -> X86DeploymentAdmitResult {
                 status: X86_CLAIM_ADMIT_NONE,
                 error_code: |xf|::X86_FMA_OK,
-                provider: zero_prov
+                provider: empty_provider
             },
         _ -> {
-            let nt: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
-            transition nt.architecture != |tp|::ARCH_X86_64 {
+            let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
+            transition native_target.architecture != |tp|::ARCH_X86_64 {
                 true -> X86DeploymentAdmitResult {
                         status: X86_CLAIM_ADMIT_NONE,
                         error_code: |xf|::X86_FMA_OK,
-                        provider: zero_prov
+                        provider: empty_provider
                     },
                 _ -> {
-                    let req_feats: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
-                    let prov: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(enc, profile, @req_feats[..]);
-                    match prov.error == |xf|::X86_FMA_OK {
+                    let required_features: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
+                    let provider: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(encoder, profile, @required_features[..]);
+                    match provider.error == |xf|::X86_FMA_OK {
                         true -> X86DeploymentAdmitResult {
                                 status: X86_CLAIM_ADMIT_PROVIDER,
                                 error_code: |xf|::X86_FMA_OK,
-                                provider: prov
+                                provider: provider
                             },
                         _ -> X86DeploymentAdmitResult {
                                 status: X86_CLAIM_ADMIT_ERR,
-                                error_code: prov.error,
-                                provider: prov
+                                error_code: provider.error,
+                                provider: provider
                             }
                     }
                 }

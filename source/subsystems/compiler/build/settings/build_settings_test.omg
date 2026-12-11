@@ -55,29 +55,27 @@ machine assert_true(
 }
 
 machine slice_eq(
-    a: @[u8],
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    transition a.length != b.length {
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length != right.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        _ -> walk(left, right, 0u64)
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= left.length && left.length == right.length
+        terminates by left.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left.length {
             true -> {
-                transition a[i] != b[i] {
+                transition left[byte_index] != right[byte_index] {
                     true -> false,
-                    _ -> walk(a, b, i + 1u64)
+                    _ -> walk(left, right, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -93,35 +91,35 @@ machine test_normalized_settings_and_x86_claim(
     terminates?
 {
     // Default EvaluatedBuildSettings contract.
-    let def: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
-    assert_true(def.application_intent == |tp|::INTENT_CONSOLE);
-    assert_true(!def.has_application_identifier);
-    assert_true(def.subsystem == 3u16);
-    assert_true(|osel|::opt_selections_is_empty(def.optimizations));
-    assert_true(def.x86_deployment_claim == |ns|::X86_CLAIM_BASELINE);
-    assert_true(|ns|::elf_selections_count(def.elf_interpreters) == 0u64);
-    assert_true(!def.tests_disabled);
-    assert_true(def.proof_index_expansion_terms == 64u64);
+    let defaults: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
+    assert_true(defaults.application_intent == |tp|::INTENT_CONSOLE);
+    assert_true(!defaults.has_application_identifier);
+    assert_true(defaults.subsystem == 3u16);
+    assert_true(|osel|::opt_selections_is_empty(defaults.optimizations));
+    assert_true(defaults.x86_deployment_claim == |ns|::X86_CLAIM_BASELINE);
+    assert_true(|ns|::elf_selections_count(defaults.elf_interpreters) == 0u64);
+    assert_true(!defaults.tests_disabled);
+    assert_true(defaults.proof_index_expansion_terms == 64u64);
 
     // Mirrors `normalized/settings.rs::loader_selection_only_overrides_its_named_target`.
-    let arm_default: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(def.elf_interpreters, |tp|::PROFILE_LINUX_ARM64);
+    let arm_default: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(defaults.elf_interpreters, |tp|::PROFILE_LINUX_ARM64);
     assert_true(arm_default.some && arm_default.plan.error == |el|::ELF_LOADER_OK);
     let custom_plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/runtime/ld-omega.so", |tp|::PROFILE_LINUX_X64);
     assert_true(custom_plan.error == |el|::ELF_LOADER_OK && custom_plan.path_len == 20u64);
-    let choices: |ns|::ElfInterpreterSelections = |ns|::elf_selections_set_explicit(def.elf_interpreters, custom_plan);
+    let choices: |ns|::ElfInterpreterSelections = |ns|::elf_selections_set_explicit(defaults.elf_interpreters, custom_plan);
     assert_true(|ns|::elf_selections_count(choices) == 1u64);
-    let x64_exp: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_X64);
-    let arm_exp: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_ARM64);
-    let arm_eff: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_LINUX_ARM64);
-    assert_true(x64_exp.some && x64_exp.plan.path_len == 20u64 && x64_exp.plan.non_authoritative_compatibility_fingerprint == custom_plan.non_authoritative_compatibility_fingerprint);
-    assert_true(!arm_exp.some);
-    assert_true(arm_eff.some && arm_eff.plan.non_authoritative_compatibility_fingerprint == arm_default.plan.non_authoritative_compatibility_fingerprint);
+    let x64_explicit: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_X64);
+    let arm_explicit: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_explicit(choices, |tp|::PROFILE_LINUX_ARM64);
+    let arm_effective: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_LINUX_ARM64);
+    assert_true(x64_explicit.some && x64_explicit.plan.path_len == 20u64 && x64_explicit.plan.non_authoritative_compatibility_fingerprint == custom_plan.non_authoritative_compatibility_fingerprint);
+    assert_true(!arm_explicit.some);
+    assert_true(arm_effective.some && arm_effective.plan.non_authoritative_compatibility_fingerprint == arm_default.plan.non_authoritative_compatibility_fingerprint);
 
     // Non-ELF target has no effective ELF interpreter.
-    let mac_eff: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_MACOS_ARM64);
-    assert_true(!mac_eff.some);
+    let mac_effective: |ns|::OptElfInterpreterPlan = |ns|::elf_selections_effective(choices, |tp|::PROFILE_MACOS_ARM64);
+    assert_true(!mac_effective.some);
 
-    // X86DeploymentClaim::admit_for across baseline, non-x86, and x86-64 profiles.
+    // X86DeploymentClaim::admit_for across baseline, AVX-VNNI, AVX+FMA3, combined, and non-x86 profiles.
     let base_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
         @mutable bufs.enc,
         |ns|::X86_CLAIM_BASELINE,
@@ -129,6 +127,13 @@ machine test_normalized_settings_and_x86_claim(
         |tp|::PROFILE_LINUX_X64
     );
     assert_true(base_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
+    let vnni_only_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_VNNI,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    assert_true(vnni_only_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
     let arm_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
         @mutable bufs.enc,
         |ns|::X86_CLAIM_AVX_FMA3,
@@ -143,6 +148,20 @@ machine test_normalized_settings_and_x86_claim(
         |tp|::PROFILE_LINUX_X64
     );
     assert_true(x64_admit.status == |ns|::X86_CLAIM_ADMIT_PROVIDER && x64_admit.error_code == |xf|::X86_FMA_OK);
+    let combined_x64_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    assert_true(combined_x64_admit.status == |ns|::X86_CLAIM_ADMIT_PROVIDER && combined_x64_admit.error_code == |xf|::X86_FMA_OK);
+    let combined_arm_admit: |ns|::X86DeploymentAdmitResult = |ns|::x86_deployment_claim_admit_for(
+        @mutable bufs.enc,
+        |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI,
+        true,
+        |tp|::PROFILE_LINUX_ARM64
+    );
+    assert_true(combined_arm_admit.status == |ns|::X86_CLAIM_ADMIT_NONE);
 }
 
 machine test_optimization_rollback_and_display(

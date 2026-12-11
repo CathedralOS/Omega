@@ -59,9 +59,9 @@ public machine rollback_disable_all(
 }
 
 public machine rollback_is_empty(
-    rb: OptimizationRollback
+    rollback: OptimizationRollback
 ) -> bool {
-    |osel|::opt_selections_is_empty(rb.requested_disabled)
+    |osel|::opt_selections_is_empty(rollback.requested_disabled)
 }
 
 public machine rollback_from_tags(
@@ -69,25 +69,27 @@ public machine rollback_from_tags(
 ) -> OptimizationRollbackBuildResult
     terminates?
 {
-    let res: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(tags);
-    match res.status {
+    let selection_result: |osel|::OptimizationSelectionsBuildResult = |osel|::opt_selections_from_tags(tags);
+    match selection_result.status {
         0u8 ->
             OptimizationRollbackBuildResult {
                 status: ROLLBACK_OK,
                 bad_index: 0u64,
                 duplicate_tag: 0u8,
-                rollback: OptimizationRollback { requested_disabled: res.selections }
+                rollback: OptimizationRollback { requested_disabled: selection_result.selections }
             },
-        2u8 -> OptimizationRollbackBuildResult {
+        2u8 ->
+            OptimizationRollbackBuildResult {
                 status: ROLLBACK_ERR_DUPLICATE_RULE,
                 bad_index: 0u64,
-                duplicate_tag: res.bad_tag,
+                duplicate_tag: selection_result.bad_tag,
                 rollback: rollback_empty()
             },
-        _ -> OptimizationRollbackBuildResult {
+        _ ->
+            OptimizationRollbackBuildResult {
                 status: ROLLBACK_ERR_UNKNOWN_NAME,
                 bad_index: 0u64,
-                duplicate_tag: res.bad_tag,
+                duplicate_tag: selection_result.bad_tag,
                 rollback: rollback_empty()
             }
     }
@@ -116,53 +118,54 @@ public machine rollback_from_exact_names(
         name_pool: @[u8],
         starts: @[u64],
         ends: @[u64],
-        i: u64,
+        name_index: u64,
         mask: u64,
-        dup_mask: u64
+        duplicate_mask: u64
     ) -> OptimizationRollbackBuildResult
-        requires i <= starts.length && starts.length == ends.length
+        requires name_index <= starts.length && starts.length == ends.length
         terminates?
     {
-        transition i < starts.length {
+        transition name_index < starts.length {
             true -> {
-                let s: u64 = starts[i];
-                let e: u64 = ends[i];
-                transition s <= e && e <= name_pool.length {
+                let name_start: u64 = starts[name_index];
+                let name_end: u64 = ends[name_index];
+                transition name_start <= name_end && name_end <= name_pool.length {
                     true -> {
-                        let tag: u8 = |cat|::opt_from_build_case_name(name_pool[s..e]);
+                        let tag: u8 = |cat|::opt_from_build_case_name(name_pool[name_start..name_end]);
                         transition tag >= 1u8 && tag <= 60u8 {
                             true -> {
                                 let bit: u64 = |cat|::opt_bit(tag);
-                                let next_dup: u64 = match (mask & bit) != 0u64 {
-                                    true -> dup_mask | bit,
-                                    _ -> dup_mask
+                                let next_duplicate_mask: u64 = match (mask & bit) != 0u64 {
+                                    true -> duplicate_mask | bit,
+                                    _ -> duplicate_mask
                                 };
-                                walk(name_pool, starts, ends, i + 1u64, mask | bit, next_dup)
+                                walk(name_pool, starts, ends, name_index + 1u64, mask | bit, next_duplicate_mask)
                             },
                             _ ->
                                 OptimizationRollbackBuildResult {
                                     status: ROLLBACK_ERR_UNKNOWN_NAME,
-                                    bad_index: i,
+                                    bad_index: name_index,
                                     duplicate_tag: 0u8,
                                     rollback: rollback_empty()
                                 }
                         }
                     },
-                    _ -> OptimizationRollbackBuildResult {
+                    _ ->
+                        OptimizationRollbackBuildResult {
                             status: ROLLBACK_ERR_UNKNOWN_NAME,
-                            bad_index: i,
+                            bad_index: name_index,
                             duplicate_tag: 0u8,
                             rollback: rollback_empty()
                         }
                 }
             },
             _ -> {
-                transition dup_mask != 0u64 {
+                transition duplicate_mask != 0u64 {
                     true ->
                         OptimizationRollbackBuildResult {
                             status: ROLLBACK_ERR_DUPLICATE_RULE,
                             bad_index: 0u64,
-                            duplicate_tag: first_set_tag(dup_mask, 1u8),
+                            duplicate_tag: first_set_tag(duplicate_mask, 1u8),
                             rollback: rollback_empty()
                         },
                     _ ->
@@ -184,7 +187,7 @@ public machine rollback_from_exact_names(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 61u8
-        terminates?
+        terminates by 61u8 - tag
     {
         transition tag <= 60u8 {
             true -> {
@@ -214,25 +217,25 @@ public machine rollback_receipt_new(
 }
 
 public machine rollback_receipt_is_consistent(
-    r: OptimizationRollbackReceipt
+    receipt: OptimizationRollbackReceipt
 ) -> bool {
-    let removed: u64 = r.build_selected.mask & r.requested_disabled.mask;
-    r.actually_disabled.mask == removed && r.effective.mask == (r.build_selected.mask ^ removed)
+    let removed: u64 = receipt.build_selected.mask & receipt.requested_disabled.mask;
+    receipt.actually_disabled.mask == removed && receipt.effective.mask == (receipt.build_selected.mask ^ removed)
 }
 
 public machine rollback_settle(
-    rb: OptimizationRollback,
+    rollback: OptimizationRollback,
     build_selected: |osel|::OptimizationSelections
 ) -> OptimizationRollbackSettlement {
-    transition rollback_is_empty(rb) {
+    transition rollback_is_empty(rollback) {
         true ->
             OptimizationRollbackSettlement {
                 effective: build_selected,
                 has_receipt: false,
-                receipt: rollback_receipt_new(build_selected, rb.requested_disabled)
+                receipt: rollback_receipt_new(build_selected, rollback.requested_disabled)
             },
         _ -> {
-            let receipt: OptimizationRollbackReceipt = rollback_receipt_new(build_selected, rb.requested_disabled);
+            let receipt: OptimizationRollbackReceipt = rollback_receipt_new(build_selected, rollback.requested_disabled);
             OptimizationRollbackSettlement {
                 effective: receipt.effective,
                 has_receipt: true,
@@ -242,99 +245,97 @@ public machine rollback_settle(
     }
 }
 
-// Formats `"requested=[...]; applied=[...]; effective=[...]"` into `out` (`rollback/receipt.rs:Display`).
+// Formats `"requested=[...]; applied=[...]; effective=[...]"` into `output` (`rollback/receipt.rs:Display`).
 public machine rollback_receipt_format_display(
     receipt: OptimizationRollbackReceipt,
-    out: @mutable [u8]
+    output: @mutable [u8]
 ) -> DisplayFormatResult
     terminates?
 {
-    let r0: DisplayFormatResult = append_bytes(out, 0u64, "requested=[");
-    let r1: DisplayFormatResult = append_sel(out, r0, receipt.requested_disabled);
-    let r2: DisplayFormatResult = append_lit(out, r1, "]; applied=[");
-    let r3: DisplayFormatResult = append_sel(out, r2, receipt.actually_disabled);
-    let r4: DisplayFormatResult = append_lit(out, r3, "]; effective=[");
-    let r5: DisplayFormatResult = append_sel(out, r4, receipt.effective);
-    append_lit(out, r5, "]")
+    let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
+    let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
+    let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
+    let after_applied_names: DisplayFormatResult = append_selections(output, after_applied_prefix, receipt.actually_disabled);
+    let after_effective_prefix: DisplayFormatResult = append_literal(output, after_applied_names, "]; effective=[");
+    let after_effective_names: DisplayFormatResult = append_selections(output, after_effective_prefix, receipt.effective);
+    append_literal(output, after_effective_names, "]")
 
-    machine append_lit(
-        out: @mutable [u8],
-        cur: DisplayFormatResult,
-        lit: @[u8]
-    ) -> DisplayFormatResult
-        terminates?
-    {
-        transition !cur.ok {
-            true -> cur,
-            _ -> append_bytes(out, cur.len, lit)
+    machine append_literal(
+        output: @mutable [u8],
+        current: DisplayFormatResult,
+        literal_bytes: @[u8]
+    ) -> DisplayFormatResult {
+        transition !current.ok {
+            true -> current,
+            _ -> append_bytes(output, current.len, literal_bytes)
         }
     }
 
     machine append_bytes(
-        out: @mutable [u8],
-        pos: u64,
-        src: @[u8]
-    ) -> DisplayFormatResult
-        terminates?
-    {
-        transition pos <= 1000000000u64 && src.length <= 1000000u64 {
-            true -> copy_lit(out, pos, src),
-            _ -> DisplayFormatResult { ok: false, len: pos }
+        output: @mutable [u8],
+        write_offset: u64,
+        source_bytes: @[u8]
+    ) -> DisplayFormatResult {
+        transition write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64 {
+            true -> copy_literal(output, write_offset, source_bytes),
+            _ -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
-    machine copy_lit(
-        out: @mutable [u8],
-        pos: u64,
-        src: @[u8]
+    machine copy_literal(
+        output: @mutable [u8],
+        write_offset: u64,
+        source_bytes: @[u8]
     ) -> DisplayFormatResult
-        requires pos <= 1000000000u64 && src.length <= 1000000u64
-        terminates?
+        requires write_offset <= 1000000000u64 && source_bytes.length <= 1000000u64
     {
-        transition pos + src.length <= out.length {
+        transition write_offset + source_bytes.length <= output.length {
             true -> {
-                copy_loop(out, pos, src, 0u64);
-                DisplayFormatResult { ok: true, len: pos + src.length }
+                copy_loop(output, write_offset, source_bytes, 0u64);
+                DisplayFormatResult { ok: true, len: write_offset + source_bytes.length }
             },
-            _ -> DisplayFormatResult { ok: false, len: pos }
+            _ -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
     machine copy_loop(
-        out: @mutable [u8],
-        pos: u64,
-        src: @[u8],
-        i: u64
+        output: @mutable [u8],
+        write_offset: u64,
+        source_bytes: @[u8],
+        byte_index: u64
     )
-        requires i <= src.length && pos <= 1000000000u64 && src.length <= 1000000u64 && pos + src.length <= out.length
-        terminates?
+        requires byte_index <= source_bytes.length
+            && write_offset <= 1000000000u64
+            && source_bytes.length <= 1000000u64
+            && write_offset + source_bytes.length <= output.length
+        terminates by source_bytes.length - byte_index
     {
-        transition i < src.length {
+        transition byte_index < source_bytes.length {
             true -> {
-                out[pos + i] = src[i];
-                copy_loop(out, pos, src, i + 1u64)
+                output[write_offset + byte_index] = source_bytes[byte_index];
+                copy_loop(output, write_offset, source_bytes, byte_index + 1u64)
             },
             _ -> {
             }
         }
     }
 
-    machine append_sel(
-        out: @mutable [u8],
-        cur: DisplayFormatResult,
-        sel: |osel|::OptimizationSelections
+    machine append_selections(
+        output: @mutable [u8],
+        current: DisplayFormatResult,
+        selections: |osel|::OptimizationSelections
     ) -> DisplayFormatResult
         terminates?
     {
-        transition !cur.ok {
-            true -> cur,
-            _ -> walk_tags(out, cur, sel.mask, 1u8, false)
+        transition !current.ok {
+            true -> current,
+            _ -> walk_tags(output, current, selections.mask, 1u8, false)
         }
     }
 
     machine walk_tags(
-        out: @mutable [u8],
-        cur: DisplayFormatResult,
+        output: @mutable [u8],
+        current: DisplayFormatResult,
         mask: u64,
         tag: u8,
         emitted: bool
@@ -342,58 +343,58 @@ public machine rollback_receipt_format_display(
         requires tag >= 1u8 && tag <= 61u8
         terminates?
     {
-        transition tag <= 60u8 && cur.ok {
+        transition tag <= 60u8 && current.ok {
             true -> {
                 transition (mask & |cat|::opt_bit(tag)) != 0u64 {
                     true -> {
-                        let after_sep: DisplayFormatResult = match emitted {
-                            true -> append_lit(out, cur, ", "),
-                            _ -> cur
+                        let after_separator: DisplayFormatResult = match emitted {
+                            true -> append_literal(output, current, ", "),
+                            _ -> current
                         };
-                        let after_name: DisplayFormatResult = append_opt_name(out, after_sep, tag);
-                        walk_tags(out, after_name, mask, tag + 1u8, true)
+                        let after_name: DisplayFormatResult = append_optimization_name(output, after_separator, tag);
+                        walk_tags(output, after_name, mask, tag + 1u8, true)
                     },
-                    _ -> walk_tags(out, cur, mask, tag + 1u8, emitted)
+                    _ -> walk_tags(output, current, mask, tag + 1u8, emitted)
                 }
             },
-            _ -> cur
+            _ -> current
         }
     }
 
-    machine append_opt_name(
-        out: @mutable [u8],
-        cur: DisplayFormatResult,
+    machine append_optimization_name(
+        output: @mutable [u8],
+        current: DisplayFormatResult,
         tag: u8
     ) -> DisplayFormatResult
         requires tag >= 1u8 && tag <= 60u8
         terminates?
     {
-        let pos: u64 = cur.len;
-        let nlen: u64 = |cat|::opt_name_len(tag);
-        transition cur.ok && pos <= 1000000000u64 && nlen <= 1024u64 {
-            true -> write_name(out, pos, nlen, tag),
-            _ -> DisplayFormatResult { ok: false, len: pos }
+        let write_offset: u64 = current.len;
+        let name_length: u64 = |cat|::opt_name_len(tag);
+        transition current.ok && write_offset <= 1000000000u64 && name_length <= 1024u64 {
+            true -> write_name(output, write_offset, name_length, tag),
+            _ -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 
     machine write_name(
-        out: @mutable [u8],
-        pos: u64,
-        nlen: u64,
+        output: @mutable [u8],
+        write_offset: u64,
+        name_length: u64,
         tag: u8
     ) -> DisplayFormatResult
-        requires tag >= 1u8 && tag <= 60u8 && pos <= 1000000000u64 && nlen <= 1024u64
+        requires tag >= 1u8 && tag <= 60u8 && write_offset <= 1000000000u64 && name_length <= 1024u64
         terminates?
     {
-        transition pos + nlen <= out.length {
+        transition write_offset + name_length <= output.length {
             true -> {
-                let wrote: u64 = |cat|::opt_name_copy(tag, @mutable out[pos..pos + nlen]);
-                match wrote == nlen {
-                    true -> DisplayFormatResult { ok: true, len: pos + nlen },
-                    _ -> DisplayFormatResult { ok: false, len: pos }
+                let wrote: u64 = |cat|::opt_name_copy(tag, @mutable output[write_offset..write_offset + name_length]);
+                match wrote == name_length {
+                    true -> DisplayFormatResult { ok: true, len: write_offset + name_length },
+                    _ -> DisplayFormatResult { ok: false, len: write_offset }
                 }
             },
-            _ -> DisplayFormatResult { ok: false, len: pos }
+            _ -> DisplayFormatResult { ok: false, len: write_offset }
         }
     }
 }

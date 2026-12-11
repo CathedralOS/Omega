@@ -254,3 +254,40 @@ fn post_terminal_selection_type_rejects_every_earlier_phase_name() {
         );
     }
 }
+
+#[test]
+fn partition_subtract_splits_overlap_and_remainder_in_catalog_order() {
+    let selected = OptimizationSelections::new([
+        Optimization::ControlFlowCleanup,
+        Optimization::CopyPropagation,
+        Optimization::X86RelaxConditionalBranchesToRel8,
+    ])
+    .unwrap();
+    let requested_disabled = OptimizationSelections::new([
+        Optimization::CopyPropagation,
+        Optimization::ProofCheckElision,
+    ])
+    .unwrap();
+
+    let (actually_disabled, effective) = selected.partition_subtract(&requested_disabled);
+    assert_eq!(
+        actually_disabled.as_slice(),
+        &[Optimization::CopyPropagation]
+    );
+    assert_eq!(
+        effective.as_slice(),
+        &[
+            Optimization::ControlFlowCleanup,
+            Optimization::X86RelaxConditionalBranchesToRel8,
+        ]
+    );
+
+    let (none_disabled, unchanged) =
+        selected.partition_subtract(&OptimizationSelections::default());
+    assert!(none_disabled.is_empty());
+    assert_eq!(unchanged, selected);
+
+    let (all_disabled, empty_effective) = selected.partition_subtract(&selected);
+    assert_eq!(all_disabled, selected);
+    assert!(empty_effective.is_empty());
+}

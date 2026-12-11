@@ -157,11 +157,11 @@ fn read_structural(
                 _ => &[][..],
             };
             let mut elements = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-            for index in 0..length {
-                let template = usize::try_from(index)
+            for element_index in 0..length {
+                let template = usize::try_from(element_index)
                     .ok()
-                    .and_then(|index| templates.get(index));
-                path.push(Path::FixedIndex(index));
+                    .and_then(|template_index| templates.get(template_index));
+                path.push(Path::FixedIndex(element_index));
                 let element = read_structural(instance, path, *element, template);
                 path.pop();
                 elements.push(element?);
