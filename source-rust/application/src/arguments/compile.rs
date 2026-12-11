@@ -90,211 +90,132 @@ pub(super) fn parse_arguments(
     let mut every_validator = false;
 
     while let Some(argument) = arguments.next_argument() {
-        if argument == "--help" || argument == "-h" {
-            super::set_flag(&mut help, &argument.to_string_lossy())?;
-            continue;
-        }
-
         if grants.take(&argument, arguments)? {
             continue;
         }
 
-        if argument == "--offline" {
-            super::set_flag(&mut offline, "--offline")?;
-            continue;
-        }
-
-        if argument == "--compare-tests" {
-            super::set_flag(&mut compare_tests, "--compare-tests")?;
-            continue;
-        }
-
-        if argument == "--check" {
-            super::set_flag(&mut check_only, "--check")?;
-            continue;
-        }
-
-        if argument == "--floor-only" {
-            super::set_flag(&mut floor_only, "--floor-only")?;
-            continue;
-        }
-
-        if argument == "--verify" {
-            super::set_flag(&mut verify, "--verify")?;
-            continue;
-        }
-
-        if argument == "--timings" {
-            super::set_flag(&mut timings, "--timings")?;
-            continue;
-        }
-
-        if argument == "--timings-tsv" {
-            super::set_flag(&mut timings_tsv, "--timings-tsv")?;
-            continue;
-        }
-
-        if argument == "--stats" {
-            super::set_flag(&mut stats, "--stats")?;
-            continue;
-        }
-
-        if argument == "--no-opt" {
-            super::set_flag(&mut no_opt, "--no-opt")?;
-            continue;
-        }
-
-        if argument == "--dump-psi" {
-            super::set_flag(&mut dump_psi, "--dump-psi")?;
-            continue;
-        }
-
-        if argument == "--dump-checked" {
-            super::set_flag(&mut dump_checked, "--dump-checked")?;
-            continue;
-        }
-
-        if argument == "--dump-psi-opt" {
-            super::set_flag(&mut dump_psi_opt, "--dump-psi-opt")?;
-            continue;
-        }
-
-        if argument == "--dump-published" {
-            super::set_flag(&mut dump_published, "--dump-published")?;
-            continue;
-        }
-
-        if argument == "--bootstrap-assumptions" || argument == "--interrupt-delivery-assumptions" {
-            let delivery = argument == "--interrupt-delivery-assumptions";
-            let option_name = if delivery {
-                "--interrupt-delivery-assumptions"
-            } else {
-                "--bootstrap-assumptions"
-            };
-            let destination = if delivery {
-                &mut delivery_assumptions
-            } else {
-                &mut bootstrap_assumptions
-            };
-            if destination.is_some() {
-                return Err(format!("duplicate {option_name}"));
-            }
-            let path = option_value(arguments)
-                .map(PathBuf::from)
-                .ok_or("installation assumption option requires a review record path")?;
-            let metadata = std::fs::metadata(&path).map_err(|error| {
-                format!(
-                    "cannot inspect installation assumption record {}: {error}",
-                    path.display()
-                )
-            })?;
-            if metadata.len() > 1024 * 1024 {
-                return Err("installation assumption record exceeds 1 MiB".into());
-            }
-            let bytes = std::fs::read(&path).map_err(|error| {
-                format!(
-                    "cannot read installation assumption record {}: {error}",
-                    path.display()
-                )
-            })?;
-            let rows = installation_conditions::decode_installation_assumptions(&bytes)?;
-            if rows
-                .iter()
-                .any(|row| row.interrupt_delivery().is_some() != delivery)
-            {
-                return Err(format!(
-                    "{option_name} contains another kind of environment condition"
-                ));
-            }
-            *destination = Some(rows);
-            continue;
-        }
-
-        if argument == "--emit-psi" {
-            super::set_once(&mut emit_psi, "--emit-psi", || {
-                let path = PathBuf::from(super::take_value(arguments, "--emit-psi")?);
-                if !path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
-                {
-                    return Err("--emit-psi requires a .psi output file".into());
+        match argument.to_str() {
+            Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
+            Some("--offline") => super::set_flag(&mut offline, "--offline")?,
+            Some("--compare-tests") => super::set_flag(&mut compare_tests, "--compare-tests")?,
+            Some("--check") => super::set_flag(&mut check_only, "--check")?,
+            Some("--floor-only") => super::set_flag(&mut floor_only, "--floor-only")?,
+            Some("--verify") => super::set_flag(&mut verify, "--verify")?,
+            Some("--timings") => super::set_flag(&mut timings, "--timings")?,
+            Some("--timings-tsv") => super::set_flag(&mut timings_tsv, "--timings-tsv")?,
+            Some("--stats") => super::set_flag(&mut stats, "--stats")?,
+            Some("--no-opt") => super::set_flag(&mut no_opt, "--no-opt")?,
+            Some("--dump-psi") => super::set_flag(&mut dump_psi, "--dump-psi")?,
+            Some("--dump-checked") => super::set_flag(&mut dump_checked, "--dump-checked")?,
+            Some("--dump-psi-opt") => super::set_flag(&mut dump_psi_opt, "--dump-psi-opt")?,
+            Some("--dump-published") => super::set_flag(&mut dump_published, "--dump-published")?,
+            Some(
+                option_name @ ("--bootstrap-assumptions" | "--interrupt-delivery-assumptions"),
+            ) => {
+                let delivery = option_name == "--interrupt-delivery-assumptions";
+                let destination = if delivery {
+                    &mut delivery_assumptions
+                } else {
+                    &mut bootstrap_assumptions
+                };
+                if destination.is_some() {
+                    return Err(format!("duplicate {option_name}"));
                 }
-                Ok(path)
-            })?;
-            continue;
-        }
-        if argument == "--max-psi-output-bytes" {
-            super::parse_byte_limit(
-                arguments,
-                "--max-psi-output-bytes",
-                &mut max_psi_output_bytes,
-            )?;
-            continue;
-        }
-        if argument == "--max-psi-input-bytes" {
-            super::parse_byte_limit(arguments, "--max-psi-input-bytes", &mut max_psi_input_bytes)?;
-            continue;
-        }
-        if argument == "--trusted-artifact" {
-            super::parse_trusted_artifact(arguments, &mut trusted_artifact)?;
-            continue;
-        }
-        if argument == "--report-file" {
-            super::set_once(&mut report_file, "--report-file", || {
-                option_value(arguments)
+                let path = option_value(arguments)
                     .map(PathBuf::from)
-                    .ok_or_else(|| "--report-file requires a path".into())
-            })?;
-            continue;
-        }
-
-        if argument == "--build-dir" {
-            super::set_once(&mut build_dir, "--build-dir", || {
-                option_value(arguments)
-                    .map(PathBuf::from)
-                    .ok_or_else(|| "--build-dir requires a directory".into())
-            })?;
-            continue;
-        }
-
-        if argument == "--target" {
-            let target_name = super::take_text(arguments, "--target")?;
-            if !target_names.contains(&target_name) {
-                target_names.push(target_name);
+                    .ok_or("installation assumption option requires a review record path")?;
+                let metadata = std::fs::metadata(&path).map_err(|error| {
+                    format!(
+                        "cannot inspect installation assumption record {}: {error}",
+                        path.display()
+                    )
+                })?;
+                if metadata.len() > 1024 * 1024 {
+                    return Err("installation assumption record exceeds 1 MiB".into());
+                }
+                let bytes = std::fs::read(&path).map_err(|error| {
+                    format!(
+                        "cannot read installation assumption record {}: {error}",
+                        path.display()
+                    )
+                })?;
+                let rows = installation_conditions::decode_installation_assumptions(&bytes)?;
+                if rows
+                    .iter()
+                    .any(|row| row.interrupt_delivery().is_some() != delivery)
+                {
+                    return Err(format!(
+                        "{option_name} contains another kind of environment condition"
+                    ));
+                }
+                *destination = Some(rows);
             }
-            continue;
+            Some("--emit-psi") => {
+                super::set_once(&mut emit_psi, "--emit-psi", || {
+                    let path = PathBuf::from(super::take_value(arguments, "--emit-psi")?);
+                    if !path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                    {
+                        return Err("--emit-psi requires a .psi output file".into());
+                    }
+                    Ok(path)
+                })?;
+            }
+            Some("--max-psi-output-bytes") => {
+                super::parse_byte_limit(
+                    arguments,
+                    "--max-psi-output-bytes",
+                    &mut max_psi_output_bytes,
+                )?;
+            }
+            Some("--max-psi-input-bytes") => {
+                super::parse_byte_limit(
+                    arguments,
+                    "--max-psi-input-bytes",
+                    &mut max_psi_input_bytes,
+                )?;
+            }
+            Some("--trusted-artifact") => {
+                super::parse_trusted_artifact(arguments, &mut trusted_artifact)?;
+            }
+            Some("--report-file") => {
+                super::set_once(&mut report_file, "--report-file", || {
+                    option_value(arguments)
+                        .map(PathBuf::from)
+                        .ok_or_else(|| "--report-file requires a path".into())
+                })?;
+            }
+            Some("--build-dir") => {
+                super::set_once(&mut build_dir, "--build-dir", || {
+                    option_value(arguments)
+                        .map(PathBuf::from)
+                        .ok_or_else(|| "--build-dir requires a directory".into())
+                })?;
+            }
+            Some("--target") => {
+                let target_name = super::take_text(arguments, "--target")?;
+                if !target_names.contains(&target_name) {
+                    target_names.push(target_name);
+                }
+            }
+            Some(flag @ ("--build-directories-readonly" | "--build-directories-readwrite")) => {
+                super::parse_directory(arguments, flag, &mut build_directories)?;
+            }
+            Some(flag @ ("--build-input" | "--optional-build-input")) => {
+                build_inputs.push(parse_build_input(arguments, flag)?);
+            }
+            Some("--validator") => {
+                validator_names.push(super::take_text(arguments, "--validator")?);
+            }
+            Some("--every-validator") => {
+                super::set_flag(&mut every_validator, "--every-validator")?;
+            }
+            Some("--disable-optimization") => {
+                disabled_optimizations.push(super::take_text(arguments, "--disable-optimization")?);
+            }
+            _ => super::positional(argument, &mut root_path, |path| Ok(PathBuf::from(path)))?,
         }
-
-        if argument == "--build-directories-readonly" || argument == "--build-directories-readwrite"
-        {
-            super::parse_directory(
-                arguments,
-                &argument.to_string_lossy(),
-                &mut build_directories,
-            )?;
-            continue;
-        }
-        if argument == "--build-input" || argument == "--optional-build-input" {
-            build_inputs.push(parse_build_input(arguments, &argument.to_string_lossy())?);
-            continue;
-        }
-
-        if argument == "--validator" {
-            validator_names.push(super::take_text(arguments, "--validator")?);
-            continue;
-        }
-
-        if argument == "--every-validator" {
-            super::set_flag(&mut every_validator, "--every-validator")?;
-            continue;
-        }
-
-        if argument == "--disable-optimization" {
-            disabled_optimizations.push(super::take_text(arguments, "--disable-optimization")?);
-            continue;
-        }
-
-        super::positional(argument, &mut root_path, |path| Ok(PathBuf::from(path)))?;
     }
 
     if help {

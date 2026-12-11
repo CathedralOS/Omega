@@ -1,0 +1,203 @@
+public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
+
+public data BatchOutcomeKind [copy] {
+    case Complete;
+    case Incomplete;
+    case Reject;
+    case InternalFailure;
+}
+
+public data ProjectBuildModeKind [copy] {
+    case Build;
+    case Check;
+    case EmitPsi;
+}
+
+public data PreparedProductKind [copy] {
+    case BuildOutputs;
+    case Psi;
+    case Check;
+    case Native;
+}
+
+public data CompileFlagValidation [copy] {
+    case Valid;
+    case NoOptWithDisableOptimization;
+    case AssumptionsWithCheckOnly;
+    case FloorOnlyRequiresCheck;
+    case VerifyRequiresCheck;
+    case CompareTestsInvalidMode;
+    case MaxPsiOutputRequiresEmitPsi;
+    case MaxPsiInputRequiresSavedPsi;
+    case TrustedRequiresSavedPsi;
+    case SavedPsiDisallowedFlags;
+    case EmitPsiDisallowedFlags;
+    case EmitPsiWithBuildDir;
+}
+
+public machine combine_two_outcomes(
+    combined: BatchOutcomeKind,
+    next: BatchOutcomeKind
+) -> BatchOutcomeKind {
+    match combined {
+        BatchOutcomeKind::InternalFailure -> BatchOutcomeKind::InternalFailure,
+        BatchOutcomeKind::Reject ->
+            match next {
+                BatchOutcomeKind::InternalFailure -> BatchOutcomeKind::InternalFailure,
+                _ -> BatchOutcomeKind::Reject
+            },
+        BatchOutcomeKind::Incomplete ->
+            match next {
+                BatchOutcomeKind::InternalFailure -> BatchOutcomeKind::InternalFailure,
+                BatchOutcomeKind::Reject -> BatchOutcomeKind::Reject,
+                _ -> BatchOutcomeKind::Incomplete
+            },
+        BatchOutcomeKind::Complete -> next
+    }
+}
+
+machine combine_batch_outcomes_loop(
+    outcomes: @[BatchOutcomeKind],
+    idx: u64,
+    acc: BatchOutcomeKind
+) -> BatchOutcomeKind
+    requires idx <=
+    outcomes.length
+    terminates by
+    outcomes.length - idx
+{
+    match idx < outcomes.length {
+        false -> acc,
+        true -> {
+            let item: BatchOutcomeKind = outcomes[idx];
+            combine_batch_outcomes_loop(outcomes, idx + 1u64, combine_two_outcomes(acc, item))
+        }
+    }
+}
+
+public machine combine_batch_outcomes(
+    outcomes: @[BatchOutcomeKind]
+) -> BatchOutcomeKind {
+    combine_batch_outcomes_loop(outcomes, 0u64, BatchOutcomeKind::Complete)
+}
+
+public machine outcome_halt_code(
+    kind: BatchOutcomeKind
+) -> u8 {
+    match kind {
+        BatchOutcomeKind::Complete -> 0u8,
+        BatchOutcomeKind::Reject -> 1u8,
+        BatchOutcomeKind::Incomplete -> 2u8,
+        BatchOutcomeKind::InternalFailure -> 3u8
+    }
+}
+
+public machine should_isolate_scratch_build_dir(
+    mode: ProjectBuildModeKind,
+    has_explicit_build_dir: bool
+) -> bool {
+    match has_explicit_build_dir {
+        true -> false,
+        false ->
+            match mode {
+                ProjectBuildModeKind::Check -> true,
+                ProjectBuildModeKind::EmitPsi -> true,
+                ProjectBuildModeKind::Build -> false
+            }
+    }
+}
+
+public machine select_prepared_product_kind(
+    artifact_only: bool,
+    mode: ProjectBuildModeKind,
+    is_package_product: bool
+) -> PreparedProductKind {
+    match artifact_only {
+        true -> PreparedProductKind::BuildOutputs,
+        false ->
+            match mode {
+                ProjectBuildModeKind::EmitPsi -> PreparedProductKind::Psi,
+                ProjectBuildModeKind::Check -> PreparedProductKind::Check,
+                ProjectBuildModeKind::Build ->
+                    match is_package_product {
+                        true -> PreparedProductKind::Check,
+                        false -> PreparedProductKind::Native
+                    }
+            }
+    }
+}
+
+public machine build_snapshot_needed(
+    has_capture_selection: bool,
+    has_directories: bool
+) -> bool {
+    has_capture_selection || has_directories
+}
+
+public machine assumption_file_within_limit(
+    byte_len: u64
+) -> bool {
+    byte_len <= MAX_INSTALLATION_ASSUMPTION_BYTES
+}
+
+public machine validate_compile_flag_combinations(
+    no_opt: bool,
+    has_disabled_opts: bool,
+    check_only: bool,
+    has_assumptions: bool,
+    floor_only: bool,
+    verify: bool,
+    compare_tests: bool,
+    has_emit_psi: bool,
+    is_saved_psi: bool,
+    has_max_psi_out: bool,
+    has_max_psi_in: bool,
+    has_trusted_artifact: bool,
+    has_saved_disallowed_flags: bool,
+    has_build_dir: bool
+) -> CompileFlagValidation {
+    match no_opt && has_disabled_opts {
+        true -> CompileFlagValidation::NoOptWithDisableOptimization,
+        false ->
+            match check_only && has_assumptions {
+                true -> CompileFlagValidation::AssumptionsWithCheckOnly,
+                false ->
+                    match floor_only && !check_only {
+                        true -> CompileFlagValidation::FloorOnlyRequiresCheck,
+                        false ->
+                            match verify && !check_only {
+                                true -> CompileFlagValidation::VerifyRequiresCheck,
+                                false ->
+                                    match compare_tests && (check_only || has_emit_psi || is_saved_psi) {
+                                        true -> CompileFlagValidation::CompareTestsInvalidMode,
+                                        false ->
+                                            match has_max_psi_out && !has_emit_psi {
+                                                true -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
+                                                false ->
+                                                    match has_max_psi_in && !is_saved_psi {
+                                                        true -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
+                                                        false ->
+                                                            match has_trusted_artifact && !is_saved_psi {
+                                                                true -> CompileFlagValidation::TrustedRequiresSavedPsi,
+                                                                false ->
+                                                                    match is_saved_psi && has_saved_disallowed_flags {
+                                                                        true -> CompileFlagValidation::SavedPsiDisallowedFlags,
+                                                                        false ->
+                                                                            match has_emit_psi && (check_only || has_assumptions) {
+                                                                                true -> CompileFlagValidation::EmitPsiDisallowedFlags,
+                                                                                false ->
+                                                                                    match has_emit_psi && has_build_dir {
+                                                                                        true -> CompileFlagValidation::EmitPsiWithBuildDir,
+                                                                                        false -> CompileFlagValidation::Valid
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
