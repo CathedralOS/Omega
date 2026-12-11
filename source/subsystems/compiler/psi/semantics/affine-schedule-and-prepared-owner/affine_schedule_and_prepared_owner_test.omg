@@ -1,0 +1,292 @@
+use affine_schedule_and_transfers.omg as ast;
+use prepared_owner_invocation.omg as poi;
+
+public trait AffineScheduleAndPreparedOwnerTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_action(
+) -> |ast|::CleanupActionRow {
+    |ast|::CleanupActionRow {
+        kind: |ast|::ACTION_RETIRE_HOME,
+        place: 0u64,
+        structural_type: 0u64,
+        cleanup_machine: 0u64,
+        aux_tag: 0u64
+    }
+}
+
+public machine test_affine_schedule_verification_and_claim_routing()
+    satisfies AffineScheduleAndPreparedOwnerTests::run
+    crashes? Trap
+    terminates?
+{
+    let a0: |ast|::CleanupActionRow = empty_action();
+    // Places 0..4:
+    // - place 0: copyable owned root (unscheduled RetireHome allowed)
+    // - place 1: affine + scheduled root (InvokeOwned ignores aux_tag difference)
+    // - place 2: affine + scheduled root (DisposeAffine must match exact)
+    let affine_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
+    let copyable_mask: u64 = 1u64 << 0u64;
+    let scheduled_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
+
+    let actions: [|ast|::CleanupActionRow; 16] = [
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_RETIRE_HOME,
+            place: 0u64,
+            structural_type: 10u64,
+            cleanup_machine: 0u64,
+            aux_tag: 0u64
+        },
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_INVOKE_OWNED,
+            place: 1u64,
+            structural_type: 11u64,
+            cleanup_machine: 5u64,
+            aux_tag: 99u64
+        },
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_DISPOSE_AFFINE,
+            place: 2u64,
+            structural_type: 12u64,
+            cleanup_machine: 0u64,
+            aux_tag: 7u64
+        },
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0
+    ];
+    let expected: [|ast|::CleanupActionRow; 16] = [
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_INVOKE_OWNED,
+            place: 1u64,
+            structural_type: 11u64,
+            cleanup_machine: 5u64,
+            aux_tag: 1u64
+        },
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_DISPOSE_AFFINE,
+            place: 2u64,
+            structural_type: 12u64,
+            cleanup_machine: 0u64,
+            aux_tag: 7u64
+        },
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0
+    ];
+    assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 2u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_OK);
+    // Extra expected action fails with mismatch
+    assert_true(|ast|::verify_edge_schedule(@actions, 3u64, @expected, 3u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_MISMATCH);
+    // Disposing copyable root with non-RetireHome fails with unowned disposal
+    let bad_copy: [|ast|::CleanupActionRow; 16] = [
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_DISPOSE_AFFINE,
+            place: 0u64,
+            structural_type: 10u64,
+            cleanup_machine: 0u64,
+            aux_tag: 0u64
+        },
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0
+    ];
+    assert_true(|ast|::verify_edge_schedule(@bad_copy, 1u64, @expected, 0u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_UNOWNED_DISPOSAL);
+    // Place outside machine fails
+    let bad_place: [|ast|::CleanupActionRow; 16] = [
+        |ast|::CleanupActionRow {
+            kind: |ast|::ACTION_RETIRE_HOME,
+            place: 9u64,
+            structural_type: 10u64,
+            cleanup_machine: 0u64,
+            aux_tag: 0u64
+        },
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0,
+        a0
+    ];
+    assert_true(|ast|::verify_edge_schedule(@bad_place, 1u64, @expected, 0u64, 4u64, affine_mask, copyable_mask, scheduled_mask) == |ast|::SCHED_ERR_OUTSIDE_MACHINE);
+
+    // verify_with_claims routing
+    let r_collapse: |ast|::VerifyClaimsOutcome = |ast|::route_verify_with_claims(false, true, true, false, true, true);
+    assert_true(r_collapse.plan_ok && r_collapse.claims_ok && r_collapse.plan_collapsed_to_copyable && !r_collapse.retried_without_claims);
+    let r_retry: |ast|::VerifyClaimsOutcome = |ast|::route_verify_with_claims(false, false, true, false, false, false);
+    assert_true(r_retry.plan_ok && !r_retry.claims_ok && r_retry.retried_without_claims);
+    let r_owned_fail: |ast|::VerifyClaimsOutcome = |ast|::route_verify_with_claims(true, false, true, false, false, false);
+    assert_true(!r_owned_fail.plan_ok && !r_owned_fail.retried_without_claims);
+}
+
+public machine test_transfer_source_membership_validation()
+    satisfies AffineScheduleAndPreparedOwnerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Leaf copy with 0 result domains passes immediately even if carrier differs
+    let copy_empty: |ast|::TransferSpec = |ast|::TransferSpec {
+        op_kind: |ast|::OP_LEAF_COPY,
+        has_structural_result: true,
+        result_type: 1u64,
+        current_carrier: 2u64,
+        moved_owner_carries: false,
+        result_domain_mask: 0u64,
+        supplied_domain_mask: 0u64,
+        declared_domain_mask: 0u64,
+        routed_domain_mask: 0u64,
+        proved_routed_mask: 0u64
+    };
+    assert_true(|ast|::validate_transfer_source_memberships(copy_empty) == |ast|::XFER_OK);
+
+    // Move with carrier mismatch fails unless moved_owner_carries is true
+    let move_mismatch: |ast|::TransferSpec = |ast|::TransferSpec {
+        op_kind: |ast|::OP_MOVE_STRUCTURAL,
+        has_structural_result: true,
+        result_type: 1u64,
+        current_carrier: 2u64,
+        moved_owner_carries: false,
+        result_domain_mask: 0u64,
+        supplied_domain_mask: 0u64,
+        declared_domain_mask: 0u64,
+        routed_domain_mask: 0u64,
+        proved_routed_mask: 0u64
+    };
+    assert_true(|ast|::validate_transfer_source_memberships(move_mismatch) == |ast|::XFER_ERR_CARRIER_MISMATCH);
+
+    let move_pkg_ok: |ast|::TransferSpec = |ast|::TransferSpec {
+        op_kind: |ast|::OP_MOVE_STRUCTURAL,
+        has_structural_result: true,
+        result_type: 1u64,
+        current_carrier: 2u64,
+        moved_owner_carries: true,
+        result_domain_mask: 0u64,
+        supplied_domain_mask: 0u64,
+        declared_domain_mask: 0u64,
+        routed_domain_mask: 0u64,
+        proved_routed_mask: 0u64
+    };
+    assert_true(|ast|::validate_transfer_source_memberships(move_pkg_ok) == |ast|::XFER_OK);
+
+    // Missing non-routed domain (bit 0) passes; missing routed domain (bit 1) requires proof
+    let routed_unproved: |ast|::TransferSpec = |ast|::TransferSpec {
+        op_kind: |ast|::OP_MOVE_STRUCTURAL,
+        has_structural_result: true,
+        result_type: 5u64,
+        current_carrier: 5u64,
+        moved_owner_carries: false,
+        result_domain_mask: 3u64,
+        supplied_domain_mask: 0u64,
+        declared_domain_mask: 7u64,
+        routed_domain_mask: 2u64,
+        proved_routed_mask: 0u64
+    };
+    assert_true(|ast|::validate_transfer_source_memberships(routed_unproved) == |ast|::XFER_ERR_ROUTED_UNPROVED);
+
+    let routed_proved: |ast|::TransferSpec = |ast|::TransferSpec {
+        op_kind: |ast|::OP_MOVE_STRUCTURAL,
+        has_structural_result: true,
+        result_type: 5u64,
+        current_carrier: 5u64,
+        moved_owner_carries: false,
+        result_domain_mask: 3u64,
+        supplied_domain_mask: 0u64,
+        declared_domain_mask: 7u64,
+        routed_domain_mask: 2u64,
+        proved_routed_mask: 2u64
+    };
+    assert_true(|ast|::validate_transfer_source_memberships(routed_proved) == |ast|::XFER_OK);
+}
+
+public machine test_prepared_owner_invocation_planning()
+    satisfies AffineScheduleAndPreparedOwnerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Prepare with worker result inventory -> PrepareWorker target, hidden len 3, retains all debts {0, 1}
+    let p_prep: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_PREPARE, 2u64, false, true);
+    assert_true(p_prep.valid && p_prep.transfer_kind == |poi|::XFER_PREPARE);
+    assert_true(p_prep.hidden_path_len == 3u64 && p_prep.target_kind == |poi|::TARGET_PREPARE_WORKER);
+    assert_true(p_prep.access_kind == |poi|::ACC_PREPARE_COMPOUND_MUT_LAST && p_prep.retained_debt_mask == 3u64);
+
+    // Resume (3 formals) consumes permit at position 1 -> retained_debt_mask = {0, 2} = 5
+    let p_res: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_RESUME, 3u64, false, true);
+    assert_true(p_res.valid && p_res.transfer_kind == |poi|::XFER_RESUME);
+    assert_true(p_res.target_kind == |poi|::TARGET_PUBLIC && p_res.access_kind == |poi|::ACC_RESUME_READ_ANCHOR_ARG1);
+    assert_true(p_res.retained_debt_mask == 5u64);
+
+    // ResumeLease -> hidden_path_len = 1 (UnknownContents only), retains all debts {0, 1} = 3
+    let p_rl: |poi|::PreparedOwnerPlan = |poi|::plan_prepared_owner_invocation(|poi|::ACT_RESUME_LEASE, 2u64, false, false);
+    assert_true(p_rl.valid && p_rl.hidden_path_len == 1u64 && p_rl.retained_debt_mask == 3u64);
+
+    // Park / LeaseGet is not an owner transfer
+    assert_true(!|poi|::plan_prepared_owner_invocation(|poi|::ACT_PARK_OR_LEASE_GET, 1u64, false, false).valid);
+
+    // Forwarding targets
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_PREPARE, 0u64, false) == |poi|::FWD_PREPARE_ARGS);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_PREPARE, 1u64, false) == |poi|::FWD_PREPARE_RETAINED);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 0u64, true) == |poi|::FWD_STEP_REJECTED_OWNER);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 0u64, false) == |poi|::FWD_SKIP);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, true) == |poi|::FWD_SKIP);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_STEP, 1u64, false) == |poi|::FWD_REJECT);
+    assert_true(|poi|::forward_target_for_arg(|poi|::XFER_OPEN_LEASE, 1u64, false) == |poi|::FWD_OPEN_LEASE_PERMIT);
+}

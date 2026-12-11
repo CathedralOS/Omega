@@ -1,0 +1,275 @@
+// 1:1 Omega port of:
+// - `storage/plain_affine/machine.rs`: `verify_schedule` (single-pass
+//   canonical normal-edge cleanup roster verification, copyable-home
+//   retirement exemption, and InvokeOwned subject/type/machine matching) and
+//   `verify_with_claims` orchestration.
+// - `descriptors/descriptor_results/transfer_sources.rs`:
+//   `validate_transfer_source_memberships` (MoveStructuralValue vs
+//   StructuralLeafCopy gating, carrier match + moved-owner fallback, and
+//   routed vs non-routed missing domain prerequisite verification).
+
+public const ACTION_RETIRE_HOME: u64 = 0u64;
+public const ACTION_DISPOSE_AFFINE: u64 = 1u64;
+public const ACTION_INVOKE_OWNED: u64 = 2u64;
+
+public const SCHED_OK: u64 = 0u64;
+public const SCHED_ERR_OUTSIDE_MACHINE: u64 = 1u64;
+public const SCHED_ERR_UNOWNED_DISPOSAL: u64 = 2u64;
+public const SCHED_ERR_MISMATCH: u64 = 3u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_MOVE_STRUCTURAL: u64 = 1u64;
+public const OP_LEAF_COPY: u64 = 2u64;
+
+public const XFER_OK: u64 = 0u64;
+public const XFER_ERR_CARRIER_MISMATCH: u64 = 1u64;
+public const XFER_ERR_DOMAIN_ABSENT: u64 = 2u64;
+public const XFER_ERR_ROUTED_UNPROVED: u64 = 3u64;
+
+public data CleanupActionRow [copy] {
+    kind: u64;
+    place: u64;
+    structural_type: u64;
+    cleanup_machine: u64;
+    // Aux tag (e.g. claim transfer row) ignored on InvokeOwned comparison as in Rust.
+    aux_tag: u64;
+}
+
+public data TransferSpec [copy] {
+    op_kind: u64;
+    has_structural_result: bool;
+    result_type: u64;
+    current_carrier: u64;
+    moved_owner_carries: bool;
+    // Bitmask of domains declared on the result (0..31).
+    result_domain_mask: u64;
+    // Bitmask of domains supplied by the current source (0..31).
+    supplied_domain_mask: u64;
+    // Bitmask of valid declared domains in module (0..31).
+    declared_domain_mask: u64;
+    // Bitmask of domains that have establishment routes (0..31).
+    routed_domain_mask: u64;
+    // Bitmask of routed domains proved by membership_facts (0..31).
+    proved_routed_mask: u64;
+}
+
+public data VerifyClaimsOutcome [copy] {
+    plan_ok: bool;
+    claims_ok: bool;
+    plan_collapsed_to_copyable: bool;
+    retried_without_claims: bool;
+}
+
+machine mask_has(
+    mask: u64,
+    idx: u64
+) -> bool {
+    transition (idx < 64u64) {
+        true -> {
+            (mask & (1u64 << idx)) != 0u64
+        },
+        false -> false
+    }
+}
+
+machine action_agrees(
+    actual: CleanupActionRow,
+    expected: CleanupActionRow
+) -> bool {
+    transition (actual.kind == ACTION_INVOKE_OWNED && expected.kind == ACTION_INVOKE_OWNED) {
+        true -> {
+            actual.place == expected.place && actual.structural_type == expected.structural_type && actual.cleanup_machine == expected.cleanup_machine
+        },
+        false -> {
+            actual.kind == expected.kind && actual.place == expected.place && actual.structural_type == expected.structural_type && actual.cleanup_machine == expected.cleanup_machine
+                && actual.aux_tag == expected.aux_tag
+        }
+    }
+}
+
+machine verify_edge_loop(
+    actions: @[CleanupActionRow; 16],
+    action_len: u64,
+    expected: @[CleanupActionRow; 16],
+    expected_len: u64,
+    place_count: u64,
+    affine_roots_mask: u64,
+    copyable_roots_mask: u64,
+    scheduled_roots_mask: u64,
+    idx: u64,
+    matched: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> SCHED_ERR_MISMATCH,
+        false -> {
+            transition (idx < action_len && idx < 16u64) {
+                false -> {
+                    transition (matched == expected_len) {
+                        true -> SCHED_OK,
+                        false -> SCHED_ERR_MISMATCH
+                    }
+                },
+                true -> {
+                    let act: CleanupActionRow = actions[idx];
+                    transition (act.place < place_count) {
+                        false -> SCHED_ERR_OUTSIDE_MACHINE,
+                        true -> {
+                            let owned_ok: bool = mask_has(affine_roots_mask, act.place) || (act.kind == ACTION_RETIRE_HOME && mask_has(
+                                copyable_roots_mask,
+                                act.place
+                            ));
+                            transition (owned_ok) {
+                                false -> SCHED_ERR_UNOWNED_DISPOSAL,
+                                true -> {
+                                    transition (!mask_has(scheduled_roots_mask, act.place)) {
+                                        true -> {
+                                            verify_edge_loop(
+                                                actions,
+                                                action_len,
+                                                expected,
+                                                expected_len,
+                                                place_count,
+                                                affine_roots_mask,
+                                                copyable_roots_mask,
+                                                scheduled_roots_mask,
+                                                idx + 1u64,
+                                                matched,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            transition (matched < expected_len && matched < 16u64) {
+                                                false -> SCHED_ERR_MISMATCH,
+                                                true -> {
+                                                    let exp: CleanupActionRow = expected[matched];
+                                                    transition (action_agrees(act, exp)) {
+                                                        false -> SCHED_ERR_MISMATCH,
+                                                        true -> {
+                                                            verify_edge_loop(
+                                                                actions,
+                                                                action_len,
+                                                                expected,
+                                                                expected_len,
+                                                                place_count,
+                                                                affine_roots_mask,
+                                                                copyable_roots_mask,
+                                                                scheduled_roots_mask,
+                                                                idx + 1u64,
+                                                                matched + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_edge_schedule(
+    actions: @[CleanupActionRow; 16],
+    action_len: u64,
+    expected: @[CleanupActionRow; 16],
+    expected_len: u64,
+    place_count: u64,
+    affine_roots_mask: u64,
+    copyable_roots_mask: u64,
+    scheduled_roots_mask: u64
+) -> u64 {
+    verify_edge_loop(actions, action_len, expected, expected_len, place_count, affine_roots_mask, copyable_roots_mask, scheduled_roots_mask, 0u64, 0u64, 17u64)
+}
+
+public machine route_verify_with_claims(
+    has_owned_cleanup: bool,
+    walk_with_claims_ok: bool,
+    walk_without_claims_ok: bool,
+    has_unavailable: bool,
+    has_claims_plan: bool,
+    stops_without_claims: bool
+) -> VerifyClaimsOutcome {
+    transition (!walk_with_claims_ok) {
+        true -> {
+            transition (has_owned_cleanup) {
+                true -> {
+                    VerifyClaimsOutcome {
+                        plan_ok: false,
+                        claims_ok: false,
+                        plan_collapsed_to_copyable: false,
+                        retried_without_claims: false
+                    }
+                },
+                false -> {
+                    VerifyClaimsOutcome {
+                        plan_ok: walk_without_claims_ok,
+                        claims_ok: false,
+                        plan_collapsed_to_copyable: false,
+                        retried_without_claims: true
+                    }
+                }
+            }
+        },
+        false -> {
+            let claims_ok: bool = !has_unavailable && has_claims_plan;
+            let collapsed: bool = stops_without_claims && !has_owned_cleanup;
+            VerifyClaimsOutcome {
+                plan_ok: true,
+                claims_ok: claims_ok,
+                plan_collapsed_to_copyable: collapsed,
+                retried_without_claims: false
+            }
+        }
+    }
+}
+
+public machine validate_transfer_source_memberships(
+    spec: TransferSpec
+) -> u64 {
+    transition (!spec.has_structural_result) {
+        true -> XFER_OK,
+        false -> {
+            let active: bool = spec.op_kind == OP_MOVE_STRUCTURAL || (spec.op_kind == OP_LEAF_COPY && spec.result_domain_mask != 0u64);
+            transition (!active) {
+                true -> XFER_OK,
+                false -> {
+                    transition (spec.current_carrier != spec.result_type) {
+                        true -> {
+                            transition (spec.moved_owner_carries) {
+                                true -> XFER_OK,
+                                false -> XFER_ERR_CARRIER_MISMATCH
+                            }
+                        },
+                        false -> {
+                            // Every requested result domain must be declared.
+                            let undeclared: u64 = spec.result_domain_mask & (spec.result_domain_mask ^ spec.declared_domain_mask);
+                            transition (undeclared != 0u64) {
+                                true -> XFER_ERR_DOMAIN_ABSENT,
+                                false -> {
+                                    // Missing domains: requested by result but not supplied by source.
+                                    let missing: u64 = spec.result_domain_mask & (spec.result_domain_mask ^ spec.supplied_domain_mask);
+                                    // Only missing domains with establishment routes require proof.
+                                    let pending_routed: u64 = missing & spec.routed_domain_mask;
+                                    let unproved: u64 = pending_routed & (pending_routed ^ spec.proved_routed_mask);
+                                    transition (unproved == 0u64) {
+                                        true -> XFER_OK,
+                                        false -> XFER_ERR_ROUTED_UNPROVED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

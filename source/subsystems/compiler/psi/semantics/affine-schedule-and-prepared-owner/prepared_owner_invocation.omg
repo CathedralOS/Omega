@@ -1,0 +1,276 @@
+// 1:1 Omega port of `descriptors/descriptor_results/invocation/prepared_owner.rs`:
+// - `classify_activation_transfer`: maps ActivationOperation into
+//   Prepare / Step / Resume / OpenLease / ResumeLease vs non-transfer ops.
+// - `forward_target_for_arg`: maps (transfer_kind, source_position,
+//   has_rejected_step) into exact forwarding destination case/field or
+//   skip/reject.
+// - `activation_access_kind`: classifies Prepare/Step/Resume/OpenLease/
+//   ResumeLease stack/anchor access operations and target kind
+//   (PrepareWorker vs Public).
+// - `retains_lifetime_debt`: excludes answer permit (position 1) on Resume
+//   and OpenLease while keeping all other parameter debts.
+
+public const ACT_PREPARE: u64 = 0u64;
+public const ACT_STEP_FIXED: u64 = 1u64;
+public const ACT_STEP_FIXED_PROGRESS: u64 = 2u64;
+public const ACT_STEP_SPLIT: u64 = 3u64;
+public const ACT_STEP_SPLIT_PROGRESS: u64 = 4u64;
+public const ACT_RESUME: u64 = 5u64;
+public const ACT_OPEN_LEASE: u64 = 6u64;
+public const ACT_RESUME_LEASE: u64 = 7u64;
+public const ACT_PARK_OR_LEASE_GET: u64 = 8u64;
+
+public const XFER_NONE: u64 = 0u64;
+public const XFER_PREPARE: u64 = 1u64;
+public const XFER_STEP: u64 = 2u64;
+public const XFER_RESUME: u64 = 3u64;
+public const XFER_OPEN_LEASE: u64 = 4u64;
+public const XFER_RESUME_LEASE: u64 = 5u64;
+
+public const FWD_REJECT: u64 = 0u64;
+public const FWD_SKIP: u64 = 1u64;
+public const FWD_PREPARE_ARGS: u64 = 2u64;
+public const FWD_PREPARE_RETAINED: u64 = 3u64;
+public const FWD_RESUME_OWNER: u64 = 4u64;
+public const FWD_RESUME_PERMIT: u64 = 5u64;
+public const FWD_RESUME_VALUE: u64 = 6u64;
+public const FWD_OPEN_LEASE_OWNER: u64 = 7u64;
+public const FWD_OPEN_LEASE_PERMIT: u64 = 8u64;
+public const FWD_STEP_REJECTED_OWNER: u64 = 9u64;
+
+public const ACC_NONE: u64 = 0u64;
+public const ACC_PREPARE_COMPOUND_MUT_LAST: u64 = 1u64;
+public const ACC_STEP_NO_MUT: u64 = 2u64;
+public const ACC_STEP_COMPOUND_MUT_ARG1: u64 = 3u64;
+public const ACC_RESUME_READ_ANCHOR_ARG1: u64 = 4u64;
+public const ACC_RESUME_LEASE_NO_INPUT: u64 = 5u64;
+
+public const TARGET_PUBLIC: u64 = 0u64;
+public const TARGET_PREPARE_WORKER: u64 = 1u64;
+
+public data PreparedOwnerPlan [copy] {
+    valid: bool;
+    transfer_kind: u64;
+    hidden_path_len: u64;
+    access_kind: u64;
+    target_kind: u64;
+    retained_debt_mask: u64;
+}
+
+public machine classify_activation_transfer(
+    op: u64
+) -> u64 {
+    transition (op == ACT_PREPARE) {
+        true -> XFER_PREPARE,
+        false -> {
+            transition (op == ACT_STEP_FIXED || op == ACT_STEP_FIXED_PROGRESS || op == ACT_STEP_SPLIT || op == ACT_STEP_SPLIT_PROGRESS) {
+                true -> XFER_STEP,
+                false -> {
+                    transition (op == ACT_RESUME) {
+                        true -> XFER_RESUME,
+                        false -> {
+                            transition (op == ACT_OPEN_LEASE) {
+                                true -> XFER_OPEN_LEASE,
+                                false -> {
+                                    transition (op == ACT_RESUME_LEASE) {
+                                        true -> XFER_RESUME_LEASE,
+                                        false -> XFER_NONE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine forward_target_for_arg(
+    transfer_kind: u64,
+    source_position: u64,
+    step_has_rejected: bool
+) -> u64 {
+    transition (transfer_kind == XFER_PREPARE) {
+        true -> {
+            transition (source_position == 0u64) {
+                true -> FWD_PREPARE_ARGS,
+                false -> {
+                    transition (source_position == 1u64) {
+                        true -> FWD_PREPARE_RETAINED,
+                        false -> FWD_REJECT
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (transfer_kind == XFER_RESUME) {
+                true -> {
+                    transition (source_position == 0u64) {
+                        true -> FWD_RESUME_OWNER,
+                        false -> {
+                            transition (source_position == 1u64) {
+                                true -> FWD_RESUME_PERMIT,
+                                false -> {
+                                    transition (source_position == 2u64) {
+                                        true -> FWD_RESUME_VALUE,
+                                        false -> FWD_REJECT
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (transfer_kind == XFER_OPEN_LEASE) {
+                        true -> {
+                            transition (source_position == 0u64) {
+                                true -> FWD_OPEN_LEASE_OWNER,
+                                false -> {
+                                    transition (source_position == 1u64) {
+                                        true -> FWD_OPEN_LEASE_PERMIT,
+                                        false -> FWD_REJECT
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (transfer_kind == XFER_STEP) {
+                                true -> {
+                                    transition (source_position == 0u64) {
+                                        true -> {
+                                            transition (step_has_rejected) {
+                                                true -> FWD_STEP_REJECTED_OWNER,
+                                                false -> FWD_SKIP
+                                            }
+                                        },
+                                        false -> {
+                                            transition (source_position == 1u64 && step_has_rejected) {
+                                                true -> FWD_SKIP,
+                                                false -> FWD_REJECT
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (transfer_kind == XFER_RESUME_LEASE && (source_position == 0u64 || source_position == 1u64)) {
+                                        true -> FWD_SKIP,
+                                        false -> FWD_REJECT
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retains_lifetime_debt(
+    transfer_kind: u64,
+    formal_position: u64
+) -> bool {
+    let consumes_permit: bool = (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) && formal_position == 1u64;
+    !consumes_permit
+}
+
+machine debt_mask_loop(
+    transfer_kind: u64,
+    formal_count: u64,
+    pos: u64,
+    acc: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> acc,
+        false -> {
+            transition (pos < formal_count && pos < 8u64) {
+                false -> acc,
+                true -> {
+                    transition (retains_lifetime_debt(transfer_kind, pos)) {
+                        true -> {
+                            debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc | (1u64 << pos), fuel - 1u64)
+                        },
+                        false -> {
+                            debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_access(
+    transfer_kind: u64,
+    step_has_rejected: bool
+) -> u64 {
+    transition (transfer_kind == XFER_PREPARE) {
+        true -> ACC_PREPARE_COMPOUND_MUT_LAST,
+        false -> {
+            transition (transfer_kind == XFER_STEP) {
+                true -> {
+                    transition (step_has_rejected) {
+                        true -> ACC_STEP_COMPOUND_MUT_ARG1,
+                        false -> ACC_STEP_NO_MUT
+                    }
+                },
+                false -> {
+                    transition (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) {
+                        true -> ACC_RESUME_READ_ANCHOR_ARG1,
+                        false -> ACC_RESUME_LEASE_NO_INPUT
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine plan_prepared_owner_invocation(
+    op: u64,
+    formal_count: u64,
+    step_has_rejected: bool,
+    worker_has_result_inventory: bool
+) -> PreparedOwnerPlan {
+    let xfer: u64 = classify_activation_transfer(op);
+    transition (xfer == XFER_NONE) {
+        true -> {
+            PreparedOwnerPlan {
+                valid: false,
+                transfer_kind: XFER_NONE,
+                hidden_path_len: 0u64,
+                access_kind: ACC_NONE,
+                target_kind: TARGET_PUBLIC,
+                retained_debt_mask: 0u64
+            }
+        },
+        false -> {
+            let hidden_len: u64 = select_u64(xfer == XFER_RESUME_LEASE, 1u64, 3u64);
+            let target_kind: u64 = select_u64(xfer == XFER_PREPARE && worker_has_result_inventory, TARGET_PREPARE_WORKER, TARGET_PUBLIC);
+            let acc_kind: u64 = classify_access(xfer, step_has_rejected);
+            let debts: u64 = debt_mask_loop(xfer, formal_count, 0u64, 0u64, 9u64);
+            PreparedOwnerPlan {
+                valid: true,
+                transfer_kind: xfer,
+                hidden_path_len: hidden_len,
+                access_kind: acc_kind,
+                target_kind: target_kind,
+                retained_debt_mask: debts
+            }
+        }
+    }
+}

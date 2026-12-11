@@ -65,8 +65,8 @@ impl Transfer {
     }
 }
 
-fn field(case: StructuralCaseId, member: StructuralFieldId) -> Vec<DescriptorPathSegment> {
-    vec![
+fn field(case: StructuralCaseId, member: StructuralFieldId) -> [DescriptorPathSegment; 2] {
+    [
         DescriptorPathSegment::Case(case),
         DescriptorPathSegment::Field(member),
     ]
@@ -121,34 +121,29 @@ pub(super) fn invocation(
     let (result, next, owner_type, preparation) = match &transfer {
         Transfer::Prepare(s) => (
             s.result,
-            field(s.ready, s.owner),
+            Some(field(s.ready, s.owner)),
             s.owner_type,
             s.selected.preparation,
         ),
         Transfer::Step(s) => (
             s.result,
-            field(s.parked, s.owner),
+            Some(field(s.parked, s.owner)),
             s.suspended_owner,
             s.selected.preparation,
         ),
         Transfer::Resume(s) => (
             s.result,
-            field(s.ready, s.ready_field),
+            Some(field(s.ready, s.ready_field)),
             s.ready_owner,
             s.selected.preparation,
         ),
         Transfer::OpenLease(s) => (
             s.result,
-            field(s.leased, s.leased_field),
+            Some(field(s.leased, s.leased_field)),
             s.lease_owner,
             s.selected.preparation,
         ),
-        Transfer::ResumeLease(s) => (
-            s.ready_owner,
-            Vec::new(),
-            s.ready_owner,
-            s.selected.preparation,
-        ),
+        Transfer::ResumeLease(s) => (s.ready_owner, None, s.ready_owner, s.selected.preparation),
     };
     if out.structural_type != result
         || out.multiplicity != expected.multiplicity
@@ -164,7 +159,7 @@ pub(super) fn invocation(
     let mut argument_contents = Vec::with_capacity(formals.len());
     let mut results = Vec::new();
     let mut contents = Vec::new();
-    let structural_positions =
+    let mut structural_positions =
         boundary
             .parameter_order
             .iter()
@@ -172,15 +167,8 @@ pub(super) fn invocation(
             .filter_map(|(position, kind)| {
                 (*kind == terminal_psi::BoundaryParameterKind::Structural).then_some(position)
             });
-    if structural_positions.clone().count() != formals.len() {
-        return None;
-    }
-    for (position, ((actual, formal), source_position)) in structural_arguments
-        .iter()
-        .zip(formals)
-        .zip(structural_positions)
-        .enumerate()
-    {
+    for (position, (actual, formal)) in structural_arguments.iter().zip(formals).enumerate() {
+        let source_position = structural_positions.next()?;
         if actual.access != formal.access {
             return None;
         }
@@ -242,6 +230,9 @@ pub(super) fn invocation(
                 .into_iter()
                 .map(|s| forward(s.location.path)),
         );
+    }
+    if structural_positions.next().is_some() {
+        return None;
     }
 
     let selected = match &transfer {
@@ -333,7 +324,7 @@ pub(super) fn invocation(
             Some(DescriptorResultSlot { path, origins })
         };
         for slot in inventory.slots {
-            if slot.path == returned_stack {
+            if slot.path.as_slice() == returned_stack.as_slice() {
                 results.push(DescriptorResultSlot {
                     path: slot.path,
                     origins: vec![backing_from_owner(preparation, None)],
@@ -365,7 +356,10 @@ pub(super) fn invocation(
             worker_result,
         },
     );
-    let mut hidden = next;
+    let mut hidden = Vec::with_capacity(if next.is_some() { 3 } else { 1 });
+    if let Some(prefix) = next {
+        hidden.extend_from_slice(&prefix);
+    }
     hidden.push(DescriptorPathSegment::UnknownContents);
     let packet = replay::ProducedContents {
         producer: DescriptorInvocationSite {

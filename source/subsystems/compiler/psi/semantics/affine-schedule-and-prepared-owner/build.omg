@@ -1,0 +1,8 @@
+use affine_schedule_and_prepared_owner_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_affine_schedule_and_prepared_owner" };
+    _ = builder.tests.group::<|tests|::AffineScheduleAndPreparedOwnerTests::run>();
+}

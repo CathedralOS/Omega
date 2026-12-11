@@ -98,17 +98,35 @@ pub fn validate_transfer_source_memberships(
                 .map(|row| (row.path.as_slice(), &row.domain)),
         );
     let mut pending_routed = Vec::new();
+    let mut selected_supplied = Vec::new();
+    let has_empty_projected = current
+        .projected_qualifications
+        .iter()
+        .any(|row| row.path.is_empty());
     for (add_path, domain) in additions {
         let declaration = module
             .structural_domain(*domain)
             .ok_or("value transfer domain is absent")?;
-        let (supplied, _) = terminal_psi::StructuralPathQualification::select(
-            &current.qualifications,
-            &current.projected_qualifications,
-            add_path,
-        );
+        let supplied: &[semantic_vocabulary::StructuralDomainId] = if add_path.is_empty()
+            && !has_empty_projected
+        {
+            &current.qualifications
+        } else {
+            selected_supplied.clear();
+            if add_path.is_empty() {
+                selected_supplied.extend_from_slice(&current.qualifications);
+            }
+            for row in &current.projected_qualifications {
+                if terminal_psi::StructuralPathQualification::selected_suffix(&row.path, add_path)
+                    .is_some_and(<[_]>::is_empty)
+                {
+                    selected_supplied.push(row.domain);
+                }
+            }
+            &selected_supplied
+        };
         let missing = declaration
-            .missing_membership_requirements(domains, &supplied)
+            .missing_membership_requirements(domains, supplied)
             .ok_or("value transfer has unknown prerequisites")?;
         for row in missing {
             if row.establishment_routes.is_some() {
