@@ -43,7 +43,8 @@ fn byte() -> IntegerType {
 
 impl Bytes {
     fn at(&self, position: u64) -> ScalarTerm {
-        let mut path = self.path.clone();
+        let mut path = Vec::with_capacity(self.path.len() + 1);
+        path.extend_from_slice(&self.path);
         path.push(CanonicalStructuralPathSegment::FixedIndex(position));
         ScalarTerm::IntegerField {
             version: semantic_vocabulary::ContentPlaceVersion::Current,
@@ -66,45 +67,52 @@ impl Bytes {
         if position >= self.length {
             return Ok(Proposition::Falsehood);
         }
+        if low == u8::MIN && high == u8::MAX {
+            return Ok(Proposition::Truth);
+        }
         let byte = self.at(position);
         if low == high {
             return canonical::equal(byte, Self::literal(low), self.id);
         }
-        let mut bounds = Vec::with_capacity(2);
-        if low > u8::MIN {
-            bounds.push(Proposition::LessOrEqual(Self::literal(low), byte.clone()));
+        if low == u8::MIN {
+            return Ok(Proposition::LessOrEqual(byte, Self::literal(high)));
         }
-        if high < u8::MAX {
-            bounds.push(Proposition::LessOrEqual(byte, Self::literal(high)));
-        }
-        canonical::conjunction(bounds, self.id)
-    }
-
-    fn all(&self, conjuncts: Vec<Proposition>) -> Checked<Proposition> {
-        if conjuncts.contains(&Proposition::Falsehood) {
-            return Ok(Proposition::Falsehood);
+        if high == u8::MAX {
+            return Ok(Proposition::LessOrEqual(Self::literal(low), byte));
         }
         canonical::conjunction(
-            conjuncts
-                .into_iter()
-                .filter(|conjunct| *conjunct != Proposition::Truth)
-                .collect(),
+            vec![
+                Proposition::LessOrEqual(Self::literal(low), byte.clone()),
+                Proposition::LessOrEqual(byte, Self::literal(high)),
+            ],
             self.id,
         )
     }
 
-    fn any(&self, disjuncts: Vec<Proposition>) -> Checked<Proposition> {
+    fn all(&self, mut conjuncts: Vec<Proposition>) -> Checked<Proposition> {
+        if conjuncts.contains(&Proposition::Falsehood) {
+            return Ok(Proposition::Falsehood);
+        }
+        conjuncts.retain(|conjunct| *conjunct != Proposition::Truth);
+        match conjuncts.len() {
+            0 => Ok(Proposition::Truth),
+            1 if !matches!(conjuncts[0], Proposition::Conjunction(_)) => {
+                Ok(conjuncts.pop().expect("single conjunct"))
+            }
+            _ => canonical::conjunction(conjuncts, self.id),
+        }
+    }
+
+    fn any(&self, mut disjuncts: Vec<Proposition>) -> Checked<Proposition> {
         if disjuncts.contains(&Proposition::Truth) {
             return Ok(Proposition::Truth);
         }
-        let mut open: Vec<_> = disjuncts
-            .into_iter()
-            .filter(|disjunct| *disjunct != Proposition::Falsehood)
-            .collect();
-        match open.len() {
+        disjuncts.retain(|disjunct| *disjunct != Proposition::Falsehood);
+        match disjuncts.len() {
             0 => Ok(Proposition::Falsehood),
-            1 => Ok(open.remove(0)),
-            _ => canonical::clauses(open, Repeated::Merge, self.id).map(Proposition::Disjunction),
+            1 => Ok(disjuncts.pop().expect("single disjunct")),
+            _ => canonical::clauses(disjuncts, Repeated::Merge, self.id)
+                .map(Proposition::Disjunction),
         }
     }
 
@@ -124,6 +132,12 @@ impl Bytes {
 
     /// Every byte at `start .. start + count` is a continuation byte.
     fn continuations(&self, start: u64, count: u64) -> Checked<Proposition> {
+        if count == 0 {
+            return Ok(Proposition::Truth);
+        }
+        if start.saturating_add(count) > self.length {
+            return Ok(Proposition::Falsehood);
+        }
         let mut bytes = Vec::with_capacity(count as usize);
         for position in start..start + count {
             bytes.push(self.continuation(position)?);
@@ -142,79 +156,99 @@ impl Bytes {
     /// A lead's span holds only continuations, so no two spans overlap, and
     /// every continuation lies in one: the bytes split into whole sequences.
     fn valid_utf8(&self) -> Checked<Proposition> {
-        let mut rules = Vec::new();
+        if self.length == 0 {
+            return Ok(Proposition::Truth);
+        }
+        let mut rules = Vec::with_capacity(self.length.saturating_mul(9) as usize);
+        let push_rule = |rules: &mut Vec<Proposition>, rule: Proposition| {
+            if rule != Proposition::Truth {
+                rules.push(rule);
+            }
+        };
         for i in 0..self.length {
-            rules.push(self.any(vec![
-                self.within(i, 0x00, 0xBF)?,
-                self.within(i, 0xC2, 0xF4)?,
-            ])?);
+            push_rule(
+                &mut rules,
+                self.any(vec![
+                    self.within(i, 0x00, 0xBF)?,
+                    self.within(i, 0xC2, 0xF4)?,
+                ])?,
+            );
             // Two-byte sequences.
-            rules.push(Self::implies(
-                self.within(i, 0xC2, 0xDF)?,
-                self.continuation(i + 1)?,
-            ));
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xC2, 0xDF)?, self.continuation(i + 1)?),
+            );
             // Three-byte sequences, without overlong forms or surrogates.
-            rules.push(Self::implies(
-                self.within(i, 0xE0, 0xEF)?,
-                self.continuations(i + 1, 2)?,
-            ));
-            rules.push(Self::implies(
-                self.within(i, 0xE0, 0xE0)?,
-                self.within(i + 1, 0xA0, 0xBF)?,
-            ));
-            rules.push(Self::implies(
-                self.within(i, 0xED, 0xED)?,
-                self.within(i + 1, 0x80, 0x9F)?,
-            ));
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xE0, 0xEF)?, self.continuations(i + 1, 2)?),
+            );
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xE0, 0xE0)?, self.within(i + 1, 0xA0, 0xBF)?),
+            );
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xED, 0xED)?, self.within(i + 1, 0x80, 0x9F)?),
+            );
             // Four-byte sequences, without overlong forms or values past
             // U+10FFFF.
-            rules.push(Self::implies(
-                self.within(i, 0xF0, 0xF4)?,
-                self.continuations(i + 1, 3)?,
-            ));
-            rules.push(Self::implies(
-                self.within(i, 0xF0, 0xF0)?,
-                self.within(i + 1, 0x90, 0xBF)?,
-            ));
-            rules.push(Self::implies(
-                self.within(i, 0xF4, 0xF4)?,
-                self.within(i + 1, 0x80, 0x8F)?,
-            ));
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xF0, 0xF4)?, self.continuations(i + 1, 3)?),
+            );
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xF0, 0xF0)?, self.within(i + 1, 0x90, 0xBF)?),
+            );
+            push_rule(
+                &mut rules,
+                Self::implies(self.within(i, 0xF4, 0xF4)?, self.within(i + 1, 0x80, 0x8F)?),
+            );
             // A continuation follows a lead at most three bytes back, with
             // only continuations between.
-            let mut claimed = Vec::with_capacity(3);
-            if i >= 1 {
-                claimed.push(self.within(i - 1, 0xC2, 0xF4)?);
-            }
-            if i >= 2 {
-                claimed.push(self.all(vec![
-                    self.within(i - 2, 0xE0, 0xF4)?,
-                    self.continuation(i - 1)?,
-                ])?);
-            }
-            if i >= 3 {
-                claimed.push(self.all(vec![
-                    self.within(i - 3, 0xF0, 0xF4)?,
-                    self.continuations(i - 2, 2)?,
-                ])?);
-            }
-            rules.push(Self::implies(self.continuation(i)?, self.any(claimed)?));
+            let claimed = match i {
+                0 => Proposition::Falsehood,
+                1 => self.within(0, 0xC2, 0xF4)?,
+                _ => {
+                    let mut candidates = Vec::with_capacity(if i >= 3 { 3 } else { 2 });
+                    candidates.push(self.within(i - 1, 0xC2, 0xF4)?);
+                    candidates.push(self.all(vec![
+                        self.within(i - 2, 0xE0, 0xF4)?,
+                        self.continuation(i - 1)?,
+                    ])?);
+                    if i >= 3 {
+                        candidates.push(self.all(vec![
+                            self.within(i - 3, 0xF0, 0xF4)?,
+                            self.continuations(i - 2, 2)?,
+                        ])?);
+                    }
+                    self.any(candidates)?
+                }
+            };
+            push_rule(&mut rules, Self::implies(self.continuation(i)?, claimed));
         }
         self.all(rules)
     }
 
+    fn byte_range(&self, low: u8, high: u8) -> Checked<Proposition> {
+        match self.length {
+            0 => Ok(Proposition::Truth),
+            1 => self.within(0, low, high),
+            _ => {
+                let mut bounds = Vec::with_capacity(self.length as usize);
+                for i in 0..self.length {
+                    bounds.push(self.within(i, low, high)?);
+                }
+                canonical::conjunction(bounds, self.id)
+            }
+        }
+    }
+
     fn proposition(&self, predicate: ByteSequencePredicate) -> Checked<Proposition> {
         match predicate {
-            ByteSequencePredicate::AsciiOnly => self.all(
-                (0..self.length)
-                    .map(|i| self.within(i, 0x00, 0x7F))
-                    .collect::<Checked<_>>()?,
-            ),
-            ByteSequencePredicate::NoNul => self.all(
-                (0..self.length)
-                    .map(|i| self.within(i, 0x01, 0xFF))
-                    .collect::<Checked<_>>()?,
-            ),
+            ByteSequencePredicate::AsciiOnly => self.byte_range(0x00, 0x7F),
+            ByteSequencePredicate::NoNul => self.byte_range(0x01, 0xFF),
             ByteSequencePredicate::NonEmpty => Ok(if self.length > 0 {
                 Proposition::Truth
             } else {
