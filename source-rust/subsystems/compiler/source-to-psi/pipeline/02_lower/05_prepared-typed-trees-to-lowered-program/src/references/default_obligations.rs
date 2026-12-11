@@ -113,7 +113,7 @@ pub(crate) fn install(
             let resolve_reads = required.has_borrowed_read_source();
             let mut extra_demands = Vec::new();
             let mut extra_clauses = Vec::new();
-            let mut existing_contents: Option<Vec<bool>> = None;
+            let mut existing_contents: Option<ContentIndexBitset> = None;
             for block in &machine.blocks {
                 let mut at = ProgramPoint::BlockEntry(block.id);
                 for (position, operation) in block.operations.iter().enumerate() {
@@ -136,10 +136,12 @@ pub(crate) fn install(
                             )
                             .with_source_span(origin.authored_span())
                         })?;
-                    if !matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::EstablishZeroedStructural {}
-                    ) {
+                    if !clauses.is_empty()
+                        && !matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::EstablishZeroedStructural {}
+                        )
+                    {
                         for item in &clauses {
                             if let Some(&exact_root) = machine_tables.roots.get(item.root)
                                 && let Some(root_type) = machine.structural_place_type(item.root)
@@ -185,23 +187,20 @@ pub(crate) fn install(
                             )
                             .is_some_and(|leaf| {
                                 let present = existing_contents.get_or_insert_with(|| {
-                                    let mut present = vec![false; machine_tables.places.len()];
+                                    let mut present =
+                                        ContentIndexBitset::with_len(machine_tables.places.len());
                                     for row in machine_tables.values.values() {
                                         if let terminal_check_tables::values::ValueOrigin::StorageContent {
                                             place,
                                             ..
                                         } = row.origin
-                                            && let Some(slot) = present.get_mut((place.get() - 1) as usize)
                                         {
-                                            *slot = true;
+                                            present.insert((place.get() - 1) as usize);
                                         }
                                     }
                                     present
                                 });
-                                present
-                                    .get((leaf.get() - 1) as usize)
-                                    .copied()
-                                    .unwrap_or(false)
+                                present.contains((leaf.get() - 1) as usize)
                             });
                             if !named {
                                 extra_demands.push((backing_root, segments, scalar.scalar_type));
@@ -328,8 +327,8 @@ fn referent_read_path(
             field,
         } if path.contains(&Canonical::Referent) => {
             let root_type = machine.structural_place_type(*source)?;
-            let mut segments: Vec<Segment> =
-                path.iter().copied().map(canonical_to_segment).collect();
+            let mut segments = Vec::with_capacity(path.len() + 1);
+            segments.extend(path.iter().copied().map(canonical_to_segment));
             segments.push(Segment::Field(*field));
             let resolved = terminal_semantics::descriptor_lifetimes::descriptor_path(
                 types, root_type, &segments,
@@ -347,6 +346,50 @@ fn referent_read_path(
             Some((*source, resolved))
         }
         _ => None,
+    }
+}
+
+/// Packed bitset over place indices with zero heap allocation for up to 64 places.
+struct ContentIndexBitset {
+    len: usize,
+    inline: u64,
+    overflow: Vec<u64>,
+}
+
+impl ContentIndexBitset {
+    fn with_len(len: usize) -> Self {
+        let overflow_words = len.saturating_sub(64).div_ceil(64);
+        Self {
+            len,
+            inline: 0,
+            overflow: vec![0; overflow_words],
+        }
+    }
+
+    fn insert(&mut self, index: usize) {
+        if index >= self.len {
+            return;
+        }
+        if index < 64 {
+            self.inline |= 1u64 << index;
+        } else {
+            let word = (index - 64) / 64;
+            let bit = (index - 64) % 64;
+            self.overflow[word] |= 1u64 << bit;
+        }
+    }
+
+    fn contains(&self, index: usize) -> bool {
+        if index >= self.len {
+            return false;
+        }
+        if index < 64 {
+            (self.inline & (1u64 << index)) != 0
+        } else {
+            let word = (index - 64) / 64;
+            let bit = (index - 64) % 64;
+            (self.overflow[word] & (1u64 << bit)) != 0
+        }
     }
 }
 
@@ -370,5 +413,29 @@ mod tests {
         };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
         assert_eq!(err.detail, "default restoration lost its check tables");
+    }
+
+    #[test]
+    fn content_index_bitset_handles_inline_overflow_and_out_of_bounds_indices() {
+        let mut small = ContentIndexBitset::with_len(32);
+        assert!(small.overflow.is_empty());
+        small.insert(0);
+        small.insert(31);
+        small.insert(32);
+        assert!(small.contains(0));
+        assert!(small.contains(31));
+        assert!(!small.contains(1));
+        assert!(!small.contains(32));
+
+        let mut large = ContentIndexBitset::with_len(130);
+        large.insert(63);
+        large.insert(64);
+        large.insert(129);
+        large.insert(130);
+        assert!(large.contains(63));
+        assert!(large.contains(64));
+        assert!(large.contains(129));
+        assert!(!large.contains(65));
+        assert!(!large.contains(130));
     }
 }

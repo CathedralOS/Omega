@@ -225,13 +225,19 @@ pub(crate) fn install(
         if plan.reference_ends.is_empty() {
             continue;
         }
+        let expected_new = plan.reference_ends.len();
         let mut ends = plan.reference_ends.into_iter().peekable();
         let mut relocated = Vec::new();
-        let mut new_operations = Vec::new();
+        let mut new_operations = Vec::with_capacity(expected_new);
         for block in &mut machine.blocks {
+            // `ends` is ordered by block; skip blocks with no pending reference ends
+            // without taking or reallocating `block.operations`.
+            if !ends.peek().is_some_and(|end| end.at.0 == block.id) {
+                continue;
+            }
             let mut before = ProgramPoint::BlockEntry(block.id);
             let old = std::mem::take(&mut block.operations);
-            let mut operations = Vec::with_capacity(old.len());
+            let mut operations = Vec::with_capacity(old.len() + 1);
             let count = old.len();
             let mut old = old.into_iter();
             for position in 0..=count {
@@ -322,42 +328,7 @@ pub(crate) fn install(
             }
             block.operations = operations;
         }
-        relocated.sort_unstable_by_key(|(before, _)| *before);
-        let obligations: Vec<_> = machine_tables
-            .obligations
-            .iter()
-            .filter_map(|(id, row)| {
-                row.kind
-                    .precedes_execution()
-                    .then(|| {
-                        relocated
-                            .binary_search_by_key(&row.created_at, |(before, _)| *before)
-                            .ok()
-                            .map(|position| (id, relocated[position].1))
-                    })
-                    .flatten()
-            })
-            .collect();
-        for (id, point) in obligations {
-            machine_tables
-                .obligations
-                .get_mut(id)
-                .ok_or_else(|| {
-                    identity_at(
-                        owner,
-                        Construct::Obligation(id),
-                        "reference disposition lost its relocated obligation",
-                    )
-                })?
-                .created_at = point;
-        }
-        for (_, contract) in machine_tables.collection_contracts.iter_mut() {
-            if let Ok(position) =
-                relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
-            {
-                contract.point = relocated[position].1;
-            }
-        }
+        relocate_machine_points(machine_tables, &mut relocated);
         if ends.next().is_some() {
             return Err(identity(
                 owner,
@@ -386,6 +357,32 @@ pub(crate) fn install(
         return Err(first);
     }
     Ok((carried, dirty))
+}
+
+fn relocate_machine_points(
+    machine_tables: &mut terminal_check_tables::MachineTables,
+    relocated: &mut [(ProgramPoint, ProgramPoint)],
+) {
+    if relocated.is_empty() {
+        return;
+    }
+    if relocated.len() > 1 && !relocated.is_sorted_by_key(|(before, _)| *before) {
+        relocated.sort_unstable_by_key(|(before, _)| *before);
+    }
+    for (_, row) in machine_tables.obligations.iter_mut() {
+        if row.kind.precedes_execution()
+            && let Ok(position) =
+                relocated.binary_search_by_key(&row.created_at, |(before, _)| *before)
+        {
+            row.created_at = relocated[position].1;
+        }
+    }
+    for (_, contract) in machine_tables.collection_contracts.iter_mut() {
+        if let Ok(position) = relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
+        {
+            contract.point = relocated[position].1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -555,5 +552,66 @@ mod tests {
             &sources,
         );
         assert_eq!(limit.reason, RefusalReason::Unsupported);
+    }
+
+    #[test]
+    fn relocate_machine_points_updates_preceding_obligations_in_place() {
+        use semantic_vocabulary::{BlockId, OperationId};
+        use terminal_check_tables::MachineTables;
+        use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
+
+        let b1 = BlockId::new(1).unwrap();
+        let op1 = OperationId::new(1).unwrap();
+        let op2 = OperationId::new(2).unwrap();
+        let op3 = OperationId::new(3).unwrap();
+        let op4 = OperationId::new(4).unwrap();
+
+        let mut tables = MachineTables::default();
+        let ob_moved = tables.obligations.push(ObligationRow {
+            kind: ObligationKind::DataDomain {
+                operation: op1,
+                clause: 0,
+            },
+            created_at: ProgramPoint::BlockEntry(b1),
+        });
+        let ob_after = tables.obligations.push(ObligationRow {
+            kind: ObligationKind::DataDomain {
+                operation: op2,
+                clause: 0,
+            },
+            created_at: ProgramPoint::AfterOperation(op1),
+        });
+        let ob_untouched = tables.obligations.push(ObligationRow {
+            kind: ObligationKind::DataDomain {
+                operation: op3,
+                clause: 0,
+            },
+            created_at: ProgramPoint::AfterOperation(op2),
+        });
+
+        // Deliberately unsorted relocation pairs to exercise sort + binary search.
+        let mut relocated = vec![
+            (
+                ProgramPoint::AfterOperation(op1),
+                ProgramPoint::AfterOperation(op4),
+            ),
+            (
+                ProgramPoint::BlockEntry(b1),
+                ProgramPoint::AfterOperation(op3),
+            ),
+        ];
+        relocate_machine_points(&mut tables, &mut relocated);
+        assert_eq!(
+            tables.obligations.get(ob_moved).unwrap().created_at,
+            ProgramPoint::AfterOperation(op3)
+        );
+        assert_eq!(
+            tables.obligations.get(ob_after).unwrap().created_at,
+            ProgramPoint::AfterOperation(op4)
+        );
+        assert_eq!(
+            tables.obligations.get(ob_untouched).unwrap().created_at,
+            ProgramPoint::AfterOperation(op2)
+        );
     }
 }
