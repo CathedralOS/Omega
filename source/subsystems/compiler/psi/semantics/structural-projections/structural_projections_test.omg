@@ -4,8 +4,7 @@ use record_field_and_storage.omg as rfs;
 
 public trait PsiSemanticsStructuralProjectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine structural_path_overlap_and_disjoint_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable segs: [|sp|::PathSegment; 8];
     // [0..2]: Field(1), FixedRange(2..5)
@@ -63,7 +61,6 @@ machine structural_path_overlap_and_disjoint_test()
 machine canonical_projection_and_qualification_carrier_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     // 1: Sum with Case(10) -> Field(100) -> 2
     // 2: FixedArray[4] of 3
@@ -140,7 +137,6 @@ machine canonical_projection_and_qualification_carrier_test()
 machine structural_window_child_origins_and_policy_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable path: [|sp|::PathSegment; 2];
     path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
@@ -185,7 +181,6 @@ machine structural_window_child_origins_and_policy_test()
 machine primitive_place_and_record_field_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Custody preservation: Referent always preserves; Linear(2) without Referent never does;
     // Affine(1) preserves only on non-empty path without claims.

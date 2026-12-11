@@ -25,9 +25,7 @@ public data WindowOriginRow [copy] {
 public machine access_admits_referent(
     required_access: u8,
     param_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition required_access == SW_ACCESS_SHARED {
         true -> {
             param_access == SW_ACCESS_SHARED || param_access == SW_ACCESS_MUTABLE
@@ -57,7 +55,7 @@ machine param_admits_origin_step(
     required_access: u8
 ) -> bool
     requires idx <= params.length
-    terminates?
+    terminates by params.length - idx
 {
     transition idx == params.length {
         true -> false,
@@ -80,7 +78,7 @@ machine window_origins_step(
 ) -> bool
     requires idx <= len
     requires len <= origins.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -102,7 +100,6 @@ public machine structural_window_origins(
     required_access: u8
 ) -> bool
     requires origins_len <= origins.length
-    terminates?
 {
     transition origins_len == 0u64 {
         true -> false,
@@ -115,7 +112,7 @@ machine selects_child_rev_step(
     pos: u64
 ) -> bool
     requires pos <= path.length
-    terminates?
+    terminates by pos
 {
     transition pos == 0u64 {
         true -> false,
@@ -142,7 +139,6 @@ public machine structural_window_selects_child(
     has_extra_field: bool
 ) -> bool
     requires len <= path.length
-    terminates?
 {
     transition has_extra_field {
         true -> true,
@@ -155,9 +151,7 @@ public machine structural_window_step_admitted(
     seg_kind: u8,
     current_shape: u8,
     has_literal_len: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition seg_kind == |sp|::SP_SEG_FIELD || seg_kind == |sp|::SP_SEG_CASE || seg_kind == |sp|::SP_SEG_REFERENT {
         true -> true,
         false -> {

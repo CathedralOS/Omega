@@ -33,18 +33,14 @@ public data EndpointDecision [copy] {
 public machine can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     (premise_kind == REL_LE && goal_kind == REL_LT) || (premise_kind == REL_LT && goal_kind == REL_LE)
 }
 
 machine discreteness_matches(
     premise: LinearOrderProp,
     goal: LinearOrderProp
-) -> bool
-    terminates?
-{
+) -> bool {
     transition premise.left_var == goal.left_var && premise.right_var == goal.right_var && premise.left_offset == goal.left_offset {
         false -> false,
         true -> {
@@ -72,9 +68,7 @@ machine discreteness_matches(
 public machine derive_integer_order(
     premise: LinearOrderProp,
     goal: LinearOrderProp
-) -> OrderDerivation
-    terminates?
-{
+) -> OrderDerivation {
     transition can_apply_discreteness(premise.kind, goal.kind) {
         true -> {
             transition discreteness_matches(premise, goal) {
@@ -147,9 +141,7 @@ public machine derive_integer_order(
 public machine replace_endpoint_decision(
     original_id: u64,
     replacement_id: u64
-) -> EndpointDecision
-    terminates?
-{
+) -> EndpointDecision {
     transition original_id == replacement_id {
         true -> EndpointDecision { unchanged: true, eq_left: 0u64, eq_right: 0u64 },
         false -> {

@@ -80,7 +80,7 @@ machine find_unique_domain_step(
 ) -> DomainLookup
     requires idx <= len
     requires len <= domains.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> DomainLookup { unique: found_count == 1u64, index: first_idx },
@@ -106,7 +106,7 @@ machine find_carrier_step(
 ) -> u64
     requires idx <= len
     requires len <= carriers.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> carriers.length,
@@ -121,9 +121,7 @@ machine find_carrier_step(
 
 machine grant_err(
     status: u8
-) -> ProgramStorageGrantRow
-    terminates?
-{
+) -> ProgramStorageGrantRow {
     ProgramStorageGrantRow {
         status: status,
         carrier_type_id: 0u32,
@@ -138,9 +136,7 @@ public machine extent_fields_valid(
     carrier: ExtentCarrierRow,
     base_name_id: u32,
     length_name_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     carrier.is_record && carrier.field_count == 2u8 && !carrier.base_field.is_erased && carrier.base_field.name_id == base_name_id && carrier.base_field.is_addr64
         && !carrier.length_field.is_erased && carrier.length_field.name_id == length_name_id && carrier.length_field.is_u64
 }
@@ -157,7 +153,6 @@ public machine resolve_program_storage_grant(
 ) -> ProgramStorageGrantRow
     requires domains_len <= domains.length
     requires carriers_len <= carriers.length
-    terminates?
 {
     transition expected_domain_identity == 0u32 {
         true -> grant_err(GRANT_ERR_MISSING_DOMAIN_ID),
@@ -208,9 +203,7 @@ public machine grant_accepts_formal(
     grant: ProgramStorageGrantRow,
     ordinal: u32,
     formal: FormalStructuralParamRow
-) -> bool
-    terminates?
-{
+) -> bool {
     grant.status == GRANT_OK && formal.position == ordinal && formal.structural_type_id == grant.carrier_type_id && formal.multiplicity == MULT_LINEAR
         && formal.access == ACCESS_OWNED && formal.qual_count == 1u8 && formal.first_qual_id == grant.domain_id && !formal.has_projected_quals
         && !formal.has_additional_input_quals

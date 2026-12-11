@@ -4,8 +4,7 @@ use decoded_record.omg as dr;
 
 public trait PsiSemanticsSharedMutationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine shared_mutation_lattice_promotion_and_cycle_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
-    terminates?
 {
     // T1: PrimitiveScalar -> None
     // T2: AtomicCell -> Inline
@@ -156,7 +154,6 @@ machine shared_mutation_lattice_promotion_and_cycle_test()
 machine inline_carriers_declaration_and_validation_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
-    terminates?
 {
     mutable types: [|ic|::InlineCarrierTypeRow; 2];
     types[0u64] = |ic|::InlineCarrierTypeRow {
@@ -239,7 +236,6 @@ machine inline_carriers_declaration_and_validation_test()
 machine decoded_record_requirements_sort_and_eval_test()
     satisfies PsiSemanticsSharedMutationTests::run
     crashes? Trap
-    terminates?
 {
     // Requirement: field(1) < field(2)
     mutable reqs: [|dr|::DecodedRequirementRow; 1];

@@ -38,9 +38,7 @@ public data CombinedGoalResult [copy] {
 // Mirrors `GoalApproximation::opposite`.
 public machine opposite_approximation(
     approx: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition approx {
         0u8 -> APPROX_NECESSARY,
         _ -> APPROX_SUFFICIENT
@@ -54,7 +52,7 @@ machine count_distinct_u64_step(
 ) -> u64
     requires idx <= rows.length
     requires acc <= idx
-    terminates?
+    terminates by rows.length - idx
 {
     transition idx == rows.length {
         true -> acc,
@@ -79,7 +77,7 @@ machine scan_sorted_alts_step(
 ) -> u64
     requires idx <= values.length
     requires distinct <= idx
-    terminates?
+    terminates by values.length - idx
 {
     transition idx == values.length {
         true -> distinct,
@@ -109,9 +107,7 @@ public machine select_goal_alternative(
     key: u64,
     sorted_values: @[AltValueRow],
     selected_idx: u64
-) -> SelectAltResult
-    terminates?
-{
+) -> SelectAltResult {
     transition has_saved && saved_key == key {
         true -> {
             transition selected_idx < sorted_values.length {
@@ -186,9 +182,7 @@ public machine select_goal_alternative(
 public machine combine_observed_goals(
     approx: u8,
     sorted_goals: @[u64]
-) -> CombinedGoalResult
-    terminates?
-{
+) -> CombinedGoalResult {
     transition sorted_goals.length <= 1u64 {
         true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: sorted_goals.length },
         false -> {
@@ -213,7 +207,7 @@ machine combine_conjunction_step(
 ) -> CombinedGoalResult
     requires idx <= parts.length
     requires atoms <= idx
-    terminates?
+    terminates by parts.length - idx
 {
     transition idx == parts.length {
         true -> {
@@ -241,8 +235,6 @@ machine combine_conjunction_step(
 // Mirrors `substitute_sufficient_clause` conjunction flattening.
 public machine combine_conjunction_goals(
     parts: @[u8]
-) -> CombinedGoalResult
-    terminates?
-{
+) -> CombinedGoalResult {
     combine_conjunction_step(parts, 0u64, 0u64)
 }

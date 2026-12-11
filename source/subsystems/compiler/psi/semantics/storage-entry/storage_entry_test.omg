@@ -4,8 +4,7 @@ use run_custody.omg as rc;
 
 public trait PsiSemanticsStorageEntryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine program_storage_grant_and_extent_validation_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
-    terminates?
 {
     mutable carriers: [|pse|::ExtentCarrierRow; 1];
     carriers[0u64] = |pse|::ExtentCarrierRow {
@@ -95,7 +93,6 @@ machine program_storage_grant_and_extent_validation_test()
 machine foreign_extent_deps_and_callback_slots_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
-    terminates?
 {
     // T1: scalar
     // T2: FixedArray(T1, app=9)
@@ -216,7 +213,6 @@ machine foreign_extent_deps_and_callback_slots_test()
 machine run_custody_contracts_and_zero_initializable_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap
-    terminates?
 {
     // T1: plain f32 scalar -> OK
     // T2: callable scalar -> ZERO_ERR_SCALAR

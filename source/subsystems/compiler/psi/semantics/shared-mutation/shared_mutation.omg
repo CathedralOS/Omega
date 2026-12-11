@@ -49,9 +49,7 @@ data MutFrame [copy] {
 machine max_mut(
     a: u8,
     b: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match a >= b {
         true -> a,
         false -> b
@@ -66,7 +64,7 @@ machine find_first_type_step(
 ) -> u64
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> types.length,
@@ -87,7 +85,7 @@ machine active_contains_step(
 ) -> bool
     requires idx <= sp
     requires sp <= frames.length
-    terminates?
+    terminates by sp - idx
 {
     transition idx == sp {
         true -> false,
@@ -103,9 +101,7 @@ machine active_contains_step(
 // Returns 0/1/2 for leaf shapes, or 3 when composite traversal is needed.
 machine leaf_type_mutation(
     row: SharedMutTypeRow
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition row.shape == SM_SHAPE_OPAQUE || row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || row.shape == SM_SHAPE_REF_OTHER {
         true -> MUT_UNBOUNDED,
         false -> {
@@ -134,7 +130,6 @@ machine push_composite_frame(
     sp: u64
 ) -> bool
     requires sp < frames.length
-    terminates?
 {
     transition row.shape == SM_SHAPE_REF_SHARED || row.shape == SM_SHAPE_ELEMENT_VIEW {
         true -> {
@@ -192,9 +187,7 @@ machine push_composite_frame(
 
 machine finalize_frame_result(
     frame: MutFrame
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition frame.promote_nonzero && frame.best != MUT_NONE {
         true -> MUT_UNBOUNDED,
         false -> frame.best
@@ -213,7 +206,7 @@ machine mut_dfs_step(
 ) -> u8
     requires types_len <= types.length
     requires sp <= frames.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> MUT_UNBOUNDED,
@@ -436,7 +429,6 @@ public machine shared_mutation_for_type(
     root_type_id: u32
 ) -> u8
     requires types_len <= types.length
-    terminates?
 {
     let pos: u64 = find_first_type_step(types, 0u64, types_len, root_type_id);
     transition pos < types.length {
@@ -466,7 +458,6 @@ public machine shared_mutation_for_field(
     field: SharedMutFieldRow
 ) -> u8
     requires types_len <= types.length
-    terminates?
 {
     transition field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
         true -> MUT_NONE,

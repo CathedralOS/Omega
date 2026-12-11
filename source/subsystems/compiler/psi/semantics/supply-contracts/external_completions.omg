@@ -45,9 +45,7 @@ machine read_edge_arg(
     start: u64,
     len: u64,
     pos: u64
-) -> ReceivedResult
-    terminates?
-{
+) -> ReceivedResult {
     transition pos < len {
         false -> ReceivedResult { found: false, value_id: 0u32 },
         true -> {
@@ -72,7 +70,7 @@ machine formal_contains_step(
 ) -> bool
     requires idx <= len
     requires len <= formals.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -95,7 +93,7 @@ machine find_in_slice_step(
     requires start <= idx
     requires idx <= end
     requires end <= arr.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> end,
@@ -118,7 +116,7 @@ machine find_block_param_step(
     requires idx <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates?
+    terminates by blocks_len - idx
 {
     transition idx == blocks_len {
         true -> ParamLocation { found: false, block_id: 0u32, position: 0u64 },
@@ -182,7 +180,7 @@ machine trace_received_dfs(
     requires blocks_len <=
     blocks.length
     requires sp <= frames.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> ReceivedResult { found: false, value_id: 0u32 },
@@ -690,7 +688,6 @@ public machine received_value(
     requires formals_len <= formals.length
     requires blocks_len <=
     blocks.length
-    terminates?
 {
     transition formal_contains_step(formals, 0u64, formals_len, value_id) {
         true -> ReceivedResult { found: true, value_id: value_id },
@@ -751,7 +748,7 @@ machine args_match_formals_step(
     blocks.length
     requires args_start <= edge_args.length
     requires formals_len <= edge_args.length - args_start
-    terminates?
+    terminates by formals_len - idx
 {
     transition idx == formals_len {
         true -> true,
@@ -779,7 +776,7 @@ machine validate_blocks_step(
     requires idx <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates?
+    terminates by blocks_len - idx
 {
     transition idx == blocks_len {
         true -> EXT_OK,
@@ -862,7 +859,6 @@ public machine validate_external_completion_machine(
     requires formals_len <= formals.length
     requires blocks_len <=
     blocks.length
-    terminates?
 {
     transition !has_ext_requirement {
         true -> EXT_OK,

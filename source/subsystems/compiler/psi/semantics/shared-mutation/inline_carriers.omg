@@ -61,7 +61,7 @@ machine find_unique_carrier_step(
 ) -> UniqueRow
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> UniqueRow { unique: found_count == 1u64, index: first_idx },
@@ -82,9 +82,7 @@ machine find_unique_carrier_step(
 machine scalar_entails(
     field: InlineCarrierFieldRow,
     carrier: InlineCarrierTypeRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition field.payload_tag != carrier.payload_tag {
         true -> false,
         false -> {
@@ -102,9 +100,7 @@ machine carrier_compatible(
     field: InlineCarrierFieldRow,
     carrier: InlineCarrierTypeRow,
     check_entails: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition field.kind == IC_FIELD_SCALAR && carrier.shape == IC_SHAPE_PRIMITIVE_SCALAR {
         true -> {
             transition check_entails {
@@ -139,7 +135,6 @@ public machine inline_carrier_declaration(
     field: InlineCarrierFieldRow
 ) -> InlineCarrierLookup
     requires types_len <= types.length
-    terminates?
 {
     transition field.is_erased || !field.has_inline_carrier {
         true -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
@@ -168,7 +163,7 @@ machine validate_fields_step(
     requires types_len <= types.length
     requires idx <= fields_len
     requires fields_len <= fields.length
-    terminates?
+    terminates by fields_len - idx
 {
     transition idx == fields_len {
         true -> InlineCarrierValidation { status: IC_OK, failing_field_id: 0u32 },
@@ -216,7 +211,6 @@ public machine validate_inline_carriers(
 ) -> InlineCarrierValidation
     requires types_len <= types.length
     requires fields_len <= fields.length
-    terminates?
 {
     validate_fields_step(types, types_len, fields, 0u64, fields_len)
 }

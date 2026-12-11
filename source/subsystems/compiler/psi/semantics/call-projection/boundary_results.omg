@@ -66,7 +66,7 @@ machine family_covers_step(
     requires len <= segs.length - pat_start
     requires act_start <= segs.length
     requires len <= segs.length - act_start
-    terminates?
+    terminates by len - offset
 {
     transition offset == len {
         true -> true,
@@ -86,9 +86,7 @@ public machine family_path_covers(
     segs: @[BoundaryPathSeg],
     pattern: PathSlice,
     actual: PathSlice
-) -> bool
-    terminates?
-{
+) -> bool {
     transition pattern.len != actual.len {
         true -> false,
         false -> {
@@ -126,7 +124,7 @@ machine count_covering_declared_step(
     requires idx <= decl_len
     requires decl_len <= declared.length
     requires acc <= 2u64
-    terminates?
+    terminates by decl_len - idx
 {
     transition idx == decl_len {
         true -> acc,
@@ -155,7 +153,7 @@ machine check_leaves_unique_step(
     requires decl_len <= declared.length
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
-    terminates?
+    terminates by leaf_len - leaf_idx
 {
     transition leaf_idx == leaf_len {
         true -> true,
@@ -178,7 +176,7 @@ machine declared_covers_any_leaf_step(
 ) -> bool
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
-    terminates?
+    terminates by leaf_len - leaf_idx
 {
     transition leaf_idx == leaf_len {
         true -> false,
@@ -202,7 +200,7 @@ machine check_declared_nonempty_step(
     requires decl_idx <= decl_len
     requires decl_len <= declared.length
     requires leaf_len <= leaves.length
-    terminates?
+    terminates by decl_len - decl_idx
 {
     transition decl_idx == decl_len {
         true -> true,
@@ -225,7 +223,6 @@ public machine validate_declared_result_leaves(
 ) -> u8
     requires decl_len <= declared.length
     requires leaf_len <= leaves.length
-    terminates?
 {
     transition check_leaves_unique_step(segs, declared, decl_len, leaves, 0u64, leaf_len) {
         false -> LEAF_COV_NON_UNIQUE,
@@ -242,9 +239,7 @@ public machine validate_declared_result_leaves(
 public machine resolve_boundary_descriptor_access(
     param_access: u8,
     declared_endpoint_access: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition declared_endpoint_access == B_ACCESS_NONE {
         true -> B_ACCESS_NONE,
         false -> {
@@ -268,7 +263,7 @@ machine has_dup_dest_before_step(
 ) -> bool
     requires idx <= target_idx
     requires target_idx < outputs.length
-    terminates?
+    terminates by target_idx - idx
 {
     transition idx == target_idx {
         true -> false,
@@ -292,7 +287,7 @@ machine has_dup_anchor_before_step(
     requires start <= idx
     requires idx <= target_idx
     requires target_idx < anchors.length
-    terminates?
+    terminates by target_idx - idx
 {
     transition idx == target_idx {
         true -> false,
@@ -317,7 +312,7 @@ machine validate_anchors_step(
     requires start <= idx
     requires idx <= end
     requires end <= anchors.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> OUT_OK,
@@ -354,7 +349,7 @@ machine validate_outputs_step(
 ) -> u8
     requires out_idx <= out_len
     requires out_len <= outputs.length
-    terminates?
+    terminates by out_len - out_idx
 {
     transition out_idx == out_len {
         true -> OUT_OK,
@@ -416,7 +411,6 @@ public machine validate_boundary_reference_outputs(
     anchors: @[BoundaryAnchorRow]
 ) -> u8
     requires out_len <= outputs.length
-    terminates?
 {
     transition out_len == 0u64 {
         true -> OUT_OK,

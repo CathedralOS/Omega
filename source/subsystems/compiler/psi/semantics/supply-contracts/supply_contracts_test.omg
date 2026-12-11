@@ -4,8 +4,7 @@ use external_completions.omg as ec;
 
 public trait PsiSemanticsSupplyContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
-    terminates?
 {
     // S0 (id=10, no parents), S1 (id=20, parent=S0), S2 (id=30, parent=S1)
     mutable services: [|bs|::ServiceDeclRow; 3];
@@ -57,7 +55,6 @@ machine body_services_inheritance_cycle_and_worklist_test()
 machine domain_issuance_routes_and_exclusion_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
-    terminates?
 {
     let m: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
         machine_id: 7u32,
@@ -125,7 +122,6 @@ machine domain_issuance_routes_and_exclusion_test()
 machine external_completion_argument_forwarding_and_faults_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Formal param: v1.
     // B0 (entry): Jump -> B1(v1)

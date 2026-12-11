@@ -3,8 +3,7 @@ use conservation.omg as cons;
 
 public trait PsiSemanticsLogicalProvidersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine chosen_candidates_partition_and_demand_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted by (provider, owner, requirement, source_callable).
     mutable rows: [|lp|::CandidateRow; 4];
@@ -92,7 +90,6 @@ machine chosen_candidates_partition_and_demand_test()
 machine method_realization_selection_and_errors_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|lp|::CandidateRow; 2];
     rows[0u64] = |lp|::CandidateRow {
@@ -236,7 +233,6 @@ machine method_realization_selection_and_errors_test()
 machine conservation_formal_places_and_guarantees_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap
-    terminates?
 {
     mutable b_params: [|cons|::ParamSlot; 2];
     b_params[0u64] = |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32 };

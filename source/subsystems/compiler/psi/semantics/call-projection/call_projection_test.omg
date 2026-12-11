@@ -3,8 +3,7 @@ use boundary_results.omg as br;
 
 public trait PsiSemanticsCallProjectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine call_projection_translation_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
-    terminates?
 {
     // Two instantiations of the same record declaration (decl_identity = 10)
     // with distinct field IDs (100 -> 200), holding a shared reference (2 -> 3)
@@ -165,7 +163,6 @@ machine call_projection_translation_test()
 machine boundary_family_path_and_leaf_coverage_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
-    terminates?
 {
     // Segment buffer:
     // [0..2]: Field(1), AllElements   (declared family pattern)
@@ -204,7 +201,6 @@ machine boundary_family_path_and_leaf_coverage_test()
 machine boundary_descriptor_access_and_outputs_test()
     satisfies PsiSemanticsCallProjectionTests::run
     crashes? Trap
-    terminates?
 {
     // Shared parameter degrades mutable endpoint to shared, rejects write-only.
     expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_MUTABLE) == |br|::B_ACCESS_SHARED);

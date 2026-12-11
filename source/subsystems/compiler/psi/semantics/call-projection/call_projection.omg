@@ -62,18 +62,14 @@ public data TranslateResult [copy] {
 public machine access_compatible(
     formal: u8,
     actual: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     (formal == ACCESS_SHARED && (actual == ACCESS_SHARED || actual == ACCESS_MUTABLE)) || (formal == ACCESS_MUTABLE && actual == ACCESS_MUTABLE)
 }
 
 public machine view_access_compatible(
     left_access: u8,
     right_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left_access == ACCESS_NONE {
         true -> {
             right_access == ACCESS_NONE || right_access != ACCESS_WRITE_ONLY
@@ -95,7 +91,7 @@ machine find_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -116,7 +112,7 @@ machine find_field_by_id_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> fields.length,
@@ -140,7 +136,7 @@ machine find_unique_field_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> {
@@ -172,7 +168,7 @@ machine find_case_by_id_step(
 ) -> u64
     requires idx <= end
     requires end <= cases.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> cases.length,
@@ -195,7 +191,7 @@ machine find_unique_case_step(
 ) -> u64
     requires idx <= end
     requires end <= cases.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> {
@@ -222,9 +218,7 @@ machine select_u64(
     cond: bool,
     when_true: u64,
     when_false: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition cond {
         true -> when_true,
         false -> when_false
@@ -240,7 +234,7 @@ machine copy_tail_step(
     requires pos <= len
     requires len <= path.length
     requires len <= out.length
-    terminates?
+    terminates by len - pos
 {
     transition pos == len {
         true -> TranslateResult { ok: true, written: len },
@@ -270,7 +264,7 @@ machine walk_step(
     requires pos <= len
     requires len <= path.length
     requires len <= out.length
-    terminates?
+    terminates by len - pos
 {
     transition pos == len {
         true -> TranslateResult { ok: true, written: len },
@@ -666,7 +660,6 @@ public machine translate_projection(
 ) -> TranslateResult
     requires len <= path.length
     requires len <= out.length
-    terminates?
 {
     transition len == 0u64 {
         true -> TranslateResult { ok: true, written: 0u64 },
