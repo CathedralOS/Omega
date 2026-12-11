@@ -92,18 +92,18 @@ impl<'source> BitmaskTokenIndex<'source> {
 ///
 /// Advances straight through `starts_masks` via `trailing_zeros()` + `blsr` and resolves each
 /// token's [`TokenKind`] on demand from `&source[start..end]`.
-pub struct BitmaskTokenCursor<'idx, 'source> {
+pub struct BitmaskTokenCursor<'mask_storage, 'source> {
     source: &'source str,
-    masks: &'idx [u64],
+    masks: &'mask_storage [u64],
     next_chunk_index: usize,
     current_mask: u64,
     next_token_byte_offset: usize,
     has_next_token: bool,
 }
 
-impl<'idx, 'source> BitmaskTokenCursor<'idx, 'source> {
+impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
     #[inline]
-    fn new(source: &'source str, masks: &'idx [u64]) -> Self {
+    fn new(source: &'source str, masks: &'mask_storage [u64]) -> Self {
         let mut cursor = Self {
             source,
             masks,

@@ -528,11 +528,11 @@ impl<'source> CompactTokenStream<'source> {
         {
             return None;
         }
-        let pos = self
+        let decoded_entry_index = self
             .decoded_entries
             .binary_search_by_key(&(index as u32), |entry| entry.token_index)
             .ok()?;
-        let entry = self.decoded_entries[pos];
+        let entry = self.decoded_entries[decoded_entry_index];
         Some(&self.decoded_bytes[entry.byte_start as usize..entry.byte_end as usize])
     }
 
@@ -729,8 +729,8 @@ mod tests {
         stream.push_kind(TokenKind::Keyword(KeywordKind::Let), 0);
         stream.push_kind(TokenKind::Whitespace, 3);
         stream
-            .try_push_decoded(8, |buf| {
-                buf.extend_from_slice(b"hi");
+            .try_push_decoded(8, |decoded_bytes| {
+                decoded_bytes.extend_from_slice(b"hi");
                 Ok::<Span, ()>(Span::new(8, 12))
             })
             .unwrap();
