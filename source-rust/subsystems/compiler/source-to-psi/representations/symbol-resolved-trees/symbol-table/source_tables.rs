@@ -387,7 +387,10 @@ impl record_storage::Record for ServiceReachRowTable {
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let rows = arena::RetainedRows::<ServiceReachRow>::read(input)?;
-            let mut index = ServiceReachRowIndex::default();
+            let mut index = ServiceReachRowIndex {
+                concrete: FlatIndexMap::with_capacity(rows.len()),
+                abstract_bounded: FlatIndexMap::default(),
+            };
             for (position, row) in rows.iter().enumerate() {
                 let id =
                     ServiceReachRowId(u32::try_from(position + 1).expect("row table fits u32"));
@@ -437,7 +440,7 @@ impl ServiceReachRowTable {
         if services.is_empty() {
             return Self::EMPTY_ROW;
         }
-        if services.len() > 1 {
+        if services.len() > 1 && !services.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             services.sort_unstable_by_key(|service| service.0);
             services.dedup();
         }
@@ -518,6 +521,14 @@ struct ServiceReachIndex {
 }
 
 impl ServiceReachIndex {
+    fn with_capacity(expected: usize) -> Self {
+        Self {
+            unapplied_by_symbol: FlatIndexMap::with_capacity(expected),
+            unapplied_by_name: FlatIndexMap::with_capacity(expected),
+            by_symbol: FlatIndexMap::with_capacity(expected),
+        }
+    }
+
     fn record(
         &mut self,
         id: ServiceReachId,
@@ -569,7 +580,7 @@ impl<A: record_storage::Record> record_storage::Record for ServiceReachTable<A> 
         input.record(|input| {
             let definitions = arena::RetainedRows::<ServiceReachDefinition<A>>::read(input)?;
             let derived = arena::RetainedRows::<ServiceReachDefinition<A>>::read(input)?;
-            let mut index = ServiceReachIndex::default();
+            let mut index = ServiceReachIndex::with_capacity(definitions.len());
             for (position, definition) in definitions.iter().enumerate() {
                 let id =
                     ServiceReachId(u32::try_from(position + 1).expect("service table fits u32"));
@@ -674,10 +685,16 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
     }
 
     pub fn set_canonical_id(&mut self, id: ServiceReachId, canonical: ServiceReachId) {
-        let row = self
-            .definition_mut(id)
-            .expect("canonical identity belongs to a live service");
-        row.canonical = (id != canonical).then_some(canonical);
+        let next = (id != canonical).then_some(canonical);
+        let current = self
+            .definition(id)
+            .expect("canonical identity belongs to a live service")
+            .canonical;
+        if current != next {
+            self.definition_mut(id)
+                .expect("canonical identity belongs to a live service")
+                .canonical = next;
+        }
     }
 
     pub fn all_definitions(
@@ -713,7 +730,12 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
         target: &mut ServiceReachTable<B>,
         mut project: impl FnMut(&ServiceReachDefinition<A>, &ServiceReachApplication<A>) -> Result<B, E>,
     ) -> Result<(), E> {
-        for declaration in self.definitions.iter().skip(target.definitions.len()) {
+        let start = target.definitions.len();
+        if start >= self.definitions.len() {
+            return Ok(());
+        }
+        let target_index = Arc::make_mut(&mut target.index);
+        for declaration in self.definitions.iter().skip(start) {
             let application = declaration
                 .application
                 .as_ref()
@@ -735,21 +757,21 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
             let id = ServiceReachId(
                 u32::try_from(target.definitions.len()).expect("service table fits u32"),
             );
-            Arc::make_mut(&mut target.index).record(
-                id,
-                declaration.symbol,
-                &declaration.name,
-                is_unapplied,
-            );
+            target_index.record(id, declaration.symbol, &declaration.name, is_unapplied);
         }
         Ok(())
     }
 
     pub fn set_parents(&mut self, id: ServiceReachId, mut parents: Vec<ServiceReachId>) {
-        parents.sort_by_key(|parent| parent.0);
-        parents.dedup();
-        let definition = self.definition_mut(id);
-        if let Some(definition) = definition {
+        if parents.len() > 1 && !parents.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            parents.sort_unstable_by_key(|parent| parent.0);
+            parents.dedup();
+        }
+        if self
+            .definition(id)
+            .is_some_and(|definition| definition.parents != parents)
+            && let Some(definition) = self.definition_mut(id)
+        {
             definition.parents = parents;
         }
     }

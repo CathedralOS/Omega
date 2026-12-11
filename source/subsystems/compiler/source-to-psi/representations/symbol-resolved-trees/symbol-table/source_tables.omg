@@ -494,3 +494,94 @@ public machine srr_resolve_services(
         }
     }
 }
+
+public const SERVICE_DERIVED_BIT: u32 = 2147483648u32;
+
+public machine service_id_is_derived(
+    id: u32
+) -> bool {
+    (id & SERVICE_DERIVED_BIT) != 0u32
+}
+
+public data ServiceSlotIndex [copy] {
+    valid: bool;
+    derived: bool;
+    slot: u64;
+}
+
+/*
+    Decode a `ServiceReachId` into its storage table (`definitions` 1-based vs
+    `derived` 0-based with `SERVICE_DERIVED_BIT` set), matching
+    `ServiceReachTable::definition`.
+*/
+public machine service_id_decode_slot(
+    id: u32
+) -> ServiceSlotIndex {
+    match service_id_is_derived(id) {
+        true -> ServiceSlotIndex {
+                valid: true,
+                derived: true,
+                slot: (id ^ SERVICE_DERIVED_BIT) as u64
+            },
+        false ->
+            match id == 0u32 {
+                true -> ServiceSlotIndex { valid: false, derived: false, slot: 0u64 },
+                false -> ServiceSlotIndex { valid: true, derived: false, slot: (id - 1u32) as u64 }
+            }
+    }
+}
+
+/*
+    Check whether a `ServiceSet` is already strictly ascending so
+    `ServiceReachRowTable::intern` and `ServiceReachTable::set_parents` can
+    skip sorting and deduplication.
+*/
+machine service_set_strictly_sorted_loop(
+    s: @ServiceSet,
+    lim: u64,
+    idx: u64
+) -> bool
+    requires lim <= SRR_MAX_SERVICES
+    requires idx <= lim
+    terminates by lim - idx
+{
+    match lim > 0u64 && idx < lim - 1u64 {
+        false -> true,
+        true ->
+            match s.ids[idx] < s.ids[idx + 1u64] {
+                true -> service_set_strictly_sorted_loop(s, lim, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine service_set_is_strictly_sorted(
+    s: @ServiceSet
+) -> bool {
+    let lim: u64 = match s.len <= SRR_MAX_SERVICES {
+        true -> s.len,
+        false -> SRR_MAX_SERVICES
+    };
+    match lim <= 1u64 {
+        true -> true,
+        false -> service_set_strictly_sorted_loop(s, lim, 0u64)
+    }
+}
+
+/*
+    CoW write guard for `ServiceReachTable::set_canonical_id`: setting
+    `canonical == id` clears the canonical override (`None`), and unchanged
+    rows skip `definition_mut`.
+*/
+public machine canonical_id_needs_write(
+    id: u32,
+    current_has_canonical: bool,
+    current_canonical: u32,
+    next_canonical: u32
+) -> bool {
+    let next_has: bool = id != next_canonical;
+    match current_has_canonical != next_has {
+        true -> true,
+        false -> next_has && current_canonical != next_canonical
+    }
+}
