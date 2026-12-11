@@ -115,20 +115,20 @@ fn compare_conditions(
             }
         });
     }
-    let not = |condition: &Proposition| Proposition::Implication {
-        premise: Box::new(condition.clone()),
+    let not = |condition: Proposition| Proposition::Implication {
+        premise: Box::new(condition),
         conclusion: Box::new(Proposition::Falsehood),
     };
-    let branches = if comparison == BinaryOperator::Equal {
-        [[left.clone(), right.clone()], [not(&left), not(&right)]]
+    let not_left = not(left.clone());
+    let not_right = not(right.clone());
+    let (first, second) = if comparison == BinaryOperator::Equal {
+        (vec![left, right], vec![not_left, not_right])
     } else {
-        [[left.clone(), not(&right)], [not(&left), right]]
+        (vec![left, not_right], vec![not_left, right])
     };
-    let alternatives = branches
-        .into_iter()
-        .map(|terms| canonical::conjunction(terms.into(), id))
-        .collect::<Checked<Vec<_>>>()?;
-    canonical::disjunction(alternatives, id)
+    let first = canonical::conjunction(first, id)?;
+    let second = canonical::conjunction(second, id)?;
+    canonical::disjunction(vec![first, second], id)
 }
 
 /// Names a clause is being read through, each standing for an expression.
@@ -266,28 +266,41 @@ pub(in crate::read) fn negated(mut clause: Proposition) -> Proposition {
             let right = std::mem::replace(right, zero);
             Proposition::IntegerMathLessThan(right, left)
         }
-        Proposition::Disjunction(parts) if parts.len() == 2 => match (&parts[0], &parts[1]) {
-            (Proposition::LessThan(a, b), Proposition::LessThan(c, d)) if a == d && b == c => {
-                if a <= b {
-                    Proposition::Equal(a.clone(), b.clone())
-                } else {
-                    Proposition::Equal(b.clone(), a.clone())
+        Proposition::Disjunction(parts) if parts.len() == 2 => {
+            let [first, second] = parts.as_mut_slice() else {
+                unreachable!("len checked above")
+            };
+            match (first, second) {
+                (Proposition::LessThan(a, b), Proposition::LessThan(c, d)) if a == d && b == c => {
+                    let a = std::mem::replace(a, ScalarTerm::Boolean(false));
+                    let b = std::mem::replace(b, ScalarTerm::Boolean(false));
+                    if a <= b {
+                        Proposition::Equal(a, b)
+                    } else {
+                        Proposition::Equal(b, a)
+                    }
                 }
-            }
-            (Proposition::IntegerMathLessThan(a, b), Proposition::IntegerMathLessThan(c, d))
-                if a == d && b == c =>
-            {
-                if a <= b {
-                    Proposition::IntegerMathEqual(a.clone(), b.clone())
-                } else {
-                    Proposition::IntegerMathEqual(b.clone(), a.clone())
+                (
+                    Proposition::IntegerMathLessThan(a, b),
+                    Proposition::IntegerMathLessThan(c, d),
+                ) if a == d && b == c => {
+                    let zero = semantic_vocabulary::IntegerMathTerm::literal(
+                        semantic_vocabulary::IntegerValue::Unsigned(0),
+                    );
+                    let a = std::mem::replace(a, zero.clone());
+                    let b = std::mem::replace(b, zero);
+                    if a <= b {
+                        Proposition::IntegerMathEqual(a, b)
+                    } else {
+                        Proposition::IntegerMathEqual(b, a)
+                    }
                 }
+                _ => Proposition::Implication {
+                    premise: Box::new(clause),
+                    conclusion: Box::new(Proposition::Falsehood),
+                },
             }
-            _ => Proposition::Implication {
-                premise: Box::new(clause),
-                conclusion: Box::new(Proposition::Falsehood),
-            },
-        },
+        }
         _ => Proposition::Implication {
             premise: Box::new(clause),
             conclusion: Box::new(Proposition::Falsehood),
