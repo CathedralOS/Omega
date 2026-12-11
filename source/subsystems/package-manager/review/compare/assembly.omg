@@ -75,7 +75,7 @@ public machine count_sorted_package_union(
         false -> |lim|::U64_MAX,
         _ -> {
             let total_steps: u64 = old_digests.length + new_digests.length;
-            let shared: u64 = count_shared(old_digests, new_digests, 0u64, 0u64, total_steps, 0u64);
+            let shared: u64 = count_shared(old_digests, new_digests, 0u64, 0u64, 0u64);
             match shared <= total_steps {
                 true -> total_steps - shared,
                 _ -> 0u64
@@ -88,23 +88,23 @@ public machine count_sorted_package_union(
         new_digests: @[[u8; 32]],
         oi: u64,
         ni: u64,
-        rem: u64,
         shared: u64
     ) -> u64
+        requires old_digests.length <= |lim|::U64_MAX - new_digests.length
         requires oi <= old_digests.length && ni <= new_digests.length
-        terminates by rem
+        terminates by old_digests.length - oi + new_digests.length - ni
     {
-        transition rem > 0u64 && oi < old_digests.length && ni < new_digests.length {
+        transition oi < old_digests.length && ni < new_digests.length {
             true -> {
                 let cmp: i8 = |rep|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
                 match cmp < 0i8 {
-                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni, rem - 1u64, shared),
+                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni, shared),
                     _ ->
                         match cmp > 0i8 {
-                            true -> count_shared(old_digests, new_digests, oi, ni + 1u64, rem - 1u64, shared),
+                            true -> count_shared(old_digests, new_digests, oi, ni + 1u64, shared),
                             _ ->
                                 match shared < |lim|::U64_MAX {
-                                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni + 1u64, rem - 1u64, shared + 1u64),
+                                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni + 1u64, shared + 1u64),
                                     _ -> shared
                                 }
                         }

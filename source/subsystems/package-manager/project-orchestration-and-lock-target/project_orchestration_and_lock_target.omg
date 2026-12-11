@@ -209,24 +209,27 @@ machine u64_bsearch(
     len: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> LookupResult
-    requires len <= sorted.length, hi <= len, lo <= hi
-    terminates by rem
+    requires len <= sorted.length
+    requires lo <= len
+    requires span <= len - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
+    transition span > 0 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            match half <= span_minus_one && half < len - lo {
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: u64 = sorted[mid];
                     match v == target {
                         true -> LookupResult { found: true, index: mid },
                         false ->
                             match v < target {
-                                true -> u64_bsearch(sorted, len, target, mid + 1, hi, rem - 1),
-                                false -> u64_bsearch(sorted, len, target, lo, mid, rem - 1)
+                                true -> u64_bsearch(sorted, len, target, mid + 1, span_minus_one - half),
+                                false -> u64_bsearch(sorted, len, target, lo, half)
                             }
                     }
                 },
@@ -250,7 +253,7 @@ machine canonicalize_targets_loop(
     transition idx < profiles.length {
         true -> {
             let p: u64 = profiles[idx];
-            let lk: LookupResult = u64_bsearch(out, out_len, p, 0, out_len, out_len);
+            let lk: LookupResult = u64_bsearch(out, out_len, p, 0, out_len);
             match lk.found {
                 true -> canonicalize_targets_loop(profiles, idx + 1, out, out_len),
                 false -> {
@@ -339,15 +342,7 @@ machine validate_occurrences_loop(
                 true -> LOCK_ERR_OCCURRENCE_COVERAGE,
                 false -> {
                     let binding_ok: bool = match o.has_semantic_binding {
-                        true ->
-                            u64_bsearch(
-                                sorted_source_ids,
-                                sorted_source_ids.length,
-                                o.semantic_binding_pkg_id,
-                                0,
-                                sorted_source_ids.length,
-                                sorted_source_ids.length
-                            ).found,
+                        true -> u64_bsearch(sorted_source_ids, sorted_source_ids.length, o.semantic_binding_pkg_id, 0, sorted_source_ids.length).found,
                         false -> true
                     };
                     match !binding_ok {
@@ -511,24 +506,26 @@ machine find_lock_target_bsearch(
     targets: @[LockTargetSummary],
     target_id: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> LookupResult
-    requires hi <= targets.length, lo <= hi
-    terminates by rem
+    requires lo <= targets.length
+    requires span <= targets.length - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
+    transition span > 0 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            match half <= span_minus_one && half < targets.length - lo {
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: u64 = targets[mid].target_id;
                     match v == target_id {
                         true -> LookupResult { found: true, index: mid },
                         false ->
                             match v < target_id {
-                                true -> find_lock_target_bsearch(targets, target_id, mid + 1, hi, rem - 1),
-                                false -> find_lock_target_bsearch(targets, target_id, lo, mid, rem - 1)
+                                true -> find_lock_target_bsearch(targets, target_id, mid + 1, span_minus_one - half),
+                                false -> find_lock_target_bsearch(targets, target_id, lo, half)
                             }
                     }
                 },
@@ -543,5 +540,5 @@ public machine find_lock_target(
     targets: @[LockTargetSummary],
     target_id: u64
 ) -> LookupResult {
-    find_lock_target_bsearch(targets, target_id, 0, targets.length, targets.length)
+    find_lock_target_bsearch(targets, target_id, 0, targets.length)
 }

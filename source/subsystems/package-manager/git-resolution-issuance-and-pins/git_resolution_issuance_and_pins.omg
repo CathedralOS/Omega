@@ -39,17 +39,18 @@ machine is_ascii_ws(
 
 machine trim_end_loop(
     buf: @[u8; 64],
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires end <= 64u64
+    ensures result <= 64u64
+    terminates by end
 {
-    transition (rem == 0u64 || end == 0u64 || end > 64u64) {
+    transition (end == 0u64) {
         true -> end,
         false -> {
-            let idx: u64 = (end - 1u64) & 63u64;
+            let idx: u64 = end - 1u64;
             transition (is_ascii_ws(buf[idx])) {
-                true -> trim_end_loop(buf, idx, rem - 1u64),
+                true -> trim_end_loop(buf, idx),
                 false -> end
             }
         }
@@ -59,16 +60,18 @@ machine trim_end_loop(
 machine trim_start_loop(
     buf: @[u8; 64],
     pos: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires end <= 64u64
+    requires pos <= end
+    ensures result <= end
+    terminates by end - pos
 {
-    transition (rem == 0u64 || pos >= end || pos >= 64u64) {
+    transition (pos >= end) {
         true -> pos,
         false -> {
             transition (is_ascii_ws(buf[pos])) {
-                true -> trim_start_loop(buf, pos + 1u64, end, rem - 1u64),
+                true -> trim_start_loop(buf, pos + 1u64, end),
                 false -> pos
             }
         }
@@ -82,12 +85,9 @@ public machine trim_rev_parse_in_place(
     transition (len > 64u64) {
         true -> TrimResult { start: 0u64, len: 0u64, extra_heap_allocs: 0u64 },
         false -> {
-            let end: u64 = trim_end_loop(buf, len, len) & 127u64;
-            let start: u64 = trim_start_loop(buf, 0u64, end, end) & 127u64;
-            transition (start <= end) {
-                true -> TrimResult { start: start, len: end - start, extra_heap_allocs: 0u64 },
-                false -> TrimResult { start: 0u64, len: 0u64, extra_heap_allocs: 0u64 }
-            }
+            let end: u64 = trim_end_loop(buf, len);
+            let start: u64 = trim_start_loop(buf, 0u64, end);
+            TrimResult { start: start, len: end - start, extra_heap_allocs: 0u64 }
         }
     }
 }

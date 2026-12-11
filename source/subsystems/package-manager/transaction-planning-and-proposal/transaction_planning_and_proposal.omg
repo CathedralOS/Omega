@@ -563,24 +563,26 @@ machine u64_bsearch(
     sorted: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> LookupResult
-    requires hi <= sorted.length, lo <= hi
-    terminates by rem
+    requires lo <= sorted.length
+    requires span <= sorted.length - lo
+    terminates by span
 {
-    transition lo < hi && rem > 0 {
+    transition span > 0 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            transition lo <= mid && mid < hi {
+            let span_minus_one: u64 = span - 1;
+            let half: u64 = span / 2;
+            match half <= span_minus_one && half < sorted.length - lo {
                 true -> {
+                    let mid: u64 = lo + half;
                     let v: u64 = sorted[mid];
                     match v == target {
                         true -> LookupResult { found: true, index: mid },
                         false ->
                             match v < target {
-                                true -> u64_bsearch(sorted, target, mid + 1, hi, rem - 1),
-                                false -> u64_bsearch(sorted, target, lo, mid, rem - 1)
+                                true -> u64_bsearch(sorted, target, mid + 1, span_minus_one - half),
+                                false -> u64_bsearch(sorted, target, lo, half)
                             }
                     }
                 },
@@ -603,7 +605,7 @@ machine match_resume_loop(
 {
     transition idx < accepted_digests.length && matched < requested_sorted.length {
         true -> {
-            let lk: LookupResult = u64_bsearch(requested_sorted, accepted_digests[idx], 0, requested_sorted.length, requested_sorted.length);
+            let lk: LookupResult = u64_bsearch(requested_sorted, accepted_digests[idx], 0, requested_sorted.length);
             match lk.found {
                 true -> {
                     transition matched < out_indices.length {
@@ -678,7 +680,7 @@ public machine find_baseline_package(
     sorted_baseline_keys: @[u64],
     target_key: u64
 ) -> LookupResult {
-    u64_bsearch(sorted_baseline_keys, target_key, 0, sorted_baseline_keys.length, sorted_baseline_keys.length)
+    u64_bsearch(sorted_baseline_keys, target_key, 0, sorted_baseline_keys.length)
 }
 
 public machine can_append_source_diff(
