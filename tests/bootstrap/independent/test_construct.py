@@ -130,6 +130,35 @@ class ConstructionInputTests(unittest.TestCase):
             self.assertEqual([str(path) for path, _ in construct.committed_sources(repo, revision, package)],
                              ['main.omg'])
 
+    def test_pinned_hosted_package_graph_uses_declarations_from_that_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            path = repo / 'tests/bootstrap/independent/construct.py'
+            path.parent.mkdir(parents=True)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(repo), *args])
+
+            git('init', '-q')
+            def commit(graph):
+                path.write_text(graph)
+                git('add', '.')
+                git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
+                    'commit', '-qm', 'hosted package declarations')
+                return git('rev-parse', 'HEAD').decode().strip()
+
+            # Looking up literals must not execute other historical Python.
+            declarations = "raise RuntimeError('historical adapter executed')\n"
+            first = commit(declarations + "CLI_PACKAGES = (('app','app',0),)\nCLI_DEPENDENCIES = {}\n")
+            second = commit(declarations + "CLI_PACKAGES = (('app','app',0),('psi','psi',0))\n"
+                            "CLI_DEPENDENCIES = {'app': ('psi',)}\n")
+            self.assertEqual(construct.package_graph(True, snapshot=repo, revision=first),
+                             ((('app', 'app', 0),), []))
+            self.assertEqual(construct.package_graph(True, snapshot=repo, revision=second),
+                             ((('app', 'app', 0), ('psi', 'psi', 0)), [(0, 1, 'psi')]))
+            dynamic = commit("CLI_PACKAGES = list()\nCLI_DEPENDENCIES = {}\n")
+            with self.assertRaises(ValueError):
+                construct.package_graph(True, snapshot=repo, revision=dynamic)
+
     def test_deployment_uses_immutable_package_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

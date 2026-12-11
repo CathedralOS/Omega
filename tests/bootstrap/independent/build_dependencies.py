@@ -44,6 +44,21 @@ def deployments():
         build_start = wire[-arena_size:].index(prelude)
         return wire, roots, rows[0][1], build_start
 
+    # A Build-only dependency trait can be absent from the entry's Product
+    # demand. Its checked selection still carries a conformance obligation.
+    checked_trait = b'public trait Checks { machine exercise(); }'
+    register_group = b'_ = builder.tests.group::<|checks|::Checks::exercise>();'
+    for name, group in [('external-unselected', b''), ('external-reached', register_group)]:
+        wire, roots, _, _ = case(left + right + group, left_source=checked_trait,
+                                 entry=b'public machine entry_start()->u8 {42}',
+                                 build_uses=b'use {left}/one.omg as checks;')
+        arena = wire[-int.from_bytes(wire[32:36], 'little'):]
+        outcome = 42
+        if group:
+            at = arena.index(checked_trait) + checked_trait.index(b'trait')
+            outcome = b'\0' + struct.pack('<II', 2, at)
+        yield 'test-group-' + name, wire, roots, outcome
+
     wire, roots, _, _ = case(registration('interpreter', '../left') + right)
     yield 'build-receipt-named-interpreter', wire, roots, 42
 

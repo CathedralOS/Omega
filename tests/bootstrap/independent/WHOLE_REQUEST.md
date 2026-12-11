@@ -329,14 +329,46 @@ and on the frozen deployment. Pass `--test-group-requests` to
 revision both hashed to
 `bc3d6605767f0caf8727cf99f229feb8013d332b846531acb2ac4a13ad046b00`.
 
-Product typing must still resolve these inert references in their author's
-Product scope, including formations in uncalled helpers. The current
-constructor reports the first pending group at its authored call and emits
-no tape. Test discovery, test execution, and applying the selected optimization
-rules each have a downstream consumer. The complete 425- and 643-source
-deployments have separate custody and execution gates.
+The ground compiler resolves each concrete test-group formation in its Build
+author's Product scope, including calls in inactive helpers. It matches a
+requirement to its ordinary trait and an optional adapter to its visible
+Product machine body. The active Build records their syntax identities beside
+the authored coordinates. A repeated active registration of the same
+requirement produces a refusal at the second call. A missing member or wrong
+adapter kind produces a refusal at that operand. An unserved application or a
+bare lookup with an incomplete package inventory preserves a coverage refusal.
+Ordinary Product trait conformance remains outside the scalar compiler. A
+selected dependency trait keeps its original source coordinate across Build
+replay, including when the Product entry has no direct import of that trait.
+
+When replaying a hosted Git revision, the adapter reads its explicit package
+and dependency declarations from that same revision. This preserves the
+original package ordinals and edges across later graph changes, including
+the addition of the `compiler_psi` package. The frozen packet and ordinary
+Build reports must still match their original hashes.
+
+The root-group observer uses the same preparing stage and the exact
+`app_test_fixtures.omg` selected by the root's file alias. It compares the
+Product definition spans retained by the active Build to the ordinary
+requests, in order. The entry, fixture and service declarations come from the
+scoped Product projection described above. The 425- and 643-source
+deployments retain separate custody and execution gates. Discovering
+satisfiers and invoking test adapters belong to the test planner and runners.
+Applying the ten selected optimization rules remains a separate compiler
+operation.
+
+For the original 643-source capture, the 167,174-byte projection reproduced
+SHA-256 `ea5b831f4ab2dd44dda134deabd3db14d1a43748591af06f74c2baae1c2825d8`.
+Running the seed-built Epsilon evaluator on the approved projection produced
+a 1,409-byte observer result with SHA-256
+`64791cb1a9fb47cc2334d92ccc0eea5eb4345350777d183c3474bee5030e440f`.
+All 18 reached requirements and 17 supplied adapters matched their declaration
+sites in `app_test_fixtures.omg`. The first requirement, `AppUnitTests::run`,
+selected the trait name at bytes 996–1008 and signature name at 1023–1026 in
+that file (half-open offsets). The root formed it without an adapter.
 
 ```sh
+python3 tests/bootstrap/independent/test_group_join.py "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
 python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
 python3 tests/bootstrap/independent/process_domain.py "$work/hosted-stage-product" \
