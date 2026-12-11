@@ -42,8 +42,6 @@ pub(crate) fn write(
     {
         return Err(invalid());
     }
-    let stride = crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::element_stride(function, destination)
-        .ok_or_else(|| invalid())?;
     let Some(_) = function.structural.as_ref() else {
         return Err(invalid());
     };
@@ -52,6 +50,19 @@ pub(crate) fn write(
     else {
         return Err(invalid());
     };
+    let element_shape =
+        crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+            element,
+            function.geometry(),
+        )
+        .ok_or_else(invalid)?;
+    let stride =
+        crate::instruction_selection::structural_inputs::structural_reference_input::align(
+            element_shape.byte_size,
+            element_shape.alignment,
+        )
+        .filter(|stride| *stride != 0)
+        .ok_or_else(invalid)?;
     let (byte_offset, byte_count) =
         crate::instruction_selection::structural_inputs::structural_reference_input::element_leaf_geometry(
             element,

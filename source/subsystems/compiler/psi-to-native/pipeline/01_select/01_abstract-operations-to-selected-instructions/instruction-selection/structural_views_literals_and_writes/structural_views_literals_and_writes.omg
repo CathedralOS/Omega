@@ -1,0 +1,186 @@
+// 1:1 port of instruction-selection structural views & bytes lowering
+// (`selection/structural/views_and_bytes/{literals,byte_field_read,element_view_write,byte_view_field_store}.rs`).
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const PAYLOAD_OP_INVALID: u64 = 0u64;
+public const PAYLOAD_OP_ADDRESS_OFFSET: u64 = 1u64;
+public const PAYLOAD_OP_LOAD64: u64 = 2u64;
+
+public const VIEW_PTR_ACTIVE: u64 = 0u64;
+public const VIEW_PTR_DIRECT_BACKING: u64 = 1u64;
+public const VIEW_PTR_PROJECTED_BACKING: u64 = 2u64;
+
+public const VIEW_ADDR_SCALED_STRIDE: u64 = 0u64;
+public const VIEW_ADDR_BYTE_VIEW_INDEX: u64 = 1u64;
+
+public data ByteLiteralEstablishPlan [copy] {
+    valid: bool;
+    slot_bytes: u64;
+    slot_align: u64;
+    length_value: u64;
+}
+
+public data ByteFieldReadPlan [copy] {
+    valid: bool;
+    payload_op: u64;
+    payload_offset: u64;
+    reads_footprint: bool;
+}
+
+public data ElementViewWritePlan [copy] {
+    valid: bool;
+    stride: u64;
+    pointer_mode: u64;
+    address_mode: u64;
+    store_offset: u64;
+    store_bytes: u64;
+}
+
+public data ByteViewFieldStorePlan [copy] {
+    valid: bool;
+    uses_projection_base: bool;
+    descriptor_offset: u64;
+    extent_offset: u64;
+}
+
+public machine plan_byte_literal_establish(
+    has_scalar_result: bool,
+    place_is_matching_literal: bool,
+    is_borrowed_byte_view: bool,
+    pointer_already_registered: bool,
+    byte_len: u64
+) -> ByteLiteralEstablishPlan {
+    let ok: bool = !has_scalar_result && place_is_matching_literal && is_borrowed_byte_view && !pointer_already_registered;
+    match ok {
+        true -> ByteLiteralEstablishPlan {
+                valid: true,
+                slot_bytes: 16u64,
+                slot_align: 8u64,
+                length_value: byte_len
+            },
+        false -> ByteLiteralEstablishPlan {
+                valid: false,
+                slot_bytes: 0u64,
+                slot_align: 0u64,
+                length_value: 0u64
+            }
+    }
+}
+
+public machine plan_byte_field_read(
+    has_result: bool,
+    index_is_u64: bool,
+    length_is_u64: bool,
+    result_is_u8: bool,
+    is_descriptor: bool,
+    payload_offset: u64
+) -> ByteFieldReadPlan {
+    match !has_result || !index_is_u64 || !length_is_u64 || !result_is_u8 {
+        true -> ByteFieldReadPlan {
+                valid: false,
+                payload_op: PAYLOAD_OP_INVALID,
+                payload_offset: 0u64,
+                reads_footprint: false
+            },
+        false ->
+            match is_descriptor {
+                true -> ByteFieldReadPlan {
+                        valid: true,
+                        payload_op: PAYLOAD_OP_LOAD64,
+                        payload_offset: payload_offset,
+                        reads_footprint: true
+                    },
+                false -> ByteFieldReadPlan {
+                        valid: true,
+                        payload_op: PAYLOAD_OP_ADDRESS_OFFSET,
+                        payload_offset: payload_offset,
+                        reads_footprint: false
+                    }
+            }
+    }
+}
+
+public machine plan_element_view_write(
+    has_scalar_result: bool,
+    index_is_u64: bool,
+    value_has_scalar_shape: bool,
+    elem_bytes: u64,
+    elem_align: u64,
+    path_is_empty: bool,
+    has_active_view: bool,
+    leaf_offset: u64,
+    leaf_bytes: u64
+) -> ElementViewWritePlan {
+    let invalid: ElementViewWritePlan = ElementViewWritePlan {
+        valid: false,
+        stride: 0u64,
+        pointer_mode: VIEW_PTR_DIRECT_BACKING,
+        address_mode: VIEW_ADDR_SCALED_STRIDE,
+        store_offset: 0u64,
+        store_bytes: 0u64
+    };
+    match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65536u64 || elem_bytes == 0u64 || elem_bytes > 1073741824u64
+            || leaf_bytes == 0u64 || leaf_bytes > 8u64 {
+        true -> invalid,
+        false -> {
+            let stride: u64 = ((elem_bytes + (elem_align - 1u64)) / elem_align) * elem_align;
+            let use_active: bool = path_is_empty && has_active_view;
+            let ptr_mode: u64 = match use_active {
+                true -> VIEW_PTR_ACTIVE,
+                false ->
+                    match path_is_empty {
+                        true -> VIEW_PTR_DIRECT_BACKING,
+                        false -> VIEW_PTR_PROJECTED_BACKING
+                    }
+            };
+            let addr_mode: u64 = match use_active {
+                true -> VIEW_ADDR_BYTE_VIEW_INDEX,
+                false -> VIEW_ADDR_SCALED_STRIDE
+            };
+            ElementViewWritePlan {
+                valid: true,
+                stride: stride,
+                pointer_mode: ptr_mode,
+                address_mode: addr_mode,
+                store_offset: leaf_offset,
+                store_bytes: leaf_bytes
+            }
+        }
+    }
+}
+
+public machine plan_byte_view_field_store(
+    has_scalar_result: bool,
+    has_field: bool,
+    dst_access: u64,
+    src_place: u64,
+    dst_place: u64,
+    src_is_borrowed_byte_view: bool,
+    indices_match: bool,
+    descriptor_offset: u64
+) -> ByteViewFieldStorePlan {
+    let access_ok: bool = match has_field {
+        true -> dst_access == ACCESS_OWNED || dst_access == ACCESS_MUTABLE_BORROW || dst_access == ACCESS_WRITE_ONLY_BORROW,
+        false -> dst_access == ACCESS_OWNED
+    };
+    let ok: bool = !has_scalar_result && access_ok && src_place != dst_place && src_is_borrowed_byte_view && indices_match && descriptor_offset <= 4294967287u64;
+    match ok {
+        true ->
+            ByteViewFieldStorePlan {
+                valid: true,
+                uses_projection_base: has_field,
+                descriptor_offset: descriptor_offset,
+                extent_offset: descriptor_offset + 8u64
+            },
+        false -> ByteViewFieldStorePlan {
+                valid: false,
+                uses_projection_base: false,
+                descriptor_offset: 0u64,
+                extent_offset: 0u64
+            }
+    }
+}
