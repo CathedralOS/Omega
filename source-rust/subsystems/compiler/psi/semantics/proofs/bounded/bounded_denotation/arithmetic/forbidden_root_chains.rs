@@ -141,8 +141,8 @@ impl Denotation {
                 op,
                 next: next_term,
                 sibling: sibling_term,
-                literal_term: literal_term,
-                literal_value: literal_value,
+                literal_term,
+                literal_value,
                 expression: expression_term,
                 current: current_term,
             });
