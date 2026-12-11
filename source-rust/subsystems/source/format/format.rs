@@ -58,8 +58,10 @@ pub fn format_paths(paths: &[PathBuf], check: bool) -> Result<FormatReport, Stri
     for requested_path in paths {
         collect_omg_files(requested_path, &mut source_files)?;
     }
-    source_files.sort();
-    source_files.dedup();
+    if source_files.len() > 1 {
+        source_files.sort();
+        source_files.dedup();
+    }
 
     let mut changed_files = Vec::new();
     for source_path in &source_files {
