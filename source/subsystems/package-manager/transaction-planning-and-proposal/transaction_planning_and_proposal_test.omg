@@ -96,6 +96,30 @@ machine test_network_source_and_planning(
     require_true(ok.status == |tp|::SELECT_OK && ok.selected_len == 2);
     require_true(bufs.out_selected[0] == 200 && bufs.out_selected[1] == 300);
 
+    // One alias pointing to multiple targets in reverse order ([400, 200, 400])
+    // must deduplicate and emit canonical ascending order [200, 400] matching Rust.
+    bufs.root_edges[0] = |tp|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
+    bufs.root_edges[1] = |tp|::RootDepEdge { alias_id: 7, selected_pkg_id: 200 };
+    bufs.root_edges[2] = |tp|::RootDepEdge { alias_id: 7, selected_pkg_id: 400 };
+    bufs.root_edges[3] = |tp|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
+    bufs.names[0] = 7;
+    let sorted_alias: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..1],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(sorted_alias.status == |tp|::SELECT_OK && sorted_alias.selected_len == 2);
+    require_true(bufs.out_selected[0] == 200 && bufs.out_selected[1] == 400);
+
+    // Restore original root_edges for remaining checks.
+    bufs.root_edges[0] = |tp|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
+    bufs.root_edges[1] = |tp|::RootDepEdge { alias_id: 1, selected_pkg_id: 200 };
+    bufs.root_edges[2] = |tp|::RootDepEdge { alias_id: 2, selected_pkg_id: 300 };
+    bufs.root_edges[3] = |tp|::RootDepEdge { alias_id: 3, selected_pkg_id: 400 };
+
     // Ambiguous package name 30 rejected
     bufs.names[0] = 30;
     let ambig: |tp|::SelectResult = |tp|::select_update_packages(

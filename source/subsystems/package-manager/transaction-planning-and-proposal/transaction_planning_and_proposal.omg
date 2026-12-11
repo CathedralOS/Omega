@@ -173,6 +173,114 @@ machine contains_u64_prefix(
     }
 }
 
+machine lower_bound_u64(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    low: u64,
+    span: u64
+) -> u64
+    requires count <= items.length, low <= count, span <= count - low
+    ensures result <= count
+    terminates by span
+{
+    transition span > 0 {
+        true -> {
+            let half: u64 = span / 2;
+            let rem: u64 = span - half;
+            transition half < span && half <= count - low && rem >= 1 {
+                true -> {
+                    let mid: u64 = low + half;
+                    match items[mid] < target {
+                        true -> lower_bound_u64(items, count, target, mid + 1, rem - 1),
+                        false -> lower_bound_u64(items, count, target, low, half)
+                    }
+                },
+                false -> low
+            }
+        },
+        false -> low
+    }
+}
+
+machine shift_u64_right(
+    items: @mutable [u64],
+    insert_at: u64,
+    cursor: u64
+)
+    requires insert_at <= cursor, cursor < items.length
+    terminates by cursor - insert_at
+{
+    transition cursor > insert_at {
+        true -> {
+            items[cursor] = items[cursor - 1];
+            shift_u64_right(items, insert_at, cursor - 1)
+        },
+        false -> {
+        }
+    }
+}
+
+// Inserts `target` into sorted unique `items[0..len]` with an O(1) ascending-tail
+// fast path, returning the updated length (unchanged if duplicate or full).
+machine insert_sorted_unique_u64(
+    items: @mutable [u64],
+    len: u64,
+    target: u64
+) -> u64
+    requires len <= items.length
+    ensures result <= items.length
+{
+    transition len == 0 {
+        true -> {
+            transition len < items.length {
+                true -> {
+                    items[0] = target;
+                    1
+                },
+                false -> 0
+            }
+        },
+        false -> {
+            let last_index: u64 = len - 1;
+            let last_val: u64 = items[last_index];
+            match last_val < target {
+                true -> {
+                    transition len < items.length {
+                        true -> {
+                            items[len] = target;
+                            len + 1
+                        },
+                        false -> len
+                    }
+                },
+                false ->
+                    match last_val == target {
+                        true -> len,
+                        false -> {
+                            let pos: u64 = lower_bound_u64(items, last_index, target, 0, last_index);
+                            match pos < last_index && items[pos] == target {
+                                true -> len,
+                                false -> {
+                                    transition len < items.length && pos <= len {
+                                        true -> {
+                                            shift_u64_right(items, pos, len);
+                                            items[pos] = target;
+                                            len + 1
+                                        },
+                                        false -> len
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `planning.rs::select_packages` `aliased.sort_unstable(); aliased.dedup();`
+// by keeping `scratch[0..count]` sorted and deduplicated in canonical package order.
 machine collect_aliased_edges(
     root_edges: @[RootDepEdge],
     alias_id: u64,
@@ -189,18 +297,8 @@ machine collect_aliased_edges(
             let e: RootDepEdge = root_edges[idx];
             match e.alias_id == alias_id {
                 true -> {
-                    match contains_u64_prefix(scratch, count, e.selected_pkg_id, 0) {
-                        true -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count),
-                        false -> {
-                            transition count < scratch.length {
-                                true -> {
-                                    scratch[count] = e.selected_pkg_id;
-                                    collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count + 1)
-                                },
-                                false -> count
-                            }
-                        }
-                    }
+                    let next_count: u64 = insert_sorted_unique_u64(scratch, count, e.selected_pkg_id);
+                    collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, next_count)
                 },
                 false -> collect_aliased_edges(root_edges, alias_id, idx + 1, scratch, count)
             }
