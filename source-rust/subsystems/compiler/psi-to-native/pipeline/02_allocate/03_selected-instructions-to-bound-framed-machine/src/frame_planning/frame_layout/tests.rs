@@ -48,6 +48,7 @@ fn frame_with_saves(
         writes_link_register,
         outgoing_arguments,
         local_storage,
+        &[],
         Vec::new(),
         callee_save_area_bytes,
         callee_save_slots,
@@ -334,6 +335,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
             false,
             &[],
             &slots,
+            &[],
             Vec::new(),
             0,
             Vec::new(),
@@ -360,6 +362,7 @@ fn compiler_spill_slots_expand_final_frame_without_aliasing_outgoing_or_other_lo
                 false,
                 &[],
                 &[slots[0].clone(), slots[0].clone()],
+                &[],
                 Vec::new(),
                 0,
                 Vec::new()
