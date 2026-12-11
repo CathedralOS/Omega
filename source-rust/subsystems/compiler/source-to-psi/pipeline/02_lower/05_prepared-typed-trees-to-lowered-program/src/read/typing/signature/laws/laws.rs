@@ -592,8 +592,7 @@ impl<'p> Converter<'p, '_> {
         if self.stating_premises {
             return Ok(Vec::new());
         }
-        let program = self.program;
-        let Some((machine, _)) = program.symbols.iter().find(|(_, known)| **known == member) else {
+        let Some(machine) = self.machine_for_symbol(member) else {
             return Ok(Vec::new());
         };
         self.owed_by_machine(id, machine, operands)
@@ -959,7 +958,7 @@ impl<'p> Converter<'p, '_> {
         satisfaction: Option<&Satisfaction>,
     ) -> Checked<u32> {
         let program = self.program;
-        if let Some((machine, _)) = program.symbols.iter().find(|(_, known)| **known == member) {
+        if let Some(machine) = self.machine_for_symbol(member) {
             return self.function(machine);
         }
         // The data a case literal constructs comes first: every application
@@ -1273,11 +1272,14 @@ pub(super) mod test_support {
             machines.push(Read::Unread);
             functions.push(Read::Unread);
         }
+        let (symbol_to_machine, entered_to_machine) = super::super::build_symbol_indices(program);
         Converter {
             type_parameters: vec![None; program.mathematical_type_binders.len()],
             program,
             bodies,
             satisfactions,
+            symbol_to_machine,
+            entered_to_machine,
             signature: MathematicalSignature::default(),
             named_definitions: vec![Read::Unread; program.typed.mathematical_definitions().len()],
             named_machine_families: Vec::new(),
