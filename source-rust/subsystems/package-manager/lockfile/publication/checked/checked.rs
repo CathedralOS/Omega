@@ -49,11 +49,13 @@ pub fn publish_reviewed_package_change(
     if &actual != replacement.expected_sha256() {
         return Err(Error::Association("build.omg changed during review"));
     }
+    let limits = PackageLockRecoveryLimits::default();
+    let maximum_targets = limits.maximum_targets;
     let accepted = accepted_lock
-        .map(|text| PackageLock::recover_text(text, PackageLockRecoveryLimits::default()))
+        .map(|text| PackageLock::recover_text(text, limits))
         .transpose()
         .map_err(Error::Lock)?;
-    if reviews.is_empty() || reviews.len() > PackageLockRecoveryLimits::default().maximum_targets {
+    if reviews.is_empty() || reviews.len() > maximum_targets {
         return Err(Error::Association(
             "publication requires a bounded nonempty target set",
         ));
@@ -73,8 +75,10 @@ pub fn publish_reviewed_package_change(
     targets
         .try_reserve_exact(reviews.len())
         .map_err(|_| Error::Association("target allocation failed"))?;
+    let staged_content =
+        SourceContentDigest::derive(stage.normalized().content_identity.as_bytes());
     for (review, resolution) in reviews {
-        verify_staged_review(stage, review)?;
+        verify_staged_review(stage, &staged_content, review)?;
         let closure = review.source_closure().for_exact_target(review.target());
         let comparison = compare_package_policy_changes(
             accepted
@@ -141,6 +145,7 @@ fn verify_live_dependencies(review: &PackageChangeReview) -> Result<(), Error> {
 
 fn verify_staged_review(
     stage: &StagedLocalSnapshot,
+    staged_content: &SourceContentDigest,
     review: &PackageChangeReview,
 ) -> Result<(), Error> {
     let closure = review.source_closure();
@@ -164,8 +169,7 @@ fn verify_staged_review(
     if requested_root != stage.requested_root()
         || lineage.canonical_absolute_path() != stage.canonical_live_root()
         || lineage.source_context() != source_context
-        || root.materialization().content()
-            != &SourceContentDigest::derive(stage.normalized().content_identity.as_bytes())
+        || root.materialization().content() != staged_content
     {
         return Err(Error::Association(
             "review root differs from the proposed source",

@@ -109,9 +109,19 @@ pub fn open_check_subjects<'a>(
                 acquired
                     .require_compilation_source(Path::new("build.omg"))
                     .map_err(|error| describe(error.to_string()))?;
-                match members.binary_search_by(|(existing, _)| existing.as_path().cmp(relative)) {
-                    Ok(_) => return Err(describe("duplicate member path".into())),
-                    Err(insert_pos) => members.insert(insert_pos, (relative.to_owned(), acquired)),
+                if members
+                    .last()
+                    .is_some_and(|(last, _)| last.as_path() < relative)
+                {
+                    members.push((relative.to_owned(), acquired));
+                } else {
+                    match members.binary_search_by(|(existing, _)| existing.as_path().cmp(relative))
+                    {
+                        Ok(_) => return Err(describe("duplicate member path".into())),
+                        Err(insert_pos) => {
+                            members.insert(insert_pos, (relative.to_owned(), acquired));
+                        }
+                    }
                 }
             }
             let captured = Arc::new(LocalWorkspaceMembers {
@@ -125,7 +135,7 @@ pub fn open_check_subjects<'a>(
         let mut names: Vec<(
             package_compilation::build_declarations::ProjectName,
             package_compilation::build_declarations::WorkspaceMemberPath,
-        )> = Vec::new();
+        )> = Vec::with_capacity(roster.len());
         roster.into_iter().map(move |member| {
             let acquired = members
                 .get(Path::new(member.as_str()))
@@ -142,24 +152,29 @@ pub fn open_check_subjects<'a>(
             )
             .and_then(|opened| match opened {
                 OpenedRoot::Product(product, Some(name)) => {
-                    match names.binary_search_by(|(existing, _)| existing.cmp(&name)) {
-                        Ok(pos) => {
-                            let previous = &names[pos].1;
-                            Err(vec![
-                                Diagnostic::error(format!(
-                                    "duplicate declared name `{}` for workspace members `{}` and `{}`",
-                                    name.as_str(),
-                                    previous.as_str(),
-                                    member.as_str()
-                                ))
-                                .with_refusal_kind(
-                                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                                ),
-                            ])
-                        }
-                        Err(insert_pos) => {
-                            names.insert(insert_pos, (name, member.clone()));
-                            Ok(product)
+                    if names.last().is_some_and(|(last, _)| last < &name) {
+                        names.push((name, member.clone()));
+                        Ok(product)
+                    } else {
+                        match names.binary_search_by(|(existing, _)| existing.cmp(&name)) {
+                            Ok(pos) => {
+                                let previous = &names[pos].1;
+                                Err(vec![
+                                    Diagnostic::error(format!(
+                                        "duplicate declared name `{}` for workspace members `{}` and `{}`",
+                                        name.as_str(),
+                                        previous.as_str(),
+                                        member.as_str()
+                                    ))
+                                    .with_refusal_kind(
+                                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                                    ),
+                                ])
+                            }
+                            Err(insert_pos) => {
+                                names.insert(insert_pos, (name, member.clone()));
+                                Ok(product)
+                            }
                         }
                     }
                 }
