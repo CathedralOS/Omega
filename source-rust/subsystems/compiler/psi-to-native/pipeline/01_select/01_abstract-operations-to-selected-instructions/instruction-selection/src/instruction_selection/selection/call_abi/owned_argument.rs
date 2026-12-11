@@ -11,7 +11,7 @@ pub(crate) fn validate_owned_arguments(
     call: &LegalizedScalarCall,
     site: semantic_vocabulary::InvocationSite,
 ) -> Option<()> {
-    super::input_site::use_cut(source, site)?;
+    let used = super::input_site::use_cut(source, site)?;
     for argument in &call.arguments {
         let LegalizedScalarArgument::Structural {
             semantic,
@@ -55,7 +55,7 @@ pub(crate) fn validate_owned_arguments(
         match target.source {
             target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
                 let (_, _, producer) =
-                    super::input_site::producer_before_use(source, psi_operation, site)?;
+                    super::input_site::producer_before_cut(source, psi_operation, used)?;
                 if let LegalizedScalarInstructionKind::EstablishTrivialAffineLocal {
                     place,
                     structural_type,

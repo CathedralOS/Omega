@@ -98,29 +98,26 @@ pub(crate) fn cleanup_call<'input>(
     else {
         return None;
     };
-    let (block, position) = use_cut(source, site)?;
-    let block = source.block(block)?;
-    if position != block.instructions.len() {
-        return None;
-    }
     let owner = target_vocabulary::CallSiteOwner::CleanupAction {
         edge,
         action_ordinal,
     };
-    let mut calls = block
-        .terminator
-        .cleanup_calls()
-        .filter(|(actual, _)| *actual == owner);
-    let (_, call) = calls.next()?;
-    calls.next().is_none().then_some(call)
+    let mut found = None;
+    for block in &source.blocks {
+        for (actual, call) in block.terminator.cleanup_calls() {
+            if *actual == owner && found.replace(call).is_some() {
+                return None;
+            }
+        }
+    }
+    found
 }
 
-pub(crate) fn producer_before_use<'input>(
+pub(crate) fn producer_before_cut<'input>(
     source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     producer: OperationId,
-    site: InvocationSite,
+    used: (BlockId, usize),
 ) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
-    let used = use_cut(source, site)?;
     let mut producers = source.blocks.iter().flat_map(|block| {
         block
             .instructions
@@ -136,6 +133,15 @@ pub(crate) fn producer_before_use<'input>(
     Some(produced)
 }
 
+pub(crate) fn producer_before_use<'input>(
+    source: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+    producer: OperationId,
+    site: InvocationSite,
+) -> Option<(BlockId, usize, &'input LegalizedScalarInstruction)> {
+    let used = use_cut(source, site)?;
+    producer_before_cut(source, producer, used)
+}
+
 pub(crate) fn no_normal_result<'source>(
     source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
     site: InvocationSite,
@@ -144,20 +150,21 @@ pub(crate) fn no_normal_result<'source>(
     let InvocationSite::InvokeNoNormal(edge) = site else {
         return None;
     };
-    let (block, position) = use_cut(source, site)?;
-    let block = source.block(block)?;
-    if position != block.instructions.len() {
-        return None;
-    }
-    match &block.terminator {
-        LegalizedScalarTerminator::InvokeNoNormal {
+    let mut found = None;
+    for block in &source.blocks {
+        if let LegalizedScalarTerminator::InvokeNoNormal {
             psi_edge,
             call: retained,
             declared_result,
             ..
-        } if *psi_edge == edge && retained == call => Some(declared_result),
-        _ => None,
+        } = &block.terminator
+            && *psi_edge == edge
+            && found.replace((retained, declared_result)).is_some()
+        {
+            return None;
+        }
     }
+    found.and_then(|(retained, declared_result)| (retained == call).then_some(declared_result))
 }
 #[cfg(test)]
 mod cleanup_tests;
