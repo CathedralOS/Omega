@@ -1,4 +1,5 @@
 use entry_reachability_and_homes.omg as er;
+use flat_reachability_merge.omg as frm;
 use payload_reachability.omg as pr;
 
 public trait PayloadReachabilityTests {
@@ -327,4 +328,127 @@ public machine test_reaches_entry_dense_and_pending_homes()
     require_true(!|er|::pending_homes_remove(@mutable pending, 25u64) && pending.len == 2u64);
     require_true(!|er|::pending_homes_remove(@mutable pending, 10u64) && pending.len == 1u64);
     require_true(|er|::pending_homes_remove(@mutable pending, 40u64) && pending.len == 0u64);
+}
+
+public machine test_flat_merge_sorted_unique_and_incoming_csr()
+    satisfies PayloadReachabilityTests::run
+    crashes? Trap
+{
+    // Linear O(N + M) sorted unique merge with interleaved duplicates.
+    let lhs: [u64; 4] = [2u64, 5u64, 8u64, 12u64];
+    let rhs: [u64; 5] = [1u64, 5u64, 7u64, 12u64, 15u64];
+    mutable out: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let merged_len: u64 = |frm|::merge_sorted_unique_u64(@lhs[..], 4u64, @rhs[..], 5u64, @mutable out[..]);
+    require_true(merged_len == 7u64);
+    require_true(out[0u64] == 1u64 && out[1u64] == 2u64 && out[2u64] == 5u64 && out[3u64] == 7u64);
+    require_true(out[4u64] == 8u64 && out[5u64] == 12u64 && out[6u64] == 15u64);
+
+    // Empty-side merge preserves non-empty side exactly.
+    let empty_len: u64 = |frm|::merge_sorted_unique_u64(@lhs[..], 0u64, @rhs[..], 2u64, @mutable out[..]);
+    require_true(empty_len == 2u64 && out[0u64] == 1u64 && out[1u64] == 5u64);
+
+    // Flat CSR incoming-edge index: 0 -> 1, 0 -> 2, 1 -> 2.
+    let no_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 };
+    let edges: [|pr|::FlowEdgeDesc; 3] = [
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 1u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 0u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        },
+        |pr|::FlowEdgeDesc {
+            src: 1u64,
+            dst: 2u64,
+            dst_is_block_entry: true,
+            has_predicate: false,
+            pred_polarity: false,
+            pred_term: no_term,
+            bindings_start: 0u64,
+            bindings_len: 0u64
+        }
+    ];
+    mutable offsets: [u64; 17] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let zedge: |frm|::IncomingEdge = |frm|::IncomingEdge { src_idx: 0u64, ordinal: 0u64 };
+    mutable incoming_edges: [|frm|::IncomingEdge; 32] = [
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge,
+        zedge
+    ];
+    let built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(3u64, @edges[..], @mutable offsets[..], @mutable incoming_edges[..]);
+    require_true(built.valid && built.total_edges == 3u64);
+
+    let r0: |frm|::IncomingRange = |frm|::incoming_csr_range(@offsets[..], 3u64, 0u64);
+    let r1: |frm|::IncomingRange = |frm|::incoming_csr_range(@offsets[..], 3u64, 1u64);
+    let r2: |frm|::IncomingRange = |frm|::incoming_csr_range(@offsets[..], 3u64, 2u64);
+    require_true(r0.start == 0u64 && r0.end == 0u64);
+    require_true(r1.start == 0u64 && r1.end == 1u64 && incoming_edges[0u64].src_idx == 0u64 && incoming_edges[0u64].ordinal == 0u64);
+    require_true(r2.start == 1u64 && r2.end == 3u64);
+    require_true(incoming_edges[1u64].src_idx == 0u64 && incoming_edges[1u64].ordinal == 1u64);
+    require_true(incoming_edges[2u64].src_idx == 1u64 && incoming_edges[2u64].ordinal == 2u64);
+
+    // Negative: edge referencing an out-of-range destination fails closed (valid == false).
+    let bad_edges: [|pr|::FlowEdgeDesc; 1] = [|pr|::FlowEdgeDesc { src: 0u64, dst: 9u64, dst_is_block_entry: true, has_predicate: false, pred_polarity: false, pred_term: no_term, bindings_start: 0u64, bindings_len: 0u64 }];
+    let bad: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(3u64, @bad_edges[..], @mutable offsets[..], @mutable incoming_edges[..]);
+    require_true(!bad.valid);
 }

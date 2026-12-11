@@ -80,16 +80,8 @@ impl Reachability {
     }
 
     pub(crate) fn merge(&mut self, previous: Self) {
-        if !previous.positions.is_empty() {
-            self.positions.extend(previous.positions);
-            self.positions.sort_unstable();
-            self.positions.dedup();
-        }
-        if !previous.edges.is_empty() {
-            self.edges.extend(previous.edges);
-            self.edges.sort_unstable();
-            self.edges.dedup();
-        }
+        merge_sorted_unique(&mut self.positions, previous.positions);
+        merge_sorted_unique(&mut self.edges, previous.edges);
     }
 
     pub(crate) fn contains(&self, position: DescriptorPosition) -> bool {
@@ -101,9 +93,54 @@ impl Reachability {
     }
 }
 
+fn merge_sorted_unique<T: Ord>(dst: &mut Vec<T>, src: Vec<T>) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.is_empty() {
+        *dst = src;
+        return;
+    }
+    if dst
+        .last()
+        .zip(src.first())
+        .is_some_and(|(last, first)| last < first)
+    {
+        dst.extend(src);
+        return;
+    }
+    let old = std::mem::take(dst);
+    let mut merged = Vec::with_capacity(old.len() + src.len());
+    let mut left = old.into_iter().peekable();
+    let mut right = src.into_iter().peekable();
+    loop {
+        match (left.peek(), right.peek()) {
+            (Some(a), Some(b)) => match a.cmp(b) {
+                std::cmp::Ordering::Less => merged.push(left.next().unwrap()),
+                std::cmp::Ordering::Greater => merged.push(right.next().unwrap()),
+                std::cmp::Ordering::Equal => {
+                    merged.push(left.next().unwrap());
+                    let _ = right.next();
+                }
+            },
+            (Some(_), None) => {
+                merged.extend(left);
+                break;
+            }
+            (None, Some(_)) => {
+                merged.extend(right);
+                break;
+            }
+            (None, None) => break,
+        }
+    }
+    *dst = merged;
+}
+
 pub(crate) struct IncomingFlow {
     positions: Vec<DescriptorPosition>,
-    incoming: Vec<Vec<(usize, usize)>>,
+    offsets: Vec<usize>,
+    edges: Vec<(usize, usize)>,
 }
 
 impl IncomingFlow {
@@ -116,22 +153,45 @@ impl IncomingFlow {
     fn index(&self, position: DescriptorPosition) -> Option<usize> {
         self.positions.binary_search(&position).ok()
     }
+
+    #[inline]
+    fn incoming_for(&self, dst_idx: usize) -> &[(usize, usize)] {
+        &self.edges[self.offsets[dst_idx]..self.offsets[dst_idx + 1]]
+    }
 }
 
 pub(crate) fn incoming_flow(
     flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
 ) -> Option<IncomingFlow> {
+    let node_count = flow.len();
     let positions: Vec<DescriptorPosition> = flow.keys().copied().collect();
-    let mut incoming: Vec<Vec<(usize, usize)>> = vec![Vec::new(); positions.len()];
+    let mut counts = vec![0usize; node_count];
+    let mut resolved = Vec::new();
     for (src_idx, step) in flow.values().enumerate() {
         for (ordinal, edge) in step.successors.iter().enumerate() {
             let dst_idx = positions.binary_search(&edge.target).ok()?;
-            incoming[dst_idx].push((src_idx, ordinal));
+            counts[dst_idx] += 1;
+            resolved.push((dst_idx, src_idx, ordinal));
         }
+    }
+    let mut offsets = Vec::with_capacity(node_count + 1);
+    let mut running = 0usize;
+    for count in counts {
+        offsets.push(running);
+        running += count;
+    }
+    offsets.push(running);
+    let mut cursors = offsets[..node_count].to_vec();
+    let mut edges = vec![(0usize, 0usize); running];
+    for (dst_idx, src_idx, ordinal) in resolved {
+        let slot = cursors[dst_idx];
+        edges[slot] = (src_idx, ordinal);
+        cursors[dst_idx] = slot + 1;
     }
     Some(IncomingFlow {
         positions,
-        incoming,
+        offsets,
+        edges,
     })
 }
 
@@ -235,7 +295,7 @@ impl QueryFlow<'_> {
             let mut remaining = 65_536usize;
             while let Some(dst_idx) = pending.pop_front() {
                 remaining = remaining.checked_sub(1)?;
-                for &(src_idx, _) in &incoming.incoming[dst_idx] {
+                for &(src_idx, _) in incoming.incoming_for(dst_idx) {
                     let position = incoming.positions[src_idx];
                     if position == entry || known_reaches_entry[src_idx] {
                         known_reaches_entry[query_idx] = true;
@@ -260,7 +320,7 @@ impl QueryFlow<'_> {
             remaining = remaining.checked_sub(1)?;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
-            for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+            for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
                 let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
                 else {
@@ -302,7 +362,7 @@ impl QueryFlow<'_> {
             let mut remaining = 65_536usize;
             while let Some(dst_idx) = pending.pop_front() {
                 remaining = remaining.checked_sub(1)?;
-                for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+                for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
                     edges.push((incoming.positions[src_idx], ordinal));
                     if !visited[src_idx] {
                         visited[src_idx] = true;
@@ -332,7 +392,7 @@ impl QueryFlow<'_> {
             remaining = remaining.checked_sub(1)?;
             let destination = incoming.positions[dst_idx];
             let dst_cond = conditions[dst_idx].as_ref()?.clone();
-            for &(src_idx, ordinal) in &incoming.incoming[dst_idx] {
+            for &(src_idx, ordinal) in incoming.incoming_for(dst_idx) {
                 let position = incoming.positions[src_idx];
                 let Some(arrival) = self.before_edge(position, ordinal, destination, &dst_cond)
                 else {
@@ -371,23 +431,28 @@ impl QueryFlow<'_> {
         destination: DescriptorPosition,
         after: &Conditions,
     ) -> Option<Conditions> {
-        let mut before = after.clone();
-        if destination.1 == 0 {
-            if let Some(parameters) = self.parameters.get(&destination.0) {
-                before.retain(|value, _| !parameters.contains(value));
-            }
-            if let Some(bindings) = self
-                .bindings
-                .get(&position)
-                .and_then(|edges| edges.get(ordinal))
-            {
-                for (parameter, actual) in bindings {
-                    if let Some(&polarity) = after.get(parameter) {
-                        require(&mut before, actual, polarity)?;
+        let mut before = if after.is_empty() {
+            Conditions::new()
+        } else {
+            let mut cloned = after.clone();
+            if destination.1 == 0 {
+                if let Some(parameters) = self.parameters.get(&destination.0) {
+                    cloned.retain(|value, _| !parameters.contains(value));
+                }
+                if let Some(bindings) = self
+                    .bindings
+                    .get(&position)
+                    .and_then(|edges| edges.get(ordinal))
+                {
+                    for (parameter, actual) in bindings {
+                        if let Some(&polarity) = after.get(parameter) {
+                            require(&mut cloned, actual, polarity)?;
+                        }
                     }
                 }
             }
-        }
+            cloned
+        };
         if let Some(Some(Proposition::Equal(left, right))) = self
             .predicates
             .get(&position)
@@ -400,7 +465,9 @@ impl QueryFlow<'_> {
                 _ => {}
             }
         }
-        if let Some(definitions) = self.definitions.get(&position) {
+        if !before.is_empty()
+            && let Some(definitions) = self.definitions.get(&position)
+        {
             before.retain(|value, _| !definitions.contains(value));
         }
         Some(before)
@@ -433,3 +500,82 @@ fn require(conditions: &mut Conditions, mut term: &ScalarTerm, mut polarity: boo
 #[cfg(test)]
 #[path = "tests/reachability.rs"]
 mod tests;
+
+#[cfg(test)]
+mod flat_tests {
+    use super::*;
+    use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
+    use semantic_vocabulary::BlockId;
+
+    fn pos(block: u64, ord: u32) -> DescriptorPosition {
+        (BlockId::new(block).expect("nonzero block id"), ord)
+    }
+
+    #[test]
+    fn merge_sorted_unique_handles_fast_paths_and_interleaved_overlaps() {
+        let mut dst: Vec<u32> = Vec::new();
+        merge_sorted_unique(&mut dst, vec![2, 5]);
+        assert_eq!(dst, vec![2, 5]);
+
+        // Disjoint strictly-greater append fast path.
+        merge_sorted_unique(&mut dst, vec![8, 12]);
+        assert_eq!(dst, vec![2, 5, 8, 12]);
+
+        // Interleaved merge with duplicates.
+        merge_sorted_unique(&mut dst, vec![1, 5, 7, 12, 15]);
+        assert_eq!(dst, vec![1, 2, 5, 7, 8, 12, 15]);
+
+        // Empty right is a no-op.
+        merge_sorted_unique(&mut dst, Vec::new());
+        assert_eq!(dst, vec![1, 2, 5, 7, 8, 12, 15]);
+    }
+
+    #[test]
+    fn incoming_flow_csr_indexes_all_predecessors_and_rejects_missing_target() {
+        let p0 = pos(1, 0);
+        let p1 = pos(2, 0);
+        let p2 = pos(3, 0);
+        let edge_to = |target| DescriptorFlowEdge {
+            edge: None,
+            target,
+            parameters: Vec::new(),
+            bindings: Vec::new(),
+            definitions: Vec::new(),
+            effects: Vec::new(),
+            borrowed_header_ends: Box::new([]),
+        };
+        let mut flow = BTreeMap::new();
+        flow.insert(
+            p0,
+            DescriptorFlowStep {
+                successors: vec![edge_to(p1), edge_to(p2)],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        flow.insert(
+            p1,
+            DescriptorFlowStep {
+                successors: vec![edge_to(p2)],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        flow.insert(p2, DescriptorFlowStep::default());
+
+        let incoming = incoming_flow(&flow).expect("complete incoming flow");
+        assert_eq!(incoming.len(), 3);
+        assert_eq!(incoming.incoming_for(0), &[]);
+        assert_eq!(incoming.incoming_for(1), &[(0, 0)]);
+        assert_eq!(incoming.incoming_for(2), &[(0, 1), (1, 0)]);
+
+        // Missing edge target returns None.
+        let mut broken = BTreeMap::new();
+        broken.insert(
+            p0,
+            DescriptorFlowStep {
+                successors: vec![edge_to(pos(9, 0))],
+                ..DescriptorFlowStep::default()
+            },
+        );
+        assert!(incoming_flow(&broken).is_none());
+    }
+}
