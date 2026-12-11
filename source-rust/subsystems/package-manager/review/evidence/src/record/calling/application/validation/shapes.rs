@@ -123,6 +123,42 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         return Err("calling opaque catalog exceeds normalized shape capacity");
     }
     ordered(&policy.opaque_uses)?;
+    let total_occurrences: usize = policy
+        .opaque_uses
+        .iter()
+        .map(|use_| use_.occurrences.len())
+        .sum();
+    let first_shared_owner = if total_occurrences > 8 && policy.opaque_uses.len() > 1 {
+        let mut indexed: Vec<_> = Vec::with_capacity(total_occurrences);
+        for (use_index, use_) in policy.opaque_uses.iter().enumerate() {
+            for (occ_index, occurrence) in use_.occurrences.iter().enumerate() {
+                indexed.push((
+                    (&occurrence.role, occurrence.path.as_slice()),
+                    use_index,
+                    occ_index,
+                ));
+            }
+        }
+        indexed.sort_unstable();
+        let mut earliest: Option<(usize, usize)> = None;
+        let mut run_start = 0usize;
+        while run_start < indexed.len() {
+            let key = indexed[run_start].0;
+            let min_use = indexed[run_start].1;
+            let mut cursor = run_start + 1;
+            while cursor < indexed.len() && indexed[cursor].0 == key {
+                if indexed[cursor].1 > min_use {
+                    let pos = (indexed[cursor].1, indexed[cursor].2);
+                    earliest = Some(earliest.map_or(pos, |best| best.min(pos)));
+                }
+                cursor += 1;
+            }
+            run_start = cursor;
+        }
+        earliest
+    } else {
+        None
+    };
     for (index, use_) in policy.opaque_uses.iter().enumerate() {
         if !use_.application.lifetime_arguments.is_empty()
             || !use_.application.trait_lifetime_arguments.is_empty()
@@ -142,13 +178,18 @@ pub(super) fn validate_opaque(policy: &PackagePolicyCallingPlan) -> Result<(), &
         {
             return Err("calling opaque selection or occurrences are repeated or absent");
         }
-        for occurrence in &use_.occurrences {
-            if policy.opaque_uses[..index].iter().any(|prior| {
-                prior
-                    .occurrences
-                    .iter()
-                    .any(|prior| prior.role == occurrence.role && prior.path == occurrence.path)
-            }) {
+        for (occ_index, occurrence) in use_.occurrences.iter().enumerate() {
+            let shared_owner = if total_occurrences <= 8 || policy.opaque_uses.len() <= 1 {
+                policy.opaque_uses[..index].iter().any(|prior| {
+                    prior
+                        .occurrences
+                        .iter()
+                        .any(|prior| prior.role == occurrence.role && prior.path == occurrence.path)
+                })
+            } else {
+                first_shared_owner == Some((index, occ_index))
+            };
+            if shared_owner {
                 return Err("opaque value in call has more than one named owner");
             }
             let (mut root, placement) = match occurrence.role {

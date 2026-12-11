@@ -69,6 +69,8 @@ impl TerminalPermissionAcceptance {
         if rows.is_empty() && self.rows.is_empty() {
             return Ok(());
         }
+        let self_is_sorted = self.rows.is_sorted();
+        let mut sorted_accepted: Option<Vec<&([u8; 32], String)>> = None;
         let mut unaccepted_components = Vec::new();
         let mut rows: Vec<_> = rows
             .into_iter()
@@ -77,12 +79,36 @@ impl TerminalPermissionAcceptance {
                 let component = row.kind() == PackagePolicyRowKind::ComponentAssumption;
                 let key = ::wire::digest_encoder::content_identity(row.key_bytes());
                 let text = row.into_canonical_text();
-                if component
-                    && !self.rows.iter().any(|(accepted_key, accepted_text)| {
-                        *accepted_key == key && accepted_text == &text
-                    })
-                {
-                    unaccepted_components.push(text.clone());
+                if component {
+                    let accepted = if self_is_sorted {
+                        self.rows
+                            .binary_search_by(|(accepted_key, accepted_text)| {
+                                accepted_key
+                                    .cmp(&key)
+                                    .then_with(|| accepted_text.as_str().cmp(text.as_str()))
+                            })
+                            .is_ok()
+                    } else if self.rows.len() <= 8 {
+                        self.rows.iter().any(|(accepted_key, accepted_text)| {
+                            *accepted_key == key && accepted_text == &text
+                        })
+                    } else {
+                        let index = sorted_accepted.get_or_insert_with(|| {
+                            let mut entries: Vec<_> = self.rows.iter().collect();
+                            entries.sort_unstable();
+                            entries
+                        });
+                        index
+                            .binary_search_by(|(accepted_key, accepted_text)| {
+                                accepted_key
+                                    .cmp(&key)
+                                    .then_with(|| accepted_text.as_str().cmp(text.as_str()))
+                            })
+                            .is_ok()
+                    };
+                    if !accepted {
+                        unaccepted_components.push(text.clone());
+                    }
                 }
                 (key, text)
             })
@@ -115,7 +141,7 @@ impl TerminalPermissionAcceptance {
             ).with_refusal_kind(diagnostics::PackageRefusalKind::PermissionAcceptanceInvalid)]);
         }
         rows.sort_unstable();
-        if self.rows.is_sorted() {
+        if self_is_sorted {
             if rows != self.rows {
                 return Err(vec![Diagnostic::error(
                     "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",
@@ -123,8 +149,11 @@ impl TerminalPermissionAcceptance {
             }
             return Ok(());
         }
-        let mut accepted: Vec<_> = self.rows.iter().collect();
-        accepted.sort_unstable();
+        let accepted = sorted_accepted.unwrap_or_else(|| {
+            let mut entries: Vec<_> = self.rows.iter().collect();
+            entries.sort_unstable();
+            entries
+        });
         if !rows.iter().eq(accepted) {
             return Err(vec![Diagnostic::error(
                 "checked runtime policy differs from accepted root Product permissions and component assumptions; run omega packages update",

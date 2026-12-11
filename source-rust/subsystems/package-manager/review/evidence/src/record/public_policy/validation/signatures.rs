@@ -107,14 +107,37 @@ pub(super) fn formals<'a, T>(
     parameters: &'a [T],
     project: impl Fn(&'a T) -> (&'a str, &'a PackageReviewTypeIdentity),
 ) -> Result {
+    let first_dup_formal = if parameters.len() > 8 {
+        let mut names: Vec<(&'a str, usize)> = parameters
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| (project(parameter).0, index))
+            .collect();
+        names.sort_unstable();
+        let mut earliest: Option<usize> = None;
+        for pair in names.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                let dup = pair[1].1;
+                earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
+            }
+        }
+        earliest
+    } else {
+        None
+    };
     for (index, parameter) in parameters.iter().enumerate() {
         let (name, identity) = project(parameter);
         text(name)?;
         value_type(identity)?;
-        if parameters[..index].iter().any(|prior| {
-            let (prior_name, _) = project(prior);
-            prior_name == name
-        }) {
+        let duplicated = if parameters.len() <= 8 {
+            parameters[..index].iter().any(|prior| {
+                let (prior_name, _) = project(prior);
+                prior_name == name
+            })
+        } else {
+            first_dup_formal == Some(index)
+        };
+        if duplicated {
             return Err("public signature repeats a formal name");
         }
     }

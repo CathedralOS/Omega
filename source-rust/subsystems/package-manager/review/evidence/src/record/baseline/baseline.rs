@@ -118,11 +118,11 @@ fn apply_service_class_rows(
     for callable in callables {
         if callable
             .declared_service_reach()
-            .is_some_and(|ceiling| ceiling.contains(service))
+            .is_some_and(|ceiling| ceiling.binary_search(service).is_ok())
             && callable
                 .checked_service_reach()
                 .realized()
-                .is_some_and(|realized| !realized.contains(service))
+                .is_some_and(|realized| realized.binary_search(service).is_err())
         {
             slack_uses.push(PackageReviewDangerousAuthoritySlack {
                 class,
@@ -252,6 +252,19 @@ impl PackagePolicyNativeBinding {
                 source_occurrence,
                 evaluation,
             } => {
+                let invalid_unbound_parameters = if unbound_parameters.len() <= 8 {
+                    unbound_parameters
+                        .iter()
+                        .enumerate()
+                        .any(|(i, name)| name.is_empty() || unbound_parameters[..i].contains(name))
+                } else if unbound_parameters.iter().any(String::is_empty) {
+                    true
+                } else {
+                    let mut names: Vec<&str> =
+                        unbound_parameters.iter().map(String::as_str).collect();
+                    names.sort_unstable();
+                    names.windows(2).any(|pair| pair[0] == pair[1])
+                };
                 if !matches!(self.binding, PackagePolicyProviderBinding::Import { .. })
                     || !self.method.calling.is_empty()
                     || !self
@@ -260,10 +273,7 @@ impl PackagePolicyNativeBinding {
                         .matches_callable_declaration(declaration)
                     || unbound_parameters.is_empty()
                     || unbound_parameters.len() != self.method.signature.static_parameters.len()
-                    || unbound_parameters
-                        .iter()
-                        .enumerate()
-                        .any(|(i, name)| name.is_empty() || unbound_parameters[..i].contains(name))
+                    || invalid_unbound_parameters
                     || *source_occurrence == [0; 32]
                     || *evaluation == [0; 32]
                 {
