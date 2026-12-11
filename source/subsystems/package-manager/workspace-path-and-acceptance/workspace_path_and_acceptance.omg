@@ -1,0 +1,578 @@
+// Workspace member path normalization (`dependencies/source/workspace_path.rs`),
+// accepted compilation identity verification (`dependencies/accepted_compilation_identity.rs`),
+// and zero-alloc case-insensitive BLAKE3 pin decoding (`dependencies/reviewed_host_packages.rs`),
+// ported 1:1 from source-rust/subsystems/package-manager/dependencies/.
+
+public const PATH_OK: u64 = 0u64;
+public const PATH_NOT_PORTABLE: u64 = 1u64;
+public const PATH_EMPTY_COMPONENT: u64 = 2u64;
+public const PATH_ESCAPES_WORKSPACE: u64 = 3u64;
+public const PATH_IS_ROOT: u64 = 4u64;
+
+public const ACCEPT_OK: u64 = 0u64;
+public const ACCEPT_CONTEXT_CHANGED: u64 = 1u64;
+public const ACCEPT_ROOT_CHANGED: u64 = 2u64;
+public const ACCEPT_MISSING_PACKAGE: u64 = 3u64;
+public const ACCEPT_SOURCE_CHANGED: u64 = 4u64;
+public const ACCEPT_SELECTION_CHANGED: u64 = 5u64;
+public const ACCEPT_DEPS_CHANGED: u64 = 6u64;
+public const ACCEPT_COMPILER_CHANGED: u64 = 7u64;
+
+public data MemberPathResult [copy] {
+    err: u64;
+    // Normalized stack of component hashes / lengths representing joined member segments
+    seg_starts: [u64; 8];
+    seg_lens: [u64; 8];
+    seg_from_req: [bool; 8];
+    seg_count: u64;
+    per_component_heap_allocs: u64;
+}
+
+public data PackageEntry [copy] {
+    key: u64;
+    resolution: u64;
+    dep_projection: u64;
+    navigation: u64;
+    compiler_id: u64;
+}
+
+public data AcceptanceResult [copy] {
+    err: u64;
+    aligned_hits: u64;
+    linear_fallbacks: u64;
+}
+
+public data PinDecodeResult [copy] {
+    ok: bool;
+    bytes: [u8; 32];
+    heap_allocs: u64;
+}
+
+machine zero32(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine is_bad_location_byte(
+    b: u8
+) -> bool {
+    b == 92u8 || b < 32u8 || b == 127u8
+}
+
+machine has_bad_location_bytes_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    len: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> false,
+        false -> {
+            transition (is_bad_location_byte(buf[pos])) {
+                true -> true,
+                false -> has_bad_location_bytes_loop(buf, pos + 1u64, len, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine find_slash(
+    buf: @[u8; 64],
+    pos: u64,
+    len: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> len,
+        false -> {
+            transition (buf[pos] == 47u8) {
+                true -> pos,
+                false -> find_slash(buf, pos + 1u64, len, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine seed_requester_loop(
+    req: @[u8; 64],
+    pos: u64,
+    len: u64,
+    state: @mutable MemberPathResult,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64 || len > 64u64) {
+        true -> {
+        },
+        false -> {
+            let next_slash: u64 = find_slash(req, pos, len, 64u64) & 127u64;
+            transition (next_slash < pos || next_slash > len) {
+                true -> {
+                },
+                false -> {
+                    let seg_len: u64 = next_slash - pos;
+                    let idx: u64 = state.seg_count;
+                    transition (idx < 8u64) {
+                        true -> {
+                            state.seg_starts[idx] = pos;
+                            state.seg_lens[idx] = seg_len;
+                            state.seg_from_req[idx] = true;
+                            state.seg_count = idx + 1u64;
+                            transition (next_slash >= len) {
+                                true -> {
+                                },
+                                false -> seed_requester_loop(req, next_slash + 1u64, len, state, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_location_loop(
+    loc: @[u8; 64],
+    pos: u64,
+    len: u64,
+    state: @mutable MemberPathResult,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || pos > len || len > 64u64) {
+        true -> PATH_OK,
+        false -> {
+            let next_slash: u64 = find_slash(loc, pos, len, 64u64) & 127u64;
+            transition (next_slash < pos || next_slash > len) {
+                true -> PATH_NOT_PORTABLE,
+                false -> {
+                    let seg_len: u64 = next_slash - pos;
+                    transition (seg_len == 0u64) {
+                        true -> PATH_EMPTY_COMPONENT,
+                        false -> {
+                            let is_dot: bool = seg_len == 1u64 && pos < 64u64 && loc[pos] == 46u8;
+                            let is_dotdot: bool = seg_len == 2u64 && pos <= 62u64 && loc[pos] == 46u8 && loc[pos + 1u64] == 46u8;
+                            transition (is_dot) {
+                                true -> {
+                                    transition (next_slash >= len) {
+                                        true -> PATH_OK,
+                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
+                                    }
+                                },
+                                false -> {
+                                    transition (is_dotdot) {
+                                        true -> {
+                                            let cur: u64 = state.seg_count;
+                                            transition (cur == 0u64) {
+                                                true -> PATH_ESCAPES_WORKSPACE,
+                                                false -> {
+                                                    state.seg_count = cur - 1u64;
+                                                    transition (next_slash >= len) {
+                                                        true -> PATH_OK,
+                                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let idx: u64 = state.seg_count;
+                                            transition (idx < 8u64) {
+                                                false -> PATH_NOT_PORTABLE,
+                                                true -> {
+                                                    state.seg_starts[idx] = pos;
+                                                    state.seg_lens[idx] = seg_len;
+                                                    state.seg_from_req[idx] = false;
+                                                    state.seg_count = idx + 1u64;
+                                                    transition (next_slash >= len) {
+                                                        true -> PATH_OK,
+                                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine normalize_member_path(
+    has_requester: bool,
+    requester: @[u8; 64],
+    requester_len: u64,
+    location: @[u8; 64],
+    location_len: u64
+) -> MemberPathResult {
+    mutable state: MemberPathResult = MemberPathResult {
+        err: PATH_OK,
+        seg_starts: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        seg_lens: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        seg_from_req: [false, false, false, false, false, false, false, false],
+        seg_count: 0u64,
+        per_component_heap_allocs: 0u64
+    };
+    transition (location_len == 0u64 || location_len > 64u64) {
+        true -> {
+            state.err = PATH_NOT_PORTABLE;
+            state
+        },
+        false -> {
+            let last_idx: u64 = (location_len - 1u64) & 63u64;
+            let bad_edge: bool = location[0u64] == 47u8 || location[last_idx] == 47u8;
+            transition (bad_edge || has_bad_location_bytes_loop(location, 0u64, location_len, location_len)) {
+                true -> {
+                    state.err = PATH_NOT_PORTABLE;
+                    state
+                },
+                false -> {
+                    maybe_seed_requester(has_requester, requester, requester_len, @mutable state);
+                    let status: u64 = apply_location_loop(location, 0u64, location_len, @mutable state, 16u64);
+                    transition (status != PATH_OK) {
+                        true -> {
+                            state.err = status;
+                            state
+                        },
+                        false -> {
+                            transition (state.seg_count == 0u64) {
+                                true -> {
+                                    state.err = PATH_IS_ROOT;
+                                    state
+                                },
+                                false -> state
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine maybe_seed_requester(
+    has_requester: bool,
+    requester: @[u8; 64],
+    requester_len: u64,
+    state: @mutable MemberPathResult
+) {
+    transition (has_requester && requester_len > 0u64 && requester_len <= 64u64) {
+        true -> seed_requester_loop(requester, 0u64, requester_len, state, 16u64),
+        false -> {
+        }
+    }
+}
+
+machine find_package_linear(
+    packages: @[PackageEntry; 4],
+    count: u64,
+    key: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> 4u64,
+        false -> {
+            transition (packages[idx].key == key) {
+                true -> idx,
+                false -> find_package_linear(packages, count, key, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine check_packages_loop(
+    current: @[PackageEntry; 4],
+    cur_count: u64,
+    accepted: @[PackageEntry; 4],
+    acc_count: u64,
+    expected_compiler: u64,
+    idx: u64,
+    aligned_hits: u64,
+    linear_fallbacks: u64,
+    rem: u64
+) -> AcceptanceResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= cur_count || idx >= 4u64) {
+        true -> AcceptanceResult {
+                err: ACCEPT_OK,
+                aligned_hits: aligned_hits,
+                linear_fallbacks: linear_fallbacks
+            },
+        false -> {
+            let cur: PackageEntry = current[idx];
+            // O(1) aligned index fast path before linear fallback
+            let aligned: bool = idx < acc_count && accepted[idx].key == cur.key;
+            transition (aligned) {
+                true -> {
+                    let prev: PackageEntry = accepted[idx];
+                    let next_hits: u64 = (aligned_hits & 15u64) + 1u64;
+                    transition (prev.resolution != cur.resolution) {
+                        true -> AcceptanceResult {
+                                err: ACCEPT_SOURCE_CHANGED,
+                                aligned_hits: next_hits,
+                                linear_fallbacks: linear_fallbacks
+                            },
+                        false -> {
+                            transition (prev.dep_projection != cur.dep_projection || prev.navigation != cur.navigation) {
+                                true -> AcceptanceResult {
+                                        err: ACCEPT_SELECTION_CHANGED,
+                                        aligned_hits: next_hits,
+                                        linear_fallbacks: linear_fallbacks
+                                    },
+                                false -> {
+                                    transition (prev.compiler_id != expected_compiler) {
+                                        true -> AcceptanceResult {
+                                                err: ACCEPT_COMPILER_CHANGED,
+                                                aligned_hits: next_hits,
+                                                linear_fallbacks: linear_fallbacks
+                                            },
+                                        false ->
+                                            check_packages_loop(
+                                                current,
+                                                cur_count,
+                                                accepted,
+                                                acc_count,
+                                                expected_compiler,
+                                                idx + 1u64,
+                                                next_hits,
+                                                linear_fallbacks,
+                                                rem - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let found: u64 = find_package_linear(accepted, acc_count, cur.key, 0u64, acc_count) & 7u64;
+                    let next_fallbacks: u64 = (linear_fallbacks & 15u64) + 1u64;
+                    transition (found >= acc_count || found >= 4u64) {
+                        true -> AcceptanceResult {
+                                err: ACCEPT_MISSING_PACKAGE,
+                                aligned_hits: aligned_hits,
+                                linear_fallbacks: next_fallbacks
+                            },
+                        false -> {
+                            let prev: PackageEntry = accepted[found];
+                            transition (prev.resolution != cur.resolution) {
+                                true -> AcceptanceResult {
+                                        err: ACCEPT_SOURCE_CHANGED,
+                                        aligned_hits: aligned_hits,
+                                        linear_fallbacks: next_fallbacks
+                                    },
+                                false -> {
+                                    transition (prev.dep_projection != cur.dep_projection || prev.navigation != cur.navigation) {
+                                        true -> AcceptanceResult {
+                                                err: ACCEPT_SELECTION_CHANGED,
+                                                aligned_hits: aligned_hits,
+                                                linear_fallbacks: next_fallbacks
+                                            },
+                                        false -> {
+                                            transition (prev.compiler_id != expected_compiler) {
+                                                true ->
+                                                    AcceptanceResult {
+                                                        err: ACCEPT_COMPILER_CHANGED,
+                                                        aligned_hits: aligned_hits,
+                                                        linear_fallbacks: next_fallbacks
+                                                    },
+                                                false ->
+                                                    check_packages_loop(
+                                                        current,
+                                                        cur_count,
+                                                        accepted,
+                                                        acc_count,
+                                                        expected_compiler,
+                                                        idx + 1u64,
+                                                        aligned_hits,
+                                                        next_fallbacks,
+                                                        rem - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine require_current_acceptance(
+    context_matches: bool,
+    root_matches: bool,
+    deps_match: bool,
+    current: @[PackageEntry; 4],
+    cur_count: u64,
+    accepted: @[PackageEntry; 4],
+    acc_count: u64,
+    expected_compiler: u64
+) -> AcceptanceResult {
+    transition (!context_matches) {
+        true -> AcceptanceResult {
+                err: ACCEPT_CONTEXT_CHANGED,
+                aligned_hits: 0u64,
+                linear_fallbacks: 0u64
+            },
+        false -> {
+            transition (!root_matches) {
+                true -> AcceptanceResult {
+                        err: ACCEPT_ROOT_CHANGED,
+                        aligned_hits: 0u64,
+                        linear_fallbacks: 0u64
+                    },
+                false -> {
+                    transition (cur_count > 4u64 || acc_count > 4u64) {
+                        true -> AcceptanceResult {
+                                err: ACCEPT_DEPS_CHANGED,
+                                aligned_hits: 0u64,
+                                linear_fallbacks: 0u64
+                            },
+                        false -> {
+                            let pkg_res: AcceptanceResult = check_packages_loop(
+                                current,
+                                cur_count,
+                                accepted,
+                                acc_count,
+                                expected_compiler,
+                                0u64,
+                                0u64,
+                                0u64,
+                                cur_count
+                            );
+                            transition (pkg_res.err != ACCEPT_OK) {
+                                true -> pkg_res,
+                                false -> {
+                                    transition (acc_count != cur_count || !deps_match) {
+                                        true ->
+                                            AcceptanceResult {
+                                                err: ACCEPT_DEPS_CHANGED,
+                                                aligned_hits: pkg_res.aligned_hits,
+                                                linear_fallbacks: pkg_res.linear_fallbacks
+                                            },
+                                        false -> pkg_res
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ascii_hex_nibble(
+    b: u8
+) -> u8 {
+    transition (b >= 48u8 && b <= 57u8) {
+        true -> {
+            b - 48u8
+        },
+        false -> {
+            transition (b >= 97u8 && b <= 102u8) {
+                true -> {
+                    b - 87u8
+                },
+                false -> {
+                    transition (b >= 65u8 && b <= 70u8) {
+                        true -> {
+                            b - 55u8
+                        },
+                        false -> 255u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_hex_pin_loop(
+    src: @[u8; 64],
+    dst: @mutable [u8; 32],
+    pair_idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || pair_idx >= 32u64) {
+        true -> true,
+        false -> {
+            let hi_idx: u64 = pair_idx * 2u64;
+            let hi: u8 = ascii_hex_nibble(src[hi_idx]);
+            let lo: u8 = ascii_hex_nibble(src[hi_idx + 1u64]);
+            transition (hi <= 15u8 && lo <= 15u8) {
+                false -> false,
+                true -> {
+                    dst[pair_idx] = (hi * 16u8) + lo;
+                    decode_hex_pin_loop(src, dst, pair_idx + 1u64, rem - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine decode_hex_digest_ignore_case(
+    src: @[u8; 64],
+    len: u64
+) -> PinDecodeResult {
+    mutable out: [u8; 32] = zero32();
+    transition (len != 64u64) {
+        true -> PinDecodeResult { ok: false, bytes: out, heap_allocs: 0u64 },
+        false -> {
+            let ok: bool = decode_hex_pin_loop(src, @mutable out, 0u64, 32u64);
+            PinDecodeResult { ok: ok, bytes: out, heap_allocs: 0u64 }
+        }
+    }
+}

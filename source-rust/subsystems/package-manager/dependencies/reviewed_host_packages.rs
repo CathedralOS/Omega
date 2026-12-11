@@ -11,7 +11,7 @@ impl ReviewedHostPackages {
         if !path.is_absolute() {
             return Err("the host package lock path must be absolute".into());
         }
-        let expected = crate::hex_digest(&expected_blake3.to_ascii_lowercase())
+        let expected = decode_hex_digest_ignore_case(expected_blake3)
             .ok_or("the host package lock pin must be a 64-digit hexadecimal BLAKE3 digest")?;
         let limits = PackageLockRecoveryLimits::default();
         let file = std::fs::File::open(path)
@@ -55,7 +55,7 @@ impl ReviewedHostPackages {
             );
         }
         let root = target.source().root().selected().key().identity();
-        let mut packages = Vec::new();
+        let mut packages = Vec::with_capacity(target.occurrences().len());
         let mut bindings = Vec::new();
         let mut root_grants = None;
         for occurrence in target
@@ -94,11 +94,17 @@ impl ReviewedHostPackages {
                 );
             }
             let role = binding.role();
-            match roles.binary_search(&role) {
-                Ok(_) => {
-                    return Err("host application supplies a semantic role more than once".into());
+            if roles.last().is_some_and(|last| last < &role) {
+                roles.push(role);
+            } else {
+                match roles.binary_search(&role) {
+                    Ok(_) => {
+                        return Err(
+                            "host application supplies a semantic role more than once".into()
+                        );
+                    }
+                    Err(insert_pos) => roles.insert(insert_pos, role),
                 }
-                Err(insert_pos) => roles.insert(insert_pos, role),
             }
         }
         Ok(host_provider_inputs::InstalledPackageProviders::new(
@@ -107,5 +113,29 @@ impl ReviewedHostPackages {
             declarations,
             root_grants.into(),
         ))
+    }
+}
+
+fn decode_hex_digest_ignore_case(text: &str) -> Option<[u8; 32]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for (slot, &[hi, lo]) in digest.iter_mut().zip(pairs) {
+        let high = ascii_hex_nibble(hi)?;
+        let low = ascii_hex_nibble(lo)?;
+        *slot = (high << 4) | low;
+    }
+    Some(digest)
+}
+
+fn ascii_hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }

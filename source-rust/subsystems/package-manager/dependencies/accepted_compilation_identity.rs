@@ -49,12 +49,16 @@ pub(super) fn require_current_acceptance(
             "has a different accepted root identity or role",
         ));
     }
-    for current in source.packages() {
-        let previous = accepted
-            .source()
-            .packages()
-            .iter()
-            .find(|previous| previous.key() == current.key())
+    let accepted_packages = accepted.source().packages();
+    for (index, current) in source.packages().iter().enumerate() {
+        let previous = accepted_packages
+            .get(index)
+            .filter(|previous| previous.key() == current.key())
+            .or_else(|| {
+                accepted_packages
+                    .iter()
+                    .find(|previous| previous.key() == current.key())
+            })
             .ok_or_else(|| {
                 stale(
                     current.key().name().as_str(),

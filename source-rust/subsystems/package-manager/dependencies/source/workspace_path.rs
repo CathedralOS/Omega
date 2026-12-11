@@ -2,8 +2,8 @@
 // source-relative paths, resolving relative components inside the registered
 // workspace and rejecting paths that escape the workspace root.
 
-use package_compilation::build_declarations::WorkspaceMemberPath;
 use build_consent::source_acquisition::SourceRelativePath;
+use package_compilation::build_declarations::WorkspaceMemberPath;
 
 pub(crate) fn normalize_member_path(
     requester_member: Option<&str>,
@@ -12,13 +12,14 @@ pub(crate) fn normalize_member_path(
     if location.is_empty()
         || location.starts_with('/')
         || location.ends_with('/')
-        || location.contains('\\')
-        || location.bytes().any(|byte| byte.is_ascii_control())
+        || location
+            .bytes()
+            .any(|byte| byte == b'\\' || byte.is_ascii_control())
     {
         return Err("path must be a portable relative location".into());
     }
-    let mut components = requester_member
-        .map(|member| member.split('/').map(str::to_owned).collect::<Vec<_>>())
+    let mut components: Vec<&str> = requester_member
+        .map(|member| member.split('/').collect())
         .unwrap_or_default();
     for component in location.split('/') {
         match component {
@@ -29,7 +30,7 @@ pub(crate) fn normalize_member_path(
                     return Err("path escapes its registered workspace".into());
                 }
             }
-            component => components.push(component.to_owned()),
+            component => components.push(component),
         }
     }
     if components.is_empty() {
