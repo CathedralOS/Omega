@@ -43,20 +43,18 @@ impl PackageFileJournal {
             (AFTER_LOCK, Some(self.after_lock.as_slice())),
         ];
         let command = match self.proposal.kind {
-            PackageCommandKind::Install => "install",
-            PackageCommandKind::Update => "update",
+            PackageCommandKind::Install => INSTALL,
+            PackageCommandKind::Update => UPDATE,
         };
-        let proposal_row = format!("{command} {}\n", crate::Hex(&self.proposal.digest));
-        let mut total = HEADER.len() + proposal_row.len();
+        let mut total = HEADER.len() + command.len() + 64 + 1;
         for (name, payload) in rows {
-            let mut decimal = [0; DECIMAL_CAPACITY];
             let row_length = if let Some(payload) = payload {
                 if payload.len() > limits.maximum_file_bytes {
                     return Err(PackagePublicationError::ByteLimitExceeded);
                 }
                 payload
                     .len()
-                    .checked_add(decimal_bytes(payload.len(), &mut decimal).len())
+                    .checked_add(decimal_len(payload.len()))
                     .and_then(|length| length.checked_add(2))
                     .ok_or(PackagePublicationError::ByteLimitExceeded)?
             } else {
@@ -73,7 +71,9 @@ impl PackageFileJournal {
         let mut bytes = Vec::new();
         crate::reserve!(bytes, total, PackagePublicationError);
         bytes.extend_from_slice(HEADER);
-        bytes.extend_from_slice(proposal_row.as_bytes());
+        bytes.extend_from_slice(command);
+        bytes.extend_from_slice(&crate::lock::hex::encode_hex_digest(&self.proposal.digest));
+        bytes.push(b'\n');
         for (name, payload) in rows {
             bytes.extend_from_slice(name);
             if let Some(payload) = payload {
@@ -108,8 +108,7 @@ impl PackageFileJournal {
         };
         let digest = remaining
             .get(..64)
-            .and_then(|row| std::str::from_utf8(row).ok())
-            .and_then(crate::hex_digest)
+            .and_then(crate::lockfile::hex::hex_digest_bytes)
             .ok_or(PackagePublicationError::InvalidJournal(
                 "invalid proposal digest",
             ))?;
@@ -137,6 +136,13 @@ impl PackageFileJournal {
             before_lock: before_lock.map(copy_payload).transpose()?,
             after_lock: copy_payload(after_lock)?,
         })
+    }
+}
+
+const fn decimal_len(value: usize) -> usize {
+    match value.checked_ilog10() {
+        Some(power) => power as usize + 1,
+        None => 1,
     }
 }
 

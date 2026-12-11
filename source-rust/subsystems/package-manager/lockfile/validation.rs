@@ -38,7 +38,9 @@ pub(super) fn policy_source_membership(
             .iter()
             .map(|source| source.key().identity()),
     );
-    packages.sort_unstable();
+    if packages.len() > 1 {
+        packages.sort_unstable();
+    }
     let mut baseline_index = Vec::new();
     crate::reserve!(baseline_index, baselines.len(), Error);
     baseline_index.extend(
@@ -47,7 +49,9 @@ pub(super) fn policy_source_membership(
             .enumerate()
             .map(|(index, (_, baseline))| (baseline.package(), index)),
     );
-    baseline_index.sort_unstable_by_key(|(identity, _)| *identity);
+    if baseline_index.len() > 1 {
+        baseline_index.sort_unstable_by_key(|(identity, _)| *identity);
+    }
     for (context, baseline) in baselines {
         let usage = baseline
             .validate_package_membership(

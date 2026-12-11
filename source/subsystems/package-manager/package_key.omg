@@ -1,4 +1,4 @@
-use {omega}/language/core/cryptography/blake3.omg as blake3;
+use {omega}/language/core/cryptography/blake3.omg;
 /*
 Mechanism (Notes Last Updated: 2026-12-03)
 
@@ -14,15 +14,15 @@ Supports all 6 lineage families:
   5 = Bundled (`bundled`: 32B library digest, directory)
 */
 
-public const LIN_GITHUB: u8         = 0;
-public const LIN_GITLAB: u8         = 1;
-public const LIN_GIT: u8            = 2;
-public const LIN_WORKSPACE: u8      = 3;
+public const LIN_GITHUB: u8 = 0;
+public const LIN_GITLAB: u8 = 1;
+public const LIN_GIT: u8 = 2;
+public const LIN_WORKSPACE: u8 = 3;
 public const LIN_EXTERNAL_LOCAL: u8 = 4;
-public const LIN_BUNDLED: u8        = 5;
+public const LIN_BUNDLED: u8 = 5;
 
-public const GIT_TRANS_HTTPS: u8    = 0;
-public const GIT_TRANS_SSH_URL: u8  = 1;
+public const GIT_TRANS_HTTPS: u8 = 0;
+public const GIT_TRANS_SSH_URL: u8 = 1;
 public const GIT_TRANS_SCP_LIKE: u8 = 2;
 
 public const CHK_PKG_KEY_INVALID: u8 = 148;
@@ -42,94 +42,141 @@ public data Blake3Ctx {
     hasher: |blake3|::Hasher;
 }
 
-public machine blake3_init(ctx: @mutable Blake3Ctx) terminates? {
+public machine blake3_init(
+    ctx: @mutable Blake3Ctx
+) {
     |blake3|::reset(@mutable ctx.hasher);
 }
 
-public machine blake3_update_byte(ctx: @mutable Blake3Ctx, b: u8) terminates? {
+public machine blake3_update_byte(
+    ctx: @mutable Blake3Ctx,
+    b: u8
+) {
     |blake3|::update_byte(@mutable ctx.hasher, b);
 }
 
-public machine blake3_update_bytes(ctx: @mutable Blake3Ctx, data: @[u8]) terminates? {
+public machine blake3_update_bytes(
+    ctx: @mutable Blake3Ctx,
+    data: @[u8]
+) {
     |blake3|::update_slice(@mutable ctx.hasher, data);
 }
 
-public machine blake3_update_span(ctx: @mutable Blake3Ctx, data: @[u8], start: u64, len: u64) terminates? {
+public machine blake3_update_span(
+    ctx: @mutable Blake3Ctx,
+    data: @[u8],
+    start: u64,
+    len: u64
+) {
     |blake3|::update_span(@mutable ctx.hasher, data, start, len);
 }
 
-public machine blake3_update_u64_be(ctx: @mutable Blake3Ctx, v: u64) terminates? {
+public machine blake3_update_u64_be(
+    ctx: @mutable Blake3Ctx,
+    v: u64
+) {
     |blake3|::update_u64_be(@mutable ctx.hasher, v);
 }
 
 // Hash field: 8-byte unsigned big-endian length followed by value bytes.
-public machine blake3_update_field(ctx: @mutable Blake3Ctx, data: @[u8]) terminates? {
+public machine blake3_update_field(
+    ctx: @mutable Blake3Ctx,
+    data: @[u8]
+) {
     |blake3|::update_field(@mutable ctx.hasher, data);
 }
 
-public machine blake3_update_field_span(ctx: @mutable Blake3Ctx, data: @[u8], start: u64, len: u64) terminates? {
+public machine blake3_update_field_span(
+    ctx: @mutable Blake3Ctx,
+    data: @[u8],
+    start: u64,
+    len: u64
+) {
     |blake3|::update_field_span(@mutable ctx.hasher, data, start, len);
 }
 
-public machine blake3_final(ctx: @mutable Blake3Ctx) -> Digest32 terminates? {
+public machine blake3_final(
+    ctx: @mutable Blake3Ctx
+) -> Digest32 {
     Digest32 { bytes: |blake3|::finalize(@ctx.hasher) }
 }
 
 // --- Digest comparisons & hex verification ---
 
-public machine digest_eq(a: Digest32, b: Digest32) -> bool terminates? {
+public machine digest_eq(
+    a: Digest32,
+    b: Digest32
+) -> bool {
     walk(a, b, 0)
-    machine walk(a: Digest32, b: Digest32, i: u64) -> bool terminates? {
+    machine walk(
+        a: Digest32,
+        b: Digest32,
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates by 32 - i
+    {
         transition i < 32 {
-            true -> step(a, b, i),
+            true -> {
+                transition a.bytes[i] == b.bytes[i] {
+                    true -> walk(a, b, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(a: Digest32, b: Digest32, i: u64) -> bool
-    requires i < 32 terminates? {
-        transition a.bytes[i] == b.bytes[i] {
-            true -> walk(a, b, i + 1),
-            _ -> false
         }
     }
 }
 
-machine hex_nibble(c: u8) -> u8 terminates? {
+machine hex_nibble(
+    c: u8
+) -> u8 {
     transition {
-        c >= 48 && c <= 57  -> (c - 48),
+        c >= 48 && c <= 57 -> (c - 48),
         c >= 97 && c <= 102 -> (c - 87),
-        c >= 65 && c <= 70  -> (c - 55),
+        c >= 65 && c <= 70 -> (c - 55),
         _ -> 255
     }
 }
 
-public machine digest_matches_hex(d: Digest32, hex64: @[u8]) -> bool terminates? {
+public machine digest_matches_hex(
+    d: Digest32,
+    hex64: @[u8]
+) -> bool {
     transition hex64.length == 64 {
         true -> walk(d, hex64, 0),
         _ -> false
     }
-    machine walk(d: Digest32, hex64: @[u8], i: u64) -> bool
-    requires hex64.length == 64 terminates? {
+    machine walk(
+        d: Digest32,
+        hex64: @[u8],
+        i: u64
+    ) -> bool
+        requires hex64.length == 64, i <= 32
+        terminates by 32 - i
+    {
         transition i < 32 {
-            true -> step(d, hex64, i),
+            true -> {
+                let hi: u8 = hex_nibble(hex64[i * 2]);
+                let lo: u8 = hex_nibble(hex64[i * 2 + 1]);
+                let byte_ok: bool = hi < 16 && lo < 16 && (((hi << 4) | lo) == d.bytes[i]);
+                transition byte_ok {
+                    true -> walk(d, hex64, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(d: Digest32, hex64: @[u8], i: u64) -> bool
-    requires hex64.length == 64, i < 32 terminates? {
-        let hi: u8 = hex_nibble(hex64[i * 2]);
-        let lo: u8 = hex_nibble(hex64[i * 2 + 1]);
-        let byte_ok: bool = hi < 16 && lo < 16 && (((hi << 4) | lo) == d.bytes[i]);
-        transition byte_ok {
-            true -> walk(d, hex64, i + 1),
-            _ -> false
         }
     }
 }
 
 // --- `PackageKeyIdentity` Computation for all 6 Lineage Families ---
 
-machine init_pkg_key_ctx(ctx: @mutable Blake3Ctx, pkg_name: @[u8], family_str: @[u8]) terminates? {
+machine init_pkg_key_ctx(
+    ctx: @mutable Blake3Ctx,
+    pkg_name: @[u8],
+    family_str: @[u8]
+) {
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
     blake3_init(ctx);
     blake3_update_field(ctx, @prefix[..]);
@@ -137,73 +184,97 @@ machine init_pkg_key_ctx(ctx: @mutable Blake3Ctx, pkg_name: @[u8], family_str: @
     blake3_update_field(ctx, family_str);
 }
 
-machine hash_port_decimal(ctx: @mutable Blake3Ctx, port: u16) terminates? {
+machine hash_port_decimal(
+    ctx: @mutable Blake3Ctx,
+    port: u16
+) {
     mutable tmp: [u8; 5];
     let len: u64 = format_u16(port, @mutable tmp);
     blake3_update_u64_be(ctx, len);
     emit_digits(ctx, @tmp, len, 0);
 
-    machine format_u16(v: u16, buf: @mutable [u8; 5]) -> u64 terminates? {
+    machine format_u16(
+        v: u16,
+        buf: @mutable [u8; 5]
+    ) -> u64 {
         transition v == 0 {
-            true -> write_zero(buf),
+            true -> {
+                buf[0] = 48;
+                1
+            },
             _ -> rev_loop(v, buf, 0)
         }
-        machine write_zero(buf: @mutable [u8; 5]) -> u64 terminates? {
-            buf[0] = 48;
-            1
-        }
-        machine rev_loop(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64 terminates? {
+        machine rev_loop(
+            cur: u16,
+            buf: @mutable [u8; 5],
+            n: u64
+        ) -> u64
+            requires n <= 5
+            terminates by 5 - n
+        {
             transition cur > 0 && n < 5 {
-                true -> step_d(cur, buf, n),
-                _ -> reverse_in_place(buf, n)
+                true -> {
+                    let dig: u8 = ((cur % 10) as u8) + 48;
+                    buf[n] = dig;
+                    rev_loop(cur / 10, buf, n + 1)
+                },
+                _ -> swap_loop(buf, 0, n)
             }
         }
-        machine step_d(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64
-        requires n < 5 terminates? {
-            let dig: u8 = ((cur % 10) as u8) + 48;
-            buf[n] = dig;
-            transition { _ -> rev_loop(cur / 10, buf, n + 1) }
-        }
-        machine reverse_in_place(buf: @mutable [u8; 5], n: u64) -> u64 terminates? {
-            transition n <= 5 {
-                true -> swap_loop(buf, 0, n),
-                _ -> n
-            }
-        }
-        machine swap_loop(buf: @mutable [u8; 5], lo: u64, n: u64) -> u64
-        requires lo <= 5, n <= 5 terminates? {
+        machine swap_loop(
+            buf: @mutable [u8; 5],
+            lo: u64,
+            n: u64
+        ) -> u64
+            requires lo <= 5, n <= 5
+            terminates by 5 - lo
+        {
             transition lo < 5 && n > 1 && lo < n - 1 && lo < (n - 1) - lo {
-                true -> do_swap(buf, lo, (n - 1) - lo, n),
+                true -> {
+                    let hi: u64 = (n - 1) - lo;
+                    let t: u8 = buf[lo];
+                    buf[lo] = buf[hi];
+                    buf[hi] = t;
+                    swap_loop(buf, lo + 1, n)
+                },
                 _ -> n
             }
         }
-        machine do_swap(buf: @mutable [u8; 5], lo: u64, hi: u64, n: u64) -> u64
-        requires lo < 5, hi < 5, n <= 5 terminates? {
-            let t: u8 = buf[lo];
-            buf[lo] = buf[hi];
-            buf[hi] = t;
-            transition { _ -> swap_loop(buf, lo + 1, n) }
-        }
     }
-    machine emit_digits(ctx: @mutable Blake3Ctx, buf: @[u8; 5], len: u64, i: u64) terminates? {
+    machine emit_digits(
+        ctx: @mutable Blake3Ctx,
+        buf: @[u8; 5],
+        len: u64,
+        i: u64
+    )
+        requires i <= 5
+        terminates by 5 - i
+    {
         transition i < len && i < 5 {
-            true -> step_e(ctx, buf, len, i),
-            _ -> {}
+            true -> {
+                blake3_update_byte(ctx, buf[i]);
+                emit_digits(ctx, buf, len, i + 1)
+            },
+            _ -> {
+            }
         }
-    }
-    machine step_e(ctx: @mutable Blake3Ctx, buf: @[u8; 5], len: u64, i: u64)
-    requires i < 5 terminates? {
-        blake3_update_byte(ctx, buf[i]);
-        transition { _ -> emit_digits(ctx, buf, len, i + 1) }
     }
 }
 
-public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
+public machine compute_key_github(
+    pkg_name: @[u8],
+    owner: @[u8],
+    repo: @[u8]
+) -> PackageKeyIdentity {
     transition pkg_name.length > 0 && owner.length > 0 && repo.length > 0 {
         true -> ok_gh(pkg_name, owner, repo),
         _ -> fail_key()
     }
-    machine ok_gh(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
+    machine ok_gh(
+        pkg_name: @[u8],
+        owner: @[u8],
+        repo: @[u8]
+    ) -> PackageKeyIdentity {
         let fam: [u8; 6] = "github";
         mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
@@ -212,18 +283,30 @@ public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) ->
         let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITHUB, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity terminates? {
+    machine fail_key(
+    ) -> PackageKeyIdentity {
         mutable z: Digest32;
-        PackageKeyIdentity { digest: z, family: LIN_GITHUB, err_code: CHK_PKG_KEY_INVALID, ok: false }
+        PackageKeyIdentity {
+            digest: z,
+            family: LIN_GITHUB,
+            err_code: CHK_PKG_KEY_INVALID,
+            ok: false
+        }
     }
 }
 
-public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
+public machine compute_key_gitlab(
+    pkg_name: @[u8],
+    repo_path: @[u8]
+) -> PackageKeyIdentity {
     transition pkg_name.length > 0 && repo_path.length > 0 {
         true -> ok_gl(pkg_name, repo_path),
         _ -> fail_key()
     }
-    machine ok_gl(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
+    machine ok_gl(
+        pkg_name: @[u8],
+        repo_path: @[u8]
+    ) -> PackageKeyIdentity {
         let fam: [u8; 6] = "gitlab";
         mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
@@ -231,9 +314,15 @@ public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageK
         let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITLAB, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity terminates? {
+    machine fail_key(
+    ) -> PackageKeyIdentity {
         mutable z: Digest32;
-        PackageKeyIdentity { digest: z, family: LIN_GITLAB, err_code: CHK_PKG_KEY_INVALID, ok: false }
+        PackageKeyIdentity {
+            digest: z,
+            family: LIN_GITLAB,
+            err_code: CHK_PKG_KEY_INVALID,
+            ok: false
+        }
     }
 }
 
@@ -246,17 +335,26 @@ public machine compute_key_git(
     has_port: bool,
     port: u16,
     repo_path: @[u8]
-) -> PackageKeyIdentity terminates? {
+) -> PackageKeyIdentity {
     let valid_t: bool = transport <= 2;
     transition valid_t && pkg_name.length > 0 && host.length > 0 && repo_path.length > 0 {
         true -> ok_git(pkg_name, transport, has_user, user, host, has_port, port, repo_path),
         _ -> fail_key()
     }
-    machine ok_git(pkg_name: @[u8], transport: u8, has_user: bool, user: @[u8], host: @[u8], has_port: bool, port: u16, repo_path: @[u8]) -> PackageKeyIdentity terminates? {
+    machine ok_git(
+        pkg_name: @[u8],
+        transport: u8,
+        has_user: bool,
+        user: @[u8],
+        host: @[u8],
+        has_port: bool,
+        port: u16,
+        repo_path: @[u8]
+    ) -> PackageKeyIdentity {
         let fam: [u8; 3] = "git";
         let t_https: [u8; 5] = "https";
-        let t_ssh: [u8; 7]   = "ssh-url";
-        let t_scp: [u8; 8]   = "scp-like";
+        let t_ssh: [u8; 7] = "ssh-url";
+        let t_scp: [u8; 8] = "scp-like";
         mutable ctx: Blake3Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
         match transport {
@@ -287,22 +385,38 @@ public machine compute_key_git(
         let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GIT, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity terminates? {
+    machine fail_key(
+    ) -> PackageKeyIdentity {
         mutable z: Digest32;
-        PackageKeyIdentity { digest: z, family: LIN_GIT, err_code: CHK_PKG_KEY_INVALID, ok: false }
+        PackageKeyIdentity {
+            digest: z,
+            family: LIN_GIT,
+            err_code: CHK_PKG_KEY_INVALID,
+            ok: false
+        }
     }
 }
 
-public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity terminates? {
+public machine compute_key_digest_path(
+    pkg_name: @[u8],
+    family: u8,
+    ctx_digest: @[u8],
+    path: @[u8]
+) -> PackageKeyIdentity {
     let valid_fam: bool = family == LIN_WORKSPACE || family == LIN_EXTERNAL_LOCAL || family == LIN_BUNDLED;
     transition valid_fam && pkg_name.length > 0 && ctx_digest.length == 32 && path.length > 0 {
         true -> ok_dp(pkg_name, family, ctx_digest, path),
         _ -> fail_key(family)
     }
-    machine ok_dp(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity terminates? {
-        let f_ws: [u8; 9]  = "workspace";
+    machine ok_dp(
+        pkg_name: @[u8],
+        family: u8,
+        ctx_digest: @[u8],
+        path: @[u8]
+    ) -> PackageKeyIdentity {
+        let f_ws: [u8; 9] = "workspace";
         let f_ex: [u8; 14] = "external-local";
-        let f_bu: [u8; 7]  = "bundled";
+        let f_bu: [u8; 7] = "bundled";
         mutable ctx: Blake3Ctx;
         match family {
             3 -> init_pkg_key_ctx(@mutable ctx, pkg_name, @f_ws[..]),
@@ -314,44 +428,58 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
         let d: Digest32 = blake3_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: family, err_code: 0, ok: true }
     }
-    machine fail_key(family: u8) -> PackageKeyIdentity terminates? {
+    machine fail_key(
+        family: u8
+    ) -> PackageKeyIdentity {
         mutable z: Digest32;
-        PackageKeyIdentity { digest: z, family: family, err_code: CHK_PKG_KEY_INVALID, ok: false }
+        PackageKeyIdentity {
+            digest: z,
+            family: family,
+            err_code: CHK_PKG_KEY_INVALID,
+            ok: false
+        }
     }
 }
 
 // --- Fail-closed Structured Lineage Wire Validator (exact consumption, reject unknown tags & trailing bytes) ---
 
-machine rd_u32_le_wire(buf: @[u8], pos: u64) -> u64
-requires pos < 1000000, pos + 4 <= buf.length terminates? {
-    (buf[pos] as u64)
-        | ((buf[pos + 1] as u64) << 8)
-        | ((buf[pos + 2] as u64) << 16)
-        | ((buf[pos + 3] as u64) << 24)
+machine rd_u32_le_wire(
+    buf: @[u8],
+    pos: u64
+) -> u64
+    requires pos < 1000000, pos + 4 <= buf.length
+{
+    (buf[pos] as u64) | ((buf[pos + 1] as u64) << 8) | ((buf[pos + 2] as u64) << 16) | ((buf[pos + 3] as u64) << 24)
 }
 
-machine skip_wire_bytes(buf: @[u8], pos: u64) -> u64 terminates? {
+machine skip_wire_bytes(
+    buf: @[u8],
+    pos: u64
+) -> u64 {
     transition pos < 1000000 && pos + 4 <= buf.length {
-        true -> check_len(buf, pos),
+        true -> {
+            let l: u64 = rd_u32_le_wire(buf, pos);
+            let next: u64 = pos + 4;
+            transition l <= 1000000 && l <= buf.length - next {
+                true -> (next + l),
+                _ -> 18446744073709551615
+            }
+        },
         _ -> 18446744073709551615
     }
-    machine check_len(buf: @[u8], pos: u64) -> u64
-    requires pos < 1000000, pos + 4 <= buf.length terminates? {
-        let l: u64 = rd_u32_le_wire(buf, pos);
-        let next: u64 = pos + 4;
-        transition l <= 1000000 && l <= buf.length - next {
-            true -> (next + l),
-            _ -> 18446744073709551615
-        }
-    }
 }
 
-public machine validate_lineage_wire(buf: @[u8]) -> u8 terminates? {
+public machine validate_lineage_wire(
+    buf: @[u8]
+) -> u8 {
     transition buf.length >= 1 {
         true -> dispatch(buf, buf[0]),
         _ -> CHK_PKG_KEY_INVALID
     }
-    machine dispatch(buf: @[u8], tag: u8) -> u8 terminates? {
+    machine dispatch(
+        buf: @[u8],
+        tag: u8
+    ) -> u8 {
         transition tag {
             0 -> chk_two_strings(buf, 1),
             1 -> chk_one_string(buf, 1),
@@ -362,66 +490,87 @@ public machine validate_lineage_wire(buf: @[u8]) -> u8 terminates? {
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_one_string(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_one_string(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 == buf.length {
             true -> 0,
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_two_strings(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_two_strings(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 <= buf.length {
             true -> chk_one_string(buf, p1),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_digest_and_string(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_digest_and_string(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         transition pos < 1000000 && pos + 32 <= buf.length {
             true -> chk_one_string(buf, pos + 32),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_git(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_git(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         transition pos < buf.length && buf[pos] <= 2 {
             true -> chk_opt_user(buf, pos + 1),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_opt_user(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_opt_user(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         transition pos < buf.length {
-            true -> step_user(buf, pos),
+            true -> {
+                let opt: u8 = buf[pos];
+                transition opt {
+                    0 -> chk_host(buf, pos + 1),
+                    1 -> after_user(buf, skip_wire_bytes(buf, pos + 1)),
+                    _ -> CHK_PKG_KEY_INVALID
+                }
+            },
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine step_user(buf: @[u8], pos: u64) -> u8
-    requires pos < buf.length terminates? {
-        let opt: u8 = buf[pos];
-        transition opt {
-            0 -> chk_host(buf, pos + 1),
-            1 -> after_user(buf, skip_wire_bytes(buf, pos + 1)),
-            _ -> CHK_PKG_KEY_INVALID
-        }
-    }
-    machine after_user(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine after_user(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         transition pos <= buf.length {
             true -> chk_host(buf, pos),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_host(buf: @[u8], pos: u64) -> u8 terminates? {
+    machine chk_host(
+        buf: @[u8],
+        pos: u64
+    ) -> u8 {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 < buf.length {
-            true -> step_port(buf, p1),
-            _ -> CHK_PKG_KEY_INVALID
-        }
-    }
-    machine step_port(buf: @[u8], pos: u64) -> u8
-    requires pos < buf.length terminates? {
-        let opt: u8 = buf[pos];
-        transition opt {
-            0 -> chk_one_string(buf, pos + 1),
-            1 -> match pos < 1000000 && pos + 3 <= buf.length { true -> chk_one_string(buf, pos + 3), _ -> CHK_PKG_KEY_INVALID },
+            true -> {
+                let opt: u8 = buf[p1];
+                transition opt {
+                    0 -> chk_one_string(buf, p1 + 1),
+                    1 ->
+                        match p1 < 1000000 && p1 + 3 <= buf.length {
+                            true -> chk_one_string(buf, p1 + 3),
+                            _ -> CHK_PKG_KEY_INVALID
+                        },
+                    _ -> CHK_PKG_KEY_INVALID
+                }
+            },
             _ -> CHK_PKG_KEY_INVALID
         }
     }
