@@ -114,6 +114,18 @@ that Build, `check_terminal_suppliers` returned Incomplete at arena byte
 the WASI import. The system Build selects it for `wasm32_wasi` and selects
 `NativeProcessExit` for `alpha_bootstrap`.
 
+The fifth Linux constructor used compiler source `36db8710f3cc`. The seed
+published a 77,073,160-byte ELF with SHA-256
+`34307c2f6e519c68a1094d1175380a668314ccbaf911b2af23dc36a94a4df192`.
+The original packet ran for 3,448 seconds and returned the same nine-byte
+Build fallback. This execution retained the WASI terminal provider and
+reached statement 12 in the bundled system Build. At
+`source/library/system/build.omg:127` the checker resolved
+`|build_net_posix|::configure_posix_network(builder)`. The imported file
+starts its helper with twelve target-specific provider selections. The
+constructor's deferred-helper check refused `select_provider` anywhere in
+that file. The run produced no first-generation tape.
+
 The construction and generation reports include `reported_source_locations`
 for a guest source offset. Each candidate identifies the captured Product or
 Build file, its digest, its zero-based byte offset and its one-based line
