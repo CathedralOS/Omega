@@ -2722,9 +2722,26 @@ public machine check_index_read_inst(
         let cidx_est_ok: bool = cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[idx_v] == cs.val_hi[idx_v]
             && cs.val_lo[idx_v] < 64 && ((cs.arr_est_mask[pid] >> cs.val_lo[idx_v]) & 1) != 0;
         let unest_blk: bool = !erased && cs.place_unest[pid] != 0 && !full_arr_ok && !cidx_est_ok;
+        let field_access: bool = match idx < |psi|::MAX_INSTS && ir.inst_field_valid[idx] != 0 {
+            true ->
+                |cown|::check_field_access_rule(
+                    prog,
+                    ir.decl_id,
+                    |psi|::type_domain_mask(prog, p.elem_type),
+                    ir.inst_field_idx[idx] as u64,
+                    true,
+                    ir.inst_acc_op[idx],
+                    ins.type_id,
+                    false,
+                    false,
+                    false
+                ),
+            _ -> true
+        };
         transition {
             !declared && pb == |psi|::TY_BORROW_WRITE -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
-            !|cown|::check_rw_access_policy(prog, ir.decl_id, p.type_id, true, false) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
+            !field_access || !|cown|::check_rw_access_policy(prog, ir.decl_id, p.type_id, true, false) ->
+                |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             !erased && |cown|::has_loan_conflict(cs, pid, 1, false) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             !base_ok -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             unest_blk -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),

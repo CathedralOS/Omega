@@ -457,7 +457,7 @@ machine read_borrowed_array_element_field(
 {
     let declaration: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, element_type));
     let name_token: u64 = index.next_tok + 2;
-    transition declaration > 0 && declaration < |arena|::MAX_DECLS && |psi|::type_domain_mask(prog, element_type) == 0 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 {
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 {
         true -> {
             let field: |lcor|::FieldInfo = |llfp|::find_data_field(
                 src,
@@ -469,8 +469,8 @@ machine read_borrowed_array_element_field(
             let carrier: u16 = |psi|::strip_domains(prog, field.type_id);
             let scalar: bool = |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier) || carrier == |psi|::TY_BOOL;
             transition field.found && scalar && field.byte_off < stride && stride <= 65535 && length <= 16777215 {
-                true ->
-                    |llfp|::emit_array_field_read(
+                true -> {
+                    let access: |lcor|::ExprResult = |llfp|::emit_array_field_read(
                         name_token + 1,
                         position,
                         collection,
@@ -481,7 +481,14 @@ machine read_borrowed_array_element_field(
                         field.type_id,
                         expected_type,
                         ir
-                    ),
+                    );
+                    match access.val_id > 0 {
+                        true -> |lcor|::stamp_inst_field(ir, ir.inst_count, field.field_idx, |psi|::ACC_OP_READ),
+                        _ -> {
+                        }
+                    };
+                    access
+                },
                 _ -> |lcor|::err_expr_d(ir, 203, position)
             }
         },
