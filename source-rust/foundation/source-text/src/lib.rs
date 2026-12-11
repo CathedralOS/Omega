@@ -69,28 +69,28 @@ pub struct SourcePosition {
 impl SourcePosition {
     pub fn of(source: &str, byte_offset: usize) -> Self {
         let bytes = source.as_bytes();
-        let limit = byte_offset.min(bytes.len());
-        let prefix = &bytes[..limit];
+        let clamped_byte_offset = byte_offset.min(bytes.len());
+        let source_prefix = &bytes[..clamped_byte_offset];
 
-        let mut newlines = 0usize;
-        let mut line_start = 0usize;
-        for (index, &byte) in prefix.iter().enumerate() {
+        let mut preceding_newline_count = 0usize;
+        let mut line_start_byte_offset = 0usize;
+        for (byte_index, &byte) in source_prefix.iter().enumerate() {
             if byte == b'\n' {
-                newlines += 1;
-                line_start = index + 1;
+                preceding_newline_count += 1;
+                line_start_byte_offset = byte_index + 1;
             }
         }
 
         // In valid UTF-8, every scalar starts at a non-continuation byte
         // (`(b & 0xC0) != 0x80`), and `\n` never appears inside a multibyte scalar.
-        let column_chars = prefix[line_start..]
+        let preceding_scalar_count = source_prefix[line_start_byte_offset..]
             .iter()
             .filter(|&&byte| (byte & 0xC0) != 0x80)
             .count();
 
         SourcePosition {
-            line: newlines + 1,
-            column: column_chars + 1,
+            line: preceding_newline_count + 1,
+            column: preceding_scalar_count + 1,
         }
     }
 }
