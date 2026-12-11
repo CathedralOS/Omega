@@ -237,6 +237,33 @@ public machine read(bytes: @[u8; 4]) -> i32 reaches Reader {
 }
 
 #[test]
+fn review_names_the_hidden_type_and_its_public_owner() {
+    let project = TemporaryDirectory::create("review-private-type-owner", false).unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "signature_edges" }; }"#,
+    )
+    .unwrap();
+
+    for published in [
+        "public data Published { inner: Hidden; }",
+        "public data Published = Hidden;",
+    ] {
+        let source = format!("data Hidden {{ value: u64; }}\n{published}");
+        let (status, report) = audit_reader(&project, &source);
+        assert_eq!(status, Some(1), "{report}");
+        assert!(
+            report.contains("Hidden` in the public type of `"),
+            "{report}"
+        );
+        assert!(report.contains("Published`"), "{report}");
+        let (status, report) = audit_reader(&project, &format!("public {source}"));
+        assert_eq!(status, Some(0), "{report}");
+        assert!(report.contains("fresh-analysis complete"), "{report}");
+    }
+}
+
+#[test]
 fn review_retains_a_domain_on_a_nested_borrowed_field() {
     let project = TemporaryDirectory::create("review-nested-field-domain", false).unwrap();
     fs::write(
