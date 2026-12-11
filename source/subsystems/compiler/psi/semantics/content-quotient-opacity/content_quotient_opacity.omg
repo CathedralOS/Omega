@@ -1,0 +1,282 @@
+// 1:1 Omega port of `structural/content_transformations/quotients/opacity.rs`:
+// - `contains_quotient_storage` (O(V+E) iterative DFS with dense visited table)
+// - `quotient_path_tip` policy (opaque crossing, RepresentationView quotient guard, FixedRange window guard)
+// - `validate_quotient_opacity` (result transport, StructuralLeafCopy adaptation, MoveStructuralValue identity,
+//   projection observation, and StructuralCase terminator opacity)
+
+public const SHAPE_AGGREGATE: u8 = 0u8;
+public const SHAPE_FIXED_ARRAY: u8 = 1u8;
+public const SHAPE_TYPE_PARAMETER: u8 = 2u8;
+public const SHAPE_LEAF: u8 = 3u8;
+
+public const SEG_ORDINARY: u8 = 0u8;
+public const SEG_REPRESENTATION_VIEW: u8 = 1u8;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_LEAF_COPY: u8 = 1u8;
+public const OP_MOVE_VALUE: u8 = 2u8;
+public const OP_CASE_LEAF_COPY: u8 = 3u8;
+public const OP_CALL_STRUCTURAL: u8 = 4u8;
+public const OP_CALL_STRUCTURAL_SCALAR_ARGS: u8 = 5u8;
+public const OP_ESTABLISH_AGGREGATE: u8 = 6u8;
+public const OP_CALL_STRUCTURAL_SCALAR: u8 = 7u8;
+public const OP_CALL_UNIT: u8 = 8u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_PRODUCE_NON_TRANSPORT: u8 = 1u8;
+public const ERR_UNLICENSED_COPY: u8 = 2u8;
+public const ERR_MOVE_CHANGES_IDENTITY: u8 = 3u8;
+public const ERR_PROJECTION_OBSERVES_QUOTIENT: u8 = 4u8;
+public const ERR_CASE_OBSERVES_QUOTIENT: u8 = 5u8;
+
+public data QuotientTypeNode [copy] {
+    present: bool;
+    is_opaque_quotient: bool;
+    shape_kind: u8;
+    child_start: u64;
+    child_end: u64;
+}
+
+machine push_children_loop(
+    edges: @[u64],
+    idx: u64,
+    end: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires idx <= end
+    requires end <= edges.length
+    requires sp <= stack.length
+    ensures result <= stack.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> sp,
+        true -> {
+            match sp < stack.length {
+                false -> sp,
+                true -> {
+                    stack[sp] = edges[idx];
+                    push_children_loop(edges, idx + 1u64, end, stack, sp + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_quotient_dfs_loop(
+    nodes: @[QuotientTypeNode],
+    edges: @[u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    requires visited.length == nodes.length
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let id: u64 = stack[next_sp];
+            match id < nodes.length {
+                false -> true,
+                true -> {
+                    match visited[id] {
+                        true -> contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, fuel - 1u64),
+                        false -> {
+                            visited[id] = true;
+                            let node: QuotientTypeNode = nodes[id];
+                            match !node.present || node.is_opaque_quotient || node.shape_kind == SHAPE_TYPE_PARAMETER {
+                                true -> true,
+                                false -> {
+                                    match node.shape_kind == SHAPE_AGGREGATE || node.shape_kind == SHAPE_FIXED_ARRAY {
+                                        false -> contains_quotient_dfs_loop(nodes, edges, visited, stack, next_sp, fuel - 1u64),
+                                        true -> {
+                                            match node.child_start <= node.child_end && node.child_end <= edges.length {
+                                                false -> true,
+                                                true -> {
+                                                    let pushed_sp: u64 = push_children_loop(edges, node.child_start, node.child_end, stack, next_sp);
+                                                    contains_quotient_dfs_loop(nodes, edges, visited, stack, pushed_sp, fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_visited_loop(
+    visited: @mutable [bool],
+    idx: u64
+)
+    requires idx <= visited.length
+    terminates by visited.length - idx
+{
+    match idx < visited.length {
+        false -> {
+        },
+        true -> {
+            visited[idx] = false;
+            clear_visited_loop(visited, idx + 1u64)
+        }
+    }
+}
+
+// 1:1 iterative O(V+E) port of `contains_quotient_storage` using a dense visited table.
+public machine contains_quotient_storage(
+    nodes: @[QuotientTypeNode],
+    edges: @[u64],
+    root: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64
+) -> bool
+    requires visited.length == nodes.length
+    requires stack.length >= 1u64
+{
+    clear_visited_loop(visited, 0u64);
+    stack[0u64] = root;
+    contains_quotient_dfs_loop(nodes, edges, visited, stack, 1u64, fuel)
+}
+
+// 1:1 port of the segment policy inside `quotient_path_tip`.
+public machine quotient_projection_segment_allowed(
+    nodes: @[QuotientTypeNode],
+    edges: @[u64],
+    has_source: bool,
+    source_id: u64,
+    segment_kind: u8,
+    view_target_id: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64],
+    fuel: u64
+) -> bool
+    requires visited.length == nodes.length
+    requires stack.length >= 1u64
+{
+    let source_opaque: bool = match has_source && source_id < nodes.length {
+        true -> nodes[source_id].is_opaque_quotient,
+        false -> false
+    };
+    match source_opaque {
+        true -> false,
+        false -> {
+            match segment_kind == SEG_REPRESENTATION_VIEW {
+                false -> true,
+                true -> {
+                    let src_has_q: bool = match has_source {
+                        true -> contains_quotient_storage(nodes, edges, source_id, visited, stack, fuel),
+                        false -> false
+                    };
+                    match src_has_q {
+                        true -> false,
+                        false -> !contains_quotient_storage(nodes, edges, view_target_id, visited, stack, fuel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the trailing `FixedRange` check inside `quotient_path_tip`.
+public machine quotient_window_valid(
+    nodes: @[QuotientTypeNode],
+    has_tip: bool,
+    tip_id: u64
+) -> bool {
+    match has_tip && tip_id < nodes.length {
+        false -> false,
+        true -> {
+            let tip: QuotientTypeNode = nodes[tip_id];
+            tip.present && !tip.is_opaque_quotient && tip.shape_kind == SHAPE_FIXED_ARRAY
+        }
+    }
+}
+
+public machine is_quotient_result_transport_op(
+    op_kind: u8
+) -> bool {
+    match op_kind {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        _ -> false
+    }
+}
+
+public machine is_quotient_projection_transport_op(
+    op_kind: u8
+) -> bool {
+    match op_kind {
+        1u8 -> true,
+        2u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
+        8u8 -> true,
+        _ -> false
+    }
+}
+
+public data OpOpacityCheckSpec [copy] {
+    op_kind: u8;
+    has_result: bool;
+    result_type_id: u64;
+    result_is_opaque: bool;
+    has_tip: bool;
+    tip_type_id: u64;
+    tip_is_opaque: bool;
+    has_copy_adaptation: bool;
+    projection_tip_is_representation_quotient: bool;
+}
+
+// 1:1 port of the per-operation checks in `validate_quotient_opacity`.
+public machine validate_quotient_operation(
+    spec: OpOpacityCheckSpec
+) -> u8 {
+    match spec.has_result && spec.result_is_opaque && !is_quotient_result_transport_op(spec.op_kind) {
+        true -> ERR_PRODUCE_NON_TRANSPORT,
+        false -> {
+            let copy_bad: bool = spec.op_kind == OP_LEAF_COPY && (!spec.has_tip || spec.tip_type_id != spec.result_type_id) && ((spec.has_tip
+                && spec.tip_is_opaque) || spec.result_is_opaque) && !spec.has_copy_adaptation;
+            match copy_bad {
+                true -> ERR_UNLICENSED_COPY,
+                false -> {
+                    let move_bad: bool = spec.op_kind == OP_MOVE_VALUE && (!spec.has_result || !spec.has_tip || spec.result_type_id != spec.tip_type_id);
+                    match move_bad {
+                        true -> ERR_MOVE_CHANGES_IDENTITY,
+                        false -> {
+                            match spec.projection_tip_is_representation_quotient && !is_quotient_projection_transport_op(spec.op_kind) {
+                                true -> ERR_PROJECTION_OBSERVES_QUOTIENT,
+                                false -> ERR_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the `Terminator::StructuralCase` opacity check in `validate_quotient_opacity`.
+public machine validate_quotient_case_terminator(
+    has_tip: bool,
+    tip_is_opaque: bool
+) -> u8 {
+    match has_tip && tip_is_opaque {
+        true -> ERR_CASE_OBSERVES_QUOTIENT,
+        false -> ERR_OK
+    }
+}

@@ -1,13 +1,72 @@
 use super::*;
 use crate::descriptor_lifetimes::StructuralTypeIndex;
+use arena::{IdSet, IdTable};
+use semantic_vocabulary::OperationId;
+
+enum MachineBindingTypes {
+    Dense(IdTable<PlaceId, Option<StructuralTypeId>>),
+    Sparse(Vec<(PlaceId, StructuralTypeId)>),
+}
+
+impl MachineBindingTypes {
+    /// Precomputes `quotient_place_type(machine, place)` once per machine in O(P + O)
+    /// while preserving exact first-wins precedence: structural parameters (machine then
+    /// block) take priority over operation-produced `structural_places`.
+    fn new(machine: &TerminalMachine) -> Self {
+        let mut op_ids = IdSet::<OperationId>::new();
+        for op in machine.operations() {
+            op_ids.insert(op.id);
+        }
+        let mut seen = IdSet::<PlaceId>::new();
+        let mut entries = Vec::with_capacity(
+            machine.structural_parameters.len() + machine.structural_places.len(),
+        );
+        for param in machine
+            .structural_parameters
+            .iter()
+            .chain(machine.block_structural_parameters())
+        {
+            if seen.insert(param.place) {
+                entries.push((param.place, param.structural_type));
+            }
+        }
+        for place in &machine.structural_places {
+            if let Some((producer, ty)) = place.kind.as_operation_result()
+                && op_ids.contains(producer)
+                && seen.insert(place.id)
+            {
+                entries.push((place.id, ty));
+            }
+        }
+        let max_entries = entries.len().saturating_mul(2).max(16);
+        if let Ok(table) = IdTable::from_rows_with_gaps(
+            entries.iter().map(|&(place, ty)| (place, Some(ty))),
+            max_entries,
+        ) {
+            return Self::Dense(table);
+        }
+        entries.sort_unstable_by_key(|&(place, _)| place);
+        Self::Sparse(entries)
+    }
+
+    fn get(&self, place: PlaceId) -> Option<StructuralTypeId> {
+        match self {
+            Self::Dense(table) => table.get(place).copied().flatten(),
+            Self::Sparse(entries) => entries
+                .binary_search_by_key(&place, |&(key, _)| key)
+                .ok()
+                .map(|idx| entries[idx].1),
+        }
+    }
+}
 
 fn quotient_path_tip(
     types: &StructuralTypeIndex<'_>,
+    opaque_types: &IdSet<StructuralTypeId>,
     ty: StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Result<Option<StructuralTypeId>, &'static str> {
     use terminal_psi::{StructuralPathSegment as P, StructuralTypeShape as S};
-    let opaque = |ty| types.any_with_id(ty, |row| row.quotient_carrier.is_some());
     let (path, window) = match path.split_last() {
         Some((P::FixedRange { .. }, prefix)) => (prefix, true),
         _ => (path, false),
@@ -17,7 +76,7 @@ fn quotient_path_tip(
         ty,
         path,
         |source, segment| {
-            !source.is_some_and(opaque)
+            !source.is_some_and(|id| opaque_types.contains(id))
                 && match segment {
                     P::RepresentationView {
                         structural_type, ..
@@ -34,7 +93,7 @@ fn quotient_path_tip(
         let selected = tip
             .and_then(|id| types.find(id))
             .ok_or("quotient window has no declared backing")?;
-        if opaque(selected.id) || !matches!(selected.shape, S::FixedArray { .. }) {
+        if opaque_types.contains(selected.id) || !matches!(selected.shape, S::FixedArray { .. }) {
             return Err("quotient window does not select ordinary array backing");
         }
     }
@@ -55,12 +114,11 @@ fn contains_quotient_storage(types: &StructuralTypeIndex<'_>, root: StructuralTy
             }
         };
     let mut pending = vec![root];
-    let mut seen = Vec::new();
+    let mut seen = IdSet::<StructuralTypeId>::new();
     while let Some(id) = pending.pop() {
-        if seen.contains(&id) {
+        if !seen.insert(id) {
             continue;
         }
-        seen.push(id);
         let Some(declaration) = types.find(id) else {
             return true;
         };
@@ -97,10 +155,21 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
         return Ok(());
     }
     let types = StructuralTypeIndex::new(&module.types.structural_types);
+    let mut opaque_types = IdSet::<StructuralTypeId>::new();
+    for ty in &module.types.structural_types {
+        if ty.quotient_carrier.is_some() {
+            opaque_types.insert(ty.id);
+        }
+    }
+    let mut quotient_rep_ids = IdSet::<StructuralTypeId>::new();
+    for row in &module.types.quotients.representations {
+        quotient_rep_ids.insert(row.quotient);
+    }
     for machine in &module.machines {
+        let binding_types = MachineBindingTypes::new(machine);
         for operation in machine.operations() {
             if let Some(result) = operation.result.structural()
-                && types.any_with_id(result.structural_type, |ty| ty.quotient_carrier.is_some())
+                && opaque_types.contains(result.structural_type)
             {
                 let transport = matches!(
                     &operation.kind,
@@ -115,27 +184,27 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
                 }
             }
             if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
-                let root = quotient_place_type(machine, *source)
+                let root = binding_types
+                    .get(*source)
                     .ok_or("quotient copy source is absent")?;
-                let tip = quotient_path_tip(&types, root, path)?;
+                let tip = quotient_path_tip(&types, &opaque_types, root, path)?;
                 let result = operation
                     .result
                     .structural()
                     .ok_or("quotient copy result is absent")?;
                 if tip != Some(result.structural_type)
-                    && (tip.is_some_and(|id| {
-                        types.any_with_id(id, |ty| ty.quotient_carrier.is_some())
-                    }) || types
-                        .any_with_id(result.structural_type, |ty| ty.quotient_carrier.is_some()))
+                    && (tip.is_some_and(|id| opaque_types.contains(id))
+                        || opaque_types.contains(result.structural_type))
                     && quotient_copy_adaptation(module, machine, operation).is_none()
                 {
                     return Err("unlicensed nominal quotient copy");
                 }
             }
             if let OperationKind::MoveStructuralValue { source } = &operation.kind {
-                let root = quotient_place_type(machine, source.place)
+                let root = binding_types
+                    .get(source.place)
                     .ok_or("quotient move source is absent")?;
-                let tip = quotient_path_tip(&types, root, &source.path)?;
+                let tip = quotient_path_tip(&types, &opaque_types, root, &source.path)?;
                 if operation
                     .result
                     .structural()
@@ -146,39 +215,32 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
                 }
             }
             if let OperationKind::StructuralCaseLeafCopy { source, path } = &operation.kind {
-                let root = quotient_place_type(machine, *source)
+                let root = binding_types
+                    .get(*source)
                     .ok_or("quotient case-copy source is absent")?;
                 let path = crate::canonical_structural_storage_path(&types, root, path)
                     .ok_or("quotient case-copy path is absent")?;
-                quotient_path_tip(&types, root, &path)?;
+                quotient_path_tip(&types, &opaque_types, root, &path)?;
             }
 
+            let projection_transport = matches!(
+                &operation.kind,
+                OperationKind::StructuralLeafCopy { .. }
+                    | OperationKind::MoveStructuralValue { .. }
+                    | OperationKind::EstablishRecord { .. }
+                    | OperationKind::EstablishStructuralCase { .. }
+                    | OperationKind::EstablishStructuralArray { .. }
+                    | OperationKind::CallStructuralScalar { .. }
+                    | OperationKind::CallStructural { .. }
+                    | OperationKind::CallStructuralWithScalarArguments { .. }
+                    | OperationKind::CallUnit { .. }
+            );
             for projection in operation.kind.structural_projections() {
-                let root = quotient_place_type(machine, projection.root)
+                let root = binding_types
+                    .get(projection.root)
                     .ok_or("quotient projection has no declared source")?;
-                let tip = quotient_path_tip(&types, root, projection.path)?;
-                if !module
-                    .types
-                    .quotients
-                    .representations
-                    .iter()
-                    .any(|row| Some(row.quotient) == tip)
-                {
-                    continue;
-                }
-                let transport = matches!(
-                    &operation.kind,
-                    OperationKind::StructuralLeafCopy { .. }
-                        | OperationKind::MoveStructuralValue { .. }
-                        | OperationKind::EstablishRecord { .. }
-                        | OperationKind::EstablishStructuralCase { .. }
-                        | OperationKind::EstablishStructuralArray { .. }
-                        | OperationKind::CallStructuralScalar { .. }
-                        | OperationKind::CallStructural { .. }
-                        | OperationKind::CallStructuralWithScalarArguments { .. }
-                        | OperationKind::CallUnit { .. }
-                );
-                if !transport {
+                let tip = quotient_path_tip(&types, &opaque_types, root, projection.path)?;
+                if !projection_transport && tip.is_some_and(|id| quotient_rep_ids.contains(id)) {
                     return Err("operation observes an opaque quotient value");
                 }
             }
@@ -186,10 +248,11 @@ pub(crate) fn validate_quotient_opacity(module: &TerminalModule) -> Result<(), &
         for block in &machine.blocks {
             if let terminal_psi::Terminator::StructuralCase { source, path, .. } = &block.terminator
             {
-                let root = quotient_place_type(machine, *source)
+                let root = binding_types
+                    .get(*source)
                     .ok_or("quotient case source is absent")?;
-                let tip = quotient_path_tip(&types, root, path)?;
-                if tip.is_some_and(|id| types.any_with_id(id, |ty| ty.quotient_carrier.is_some())) {
+                let tip = quotient_path_tip(&types, &opaque_types, root, path)?;
+                if tip.is_some_and(|id| opaque_types.contains(id)) {
                     return Err("case terminator observes an opaque quotient");
                 }
             }
