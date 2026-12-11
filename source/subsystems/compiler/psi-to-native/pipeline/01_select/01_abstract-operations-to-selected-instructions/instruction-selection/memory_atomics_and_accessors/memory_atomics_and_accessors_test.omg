@@ -1,0 +1,105 @@
+use memory_atomics_and_accessors.omg as maa;
+
+public trait MemoryAtomicsAndAccessorsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_atomic_form_and_emission_planning()
+    satisfies MemoryAtomicsAndAccessorsTests::run
+    crashes? Trap
+{
+    // Aligned 8-byte atomic load with Shared access and row result -> valid.
+    assert_true(|maa|::validate_atomic_form_admission(
+        |maa|::ACCESS_SHARED,
+        |maa|::ACCESS_SHARED,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        16u64,
+        16u64,
+        8u64,
+        8u64
+    ));
+    // Misaligned offset (12 % 8 != 0) rejected.
+    assert_true(!|maa|::validate_atomic_form_admission(
+        |maa|::ACCESS_SHARED,
+        |maa|::ACCESS_SHARED,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        12u64,
+        12u64,
+        8u64,
+        8u64
+    ));
+    // WriteOnlyBorrow observing resident rejected.
+    assert_true(!|maa|::validate_atomic_form_admission(
+        |maa|::ACCESS_WRITE_ONLY,
+        |maa|::ACCESS_WRITE_ONLY,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        8u64,
+        8u64,
+        8u64,
+        8u64
+    ));
+    // Single-attempt CAS with outcome and no row result -> valid.
+    assert_true(|maa|::validate_atomic_form_admission(|maa|::ACCESS_MUTABLE, |maa|::ACCESS_MUTABLE, true, true, true, true, false, true, 8u64, 8u64, 8u64, 8u64));
+
+    // x86-64 128-bit CAS requires x86_wide_cas_enabled; AArch64 does not.
+    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, false, true));
+    assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, true, true));
+    assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_AARCH64, 16u64, false, true));
+
+    // 128-bit CAS emits 7 operands; 64-bit single-attempt CAS emits addr + 2 vals + raw + tag = 5 operands.
+    let w128: |maa|::AtomicEmitPlan = |maa|::plan_atomic_emission(16u64, 2u64, true, false, true, true);
+    assert_true(w128.needs_wide_cas_path && w128.operand_count == 7u64 && w128.reads_place && w128.writes_place);
+    let cas64: |maa|::AtomicEmitPlan = |maa|::plan_atomic_emission(8u64, 2u64, false, true, true, true);
+    assert_true(!cas64.needs_wide_cas_path && cas64.operand_count == 5u64 && cas64.reads_place && cas64.writes_place);
+}
+
+public machine test_hosted_read_byte_and_accessor_transfers()
+    satisfies MemoryAtomicsAndAccessorsTests::run
+    crashes? Trap
+{
+    let h_ok: |maa|::HostedReadBytePlan = |maa|::plan_hosted_read_byte(true, false, true, true, 12u64, 5u64);
+    assert_true(h_ok.ok && h_ok.instruction_index == 7u64);
+    assert_true(!|maa|::plan_hosted_read_byte(true, true, true, true, 12u64, 5u64).ok);
+    assert_true(!|maa|::plan_hosted_read_byte(true, false, false, true, 12u64, 5u64).ok);
+
+    // Structural accessor: Swap needs both replacement & displaced; Write needs only replacement.
+    assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, true, true));
+    assert_true(!|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, false, true));
+    assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_WRITE, true, true, false, true, false, false));
+
+    // Scalar accessor: Swap 32-bit emits read then write and clears work between emissions.
+    let sw: |maa|::AccessorScalarPlan = |maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_SWAP, 32u64, true, true, true, true);
+    assert_true(sw.ok && sw.bytes == 4u64 && sw.emits_read && sw.emits_write && sw.clears_work_before_write);
+    // 24-bit width is rejected.
+    assert_true(!|maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_READ, 24u64, false, true, true, true).ok);
+}

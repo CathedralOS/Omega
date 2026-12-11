@@ -148,8 +148,13 @@ pub(crate) fn emit(
         ));
         return Ok(true);
     }
-    let mut registers = vec![address];
-    let values = event.operands();
+    let mut values = event.operands();
+    let mut registers = Vec::with_capacity(
+        1 + values.len()
+            + usize::from(row.result.is_some() || outcome.is_some())
+            + usize::from(outcome.is_some()),
+    );
+    registers.push(address);
     for value in &values {
         let (_, register, _, actual_type) = builder
             .resolve(*value)
@@ -203,17 +208,14 @@ pub(crate) fn emit(
             )?;
         }
     }
+    if let Some(result) = row.result {
+        values.push(result.value);
+    }
     builder.emit(
         SelectedInstructionKind::AtomicAccess { form },
         constraint,
         &registers,
-        operation_provenance(
-            row,
-            values
-                .into_iter()
-                .chain(row.result.map(|result| result.value))
-                .collect(),
-        ),
+        operation_provenance(row, values),
     )?;
     if let (Some(raw), Some(result)) = (raw, row.result) {
         let normalization =

@@ -1,0 +1,8 @@
+use memory_atomics_and_accessors_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "memory_atomics_and_accessors" };
+    _ = builder.tests.group::<|tests|::MemoryAtomicsAndAccessorsTests::run>();
+}
