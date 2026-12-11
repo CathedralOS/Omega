@@ -1,6 +1,6 @@
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    PointerSlot, projected_scalar_codec, reference_formation_geometry_at, reference_projection,
-    runtime_projection, scalar_storage_type,
+    PointerSlot, projected_scalar_codec_at, reference_formation_geometry_at, reference_projection,
+    scalar_storage_type,
 };
 use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
@@ -155,14 +155,11 @@ pub(crate) fn uniform_block_parameter_scalar_codec(
         if is_descriptor {
             return false;
         }
-        let Some(codec) = crate::instruction_selection::structural_inputs::structural_reference_input::projected_scalar_codec_at(
-                root,
-                formal,
-                &argument.path,
-                function.geometry(),
-            ) else {
-                return false;
-            };
+        let Some(codec) =
+            projected_scalar_codec_at(root, formal, &argument.path, function.geometry())
+        else {
+            return false;
+        };
         match uniform {
             None => {
                 uniform = Some(codec);
@@ -369,38 +366,14 @@ pub(crate) fn establishment(
         Some((StructuralPathSegment::Referent, prefix)) => (prefix, true),
         _ => (source.path.as_slice(), false),
     };
-    let mut projection_root = root;
-    let mut segment_start = 0;
-    let geometry = reference_formation_geometry_at(
-        root,
-        super::super::arrival_parameter_input::parameter(function, source.place),
-        path,
-        declarations,
-    )?;
+    let formal = super::super::arrival_parameter_input::parameter(function, source.place);
+    let geometry = reference_formation_geometry_at(root, formal, path, declarations)?;
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
         &geometry.elements,
     ) {
         return None;
     }
-    for (position, segment) in path.iter().enumerate() {
-        if *segment != StructuralPathSegment::Referent {
-            continue;
-        }
-        let (carrier, _, _) = runtime_projection(
-            projection_root,
-            &path[segment_start..position],
-            declarations,
-        )?;
-        let StructuralTypeShape::Reference { referent, .. } =
-            declarations.declaration(carrier).ok()?.shape
-        else {
-            return None;
-        };
-        projection_root = referent;
-        segment_start = position + 1;
-    }
-    let projection_path = &path[segment_start..];
     let byte_offset = geometry.byte_offset;
     let selected = match geometry.selected.as_ref() {
         terminal_psi::StructuralFieldType::Structural(identity) => Some(*identity),
@@ -449,7 +422,7 @@ pub(crate) fn establishment(
                 runtime_abi::ScalarStorageCodec::from_scalar(presented.unwrap_or(stored))
             }),
         None if !load_codec && semantic_scalar.is_some() => {
-            projected_scalar_codec(projection_root, projection_path, declarations)
+            Some(projected_scalar_codec_at(root, formal, path, declarations)?)
         }
         None => None,
     };
