@@ -1,0 +1,378 @@
+public data BinaryOp [copy] {
+    case Add;
+    case Subtract;
+    case Multiply;
+    case BitwiseAnd;
+    case BitwiseOr;
+    case BitwiseXor;
+    case And;
+    case Or;
+    case Equal;
+    case ShiftLeft;
+    case Other;
+}
+
+public data ArithPolicy [copy] {
+    case Exact;
+    case Wrapping;
+    case Saturating;
+    case Trapping;
+}
+
+public data CarrierKind [copy] {
+    case ExactUnsized;
+    case ExactFixed;
+    case PolicyFixed;
+    case Boolean;
+    case Other;
+}
+
+public data CoreOperandCarrier [copy] {
+    kind: CarrierKind;
+    signed: bool;
+    width: u32;
+    policy: ArithPolicy;
+}
+
+public data CoreNeutral [copy] {
+    case None;
+    case Zero;
+    case One;
+    case True;
+    case False;
+}
+
+public data CoreBinaryProfile [copy] {
+    associative: bool;
+    commutative: bool;
+    left_neutral: CoreNeutral;
+    right_neutral: CoreNeutral;
+}
+
+public data TermAtom [copy] {
+    key: u32;
+    is_neutral: bool;
+}
+
+machine no_profile(
+) -> CoreBinaryProfile {
+    CoreBinaryProfile {
+        associative: false,
+        commutative: false,
+        left_neutral: CoreNeutral::None,
+        right_neutral: CoreNeutral::None
+    }
+}
+
+public machine core_binary_profile(
+    op: BinaryOp,
+    carrier: CoreOperandCarrier
+) -> CoreBinaryProfile {
+    let ck: CarrierKind = carrier.kind;
+    match ck {
+        CarrierKind::ExactUnsized -> exact_profile(op),
+        CarrierKind::ExactFixed -> exact_profile(op),
+        CarrierKind::PolicyFixed -> {
+            let pol: ArithPolicy = carrier.policy;
+            match pol {
+                ArithPolicy::Wrapping -> wrapping_profile(op),
+                ArithPolicy::Saturating -> saturating_profile(op, !carrier.signed),
+                ArithPolicy::Exact -> no_profile(),
+                ArithPolicy::Trapping -> no_profile()
+            }
+        },
+        CarrierKind::Boolean ->
+            match op {
+                BinaryOp::And -> CoreBinaryProfile {
+                        associative: true,
+                        commutative: true,
+                        left_neutral: CoreNeutral::True,
+                        right_neutral: CoreNeutral::True
+                    },
+                BinaryOp::Or -> CoreBinaryProfile {
+                        associative: true,
+                        commutative: true,
+                        left_neutral: CoreNeutral::False,
+                        right_neutral: CoreNeutral::False
+                    },
+                BinaryOp::Add -> no_profile(),
+                BinaryOp::Subtract -> no_profile(),
+                BinaryOp::Multiply -> no_profile(),
+                BinaryOp::BitwiseAnd -> no_profile(),
+                BinaryOp::BitwiseOr -> no_profile(),
+                BinaryOp::BitwiseXor -> no_profile(),
+                BinaryOp::Equal -> no_profile(),
+                BinaryOp::ShiftLeft -> no_profile(),
+                BinaryOp::Other -> no_profile()
+            },
+        CarrierKind::Other -> no_profile()
+    }
+}
+
+machine exact_profile(
+    op: BinaryOp
+) -> CoreBinaryProfile {
+    match op {
+        BinaryOp::Add -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::Zero,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::BitwiseOr -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::Zero,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::BitwiseXor -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::Zero,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::Multiply -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::One,
+                right_neutral: CoreNeutral::One
+            },
+        BinaryOp::Subtract -> CoreBinaryProfile {
+                associative: false,
+                commutative: false,
+                left_neutral: CoreNeutral::None,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::BitwiseAnd -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::None,
+                right_neutral: CoreNeutral::None
+            },
+        BinaryOp::And -> no_profile(),
+        BinaryOp::Or -> no_profile(),
+        BinaryOp::Equal -> no_profile(),
+        BinaryOp::ShiftLeft -> no_profile(),
+        BinaryOp::Other -> no_profile()
+    }
+}
+
+machine wrapping_profile(
+    op: BinaryOp
+) -> CoreBinaryProfile {
+    match op {
+        BinaryOp::Add -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::Zero,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::Multiply -> CoreBinaryProfile {
+                associative: true,
+                commutative: true,
+                left_neutral: CoreNeutral::One,
+                right_neutral: CoreNeutral::One
+            },
+        BinaryOp::Subtract -> CoreBinaryProfile {
+                associative: false,
+                commutative: false,
+                left_neutral: CoreNeutral::None,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::BitwiseAnd -> no_profile(),
+        BinaryOp::BitwiseOr -> no_profile(),
+        BinaryOp::BitwiseXor -> no_profile(),
+        BinaryOp::And -> no_profile(),
+        BinaryOp::Or -> no_profile(),
+        BinaryOp::Equal -> no_profile(),
+        BinaryOp::ShiftLeft -> no_profile(),
+        BinaryOp::Other -> no_profile()
+    }
+}
+
+machine saturating_profile(
+    op: BinaryOp,
+    associative: bool
+) -> CoreBinaryProfile {
+    match op {
+        BinaryOp::Add -> CoreBinaryProfile {
+                associative: associative,
+                commutative: true,
+                left_neutral: CoreNeutral::Zero,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::Multiply -> CoreBinaryProfile {
+                associative: associative,
+                commutative: true,
+                left_neutral: CoreNeutral::One,
+                right_neutral: CoreNeutral::One
+            },
+        BinaryOp::Subtract -> CoreBinaryProfile {
+                associative: false,
+                commutative: false,
+                left_neutral: CoreNeutral::None,
+                right_neutral: CoreNeutral::Zero
+            },
+        BinaryOp::BitwiseAnd -> no_profile(),
+        BinaryOp::BitwiseOr -> no_profile(),
+        BinaryOp::BitwiseXor -> no_profile(),
+        BinaryOp::And -> no_profile(),
+        BinaryOp::Or -> no_profile(),
+        BinaryOp::Equal -> no_profile(),
+        BinaryOp::ShiftLeft -> no_profile(),
+        BinaryOp::Other -> no_profile()
+    }
+}
+
+machine other_carrier(
+) -> CoreOperandCarrier {
+    CoreOperandCarrier {
+        kind: CarrierKind::Other,
+        signed: false,
+        width: 0u32,
+        policy: ArithPolicy::Exact
+    }
+}
+
+machine policy_eq(
+    left: ArithPolicy,
+    right: ArithPolicy
+) -> bool {
+    match left {
+        ArithPolicy::Exact ->
+            match right {
+                ArithPolicy::Exact -> true,
+                ArithPolicy::Wrapping -> false,
+                ArithPolicy::Saturating -> false,
+                ArithPolicy::Trapping -> false
+            },
+        ArithPolicy::Wrapping ->
+            match right {
+                ArithPolicy::Exact -> false,
+                ArithPolicy::Wrapping -> true,
+                ArithPolicy::Saturating -> false,
+                ArithPolicy::Trapping -> false
+            },
+        ArithPolicy::Saturating ->
+            match right {
+                ArithPolicy::Exact -> false,
+                ArithPolicy::Wrapping -> false,
+                ArithPolicy::Saturating -> true,
+                ArithPolicy::Trapping -> false
+            },
+        ArithPolicy::Trapping ->
+            match right {
+                ArithPolicy::Exact -> false,
+                ArithPolicy::Wrapping -> false,
+                ArithPolicy::Saturating -> false,
+                ArithPolicy::Trapping -> true
+            }
+    }
+}
+
+public machine combine_exact_operand_carriers(
+    left: CoreOperandCarrier,
+    right: CoreOperandCarrier
+) -> CoreOperandCarrier {
+    let lk: CarrierKind = left.kind;
+    let rk: CarrierKind = right.kind;
+    match lk {
+        CarrierKind::ExactUnsized ->
+            match rk {
+                CarrierKind::ExactUnsized -> left,
+                CarrierKind::ExactFixed -> right,
+                CarrierKind::PolicyFixed -> right,
+                CarrierKind::Boolean -> other_carrier(),
+                CarrierKind::Other -> other_carrier()
+            },
+        CarrierKind::ExactFixed ->
+            match rk {
+                CarrierKind::ExactUnsized -> left,
+                CarrierKind::ExactFixed ->
+                    match left.signed == right.signed && left.width == right.width {
+                        true -> left,
+                        false -> other_carrier()
+                    },
+                CarrierKind::PolicyFixed ->
+                    match left.signed == right.signed && left.width == right.width {
+                        true -> right,
+                        false -> other_carrier()
+                    },
+                CarrierKind::Boolean -> other_carrier(),
+                CarrierKind::Other -> other_carrier()
+            },
+        CarrierKind::PolicyFixed ->
+            match rk {
+                CarrierKind::ExactUnsized -> left,
+                CarrierKind::ExactFixed ->
+                    match left.signed == right.signed && left.width == right.width {
+                        true -> left,
+                        false -> other_carrier()
+                    },
+                CarrierKind::PolicyFixed ->
+                    match left.signed == right.signed && left.width == right.width && policy_eq(left.policy, right.policy) {
+                        true -> left,
+                        false -> other_carrier()
+                    },
+                CarrierKind::Boolean -> other_carrier(),
+                CarrierKind::Other -> other_carrier()
+            },
+        CarrierKind::Boolean ->
+            match rk {
+                CarrierKind::Boolean -> left,
+                CarrierKind::ExactUnsized -> other_carrier(),
+                CarrierKind::ExactFixed -> other_carrier(),
+                CarrierKind::PolicyFixed -> other_carrier(),
+                CarrierKind::Other -> other_carrier()
+            },
+        CarrierKind::Other -> other_carrier()
+    }
+}
+
+machine compact_non_neutral_loop(
+    terms: @mutable [TermAtom],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires write <= read && read <= len && len <= terms.length
+    ensures result <= len
+    terminates by len - read
+{
+    match read < len {
+        false -> write,
+        true -> {
+            let item: TermAtom = terms[read];
+            match item.is_neutral {
+                true -> compact_non_neutral_loop(terms, len, read + 1u64, write),
+                false -> {
+                    terms[write] = item;
+                    compact_non_neutral_loop(terms, len, read + 1u64, write + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine filter_neutrals_in_place(
+    terms: @mutable [TermAtom],
+    len: u64
+) -> u64
+    requires len <= terms.length
+    ensures result <= len
+{
+    match len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: TermAtom = terms[0];
+            let kept: u64 = compact_non_neutral_loop(terms, len, 0u64, 0u64);
+            match kept == 0u64 {
+                true -> {
+                    terms[0] = first;
+                    1u64
+                },
+                false -> kept
+            }
+        }
+    }
+}

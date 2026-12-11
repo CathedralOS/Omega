@@ -32,9 +32,9 @@ pub(crate) fn normalize_match(
     if captures.is_empty() {
         return unavailable(context);
     }
-    let mut scope = context.match_subjects.to_vec();
-    let mut values = Vec::with_capacity(captures.len());
-    for &capture in captures {
+    let mut scope = Vec::with_capacity(context.match_subjects.len() + captures.len());
+    scope.extend_from_slice(context.match_subjects);
+    let subjects = if let &[capture] = captures {
         if !table.contains_value_capture(capture) || scope.contains(&capture) {
             return unavailable(context);
         }
@@ -42,21 +42,31 @@ pub(crate) fn normalize_match(
         if completed.definition != expression || !table.expression_is_valid(completed.subject) {
             return unavailable(context);
         }
-        values.push(normalize_index_expression(
-            program,
-            completed.subject,
-            context,
-        ));
+        let subject = normalize_index_expression(program, completed.subject, context);
         scope.push(capture);
-    }
+        subject
+    } else {
+        let mut values = Vec::with_capacity(captures.len());
+        for &capture in captures {
+            if !table.contains_value_capture(capture) || scope.contains(&capture) {
+                return unavailable(context);
+            }
+            let completed = table.value_capture(capture);
+            if completed.definition != expression || !table.expression_is_valid(completed.subject) {
+                return unavailable(context);
+            }
+            values.push(normalize_index_expression(
+                program,
+                completed.subject,
+                context,
+            ));
+            scope.push(capture);
+        }
+        compound(Label::Subjects, values)
+    };
     let nested = TypeIdentityContext {
         match_subjects: &scope,
         ..*context
-    };
-    let subjects = if values.len() == 1 {
-        values.pop().expect("one match subject")
-    } else {
-        compound(Label::Subjects, values)
     };
     let rows = table.match_arms(dispatch.arms).iter().map(|arm| {
         let components = table.match_patterns(arm.patterns);

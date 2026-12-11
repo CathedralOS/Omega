@@ -12,56 +12,59 @@ use symbols::SymbolHandle;
 
 pub(crate) fn collect_result_dispatch_terms(
     program: &TypedTrees,
-    type_reference: TypeReferenceHandle,
+    mut type_reference: TypeReferenceHandle,
     terms: &mut Vec<NormalizedDomainTerm>,
     alias_stack: &mut Vec<SymbolHandle>,
 ) {
-    if !type_reference.is_valid() {
-        return;
-    }
-    match program.type_reference_table.type_reference(type_reference) {
-        TypeReferenceNode::Reference { referee, .. } => {
-            collect_result_dispatch_terms(program, *referee, terms, alias_stack);
-        }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            collect_result_dispatch_terms(program, *base_type, terms, alias_stack);
-            for constraint in program.type_reference_table.constraints(*constraints) {
-                match constraint {
-                    TypeConstraintNode::ArithmeticDomain(domain) => {
-                        terms.push(NormalizedDomainTerm::Arithmetic(domain.name().to_owned()))
-                    }
-                    TypeConstraintNode::Domain(domain) => {
-                        if domain.subject == DomainConstraintSubject::Declared {
-                            collect_declared_result_dispatch_terms(
-                                program,
-                                domain,
-                                terms,
-                                alias_stack,
-                            );
-                        } else {
-                            terms.push(NormalizedDomainTerm::Compiler(
-                                normalized_compiler_domain_identity(
+    while type_reference.is_valid() {
+        match program.type_reference_table.type_reference(type_reference) {
+            TypeReferenceNode::Reference { referee, .. } => {
+                type_reference = *referee;
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                let base_type = *base_type;
+                let constraints = *constraints;
+                collect_result_dispatch_terms(program, base_type, terms, alias_stack);
+                let default_context = TypeIdentityContext::default();
+                for constraint in program.type_reference_table.constraints(constraints) {
+                    match constraint {
+                        TypeConstraintNode::ArithmeticDomain(domain) => {
+                            terms.push(NormalizedDomainTerm::Arithmetic(domain.name().to_owned()))
+                        }
+                        TypeConstraintNode::Domain(domain) => {
+                            if domain.subject == DomainConstraintSubject::Declared {
+                                collect_declared_result_dispatch_terms(
                                     program,
                                     domain,
-                                    &TypeIdentityContext::default(),
-                                ),
-                            ));
+                                    terms,
+                                    alias_stack,
+                                );
+                            } else {
+                                terms.push(NormalizedDomainTerm::Compiler(
+                                    normalized_compiler_domain_identity(
+                                        program,
+                                        domain,
+                                        &default_context,
+                                    ),
+                                ));
+                            }
                         }
+                        TypeConstraintNode::Named(_) => {}
                     }
-                    TypeConstraintNode::Named(_) => {}
                 }
+                return;
             }
+            TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::Named { .. }
+            | TypeReferenceNode::Unit => return,
         }
-        TypeReferenceNode::FixedArray { .. }
-        | TypeReferenceNode::Slice { .. }
-        | TypeReferenceNode::Generic { .. }
-        | TypeReferenceNode::ConstExpression(_)
-        | TypeReferenceNode::Callable { .. }
-        | TypeReferenceNode::Named { .. }
-        | TypeReferenceNode::Unit => {}
     }
 }
 
