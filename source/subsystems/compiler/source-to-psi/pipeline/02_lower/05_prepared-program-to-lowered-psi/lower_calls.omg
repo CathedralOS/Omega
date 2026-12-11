@@ -3929,6 +3929,8 @@ public machine lower_one_simple_arg(
         i + 2
     ) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_COLON2
         && |lcor|::tok_kind(ts, i + 6) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 7) == |lex|::TOK_LPAREN);
+    let member_call_argument: bool = i < 4091 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2
+        && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i + 2)) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN;
     let is_at_fld_or_paren: bool = i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && (|lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN || (|lcor|::tok_kind(
         ts,
         i + 1
@@ -3976,6 +3978,8 @@ public machine lower_one_simple_arg(
             |lcor|::stamp_call_ack(ir, bc.val_id, blk_ack);
             bc
         },
+        member_call_argument && i < 4091 ->
+            lower_rec_field_path_call(src, prog, mono, prov, ts, i, i + 2, i + 4, |lcor|::tok_abs_start(ts, i, base), base, pti.type_id, ir),
         _ ->
             match base_pti == |psi|::TY_SLICE {
                 true ->
@@ -4166,7 +4170,10 @@ public machine lower_one_simple_arg(
                     }
             }
     };
-    let after_infix: |lcor|::ExprResult = match is_call_arg && raw_arg.val_id > 0 && |lcor|::infix_bp(|lcor|::tok_kind(ts, raw_arg.next_tok)) > 0 {
+    let after_infix: |lcor|::ExprResult = match (is_call_arg || member_call_argument) && raw_arg.val_id > 0 && |lcor|::infix_bp(|lcor|::tok_kind(
+            ts,
+            raw_arg.next_tok
+        )) > 0 {
         true ->
             |lcac|::lower_acyclic_pratt_from(
                 src,
@@ -6676,6 +6683,7 @@ machine lower_rec_field_path_call(
         let a: |lcor|::ExprResult = match {
             is_sub_qp -> lower_qpath_leaf_call(src, prog, mono, prov, ts, cur, |lcor|::tok_abs_start(ts, cur, base), base, pti.type_id, ir),
             is_record -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, cur, base, pti.type_id, ir),
+            |psi|::is_borrow_type(|psi|::strip_domains(prog, pti.type_id)) -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
             _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
         };
         let next_i: u64 = match |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < |lex|::TOK_LAST {
