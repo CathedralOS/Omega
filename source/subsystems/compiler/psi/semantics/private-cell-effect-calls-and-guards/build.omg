@@ -1,0 +1,8 @@
+use private_cell_effect_calls_and_guards_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_private_cell_effect_calls_and_guards" };
+    _ = builder.tests.group::<|tests|::PrivateCellEffectCallsAndGuardsTests::run>();
+}

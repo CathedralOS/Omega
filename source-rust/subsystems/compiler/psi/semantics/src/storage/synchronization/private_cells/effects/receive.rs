@@ -19,10 +19,43 @@ impl NormalEffects {
         requirements: &[Proposition],
         scope: ProgressScope,
     ) -> Option<Result<Option<ScalarFact>, ProgressFailure>> {
+        if self.paths.is_empty() {
+            return None;
+        }
+        if let [only] = self.paths.as_slice()
+            && only.when.is_empty()
+        {
+            return only.apply(memory, bindings, actuals, &argument, requirements, scope);
+        }
+        if self.paths.iter().all(|path| path.when.is_empty()) {
+            let mut paths = self.paths.iter();
+            let first = paths.next()?;
+            let second = paths.next()?;
+            return match apply_joined_paths(
+                first,
+                second,
+                paths,
+                memory,
+                bindings,
+                actuals,
+                &argument,
+                requirements,
+                scope,
+            )? {
+                Ok((next, result)) => {
+                    *memory = next;
+                    Some(Ok(result))
+                }
+                Err(cause) => Some(Err(cause)),
+            };
+        }
         let scalar = |index| bindings.fact(&argument(index)?).copied();
         let common = memory.conditions.common();
         let entry = Evidence::new(requirements, &common);
         let possible = |path: &NormalReturn| {
+            if path.when.is_empty() {
+                return true;
+            }
             let mut inputs = Vec::new();
             for condition in &path.when {
                 if let Some(answer) = condition.selector.answer(&scalar, &entry) {
@@ -46,54 +79,84 @@ impl NormalEffects {
         let Some(second) = paths.next() else {
             return first.apply(memory, bindings, actuals, &argument, requirements, scope);
         };
-        let mut joined: Option<Storage> = None;
-        let mut returned = None;
-        let mut failure = None;
-        let mut opaque = false;
-        for path in [first, second].into_iter().chain(paths) {
-            let mut branch = memory.clone();
-            match path.apply(
-                &mut branch,
-                bindings,
-                actuals,
-                &argument,
-                requirements,
-                scope,
-            ) {
-                Some(Ok(result)) => {
-                    if let Some(previous) = &mut joined {
-                        if returned != result {
-                            returned = None;
-                        }
-                        let before = previous.clone();
-                        previous.join(&branch, Arrivals::new(&before, &branch));
-                    } else {
-                        returned = result;
-                        joined = Some(branch);
-                    }
-                }
-                Some(Err(cause)) => {
-                    if failure.is_none() || cause != ProgressFailure::Deadlock {
-                        failure = Some(cause);
-                    }
-                }
-                None => opaque = true,
+        match apply_joined_paths(
+            first,
+            second,
+            paths,
+            memory,
+            bindings,
+            actuals,
+            &argument,
+            requirements,
+            scope,
+        )? {
+            Ok((next, result)) => {
+                *memory = next;
+                Some(Ok(result))
             }
+            Err(cause) => Some(Err(cause)),
         }
-        if let Some(cause) = failure {
-            let cause = if cause == ProgressFailure::Deadlock && (joined.is_some() || opaque) {
-                ProgressFailure::Unproved
-            } else {
-                cause
-            };
-            return Some(Err(cause));
-        }
-        if opaque {
-            return None;
-        }
-        *memory = joined?;
-        Some(Ok(returned))
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_joined_paths<'a>(
+    first: &'a NormalReturn,
+    second: &'a NormalReturn,
+    rest: impl Iterator<Item = &'a NormalReturn>,
+    memory: &Storage,
+    bindings: &Bindings<'_>,
+    actuals: &[StructuralArgument],
+    argument: &impl Fn(usize) -> Option<ValueId>,
+    requirements: &[Proposition],
+    scope: ProgressScope,
+) -> Option<Result<(Storage, Option<ScalarFact>), ProgressFailure>> {
+    let mut joined: Option<Storage> = None;
+    let mut returned = None;
+    let mut failure = None;
+    let mut opaque = false;
+    for path in [first, second].into_iter().chain(rest) {
+        let mut branch = memory.clone();
+        match path.apply(
+            &mut branch,
+            bindings,
+            actuals,
+            argument,
+            requirements,
+            scope,
+        ) {
+            Some(Ok(result)) => {
+                if let Some(previous) = &mut joined {
+                    if returned != result {
+                        returned = None;
+                    }
+                    let before = previous.clone();
+                    previous.join(&branch, Arrivals::new(&before, &branch));
+                } else {
+                    returned = result;
+                    joined = Some(branch);
+                }
+            }
+            Some(Err(cause)) => {
+                if failure.is_none() || cause != ProgressFailure::Deadlock {
+                    failure = Some(cause);
+                }
+            }
+            None => opaque = true,
+        }
+    }
+    if let Some(cause) = failure {
+        let cause = if cause == ProgressFailure::Deadlock && (joined.is_some() || opaque) {
+            ProgressFailure::Unproved
+        } else {
+            cause
+        };
+        return Some(Err(cause));
+    }
+    if opaque {
+        return None;
+    }
+    Some(Ok((joined?, returned)))
 }
 
 impl NormalReturn {
