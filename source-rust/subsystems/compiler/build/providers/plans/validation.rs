@@ -474,40 +474,20 @@ impl fmt::Display for PlanValidationError<'_> {
 }
 
 pub(super) fn validate_against_schema(plan: &ProviderPlan) -> Vec<String> {
-    let mut errors = collect_candidate_errors(plan);
-    let trait_name = plan
-        .schema
-        .identity_text(plan.schema.declaration.trait_name);
-    for method in &plan.schema.declaration.methods {
-        let count = plan
-            .rows
-            .iter()
-            .filter(|row| plan.schema.row_binds_method(row, method, &plan.identities))
-            .count();
-        if count == 0
-            && !plan
-                .schema
-                .identity_text(method.requirement_identity)
-                .contains("$T")
-        {
-            errors.push(PlanValidationError::UnboundMethod {
-                plan: &plan.name,
-                trait_name,
-                method: &method.name,
-            });
-        }
-    }
-    errors.into_iter().map(|error| error.to_string()).collect()
-}
-
-pub(super) fn validate_candidate_against_schema(plan: &ProviderPlan) -> Vec<String> {
-    collect_candidate_errors(plan)
+    collect_plan_errors(plan, true)
         .into_iter()
         .map(|error| error.to_string())
         .collect()
 }
 
-fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>> {
+pub(super) fn validate_candidate_against_schema(plan: &ProviderPlan) -> Vec<String> {
+    collect_plan_errors(plan, false)
+        .into_iter()
+        .map(|error| error.to_string())
+        .collect()
+}
+
+fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanValidationError<'_>> {
     let mut errors = Vec::new();
     let trait_name = plan
         .schema
@@ -536,7 +516,19 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
     if trait_name.is_empty() {
         errors.push(PlanValidationError::EmptyBoundarySlotIdentity { plan: &plan.name });
     }
-    for (method_index, method) in plan.schema.declaration.methods.iter().enumerate() {
+    let methods = &plan.schema.declaration.methods;
+    let sorted_methods = if methods.len() > 8 {
+        let mut indexed: Vec<_> = methods
+            .iter()
+            .enumerate()
+            .map(|(index, method)| (method.requirement_identity, index))
+            .collect();
+        indexed.sort_unstable();
+        indexed
+    } else {
+        Vec::new()
+    };
+    for (method_index, method) in methods.iter().enumerate() {
         let context = || MethodContext {
             plan: &plan.name,
             trait_name,
@@ -561,16 +553,25 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
         }
         if !method.requirement_identity.is_valid() {
             errors.push(PlanValidationError::MissingRequirementIdentity(context()));
-        } else if let Some(previous_index) = plan.schema.declaration.methods[..method_index]
-            .iter()
-            .position(|previous| previous.requirement_identity == method.requirement_identity)
-        {
-            errors.push(PlanValidationError::DuplicateRequirementIdentity {
-                plan: &plan.name,
-                previous_index,
-                method_index,
-                identity: plan.schema.identity_text(method.requirement_identity),
-            });
+        } else {
+            let previous_index = if sorted_methods.is_empty() {
+                methods[..method_index].iter().position(|previous| {
+                    previous.requirement_identity == method.requirement_identity
+                })
+            } else {
+                let start =
+                    sorted_methods.partition_point(|&(req, _)| req < method.requirement_identity);
+                let first_index = sorted_methods[start].1;
+                (first_index < method_index).then_some(first_index)
+            };
+            if let Some(previous_index) = previous_index {
+                errors.push(PlanValidationError::DuplicateRequirementIdentity {
+                    plan: &plan.name,
+                    previous_index,
+                    method_index,
+                    identity: plan.schema.identity_text(method.requirement_identity),
+                });
+            }
         }
         if method.parameter_type_identities.len() != method.parameter_count {
             errors.push(PlanValidationError::ParameterTypeIdentityCountMismatch {
@@ -942,19 +943,78 @@ fn collect_candidate_errors(plan: &ProviderPlan) -> Vec<PlanValidationError<'_>>
             }
         }
     }
+    let mut bound_mask: u64 = 0;
+    let mut bound_overflow = if check_coverage && methods.len() > 64 {
+        vec![false; methods.len()]
+    } else {
+        Vec::new()
+    };
+    let schema_identities = &plan.schema.declaration.identities;
     for row in &plan.rows {
-        if !plan
-            .schema
-            .declaration
-            .methods
-            .iter()
-            .any(|method| plan.schema.row_binds_method(row, method, &plan.identities))
+        let mut matched = false;
+        if row.declared_requirement_identity.is_valid()
+            && let Some(req) =
+                schema_identities.id_at(plan.identities.text(row.declared_requirement_identity))
         {
+            if sorted_methods.is_empty() {
+                for (method_index, method) in methods.iter().enumerate() {
+                    if method.requirement_identity == req && row.method == method.name {
+                        matched = true;
+                        if check_coverage {
+                            if methods.len() <= 64 {
+                                bound_mask |= 1u64 << method_index;
+                            } else {
+                                bound_overflow[method_index] = true;
+                            }
+                        }
+                    }
+                }
+            } else {
+                let start = sorted_methods.partition_point(|&(id, _)| id < req);
+                for &(id, method_index) in &sorted_methods[start..] {
+                    if id != req {
+                        break;
+                    }
+                    if row.method == methods[method_index].name {
+                        matched = true;
+                        if check_coverage {
+                            if methods.len() <= 64 {
+                                bound_mask |= 1u64 << method_index;
+                            } else {
+                                bound_overflow[method_index] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !matched {
             errors.push(PlanValidationError::RowBindsUnknownMethod {
                 plan: &plan.name,
                 method: &row.method,
                 trait_name,
             });
+        }
+    }
+    if check_coverage {
+        for (method_index, method) in methods.iter().enumerate() {
+            let is_bound = if methods.len() <= 64 {
+                (bound_mask & (1u64 << method_index)) != 0
+            } else {
+                bound_overflow[method_index]
+            };
+            if !is_bound
+                && !plan
+                    .schema
+                    .identity_text(method.requirement_identity)
+                    .contains("$T")
+            {
+                errors.push(PlanValidationError::UnboundMethod {
+                    plan: &plan.name,
+                    trait_name,
+                    method: &method.name,
+                });
+            }
         }
     }
     errors

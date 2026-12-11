@@ -66,9 +66,7 @@ public machine calling_plan_agrees(
     a: @ServiceCallingPlan,
     b: @ServiceCallingPlan,
     agreement: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     match agreement == AGREE_PLAN_PROMISE {
         true -> |acc|::digest32_eq(@a.promise[..], @b.promise[..]),
         _ ->
@@ -85,7 +83,6 @@ machine method_list_contains(
     req: u32
 ) -> bool
     requires count <= methods.length
-    terminates?
 {
     scan(methods, count, req, 0u64)
 
@@ -96,9 +93,9 @@ machine method_list_contains(
         i: u64
     ) -> bool
         requires count <= methods.length && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match methods[i] == req {
                     true -> true,
@@ -115,7 +112,6 @@ machine prior_calling_has_abi(
     abi_key_hash: u64
 ) -> bool
     requires limit <= apps.length
-    terminates?
 {
     scan(apps, limit, abi_key_hash, 0u64)
 
@@ -126,9 +122,9 @@ machine prior_calling_has_abi(
         i: u64
     ) -> bool
         requires limit <= apps.length && i <= limit
-        terminates?
+        terminates by limit - i
     {
-        match i < limit {
+        transition i < limit {
             true ->
                 match apps[i].abi_key_hash == abi_key_hash {
                     true -> true,
@@ -141,9 +137,7 @@ machine prior_calling_has_abi(
 
 public machine schema_validate_calling_applications(
     table: @ServiceSchemaCallingTable
-) -> u8
-    terminates?
-{
+) -> u8 {
     match table.method_count <= MAX_METHODS && table.calling_count <= MAX_CALLING_APPS {
         false -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
         _ -> check_loop(table, table.method_count, table.calling_count, 0u64)
@@ -156,9 +150,9 @@ public machine schema_validate_calling_applications(
         i: u64
     ) -> u8
         requires m_count <= MAX_METHODS && c_count <= MAX_CALLING_APPS && i <= c_count
-        terminates?
+        terminates by c_count - i
     {
-        match i < c_count {
+        transition i < c_count {
             true -> {
                 let app: ServiceCallingApplication = table.calling_applications[i];
                 let req_known: bool = method_list_contains(@table.method_requirements[..], m_count, app.requirement);
@@ -190,9 +184,7 @@ public machine schema_calling_matches(
     right: @ServiceSchemaCallingTable,
     right_req: u32,
     agreement: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     // Empty fast-path mirrors the Rust optimization for schemas with no calling applications.
     match left.calling_count == 0u64 && right.calling_count == 0u64 {
         true -> true,
@@ -218,9 +210,9 @@ public machine schema_calling_matches(
         acc_n: u64
     ) -> u64
         requires count <= MAX_CALLING_APPS && i <= count && acc_n <= i
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true ->
                 match table.calling_applications[i].requirement == req {
                     true -> count_for_req(table, count, req, i + 1u64, acc_n + 1u64),
@@ -239,9 +231,9 @@ public machine schema_calling_matches(
         j: u64
     ) -> bool
         requires r_count <= MAX_CALLING_APPS && j <= r_count
-        terminates?
+        terminates by r_count - j
     {
-        match j < r_count {
+        transition j < r_count {
             true -> {
                 let cand: ServiceCallingApplication = right.calling_applications[j];
                 match cand.requirement == right_req && cand.abi_key_hash == target.abi_key_hash && calling_plan_agrees(@target.plan, @cand.plan, agreement) {
@@ -264,9 +256,9 @@ public machine schema_calling_matches(
         i: u64
     ) -> bool
         requires l_count <= MAX_CALLING_APPS && r_count <= MAX_CALLING_APPS && i <= l_count
-        terminates?
+        terminates by l_count - i
     {
-        match i < l_count {
+        transition i < l_count {
             true -> {
                 let app: ServiceCallingApplication = left.calling_applications[i];
                 match app.requirement == left_req {

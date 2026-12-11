@@ -100,9 +100,7 @@ public machine empty_short_text(
 
 public machine make_short_text(
     src: @[u8]
-) -> ShortText
-    terminates?
-{
+) -> ShortText {
     mutable bytes: [u8; 64];
     let n: u64 = match src.length <= MAX_SHORT_TEXT {
         true -> src.length,
@@ -118,7 +116,7 @@ public machine make_short_text(
         i: u64
     )
         requires n <= dst.length && n <= src.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -147,9 +145,7 @@ public machine some_digest32(
 public machine cmp_bytes(
     a: @[u8],
     b: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     let min_len: u64 = match a.length <= b.length {
         true -> a.length,
         _ -> b.length
@@ -163,7 +159,7 @@ public machine cmp_bytes(
         i: u64
     ) -> i8
         requires n <= a.length && n <= b.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -191,9 +187,7 @@ public machine cmp_bytes(
 public machine cmp_short_text(
     a: @ShortText,
     b: @ShortText
-) -> i8
-    terminates?
-{
+) -> i8 {
     let al: u64 = match a.len <= MAX_SHORT_TEXT {
         true -> a.len,
         _ -> MAX_SHORT_TEXT
@@ -208,9 +202,7 @@ public machine cmp_short_text(
 public machine cmp_optional_digest32(
     a: @OptionalDigest32,
     b: @OptionalDigest32
-) -> i8
-    terminates?
-{
+) -> i8 {
     match a.present {
         false ->
             match b.present {
@@ -232,7 +224,6 @@ machine cmp_lifetime_parts(
     b_len: u64
 ) -> i8
     requires a_len <= a.length && b_len <= b.length
-    terminates?
 {
     let min_len: u64 = match a_len <= b_len {
         true -> a_len,
@@ -249,7 +240,7 @@ machine cmp_lifetime_parts(
         i: u64
     ) -> i8
         requires a_len <= a.length && b_len <= b.length && n <= a_len && n <= b_len && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -278,9 +269,7 @@ machine cmp_lifetime_parts(
 public machine cmp_plan_row_canonical(
     a: @ProviderPlanRowRecord,
     b: @ProviderPlanRowRecord
-) -> i8
-    terminates?
-{
+) -> i8 {
     let c0: i8 = cmp_short_text(@a.method, @b.method);
     match c0 != CMP_EQUAL {
         true -> c0,
@@ -308,9 +297,7 @@ public machine cmp_plan_row_canonical(
 public machine same_selected_provider(
     a: @ProviderPlanRecord,
     b: @ProviderPlanRecord
-) -> bool
-    terminates?
-{
+) -> bool {
     let decl_eq: bool = a.has_provider_declaration == b.has_provider_declaration && (!a.has_provider_declaration || cmp_short_text(
         @a.provider_declaration,
         @b.provider_declaration
@@ -327,9 +314,7 @@ public machine selection_order_with_fingerprints(
     left_fingerprint: u64,
     b: @ProviderPlanRecord,
     right_fingerprint: u64
-) -> i8
-    terminates?
-{
+) -> i8 {
     let c0: i8 = cmp_short_text(@a.name, @b.name);
     match c0 != CMP_EQUAL {
         true -> c0,
@@ -496,7 +481,6 @@ machine sort_row_indices(
     order: @mutable [u64]
 )
     requires n <= rows.length && n <= order.length
-    terminates?
 {
     init_identity(order, n, 0u64);
     match n <= 1u64 || is_already_sorted(rows, n, 1u64) {
@@ -513,7 +497,7 @@ machine sort_row_indices(
         i: u64
     )
         requires n <= ord.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -530,7 +514,7 @@ machine sort_row_indices(
         i: u64
     ) -> bool
         requires n <= rs.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -549,7 +533,7 @@ machine sort_row_indices(
         i: u64
     )
         requires n <= rs.length && n <= ord.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -568,7 +552,7 @@ machine sort_row_indices(
         j: u64
     )
         requires j < ord.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -713,7 +697,7 @@ machine fnv_hex_digest32(
         i: u64
     )
         requires src.length == 32u64 && dst.length == 64u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
