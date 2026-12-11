@@ -94,6 +94,10 @@ impl Subject {
         parent: &Self,
         remap: impl Fn(Operand) -> Option<Operand>,
     ) -> Option<()> {
+        if parent.path.is_empty() && parent.indices.is_empty() && self.indices.is_empty() {
+            self.parameter = parent.parameter;
+            return Some(());
+        }
         let mut result = parent.clone();
         result.path.reserve(self.path.len());
         result.indices.reserve(self.indices.len());
@@ -156,6 +160,9 @@ impl Subjects {
         } else {
             (self.places.get(&place)?.clone(), path)
         };
+        if path.is_empty() {
+            return Some(subject);
+        }
         if path
             .iter()
             .all(|part| matches!(part, Segment::FixedIndex(_) | Segment::Field(_)))
@@ -167,6 +174,7 @@ impl Subjects {
             .structural_parameters
             .get(subject.parameter)?
             .structural_type;
+        subject.path.reserve(path.len());
         for segment in path {
             let part = match segment {
                 Segment::Field(_) | Segment::FixedIndex(_) => segment.clone(),

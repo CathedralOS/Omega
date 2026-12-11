@@ -1,0 +1,241 @@
+use spin_updates_and_orbits.omg as suo;
+use spin_cases_and_subjects.omg as scs;
+
+public trait SpinOrbitsAndSubjectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Exhaustive 3-bit execution oracle matching `orbit::tests::every_three_bit_signed_and_unsigned_retry_agrees_with_execution`.
+machine simulate_three_bit(
+    rmw_op: u64,
+    cond: |suo|::OrbitCondition,
+    step: u64,
+    cur: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    // Returns true if loop STUCK (never exits within 8 steps on a 3-bit word).
+    transition (fuel == 0u64) {
+        true -> true,
+        false -> {
+            transition (!|suo|::condition_matches_word(cond, cur)) {
+                true -> false,
+                false -> {
+                    let nxt: u64 = |suo|::rmw_step_word(rmw_op, 3u64, cur, step);
+                    simulate_three_bit(rmw_op, cond, step, nxt, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_seeds(
+    rmw_op: u64,
+    cond: |suo|::OrbitCondition,
+    step: u64,
+    seed: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> true,
+        false -> {
+            transition (seed < 8u64) {
+                false -> true,
+                true -> {
+                    let oracle_stuck: bool = simulate_three_bit(rmw_op, cond, step, seed, 9u64);
+                    let trip: |suo|::TripResult = |suo|::orbit_trip(rmw_op, cond, step, true, seed);
+                    let ok: bool = (oracle_stuck && trip.kind == |suo|::TRIP_STUCK) || (!oracle_stuck && (trip.kind == |suo|::TRIP_RETURNS_VALUE
+                        || trip.kind == |suo|::TRIP_RETURNS_UNKNOWN));
+                    transition (ok) {
+                        false -> false,
+                        true -> {
+                            verify_all_seeds(rmw_op, cond, step, seed + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_cell_updates_and_symbolic_facts()
+    satisfies SpinOrbitsAndSubjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let lit5: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 5u64 };
+    let lit7: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 7u64 };
+    let sym_a: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: false, val: 1u64 };
+    let sym_b: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: false, val: 2u64 };
+
+    // Symbolic CAS: prior == expected => replacement; expected == replacement => prior; BitOr(x, x) => x
+    let cas_hit: |suo|::FactOption = |suo|::next_scalar_fact(|suo|::CellUpdateFact { kind: |suo|::UPD_CAS, a: sym_a, b: sym_b }, sym_a);
+    assert_true(cas_hit.present && !cas_hit.fact.is_literal && cas_hit.fact.val == 2u64);
+
+    let cas_noop: |suo|::FactOption = |suo|::next_scalar_fact(|suo|::CellUpdateFact { kind: |suo|::UPD_CAS, a: sym_a, b: sym_a }, sym_b);
+    assert_true(cas_noop.present && !cas_noop.fact.is_literal && cas_noop.fact.val == 2u64);
+
+    let bitor_idem: |suo|::FactOption = |suo|::next_scalar_fact(|suo|::CellUpdateFact { kind: |suo|::UPD_BITOR, a: sym_a, b: lit5 }, sym_a);
+    assert_true(bitor_idem.present && !bitor_idem.fact.is_literal && bitor_idem.fact.val == 1u64);
+
+    // Concrete BitAnd(5, 7) => 5, BitOr(5, 2) => 7
+    let lit2: |suo|::ScalarFact = |suo|::ScalarFact { is_literal: true, val: 2u64 };
+    let and_res: |suo|::FactOption = |suo|::next_scalar_fact(|suo|::CellUpdateFact { kind: |suo|::UPD_BITAND, a: lit7, b: lit5 }, lit5);
+    assert_true(and_res.present && and_res.fact.is_literal && and_res.fact.val == 5u64);
+    let or_res: |suo|::FactOption = |suo|::next_scalar_fact(|suo|::CellUpdateFact { kind: |suo|::UPD_BITOR, a: lit2, b: lit5 }, lit5);
+    assert_true(or_res.present && or_res.fact.is_literal && or_res.fact.val == 7u64);
+}
+
+public machine test_three_bit_additive_and_xor_orbits_against_oracle()
+    satisfies SpinOrbitsAndSubjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsigned 3-bit: retry while (x & 7) != 3 with FetchAdd(2) -> even seeds stuck, odd seeds reach 3 and exit with post=5!
+    let c_ne3: |suo|::OrbitCondition = |suo|::OrbitCondition {
+        width: 3u64,
+        signed: false,
+        pivot: 3u64,
+        mask: 7u64,
+        order: |suo|::ORD_EQUAL,
+        positive: false
+    };
+    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_ne3, 2u64, 0u64, 9u64));
+    let t_odd: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_ADD, c_ne3, 2u64, true, 1u64);
+    assert_true(t_odd.kind == |suo|::TRIP_RETURNS_VALUE && t_odd.post_value == 5u64);
+    let t_even: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_ADD, c_ne3, 2u64, true, 0u64);
+    assert_true(t_even.kind == |suo|::TRIP_STUCK);
+    // With step=1 (all residues visited), unknown seed always exits with unique post = (3 + 1) & 7 = 4!
+    let t_step1: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_ADD, c_ne3, 1u64, false, 0u64);
+    assert_true(t_step1.kind == |suo|::TRIP_RETURNS_VALUE && t_step1.post_value == 4u64);
+
+    // Signed 3-bit (-4..3): retry while x < 0 (i.e. raw in 4..7) with FetchSub(2) and masked FetchAdd(3)
+    let c_s_lt0: |suo|::OrbitCondition = |suo|::OrbitCondition {
+        width: 3u64,
+        signed: true,
+        pivot: 0u64,
+        mask: 7u64,
+        order: |suo|::ORD_LESS,
+        positive: true
+    };
+    assert_true(verify_all_seeds(|suo|::RMW_SUB, c_s_lt0, 2u64, 0u64, 9u64));
+    assert_true(verify_all_seeds(|suo|::RMW_ADD, c_s_lt0, 3u64, 0u64, 9u64));
+    assert_true(verify_all_seeds(|suo|::RMW_XOR, c_s_lt0, 4u64, 0u64, 9u64));
+    // XOR with sign bit (4) on signed x < 0 always flips sign => unknown seed returns!
+    let t_xor_flip: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_XOR, c_s_lt0, 4u64, false, 0u64);
+    assert_true(t_xor_flip.kind == |suo|::TRIP_RETURNS_UNKNOWN);
+    // XOR with low bit (1) on signed x < 0 cannot flip sign => unknown seed undetermined (NONE)!
+    let t_xor_low: |suo|::TripResult = |suo|::orbit_trip(|suo|::RMW_XOR, c_s_lt0, 1u64, false, 0u64);
+    assert_true(t_xor_low.kind == |suo|::TRIP_NONE);
+}
+
+public machine test_atomic_case_payloads_and_subject_forwarding()
+    satisfies SpinOrbitsAndSubjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // atomic_attempt_payload_word rules
+    assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_EXCHANGED, |scs|::PAYLOAD_PROPOSED) == |scs|::WORD_PROPOSED);
+    assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_MISMATCHED, |scs|::PAYLOAD_OBSERVED) == |scs|::WORD_OBSERVED);
+    assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_EXCHANGED, |scs|::PAYLOAD_OBSERVED) == |scs|::WORD_EXPECTED);
+    assert_true(|scs|::atomic_attempt_payload_word(|scs|::OUTCOME_EXCHANGED, |scs|::PAYLOAD_DISPLACED) == |scs|::WORD_EXPECTED);
+
+    // subject_index_step rules
+    let s_zero: |scs|::IndexStepResult = |scs|::subject_index_step(true, 0u64, 0u64);
+    assert_true(!s_zero.ok);
+    let s_oob: |scs|::IndexStepResult = |scs|::subject_index_step(true, 4u64, 4u64);
+    assert_true(!s_oob.ok);
+    let s_lit: |scs|::IndexStepResult = |scs|::subject_index_step(true, 2u64, 4u64);
+    assert_true(s_lit.ok && s_lit.seg_kind == |scs|::SEG_FIXED_INDEX && s_lit.seg_val == 2u64 && !s_lit.retains_operand);
+    let s_sym: |scs|::IndexStepResult = |scs|::subject_index_step(false, 9u64, 4u64);
+    assert_true(s_sym.ok && s_sym.seg_kind == |scs|::SEG_FIXED_RANGE && s_sym.seg_val == 4u64 && s_sym.retains_operand && s_sym.retained_operand_id == 9u64);
+
+    let seg0: |scs|::SubjSeg = |scs|::SubjSeg { kind: |scs|::SEG_FIELD, val: 10u64 };
+    let seg_r: |scs|::SubjSeg = |scs|::SubjSeg { kind: |scs|::SEG_FIXED_RANGE, val: 4u64 };
+    let empty_seg: |scs|::SubjSeg = |scs|::SubjSeg { kind: |scs|::SEG_FIELD, val: 0u64 };
+
+    // Fast path: whole parent (param 3, path_len 0) + static callee (param 0, path [Field(10)])
+    let parent_whole: |scs|::SubjectSpec = |scs|::SubjectSpec {
+        parameter: 3u64,
+        path_len: 0u64,
+        p0: empty_seg,
+        p1: empty_seg,
+        p2: empty_seg,
+        p3: empty_seg,
+        index_len: 0u64,
+        i0_is_lit: false,
+        i0_val: 0u64,
+        i1_is_lit: false,
+        i1_val: 0u64
+    };
+    let callee_static: |scs|::SubjectSpec = |scs|::SubjectSpec {
+        parameter: 0u64,
+        path_len: 1u64,
+        p0: seg0,
+        p1: empty_seg,
+        p2: empty_seg,
+        p3: empty_seg,
+        index_len: 0u64,
+        i0_is_lit: false,
+        i0_val: 0u64,
+        i1_is_lit: false,
+        i1_val: 0u64
+    };
+    let rl_dummy: [bool; 2] = [false, false];
+    let rv_dummy: [u64; 2] = [0u64, 0u64];
+    let f_fast: |scs|::ForwardResult = |scs|::subject_forwarded(callee_static, parent_whole, @rl_dummy, @rv_dummy);
+    assert_true(f_fast.ok && f_fast.fast_path && f_fast.subject.parameter == 3u64 && f_fast.subject.path_len == 1u64);
+
+    // General path: callee has FixedRange(4) remapped to literal 2 -> collapses to FixedIndex(2) with index_len == 0!
+    let parent_proj: |scs|::SubjectSpec = |scs|::SubjectSpec {
+        parameter: 1u64,
+        path_len: 1u64,
+        p0: seg0,
+        p1: empty_seg,
+        p2: empty_seg,
+        p3: empty_seg,
+        index_len: 0u64,
+        i0_is_lit: false,
+        i0_val: 0u64,
+        i1_is_lit: false,
+        i1_val: 0u64
+    };
+    let callee_dyn: |scs|::SubjectSpec = |scs|::SubjectSpec {
+        parameter: 0u64,
+        path_len: 1u64,
+        p0: seg_r,
+        p1: empty_seg,
+        p2: empty_seg,
+        p3: empty_seg,
+        index_len: 1u64,
+        i0_is_lit: false,
+        i0_val: 7u64,
+        i1_is_lit: false,
+        i1_val: 0u64
+    };
+    let rl_fold: [bool; 2] = [true, false];
+    let rv_fold: [u64; 2] = [2u64, 0u64];
+    let f_fold: |scs|::ForwardResult = |scs|::subject_forwarded(callee_dyn, parent_proj, @rl_fold, @rv_fold);
+    assert_true(f_fold.ok && !f_fold.fast_path && f_fold.subject.path_len == 2u64);
+    assert_true(f_fold.subject.p1.kind == |scs|::SEG_FIXED_INDEX && f_fold.subject.p1.val == 2u64 && f_fold.subject.index_len == 0u64);
+}

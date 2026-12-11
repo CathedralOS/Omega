@@ -152,9 +152,10 @@ impl View {
         // greatest ranks matter. Across residues the same is true of the
         // unknown low bits.
         let lowest = (fixed ^ self.sign) & !(free | unknown);
-        let blocked = |minimum| self.blocks_rank(minimum) && self.blocks_rank(minimum | free);
+        let blocked =
+            |minimum| self.blocks_rank(minimum) && (free == 0 || self.blocks_rank(minimum | free));
         let first = blocked(lowest);
-        (first == blocked(lowest | unknown)).then_some(first)
+        (unknown == 0 || first == blocked(lowest | unknown)).then_some(first)
     }
 
     /// With an unknown seed each XOR orbit pairs two projections that

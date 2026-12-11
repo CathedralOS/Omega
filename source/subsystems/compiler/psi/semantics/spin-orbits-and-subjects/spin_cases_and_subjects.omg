@@ -1,0 +1,375 @@
+// 1:1 Omega port of `storage/synchronization/spin/{cases.rs, subject.rs}`:
+// - `atomic_attempt_payload_word`: maps CompareExchangeOnce outcome
+//   (Exchanged/Mismatched) and payload role (Proposed/Observed/Displaced)
+//   into the reconstructed case field word.
+// - `subject_index_step`: validates extent > 0, folds literal indices
+//   < extent to FixedIndex, and maps symbolic indices to FixedRange(0..extent).
+// - `subject_forwarded`: re-roots a callee Subject under a caller's parent
+//   Subject, including the zero-copy fast path when parent is whole and
+//   callee has no dynamic indices (matching our Rust backport).
+
+public const OUTCOME_EXCHANGED: u64 = 0u64;
+public const OUTCOME_MISMATCHED: u64 = 1u64;
+
+public const PAYLOAD_PROPOSED: u64 = 0u64;
+public const PAYLOAD_OBSERVED: u64 = 1u64;
+public const PAYLOAD_DISPLACED: u64 = 2u64;
+
+public const WORD_OBSERVED: u64 = 0u64;
+public const WORD_EXPECTED: u64 = 1u64;
+public const WORD_PROPOSED: u64 = 2u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_FIXED_RANGE: u64 = 2u64;
+
+public data IndexStepResult [copy] {
+    ok: bool;
+    seg_kind: u64;
+    // FixedIndex -> index; FixedRange -> extent
+    seg_val: u64;
+    retains_operand: bool;
+    retained_operand_id: u64;
+}
+
+public data SubjSeg [copy] {
+    kind: u64;
+    val: u64;
+}
+
+public data SubjectSpec [copy] {
+    parameter: u64;
+    path_len: u64;
+    p0: SubjSeg;
+    p1: SubjSeg;
+    p2: SubjSeg;
+    p3: SubjSeg;
+    index_len: u64;
+    i0_is_lit: bool;
+    i0_val: u64;
+    i1_is_lit: bool;
+    i1_val: u64;
+}
+
+public data ForwardResult [copy] {
+    ok: bool;
+    fast_path: bool;
+    subject: SubjectSpec;
+}
+
+public machine atomic_attempt_payload_word(
+    outcome: u64,
+    payload: u64
+) -> u64 {
+    transition (payload == PAYLOAD_PROPOSED) {
+        true -> WORD_PROPOSED,
+        false -> {
+            transition (payload == PAYLOAD_OBSERVED && outcome == OUTCOME_MISMATCHED) {
+                true -> WORD_OBSERVED,
+                false -> WORD_EXPECTED
+            }
+        }
+    }
+}
+
+public machine subject_index_step(
+    is_literal: bool,
+    val: u64,
+    extent: u64
+) -> IndexStepResult {
+    transition (extent == 0u64) {
+        true -> {
+            IndexStepResult {
+                ok: false,
+                seg_kind: SEG_FIELD,
+                seg_val: 0u64,
+                retains_operand: false,
+                retained_operand_id: 0u64
+            }
+        },
+        false -> {
+            transition (is_literal) {
+                true -> {
+                    transition (val < extent) {
+                        true -> {
+                            IndexStepResult {
+                                ok: true,
+                                seg_kind: SEG_FIXED_INDEX,
+                                seg_val: val,
+                                retains_operand: false,
+                                retained_operand_id: 0u64
+                            }
+                        },
+                        false -> {
+                            IndexStepResult {
+                                ok: false,
+                                seg_kind: SEG_FIELD,
+                                seg_val: 0u64,
+                                retains_operand: false,
+                                retained_operand_id: 0u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    IndexStepResult {
+                        ok: true,
+                        seg_kind: SEG_FIXED_RANGE,
+                        seg_val: extent,
+                        retains_operand: true,
+                        retained_operand_id: val
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine get_seg(
+    s: SubjectSpec,
+    pos: u64
+) -> SubjSeg {
+    transition (pos == 0u64) {
+        true -> s.p0,
+        false -> {
+            transition (pos == 1u64) {
+                true -> s.p1,
+                false -> {
+                    transition (pos == 2u64) {
+                        true -> s.p2,
+                        false -> s.p3
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_seg(
+    s: SubjectSpec,
+    seg: SubjSeg
+) -> SubjectSpec {
+    transition (s.path_len == 0u64) {
+        true -> {
+            SubjectSpec {
+                parameter: s.parameter,
+                path_len: 1u64,
+                p0: seg,
+                p1: s.p1,
+                p2: s.p2,
+                p3: s.p3,
+                index_len: s.index_len,
+                i0_is_lit: s.i0_is_lit,
+                i0_val: s.i0_val,
+                i1_is_lit: s.i1_is_lit,
+                i1_val: s.i1_val
+            }
+        },
+        false -> {
+            transition (s.path_len == 1u64) {
+                true -> {
+                    SubjectSpec {
+                        parameter: s.parameter,
+                        path_len: 2u64,
+                        p0: s.p0,
+                        p1: seg,
+                        p2: s.p2,
+                        p3: s.p3,
+                        index_len: s.index_len,
+                        i0_is_lit: s.i0_is_lit,
+                        i0_val: s.i0_val,
+                        i1_is_lit: s.i1_is_lit,
+                        i1_val: s.i1_val
+                    }
+                },
+                false -> {
+                    transition (s.path_len == 2u64) {
+                        true -> {
+                            SubjectSpec {
+                                parameter: s.parameter,
+                                path_len: 3u64,
+                                p0: s.p0,
+                                p1: s.p1,
+                                p2: seg,
+                                p3: s.p3,
+                                index_len: s.index_len,
+                                i0_is_lit: s.i0_is_lit,
+                                i0_val: s.i0_val,
+                                i1_is_lit: s.i1_is_lit,
+                                i1_val: s.i1_val
+                            }
+                        },
+                        false -> {
+                            SubjectSpec {
+                                parameter: s.parameter,
+                                path_len: 4u64,
+                                p0: s.p0,
+                                p1: s.p1,
+                                p2: s.p2,
+                                p3: seg,
+                                index_len: s.index_len,
+                                i0_is_lit: s.i0_is_lit,
+                                i0_val: s.i0_val,
+                                i1_is_lit: s.i1_is_lit,
+                                i1_val: s.i1_val
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_idx(
+    s: SubjectSpec,
+    op_id: u64
+) -> SubjectSpec {
+    transition (s.index_len == 0u64) {
+        true -> {
+            SubjectSpec {
+                parameter: s.parameter,
+                path_len: s.path_len,
+                p0: s.p0,
+                p1: s.p1,
+                p2: s.p2,
+                p3: s.p3,
+                index_len: 1u64,
+                i0_is_lit: false,
+                i0_val: op_id,
+                i1_is_lit: s.i1_is_lit,
+                i1_val: s.i1_val
+            }
+        },
+        false -> {
+            SubjectSpec {
+                parameter: s.parameter,
+                path_len: s.path_len,
+                p0: s.p0,
+                p1: s.p1,
+                p2: s.p2,
+                p3: s.p3,
+                index_len: 2u64,
+                i0_is_lit: s.i0_is_lit,
+                i0_val: s.i0_val,
+                i1_is_lit: false,
+                i1_val: op_id
+            }
+        }
+    }
+}
+
+machine forward_loop(
+    callee: SubjectSpec,
+    acc: SubjectSpec,
+    pos: u64,
+    idx_cursor: u64,
+    remap_is_lit: @[bool; 2],
+    remap_val: @[u64; 2],
+    fuel: u64
+) -> ForwardResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            ForwardResult { ok: false, fast_path: false, subject: acc }
+        },
+        false -> {
+            transition (pos < callee.path_len && pos < 4u64) {
+                false -> {
+                    ForwardResult { ok: true, fast_path: false, subject: acc }
+                },
+                true -> {
+                    transition (acc.path_len >= 4u64) {
+                        true -> {
+                            ForwardResult { ok: false, fast_path: false, subject: acc }
+                        },
+                        false -> {
+                            let seg: SubjSeg = get_seg(callee, pos);
+                            transition (seg.kind == SEG_FIXED_RANGE) {
+                                false -> {
+                                    let next_acc: SubjectSpec = push_seg(acc, seg);
+                                    forward_loop(callee, next_acc, pos + 1u64, idx_cursor, remap_is_lit, remap_val, fuel - 1u64)
+                                },
+                                true -> {
+                                    transition (idx_cursor < callee.index_len && idx_cursor < 2u64) {
+                                        false -> {
+                                            ForwardResult { ok: false, fast_path: false, subject: acc }
+                                        },
+                                        true -> {
+                                            let is_lit: bool = remap_is_lit[idx_cursor];
+                                            let val: u64 = remap_val[idx_cursor];
+                                            let step: IndexStepResult = subject_index_step(is_lit, val, seg.val);
+                                            transition (!step.ok) {
+                                                true -> {
+                                                    ForwardResult { ok: false, fast_path: false, subject: acc }
+                                                },
+                                                false -> {
+                                                    let s1: SubjectSpec = push_seg(acc, SubjSeg { kind: step.seg_kind, val: step.seg_val });
+                                                    transition (step.retains_operand) {
+                                                        true -> {
+                                                            transition (s1.index_len >= 2u64) {
+                                                                true -> {
+                                                                    ForwardResult { ok: false, fast_path: false, subject: s1 }
+                                                                },
+                                                                false -> {
+                                                                    let s2: SubjectSpec = push_idx(s1, step.retained_operand_id);
+                                                                    forward_loop(
+                                                                        callee,
+                                                                        s2,
+                                                                        pos + 1u64,
+                                                                        idx_cursor + 1u64,
+                                                                        remap_is_lit,
+                                                                        remap_val,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            forward_loop(callee, s1, pos + 1u64, idx_cursor + 1u64, remap_is_lit, remap_val, fuel - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine subject_forwarded(
+    callee: SubjectSpec,
+    parent: SubjectSpec,
+    remap_is_lit: @[bool; 2],
+    remap_val: @[u64; 2]
+) -> ForwardResult {
+    // Zero-copy fast path matching Rust backport: whole parent & static callee path.
+    transition (parent.path_len == 0u64 && parent.index_len == 0u64 && callee.index_len == 0u64) {
+        true -> {
+            let rerooted: SubjectSpec = SubjectSpec {
+                parameter: parent.parameter,
+                path_len: callee.path_len,
+                p0: callee.p0,
+                p1: callee.p1,
+                p2: callee.p2,
+                p3: callee.p3,
+                index_len: 0u64,
+                i0_is_lit: false,
+                i0_val: 0u64,
+                i1_is_lit: false,
+                i1_val: 0u64
+            };
+            ForwardResult { ok: true, fast_path: true, subject: rerooted }
+        },
+        false -> {
+            forward_loop(callee, parent, 0u64, 0u64, remap_is_lit, remap_val, 5u64)
+        }
+    }
+}
