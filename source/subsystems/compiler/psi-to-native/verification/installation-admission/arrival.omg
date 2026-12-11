@@ -140,7 +140,7 @@ machine update_peaks_for_slot_iter(
     peaks: @mutable [u64]
 )
     requires entries.length <= peaks.length && idx <= entries.length
-    terminates?
+    terminates by entries.length - idx
 {
     transition (idx >= entries.length) {
         true -> {
@@ -169,7 +169,7 @@ machine find_or_alloc_slot_iter(
     idx: u64
 ) -> u64
     requires idx <= 4u64
-    terminates?
+    terminates by 4u64 - idx
 {
     transition (idx >= 4u64) {
         true -> 4u64,
@@ -205,7 +205,6 @@ machine evaluate_history(
     root_peak: u64
 ) -> EvalHistoryOutcome
     requires entries.length <= peaks.length && hist_len <= 3u64
-    terminates?
 {
     let zero_slot: OccupancySlot = OccupancySlot {
         used: false,
@@ -250,7 +249,7 @@ machine apply_history_steps_iter(
     slots: @mutable [OccupancySlot; 4]
 ) -> u32
     requires hist_len <= 3u64 && step <= hist_len
-    terminates?
+    terminates by hist_len - step
 {
     transition (step >= hist_len) {
         true -> ARRIVAL_OK,
@@ -344,7 +343,7 @@ machine update_all_slot_peaks_iter(
     root_peak: u64
 ) -> u64
     requires entries.length <= peaks.length && slot_idx <= 4u64
-    terminates?
+    terminates by 4u64 - slot_idx
 {
     transition (slot_idx >= 4u64) {
         true -> root_peak,
@@ -371,7 +370,7 @@ machine find_vector_iter(
     idx: u64
 ) -> u64
     requires idx <= entries.length
-    terminates?
+    terminates by entries.length - idx
 {
     transition (idx >= entries.length) {
         true -> 18446744073709551615u64,
@@ -389,7 +388,7 @@ machine clear_seen_iter(
     idx: u64
 )
     requires idx <= 256u64
-    terminates?
+    terminates by 256u64 - idx
 {
     transition (idx >= 256u64) {
         true -> {
@@ -407,7 +406,7 @@ machine clear_peaks_iter(
     idx: u64
 )
     requires len <= 64u64 && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -425,7 +424,7 @@ machine check_vectors_iter(
     seen: @mutable [bool; 256]
 ) -> u32
     requires idx <= entries.length
-    terminates?
+    terminates by entries.length - idx
 {
     transition (idx >= entries.length) {
         true -> ARRIVAL_OK,
@@ -452,7 +451,7 @@ machine check_arch_exceptions_iter(
     idx: u64
 ) -> bool
     requires idx <= 32u64
-    terminates?
+    terminates by 32u64 - idx
 {
     transition (idx >= 32u64) {
         true -> true,
@@ -476,7 +475,6 @@ machine run_nmi_branch(
     prev: EvalHistoryOutcome
 ) -> EvalHistoryOutcome
     requires entries.length <= peaks.length
-    terminates?
 {
     transition (!has_nmi) {
         true -> prev,
@@ -504,7 +502,6 @@ machine run_histories_for_first(
     root_peak: u64
 ) -> EvalHistoryOutcome
     requires entries.length <= peaks.length && first < entries.length
-    terminates?
 {
     let h1: [u64; 3] = [first, 0u64, 0u64];
     let r1: EvalHistoryOutcome = evaluate_history(entries, @h1, 1u64, peaks, root_peak);
@@ -541,7 +538,7 @@ machine run_all_histories_iter(
     root_peak: u64
 ) -> EvalHistoryOutcome
     requires entries.length <= peaks.length && first <= entries.length
-    terminates?
+    terminates by entries.length - first
 {
     transition (first >= entries.length) {
         true -> EvalHistoryOutcome { status: ARRIVAL_OK, root_peak: root_peak },
@@ -563,7 +560,7 @@ machine apply_results_to_reqs_iter(
     reqs: @mutable [|grd|::InstalledStackRequirement]
 )
     requires entries.length <= peaks.length && entries.length == reqs.length && idx <= entries.length
-    terminates?
+    terminates by entries.length - idx
 {
     transition (idx >= entries.length) {
         true -> {
@@ -582,7 +579,7 @@ machine any_req_has_arrival_iter(
     idx: u64
 ) -> bool
     requires idx <= reqs.length
-    terminates?
+    terminates by reqs.length - idx
 {
     transition (idx >= reqs.length) {
         true -> false,
@@ -601,9 +598,7 @@ public machine compose_arrival_domains(
     requirements: @mutable [|grd|::InstalledStackRequirement],
     physical_root: PhysicalStackRoot,
     scratch: @mutable ArrivalComposeScratch
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition (scope.fatal_count == 0u64) {
         true -> {
             let any_arr: bool = any_req_has_arrival_iter(requirements, 0u64);

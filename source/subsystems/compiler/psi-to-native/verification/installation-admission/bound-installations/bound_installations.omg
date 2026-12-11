@@ -104,9 +104,7 @@ public machine is_acknowledgement_application(
     inst: BoundInterruptInstallation,
     ack_entries: @[BoundAcknowledgementInterruptEntry],
     application: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match inst.acknowledgement_application == application {
         true -> true,
         _ -> scan(ack_entries, application, 0u64)
@@ -118,7 +116,7 @@ public machine is_acknowledgement_application(
         i: u64
     ) -> bool
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true ->
@@ -136,9 +134,7 @@ public machine find_unique_installation(
     installations: @[BoundInterruptInstallation],
     machine_id: u64,
     operation_id: u64
-) -> |cb|::OptU64
-    terminates?
-{
+) -> |cb|::OptU64 {
     scan(installations, machine_id, operation_id, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -150,7 +146,7 @@ public machine find_unique_installation(
         found_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->
@@ -178,9 +174,7 @@ public machine collect_installation_entries_sorted(
     machine_id: u64,
     operation_id: u64,
     out: @mutable [BoundInterruptEntry]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let count: u64 = gather(entries, machine_id, operation_id, out, 0u64, 0u64);
     match count <= 1u64 || count > out.length {
         true -> count,
@@ -204,7 +198,7 @@ public machine collect_installation_entries_sorted(
     ) -> u64
         requires i <= src.length
         requires w <= dst.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true ->
@@ -229,7 +223,7 @@ public machine collect_installation_entries_sorted(
     ) -> bool
         requires xs.length >= 2u64
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length - 1u64 {
             true ->
@@ -246,7 +240,7 @@ public machine collect_installation_entries_sorted(
         i: u64
     )
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true -> {
@@ -262,7 +256,7 @@ public machine collect_installation_entries_sorted(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true ->
@@ -290,9 +284,7 @@ public machine require_helper(
     machine_id: u64,
     operation_id: u64,
     kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match kind == INTERRUPT_OP_INSTALL {
         true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
         _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
@@ -309,7 +301,7 @@ public machine require_helper(
     ) -> u8
         requires i <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->
@@ -340,9 +332,7 @@ public machine find_unique_stack_requirement(
     machine_id: u64,
     operation_id: u64,
     placement_index: u64
-) -> |cb|::OptU64
-    terminates?
-{
+) -> |cb|::OptU64 {
     scan(reqs, machine_id, operation_id, placement_index, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -355,7 +345,7 @@ public machine find_unique_stack_requirement(
         found_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->

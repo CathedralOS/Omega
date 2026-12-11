@@ -60,7 +60,7 @@ machine check_uncomposed_iter(
     idx: u64
 ) -> u32
     requires actual.length == expected.length && idx <= actual.length
-    terminates?
+    terminates by actual.length - idx
 {
     transition (idx >= actual.length) {
         true -> AUTH_OK,
@@ -88,7 +88,7 @@ machine check_exact_reqs_iter(
     idx: u64
 ) -> bool
     requires actual.length == expected.length && idx <= actual.length
-    terminates?
+    terminates by actual.length - idx
 {
     transition (idx >= actual.length) {
         true -> true,
@@ -108,9 +108,7 @@ public machine verify_bound_installation_authority(
     expected: @[|grd|::InstalledStackRequirement],
     actual: @[|grd|::InstalledStackRequirement],
     root: |arr|::PhysicalStackRoot
-) -> AuthorityVerifyOutcome
-    terminates?
-{
+) -> AuthorityVerifyOutcome {
     let zero_auth: BoundInstallationAuthority = BoundInstallationAuthority {
         program: resources_program,
         physical_program_identity: 0u64,

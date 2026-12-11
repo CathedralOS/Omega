@@ -115,9 +115,7 @@ public machine is_interrupt_delivery(
 
 public machine digest_is_zero(
     digest: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(digest, 0u64)
 
     machine scan(
@@ -125,7 +123,7 @@ public machine digest_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -157,20 +155,22 @@ public machine validate_provenance_range(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match start <= end && end <= bytes.length {
         true -> validate_provenance_slice(@bytes[start..end]),
         _ -> DESC_ERR_SPAN_OOB
     }
 }
 
+data Utf8Step [copy] {
+    status: u8;
+    advance: u64;
+    non_ws: bool;
+}
+
 public machine validate_provenance_slice(
     slice: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match slice.length == 0u64 {
         true -> DESC_ERR_PROVENANCE_EMPTY_OR_BLANK,
         _ ->
@@ -186,10 +186,27 @@ public machine validate_provenance_slice(
         has_non_ws: bool
     ) -> u8
         requires slice.length <= 4096u64 && pos <= slice.length
-        terminates?
+        terminates by slice.length - pos
     {
         transition pos < slice.length {
-            true -> step(slice, pos, has_non_ws),
+            true -> {
+                let res: Utf8Step = step(slice, pos, has_non_ws);
+                transition res.status == DESC_OK {
+                    true -> {
+                        transition res.advance >= 1u64 && res.advance <= slice.length - pos {
+                            true -> {
+                                let next_pos: u64 = pos + res.advance;
+                                transition (slice.length - next_pos) < (slice.length - pos) {
+                                    true -> scan(slice, next_pos, res.non_ws),
+                                    _ -> DESC_ERR_INVALID_UTF8
+                                }
+                            },
+                            _ -> DESC_ERR_INVALID_UTF8
+                        }
+                    },
+                    _ -> res.status
+                }
+            },
             _ ->
                 match has_non_ws {
                     true -> DESC_OK,
@@ -202,18 +219,21 @@ public machine validate_provenance_slice(
         slice: @[u8],
         pos: u64,
         has_non_ws: bool
-    ) -> u8
+    ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length
-        terminates?
     {
         let b0: u8 = slice[pos];
         match b0 < 0x80u8 {
             true ->
                 match b0 < 0x20u8 || b0 == 0x7fu8 {
-                    true -> DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                    true -> Utf8Step {
+                            status: DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                            advance: 0u64,
+                            non_ws: has_non_ws
+                        },
                     _ -> {
                         let non_ws: bool = has_non_ws || (b0 != 0x20u8);
-                        scan(slice, pos + 1u64, non_ws)
+                        Utf8Step { status: DESC_OK, advance: 1u64, non_ws: non_ws }
                     }
                 },
             _ -> step_utf8(slice, pos, b0, has_non_ws)
@@ -225,9 +245,8 @@ public machine validate_provenance_slice(
         pos: u64,
         b0: u8,
         has_non_ws: bool
-    ) -> u8
+    ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length
-        terminates?
     {
         match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
             true -> step_utf8_2(slice, pos, b0, has_non_ws),
@@ -237,7 +256,11 @@ public machine validate_provenance_slice(
                     _ ->
                         match b0 >= 0xf0u8 && b0 <= 0xf4u8 {
                             true -> step_utf8_4(slice, pos, b0, has_non_ws),
-                            _ -> DESC_ERR_INVALID_UTF8
+                            _ -> Utf8Step {
+                                    status: DESC_ERR_INVALID_UTF8,
+                                    advance: 0u64,
+                                    non_ws: has_non_ws
+                                }
                         }
                 }
         }
@@ -248,9 +271,8 @@ public machine validate_provenance_slice(
         pos: u64,
         b0: u8,
         has_non_ws: bool
-    ) -> u8
+    ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length
-        terminates?
     {
         match pos + 1u64 < slice.length {
             true -> {
@@ -259,17 +281,29 @@ public machine validate_provenance_slice(
                     true -> {
                         let cp: u32 = (((b0 & 0x1fu8) as u32) << 6u8) | ((b1 & 0x3fu8) as u32);
                         match is_unicode_control(cp) {
-                            true -> DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                            true -> Utf8Step {
+                                    status: DESC_ERR_PROVENANCE_CONTROL_CHAR,
+                                    advance: 0u64,
+                                    non_ws: has_non_ws
+                                },
                             _ -> {
                                 let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
-                                scan(slice, pos + 2u64, non_ws)
+                                Utf8Step { status: DESC_OK, advance: 2u64, non_ws: non_ws }
                             }
                         }
                     },
-                    _ -> DESC_ERR_INVALID_UTF8
+                    _ -> Utf8Step {
+                            status: DESC_ERR_INVALID_UTF8,
+                            advance: 0u64,
+                            non_ws: has_non_ws
+                        }
                 }
             },
-            _ -> DESC_ERR_INVALID_UTF8
+            _ -> Utf8Step {
+                    status: DESC_ERR_INVALID_UTF8,
+                    advance: 0u64,
+                    non_ws: has_non_ws
+                }
         }
     }
 
@@ -278,9 +312,8 @@ public machine validate_provenance_slice(
         pos: u64,
         b0: u8,
         has_non_ws: bool
-    ) -> u8
+    ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length
-        terminates?
     {
         match pos + 2u64 < slice.length {
             true -> {
@@ -298,12 +331,20 @@ public machine validate_provenance_slice(
                     true -> {
                         let cp: u32 = (((b0 & 0x0fu8) as u32) << 12u8) | (((b1 & 0x3fu8) as u32) << 6u8) | ((b2 & 0x3fu8) as u32);
                         let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
-                        scan(slice, pos + 3u64, non_ws)
+                        Utf8Step { status: DESC_OK, advance: 3u64, non_ws: non_ws }
                     },
-                    _ -> DESC_ERR_INVALID_UTF8
+                    _ -> Utf8Step {
+                            status: DESC_ERR_INVALID_UTF8,
+                            advance: 0u64,
+                            non_ws: has_non_ws
+                        }
                 }
             },
-            _ -> DESC_ERR_INVALID_UTF8
+            _ -> Utf8Step {
+                    status: DESC_ERR_INVALID_UTF8,
+                    advance: 0u64,
+                    non_ws: has_non_ws
+                }
         }
     }
 
@@ -312,9 +353,8 @@ public machine validate_provenance_slice(
         pos: u64,
         b0: u8,
         has_non_ws: bool
-    ) -> u8
+    ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length
-        terminates?
     {
         match pos + 3u64 < slice.length {
             true -> {
@@ -330,11 +370,19 @@ public machine validate_provenance_slice(
                         }
                 };
                 match valid_b1 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8 {
-                    true -> scan(slice, pos + 4u64, true),
-                    _ -> DESC_ERR_INVALID_UTF8
+                    true -> Utf8Step { status: DESC_OK, advance: 4u64, non_ws: true },
+                    _ -> Utf8Step {
+                            status: DESC_ERR_INVALID_UTF8,
+                            advance: 0u64,
+                            non_ws: has_non_ws
+                        }
                 }
             },
-            _ -> DESC_ERR_INVALID_UTF8
+            _ -> Utf8Step {
+                    status: DESC_ERR_INVALID_UTF8,
+                    advance: 0u64,
+                    non_ws: has_non_ws
+                }
         }
     }
 }
@@ -343,9 +391,7 @@ public machine validate_description_slices(
     digest: @[u8; 32],
     source: @[u8],
     caller: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match digest_is_zero(digest) {
         true -> DESC_ERR_ZERO_DIGEST,
         _ -> {
@@ -362,9 +408,7 @@ public machine validate_assumption_in_arena(
     row: @InstallationEnvironmentAssumption,
     arena: @[u8],
     host_fallback: |tp|::NativeTarget
-) -> u8
-    terminates?
-{
+) -> u8 {
     match row.condition_tag {
         0u8 -> validate_fields(row, arena),
         1u8 -> {
@@ -385,9 +429,7 @@ public machine validate_assumption_in_arena(
     machine validate_fields(
         row: @InstallationEnvironmentAssumption,
         arena: @[u8]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         match digest_is_zero(@row.environment_description_sha256) {
             true -> DESC_ERR_ZERO_DIGEST,
             _ -> {
