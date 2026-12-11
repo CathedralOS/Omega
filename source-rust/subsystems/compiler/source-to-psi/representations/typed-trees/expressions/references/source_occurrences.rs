@@ -686,15 +686,16 @@ pub fn authored_type_occurrences(
     program: &TypedTrees,
     owners: &[SymbolHandle],
 ) -> Vec<TypeOccurrence> {
-    let mut requested = crate::storage::HandleSet::new();
-    let mut ancestors = crate::storage::HandleSet::new();
+    let mut requested = crate::storage::HandleSet::<symbols::Symbol>::new();
+    let mut ancestors = Vec::new();
     let mut descriptions = Vec::new();
-    let mut description_owners = crate::storage::HandleSet::new();
+    let mut description_owners = crate::storage::HandleSet::<symbols::Symbol>::new();
+    let mut scope = Vec::new();
     for &owner in owners {
         if !owner.is_valid() || requested.contains(&owner) {
             continue;
         }
-        let mut scope = Vec::new();
+        scope.clear();
         let mut current = owner;
         while current.is_valid() && !scope.contains(&current) {
             scope.push(current);
@@ -719,7 +720,7 @@ pub fn authored_type_occurrences(
             continue;
         }
         requested.insert(owner);
-        ancestors.extend(scope);
+        ancestors.extend_from_slice(&scope);
         if let Some((symbol, description)) = selected
             && description_owners.insert(symbol)
         {
