@@ -1019,6 +1019,123 @@ public machine test_callable_policy_and_crash_route_guards(
     };
     let callables_bad: [|pcv|::CallablePolicyRow; 1] = [c_bad_susp];
     assert_true(|pcv|::validate_callable_policy(7u64, @callables_bad[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT);
+
+    // PrivateChecked callable with CheckedBody and InternalInferred crash interface -> PUB_OK.
+    let c_private_checked: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {
+        identity_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        identity_owner_pkg: 7u64,
+        identity_id: 101u64,
+        role: |bv|::CALLABLE_ROLE_PRIVATE_CHECKED,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        has_declared_reach: false,
+        declared_reach_start: 0u64,
+        declared_reach_len: 0u64,
+        has_checked_body_reach: true,
+        realized_reach_start: 0u64,
+        realized_reach_len: 2u64,
+        concrete_reach_start: 2u64,
+        concrete_reach_len: 1u64,
+        dep_concrete_start: 2u64,
+        dep_concrete_len: 1u64,
+        has_declared_sync_invocations: false,
+        has_declared_may_suspend: false,
+        declared_may_suspend: false,
+        checked_may_suspend: false,
+        has_declared_may_block: false,
+        declared_may_block: false,
+        checked_may_block: false,
+        has_declared_termination: false,
+        unresolved_install_reach_len: 0u64,
+        req_realization_len: 0u64,
+        cap_flow_start: 2u64,
+        cap_flow_len: 1u64,
+        reach_cap_flow_start: 0u64,
+        reach_cap_flow_len: 2u64,
+        crash_interface: |pcv|::CRASH_IFACE_INTERNAL_INFERRED,
+        crash_inferred_kind: |pcv|::CRASH_INFERRED_COMPLETE,
+        crash_route_start: 0u64,
+        crash_route_len: 0u64
+    };
+    let callables_private_checked: [|pcv|::CallablePolicyRow; 1] = [c_private_checked];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_private_checked[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_OK);
+
+    // PrivateChecked callable without CheckedBody supply -> PUB_ERR_ROLE_SUPPLY_MISMATCH.
+    let c_private_checked_bad_supply: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {
+        identity_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        identity_owner_pkg: 7u64,
+        identity_id: 102u64,
+        role: |bv|::CALLABLE_ROLE_PRIVATE_CHECKED,
+        supply: |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION,
+        has_declared_reach: false,
+        declared_reach_start: 0u64,
+        declared_reach_len: 0u64,
+        has_checked_body_reach: false,
+        realized_reach_start: 0u64,
+        realized_reach_len: 0u64,
+        concrete_reach_start: 0u64,
+        concrete_reach_len: 0u64,
+        dep_concrete_start: 0u64,
+        dep_concrete_len: 0u64,
+        has_declared_sync_invocations: false,
+        has_declared_may_suspend: false,
+        declared_may_suspend: false,
+        checked_may_suspend: false,
+        has_declared_may_block: false,
+        declared_may_block: false,
+        checked_may_block: false,
+        has_declared_termination: false,
+        unresolved_install_reach_len: 0u64,
+        req_realization_len: 0u64,
+        cap_flow_start: 0u64,
+        cap_flow_len: 0u64,
+        reach_cap_flow_start: 0u64,
+        reach_cap_flow_len: 0u64,
+        crash_interface: |pcv|::CRASH_IFACE_PUBLISHED_CEILING,
+        crash_inferred_kind: |pcv|::CRASH_INFERRED_ABSENT,
+        crash_route_start: 0u64,
+        crash_route_len: 0u64
+    };
+    let callables_private_checked_bad_supply: [|pcv|::CallablePolicyRow; 1] = [c_private_checked_bad_supply];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_private_checked_bad_supply[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_ROLE_SUPPLY_MISMATCH);
+
+    // Public callable cannot use InternalInferred crash interface -> PUB_ERR_CRASH_INTERFACE_OWNER.
+    let c_public_internal_crash: |pcv|::CallablePolicyRow = |pcv|::CallablePolicyRow {
+        identity_owner_kind: |bv|::OWNER_KIND_PACKAGE,
+        identity_owner_pkg: 7u64,
+        identity_id: 103u64,
+        role: |bv|::CALLABLE_ROLE_PUBLIC,
+        supply: |bv|::CALLABLE_SUPPLY_CHECKED_BODY,
+        has_declared_reach: true,
+        declared_reach_start: 0u64,
+        declared_reach_len: 2u64,
+        has_checked_body_reach: true,
+        realized_reach_start: 0u64,
+        realized_reach_len: 2u64,
+        concrete_reach_start: 2u64,
+        concrete_reach_len: 1u64,
+        dep_concrete_start: 2u64,
+        dep_concrete_len: 1u64,
+        has_declared_sync_invocations: true,
+        has_declared_may_suspend: true,
+        declared_may_suspend: false,
+        checked_may_suspend: false,
+        has_declared_may_block: true,
+        declared_may_block: false,
+        checked_may_block: false,
+        has_declared_termination: true,
+        unresolved_install_reach_len: 0u64,
+        req_realization_len: 0u64,
+        cap_flow_start: 2u64,
+        cap_flow_len: 1u64,
+        reach_cap_flow_start: 0u64,
+        reach_cap_flow_len: 2u64,
+        crash_interface: |pcv|::CRASH_IFACE_INTERNAL_INFERRED,
+        crash_inferred_kind: |pcv|::CRASH_INFERRED_COMPLETE,
+        crash_route_start: 0u64,
+        crash_route_len: 0u64
+    };
+    let callables_public_internal_crash: [|pcv|::CallablePolicyRow; 1] = [c_public_internal_crash];
+    assert_true(|pcv|::validate_callable_policy(7u64, @callables_public_internal_crash[..], @svc_pool[..], @flow_pool[..], @routes_ok[..], @guards_ok[..]) == |pcv|::PUB_ERR_CRASH_INTERFACE_OWNER);
 }
 
 public machine test_public_data_domains_and_trait_requirement_surface(

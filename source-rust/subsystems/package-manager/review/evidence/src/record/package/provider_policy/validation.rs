@@ -3,7 +3,7 @@ use super::binding_validation::matches_owner;
 use crate::record::PackagePolicyProviderPlan;
 use crate::record::PackagePolicySelectedProviders;
 use crate::record::package::callable_policy::validation::service_set;
-use crate::record::validation::{ordered, ordered_by};
+use crate::record::validation::{is_sorted_subset, ordered, ordered_by};
 use std::cmp::Ordering;
 
 fn is_normalized_lifetime_partition(partition: &[u32]) -> bool {
@@ -152,11 +152,7 @@ impl PackagePolicySelectedProviders {
                     for declarations in [&reach.upper_bound, &reach.resolved] {
                         service_set(declarations)?;
                     }
-                    if reach
-                        .resolved
-                        .iter()
-                        .any(|actual| reach.upper_bound.binary_search(actual).is_err())
-                    {
+                    if !is_sorted_subset(&reach.resolved, &reach.upper_bound) {
                         return Err("provider installation reach exceeds its upper bound");
                     }
                 }
