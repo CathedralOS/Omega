@@ -76,14 +76,28 @@ fn preserve_live_units_inner(
         .chain(store_clobbers)
         .copied()
         .collect();
-    if all_clobbers.is_empty()
-        || !(0..function.blocks.len()).any(|block_index| {
-            function
-                .blocks
-                .block_implicit_units_and_fixed_views(block_index)
-                .is_some_and(|(units, _)| units.iter().any(|unit| all_clobbers.contains(unit)))
-        })
-    {
+    if all_clobbers.is_empty() {
+        return Ok(());
+    }
+    let clobber_mask = all_clobbers.iter().all(|u| (u.0 as usize) < 128).then(|| {
+        all_clobbers
+            .iter()
+            .fold(0u128, |mask, &u| mask | (1u128 << u.0))
+    });
+    let any_clobber_used = (0..function.blocks.len()).any(|block_index| {
+        if let Some(mask) = clobber_mask
+            && let Some((implicit_mask, _, _, _, has_high_units, _)) =
+                function.blocks.block_unit_masks(block_index)
+            && !has_high_units
+        {
+            return (implicit_mask & mask) != 0;
+        }
+        function
+            .blocks
+            .block_implicit_units_and_fixed_views(block_index)
+            .is_some_and(|(units, _)| units.iter().any(|unit| all_clobbers.contains(unit)))
+    });
+    if !any_clobber_used {
         return Ok(());
     }
     let mut needed_blocks = vec![false; function.blocks.len()];
@@ -143,12 +157,25 @@ fn preserve_live_units_inner(
             StoragePosition::BlockStart => &block.unit_live_in,
             StoragePosition::AfterInstruction(instruction)
             | StoragePosition::AfterUseDef { instruction, .. } => {
-                &block
-                    .instructions
-                    .iter()
-                    .find(|row| row.instruction == instruction)
-                    .ok_or(RuntimeSpillError::SourceMismatch)?
-                    .unit_live_out
+                let row = function
+                    .blocks
+                    .instruction_index_in_block(definition.block_index, instruction)
+                    .and_then(|idx| block.instructions.get(idx))
+                    .filter(|row| row.instruction == instruction)
+                    .or_else(|| {
+                        block
+                            .instructions
+                            .last()
+                            .filter(|row| row.instruction == instruction)
+                    })
+                    .or_else(|| {
+                        block
+                            .instructions
+                            .iter()
+                            .find(|row| row.instruction == instruction)
+                    })
+                    .ok_or(RuntimeSpillError::SourceMismatch)?;
+                &row.unit_live_out
             }
         };
         if store_clobbers.iter().any(|unit| live.contains(unit)) {
