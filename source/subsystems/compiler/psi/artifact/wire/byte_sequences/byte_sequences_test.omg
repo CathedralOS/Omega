@@ -1,0 +1,182 @@
+use byte_sequences.omg as bs;
+
+public trait ByteSequencesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_view_and_seq_field_stores()
+    satisfies ByteSequencesTests::run
+    crashes? Trap
+{
+    require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, true, true, false, false, true) == |bs|::ERR_OK);
+    require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 1u64, true, true, false, false, true) == |bs|::ERR_VIEW_STORE_UNIT_DISTINCT);
+    require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, false, false, true, true, true) == |bs|::ERR_OK);
+    require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, false, false, false, true, true) == |bs|::ERR_VIEW_STORE_NOT_SHARED_SLOT);
+    require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, true, true, false, false, false) == |bs|::ERR_VIEW_STORE_SOURCE_CARRIER);
+
+    let subslice_store: |bs|::ByteSeqStoreSpec = |bs|::ByteSeqStoreSpec {
+        is_unit_result: true,
+        has_reference_or_owned_carrier: true,
+        has_arrival_param: false,
+        arrival_access: |bs|::ACCESS_MUTABLE_BORROW,
+        arrival_multiplicity: |bs|::MULT_AFFINE,
+        arrival_has_quals: false,
+        is_static_store_path: true,
+        dest_has_entry_claims: false,
+        source_has_entry_claims: false,
+        field_is_non_erased_bounded_owned: true,
+        source_exists: true,
+        source_kind: |bs|::SOURCE_KIND_OP_RESULT,
+        source_param_unrestricted_clean: false,
+        source_param_access: |bs|::ACCESS_SHARED_BORROW,
+        source_param_quals_empty: true,
+        source_param_byte_preds_ok: false,
+        producer_count: 1u32,
+        producer_is_subslice_or_concat: true,
+        producer_is_concat: false,
+        producer_is_owned_call: false,
+        producer_result_valid: true,
+        producer_result_quals_empty: true,
+        source_carrier_kind: |bs|::CARRIER_BORROWED_VIEW,
+        has_exact_u64_len_op: true
+    };
+    let concat_store: |bs|::ByteSeqStoreSpec = |bs|::ByteSeqStoreSpec {
+        is_unit_result: true,
+        has_reference_or_owned_carrier: true,
+        has_arrival_param: false,
+        arrival_access: |bs|::ACCESS_MUTABLE_BORROW,
+        arrival_multiplicity: |bs|::MULT_AFFINE,
+        arrival_has_quals: false,
+        is_static_store_path: true,
+        dest_has_entry_claims: false,
+        source_has_entry_claims: false,
+        field_is_non_erased_bounded_owned: true,
+        source_exists: true,
+        source_kind: |bs|::SOURCE_KIND_OP_RESULT,
+        source_param_unrestricted_clean: false,
+        source_param_access: |bs|::ACCESS_SHARED_BORROW,
+        source_param_quals_empty: true,
+        source_param_byte_preds_ok: false,
+        producer_count: 1u32,
+        producer_is_subslice_or_concat: true,
+        producer_is_concat: true,
+        producer_is_owned_call: false,
+        producer_result_valid: true,
+        producer_result_quals_empty: true,
+        source_carrier_kind: |bs|::CARRIER_BOUNDED_OWNED,
+        has_exact_u64_len_op: true
+    };
+    let dup_producer_store: |bs|::ByteSeqStoreSpec = |bs|::ByteSeqStoreSpec {
+        is_unit_result: true,
+        has_reference_or_owned_carrier: true,
+        has_arrival_param: false,
+        arrival_access: |bs|::ACCESS_MUTABLE_BORROW,
+        arrival_multiplicity: |bs|::MULT_AFFINE,
+        arrival_has_quals: false,
+        is_static_store_path: true,
+        dest_has_entry_claims: false,
+        source_has_entry_claims: false,
+        field_is_non_erased_bounded_owned: true,
+        source_exists: true,
+        source_kind: |bs|::SOURCE_KIND_OP_RESULT,
+        source_param_unrestricted_clean: false,
+        source_param_access: |bs|::ACCESS_SHARED_BORROW,
+        source_param_quals_empty: true,
+        source_param_byte_preds_ok: false,
+        producer_count: 2u32,
+        producer_is_subslice_or_concat: true,
+        producer_is_concat: false,
+        producer_is_owned_call: false,
+        producer_result_valid: true,
+        producer_result_quals_empty: true,
+        source_carrier_kind: |bs|::CARRIER_BORROWED_VIEW,
+        has_exact_u64_len_op: true
+    };
+    require_true(|bs|::validate_structural_byte_sequence_field_store(subslice_store) == |bs|::ERR_OK);
+    require_true(|bs|::validate_structural_byte_sequence_field_store(concat_store) == |bs|::ERR_OK);
+    require_true(|bs|::validate_structural_byte_sequence_field_store(dup_producer_store) == |bs|::ERR_SEQ_STORE_SOURCE_PRODUCER);
+}
+
+public machine test_subslice_length_read_and_write()
+    satisfies ByteSequencesTests::run
+    crashes? Trap
+{
+    require_true(|bs|::validate_byte_sequence_subslice(
+        true,
+        |bs|::MULT_AFFINE,
+        true,
+        true,
+        |bs|::ACCESS_SHARED_BORROW,
+        true,
+        10u64,
+        20u64,
+        |bs|::CARRIER_BORROWED_VIEW,
+        true,
+        true
+    ) == |bs|::ERR_OK);
+    require_true(|bs|::validate_byte_sequence_subslice(
+        true,
+        |bs|::MULT_LINEAR,
+        true,
+        true,
+        |bs|::ACCESS_SHARED_BORROW,
+        true,
+        10u64,
+        20u64,
+        |bs|::CARRIER_BORROWED_VIEW,
+        true,
+        true
+    ) == |bs|::ERR_SUBSLICE_RESULT);
+    require_true(|bs|::validate_byte_sequence_subslice(
+        true,
+        |bs|::MULT_AFFINE,
+        true,
+        true,
+        |bs|::ACCESS_SHARED_BORROW,
+        true,
+        10u64,
+        20u64,
+        |bs|::CARRIER_BOUNDED_OWNED,
+        true,
+        true
+    ) == |bs|::ERR_DESC_INVALID_TYPE);
+    require_true(|bs|::validate_byte_sequence_subslice(
+        true,
+        |bs|::MULT_AFFINE,
+        true,
+        true,
+        |bs|::ACCESS_WRITE_ONLY_BORROW,
+        true,
+        10u64,
+        20u64,
+        |bs|::CARRIER_BORROWED_VIEW,
+        true,
+        true
+    ) == |bs|::ERR_DESC_READABLE);
+
+    require_true(|bs|::validate_byte_sequence_length(true, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_FIXED_BYTE_ARRAY) == |bs|::ERR_OK);
+    require_true(|bs|::validate_byte_sequence_length(false, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_FIXED_BYTE_ARRAY) == |bs|::ERR_LEN_RESULT_U64);
+
+    require_true(|bs|::validate_byte_sequence_read(true, true, 8u16, true, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_BOUNDED_OWNED) == |bs|::ERR_OK);
+    require_true(|bs|::validate_byte_sequence_read(true, true, 16u16, true, |bs|::ACCESS_SHARED_BORROW, true, 10u64, 20u64, |bs|::CARRIER_BOUNDED_OWNED) == |bs|::ERR_READ_RESULT_SCALAR);
+
+    require_true(|bs|::validate_byte_sequence_write(true, |bs|::ACCESS_MUTABLE_BORROW, true, |bs|::CARRIER_BORROWED_VIEW) == |bs|::ERR_OK);
+    require_true(|bs|::validate_byte_sequence_write(true, |bs|::ACCESS_SHARED_BORROW, true, |bs|::CARRIER_BORROWED_VIEW) == |bs|::ERR_WRITE_MUTABLE);
+    require_true(|bs|::validate_byte_sequence_write(true, |bs|::ACCESS_OWNED, true, |bs|::CARRIER_FIXED_BYTE_ARRAY) == |bs|::ERR_DESC_INVALID_TYPE);
+}

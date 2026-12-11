@@ -1,0 +1,335 @@
+// Pure Omega port of PSI wire byte-sequence storage foundation validators:
+// byte-view field store, byte-sequence field store, byte-sequence subslice
+// (reusing `(root, selected)` from `validate_byte_descriptor_source`),
+// length, read, write, and byte-descriptor source checks.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/byte_sequences.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_VIEW_STORE_UNIT_DISTINCT: u32 = 1u32;
+public const ERR_VIEW_STORE_NOT_SHARED_SLOT: u32 = 2u32;
+public const ERR_VIEW_STORE_SOURCE_CARRIER: u32 = 3u32;
+public const ERR_SEQ_STORE_UNIT: u32 = 4u32;
+public const ERR_SEQ_STORE_DEST_ARRIVAL: u32 = 5u32;
+public const ERR_SEQ_STORE_DEST_CUSTODY: u32 = 6u32;
+public const ERR_SEQ_STORE_NOT_BOUNDED_FIELD: u32 = 7u32;
+public const ERR_SEQ_STORE_SOURCE_UNKNOWN: u32 = 8u32;
+public const ERR_SEQ_STORE_SOURCE_PARAM: u32 = 9u32;
+public const ERR_SEQ_STORE_SOURCE_NO_PRODUCER: u32 = 10u32;
+public const ERR_SEQ_STORE_SOURCE_PRODUCER: u32 = 11u32;
+public const ERR_SEQ_STORE_SOURCE_KIND: u32 = 12u32;
+public const ERR_SEQ_STORE_SOURCE_OR_LEN: u32 = 13u32;
+public const ERR_SUBSLICE_RESULT: u32 = 14u32;
+public const ERR_SUBSLICE_NO_PERMISSION: u32 = 15u32;
+public const ERR_SUBSLICE_REBORROW: u32 = 16u32;
+public const ERR_LEN_RESULT_U64: u32 = 17u32;
+public const ERR_READ_RESULT_SCALAR: u32 = 18u32;
+public const ERR_WRITE_UNIT: u32 = 19u32;
+public const ERR_WRITE_MUTABLE: u32 = 20u32;
+public const ERR_DESC_READABLE: u32 = 21u32;
+public const ERR_DESC_NO_SOURCE: u32 = 22u32;
+public const ERR_DESC_INVALID_TYPE: u32 = 23u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const SOURCE_KIND_LITERAL: u32 = 0u32;
+public const SOURCE_KIND_PARAM: u32 = 1u32;
+public const SOURCE_KIND_OP_RESULT: u32 = 2u32;
+public const SOURCE_KIND_OTHER: u32 = 3u32;
+
+public const CARRIER_OTHER: u32 = 0u32;
+public const CARRIER_BORROWED_VIEW: u32 = 1u32;
+public const CARRIER_BOUNDED_OWNED: u32 = 2u32;
+public const CARRIER_FIXED_BYTE_ARRAY: u32 = 3u32;
+
+public data DescriptorResolution [copy] {
+    code: u32;
+    root_type: u64;
+    selected_type: u64;
+}
+
+public data ByteSeqStoreSpec [copy] {
+    is_unit_result: bool;
+    has_reference_or_owned_carrier: bool;
+    has_arrival_param: bool;
+    arrival_access: u32;
+    arrival_multiplicity: u32;
+    arrival_has_quals: bool;
+    is_static_store_path: bool;
+    dest_has_entry_claims: bool;
+    source_has_entry_claims: bool;
+    field_is_non_erased_bounded_owned: bool;
+    source_exists: bool;
+    source_kind: u32;
+    source_param_unrestricted_clean: bool;
+    source_param_access: u32;
+    source_param_quals_empty: bool;
+    source_param_byte_preds_ok: bool;
+    producer_count: u32;
+    producer_is_subslice_or_concat: bool;
+    producer_is_concat: bool;
+    producer_is_owned_call: bool;
+    producer_result_valid: bool;
+    producer_result_quals_empty: bool;
+    source_carrier_kind: u32;
+    has_exact_u64_len_op: bool;
+}
+
+public machine validate_byte_descriptor_source(
+    source_access: u32,
+    has_root: bool,
+    root_type: u64,
+    selected_type: u64,
+    selected_carrier_kind: u32,
+    borrowed_only: bool
+) -> DescriptorResolution {
+    match source_access == ACCESS_WRITE_ONLY_BORROW {
+        true -> DescriptorResolution {
+                code: ERR_DESC_READABLE,
+                root_type: 0u64,
+                selected_type: 0u64
+            },
+        false ->
+            match !has_root {
+                true -> DescriptorResolution {
+                        code: ERR_DESC_NO_SOURCE,
+                        root_type: 0u64,
+                        selected_type: 0u64
+                    },
+                false -> {
+                    let ok_carrier: bool = selected_carrier_kind == CARRIER_BORROWED_VIEW || (!borrowed_only && (selected_carrier_kind == CARRIER_BOUNDED_OWNED
+                        || selected_carrier_kind == CARRIER_FIXED_BYTE_ARRAY));
+                    match ok_carrier {
+                        true -> DescriptorResolution {
+                                code: ERR_OK,
+                                root_type: root_type,
+                                selected_type: selected_type
+                            },
+                        false -> DescriptorResolution {
+                                code: ERR_DESC_INVALID_TYPE,
+                                root_type: 0u64,
+                                selected_type: 0u64
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_structural_byte_view_field_store(
+    is_unit_result: bool,
+    destination: u64,
+    source: u64,
+    has_field: bool,
+    field_is_shared_view: bool,
+    path_empty: bool,
+    home_is_shared_or_unmarked_view: bool,
+    source_is_borrowed_byte_view: bool
+) -> u32 {
+    match !is_unit_result || destination == source {
+        true -> ERR_VIEW_STORE_UNIT_DISTINCT,
+        false -> {
+            let view_slot: bool = match has_field {
+                true -> field_is_shared_view,
+                false -> path_empty && home_is_shared_or_unmarked_view
+            };
+            match !view_slot {
+                true -> ERR_VIEW_STORE_NOT_SHARED_SLOT,
+                false ->
+                    match source_is_borrowed_byte_view {
+                        true -> ERR_OK,
+                        false -> ERR_VIEW_STORE_SOURCE_CARRIER
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_structural_byte_sequence_field_store(
+    spec: ByteSeqStoreSpec
+) -> u32 {
+    match !spec.is_unit_result {
+        true -> ERR_SEQ_STORE_UNIT,
+        false -> {
+            let dest_res: u32 = match spec.has_reference_or_owned_carrier {
+                true -> ERR_OK,
+                false ->
+                    match !spec.has_arrival_param {
+                        true -> ERR_SEQ_STORE_DEST_ARRIVAL,
+                        false ->
+                            match (spec.arrival_access != ACCESS_MUTABLE_BORROW && spec.arrival_access != ACCESS_WRITE_ONLY_BORROW) || spec.arrival_multiplicity == MULT_LINEAR
+                                    || spec.arrival_has_quals {
+                                true -> ERR_SEQ_STORE_DEST_CUSTODY,
+                                false -> ERR_OK
+                            }
+                    }
+            };
+            match dest_res != ERR_OK {
+                true -> dest_res,
+                false ->
+                    match !spec.is_static_store_path || spec.dest_has_entry_claims || spec.source_has_entry_claims {
+                        true -> ERR_SEQ_STORE_DEST_CUSTODY,
+                        false ->
+                            match !spec.field_is_non_erased_bounded_owned {
+                                true -> ERR_SEQ_STORE_NOT_BOUNDED_FIELD,
+                                false ->
+                                    match !spec.source_exists {
+                                        true -> ERR_SEQ_STORE_SOURCE_UNKNOWN,
+                                        false -> check_source(spec)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine check_carrier_and_len(
+        spec: ByteSeqStoreSpec,
+        owned_source: bool
+    ) -> u32 {
+        let carrier_ok: bool = match spec.source_carrier_kind == CARRIER_BORROWED_VIEW {
+            true -> !owned_source,
+            false ->
+                match spec.source_carrier_kind == CARRIER_BOUNDED_OWNED {
+                    true -> owned_source,
+                    false -> false
+                }
+        };
+        match carrier_ok && spec.has_exact_u64_len_op {
+            true -> ERR_OK,
+            false -> ERR_SEQ_STORE_SOURCE_OR_LEN
+        }
+    }
+
+    machine check_source(
+        spec: ByteSeqStoreSpec
+    ) -> u32 {
+        match spec.source_kind == SOURCE_KIND_LITERAL {
+            true -> check_carrier_and_len(spec, false),
+            false ->
+                match spec.source_kind == SOURCE_KIND_PARAM {
+                    true -> {
+                        let shared_ok: bool = spec.source_param_access == ACCESS_SHARED_BORROW && spec.source_param_quals_empty;
+                        let owned_ok: bool = spec.source_param_access == ACCESS_OWNED && spec.source_param_byte_preds_ok;
+                        match !spec.source_param_unrestricted_clean || !(shared_ok || owned_ok) {
+                            true -> ERR_SEQ_STORE_SOURCE_PARAM,
+                            false -> check_carrier_and_len(spec, spec.source_param_access == ACCESS_OWNED)
+                        }
+                    },
+                    false ->
+                        match spec.source_kind == SOURCE_KIND_OP_RESULT {
+                            true ->
+                                match spec.producer_count == 0u32 {
+                                    true -> ERR_SEQ_STORE_SOURCE_NO_PRODUCER,
+                                    false -> {
+                                        let owned_call: bool = !spec.producer_is_subslice_or_concat && spec.producer_is_owned_call;
+                                        let kind_ok: bool = owned_call || spec.producer_is_subslice_or_concat;
+                                        let quals_ok: bool = owned_call || spec.producer_result_quals_empty;
+                                        match spec.producer_count > 1u32 || !kind_ok || !spec.producer_result_valid || !quals_ok {
+                                            true -> ERR_SEQ_STORE_SOURCE_PRODUCER,
+                                            false -> check_carrier_and_len(spec, owned_call || spec.producer_is_concat)
+                                        }
+                                    }
+                                },
+                            false -> ERR_SEQ_STORE_SOURCE_KIND
+                        }
+                }
+        }
+    }
+}
+
+public machine validate_byte_sequence_subslice(
+    has_structural_result: bool,
+    result_multiplicity: u32,
+    result_clean_and_fresh: bool,
+    result_is_borrowed_view: bool,
+    source_access: u32,
+    has_root: bool,
+    root_type: u64,
+    selected_type: u64,
+    selected_carrier_kind: u32,
+    has_result_access: bool,
+    reborrow_matches: bool
+) -> u32 {
+    match !has_structural_result || result_multiplicity == MULT_LINEAR || !result_clean_and_fresh || !result_is_borrowed_view {
+        true -> ERR_SUBSLICE_RESULT,
+        false -> {
+            let resolved: DescriptorResolution = validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, true);
+            match resolved.code != ERR_OK {
+                true -> resolved.code,
+                false ->
+                    match !has_result_access {
+                        true -> ERR_SUBSLICE_NO_PERMISSION,
+                        false ->
+                            match reborrow_matches {
+                                true -> ERR_OK,
+                                false -> ERR_SUBSLICE_REBORROW
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_byte_sequence_length(
+    result_is_u64: bool,
+    source_access: u32,
+    has_root: bool,
+    root_type: u64,
+    selected_type: u64,
+    selected_carrier_kind: u32
+) -> u32 {
+    match !result_is_u64 {
+        true -> ERR_LEN_RESULT_U64,
+        false -> validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, false).code
+    }
+}
+
+public machine validate_byte_sequence_read(
+    has_scalar_result: bool,
+    is_unsigned_non_addr: bool,
+    bits: u16,
+    quals_empty: bool,
+    source_access: u32,
+    has_root: bool,
+    root_type: u64,
+    selected_type: u64,
+    selected_carrier_kind: u32
+) -> u32 {
+    let valid_bits: bool = bits == 8u16 || bits == 32u16 || bits == 64u16;
+    match !has_scalar_result || !is_unsigned_non_addr || !valid_bits || !quals_empty {
+        true -> ERR_READ_RESULT_SCALAR,
+        false -> validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, false).code
+    }
+}
+
+public machine validate_byte_sequence_write(
+    is_unit_result: bool,
+    dest_access: u32,
+    has_root: bool,
+    selected_carrier_kind: u32
+) -> u32 {
+    match !is_unit_result {
+        true -> ERR_WRITE_UNIT,
+        false ->
+            match dest_access != ACCESS_MUTABLE_BORROW && dest_access != ACCESS_OWNED {
+                true -> ERR_WRITE_MUTABLE,
+                false ->
+                    match !has_root {
+                        true -> ERR_DESC_NO_SOURCE,
+                        false ->
+                            match selected_carrier_kind == CARRIER_BORROWED_VIEW || selected_carrier_kind == CARRIER_BOUNDED_OWNED {
+                                true -> ERR_OK,
+                                false -> ERR_DESC_INVALID_TYPE
+                            }
+                    }
+            }
+    }
+}

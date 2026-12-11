@@ -1,0 +1,8 @@
+use byte_sequences_test.omg as bstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_byte_sequences" };
+    _ = builder.tests.group::<|bstest|::ByteSequencesTests::run>();
+}
