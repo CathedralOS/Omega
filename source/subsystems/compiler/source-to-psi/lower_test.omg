@@ -2239,6 +2239,26 @@ machine lower_selected_extent_expression(
     require_true(lower_plain(narrow, prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
 }
 
+machine lower_selected_array_element_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let rows: @[u8] = "machine count() -> u64 { 3u64 } data Item { tag: u8; value: u32; } data Row { values: [Item;count()]; } const SIZE:u64 = size_of::<Row>(); machine correct() -> u64 ensures result == 24u64 { SIZE } machine wrong() -> u64 ensures result == 3u64 { SIZE }";
+    require_true(|index|::scan_file(rows, ts, prog));
+    require_true(lower_plain(rows, prog, mono, 5, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(rows, prog, mono, 6, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable checker));
+    let nested: @[u8] = "machine count() -> u64 { 3u64 } data Item { part: [u16;count()]; } data Row { values: [Item;count()]; } const SIZE:u64 = size_of::<Row>(); machine correct() -> u64 ensures result == 18u64 { SIZE }";
+    require_true(|index|::scan_file(nested, ts, prog));
+    require_true(lower_plain(nested, prog, mono, 5, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+}
+
 machine lower_contract_nested_fixed_extent(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
