@@ -1,0 +1,214 @@
+public data HandleRef [copy] {
+    generation: u32;
+    arena_index: u32;
+}
+
+public data RosterSpan [copy] {
+    generation: u32;
+    start_index: u32;
+    live_len: u32;
+}
+
+public data OffsetQuery [copy] {
+    found: bool;
+    position: u32;
+}
+
+public data MemberKind [copy] {
+    case Field;
+    case Variant;
+}
+
+public data MemberIndexKey [copy] {
+    kind: MemberKind;
+    symbol: u32;
+    payload_gen: u32;
+    payload_start: u32;
+    payload_count: u32;
+}
+
+public data MemberReindexPlan [copy] {
+    reindex_field_symbol: bool;
+    reindex_variant_symbol: bool;
+    reindex_payload: bool;
+}
+
+public machine roster_offset(
+    roster: RosterSpan,
+    handle: HandleRef
+) -> OffsetQuery {
+    match roster.live_len == 0u32 {
+        true -> OffsetQuery { found: false, position: 0u32 },
+        false ->
+            match handle.generation == roster.generation {
+                false -> OffsetQuery { found: false, position: 0u32 },
+                true ->
+                    match handle.arena_index >= roster.start_index {
+                        false -> OffsetQuery { found: false, position: 0u32 },
+                        true -> {
+                            let rel: u32 = handle.arena_index - roster.start_index;
+                            match rel < roster.live_len {
+                                true -> OffsetQuery { found: true, position: rel },
+                                false -> OffsetQuery { found: false, position: 0u32 }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine first_position_loop(
+    handles: @[HandleRef],
+    roster: RosterSpan,
+    idx: u64
+) -> OffsetQuery
+    requires idx <= handles.length
+    terminates by handles.length - idx
+{
+    match idx == handles.length {
+        true -> OffsetQuery { found: false, position: 0u32 },
+        false -> {
+            let probe: OffsetQuery = roster_offset(roster, handles[idx]);
+            match probe.found {
+                true -> probe,
+                false -> first_position_loop(handles, roster, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine first_position_in_roster(
+    handles: @[HandleRef],
+    roster: RosterSpan
+) -> OffsetQuery {
+    match roster.live_len == 0u32 {
+        true -> OffsetQuery { found: false, position: 0u32 },
+        false -> first_position_loop(handles, roster, 0u64)
+    }
+}
+
+machine unique_position_loop(
+    handles: @[HandleRef],
+    roster: RosterSpan,
+    idx: u64,
+    seen_one: bool,
+    first_pos: u32
+) -> OffsetQuery
+    requires idx <= handles.length
+    terminates by handles.length - idx
+{
+    match idx == handles.length {
+        true -> OffsetQuery { found: seen_one, position: first_pos },
+        false -> {
+            let probe: OffsetQuery = roster_offset(roster, handles[idx]);
+            match probe.found {
+                false -> unique_position_loop(handles, roster, idx + 1u64, seen_one, first_pos),
+                true ->
+                    match seen_one {
+                        true -> OffsetQuery { found: false, position: 0u32 },
+                        false -> unique_position_loop(handles, roster, idx + 1u64, true, probe.position)
+                    }
+            }
+        }
+    }
+}
+
+public machine unique_position_in_roster(
+    handles: @[HandleRef],
+    roster: RosterSpan
+) -> OffsetQuery {
+    match roster.live_len == 0u32 {
+        true -> OffsetQuery { found: false, position: 0u32 },
+        false -> unique_position_loop(handles, roster, 0u64, false, 0u32)
+    }
+}
+
+machine collect_positions_loop(
+    handles: @[HandleRef],
+    roster: RosterSpan,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires idx <= handles.length && written <= out.length
+    ensures result <= out.length
+    terminates by handles.length - idx
+{
+    match idx == handles.length {
+        true -> written,
+        false -> {
+            let probe: OffsetQuery = roster_offset(roster, handles[idx]);
+            match probe.found {
+                false -> collect_positions_loop(handles, roster, idx + 1u64, out, written),
+                true ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            out[written] = probe.position;
+                            collect_positions_loop(handles, roster, idx + 1u64, out, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_positions_in_roster(
+    handles: @[HandleRef],
+    roster: RosterSpan,
+    out: @mutable [u32]
+) -> u64
+    ensures result <= out.length
+{
+    match roster.live_len == 0u32 {
+        true -> 0u64,
+        false -> collect_positions_loop(handles, roster, 0u64, out, 0u64)
+    }
+}
+
+machine payload_equal(
+    left: MemberIndexKey,
+    right: MemberIndexKey
+) -> bool {
+    left.payload_gen == right.payload_gen && left.payload_start == right.payload_start && left.payload_count == right.payload_count
+}
+
+public machine plan_member_reindex(
+    old_key: MemberIndexKey,
+    new_key: MemberIndexKey
+) -> MemberReindexPlan {
+    let ok: MemberKind = old_key.kind;
+    let nk: MemberKind = new_key.kind;
+    match ok {
+        MemberKind::Field ->
+            match nk {
+                MemberKind::Field ->
+                    MemberReindexPlan {
+                        reindex_field_symbol: old_key.symbol != new_key.symbol,
+                        reindex_variant_symbol: false,
+                        reindex_payload: false
+                    },
+                MemberKind::Variant ->
+                    MemberReindexPlan {
+                        reindex_field_symbol: true,
+                        reindex_variant_symbol: true,
+                        reindex_payload: new_key.payload_count != 0u32
+                    }
+            },
+        MemberKind::Variant ->
+            match nk {
+                MemberKind::Field ->
+                    MemberReindexPlan {
+                        reindex_field_symbol: true,
+                        reindex_variant_symbol: true,
+                        reindex_payload: old_key.payload_count != 0u32
+                    },
+                MemberKind::Variant ->
+                    MemberReindexPlan {
+                        reindex_field_symbol: false,
+                        reindex_variant_symbol: old_key.symbol != new_key.symbol,
+                        reindex_payload: !payload_equal(old_key, new_key)
+                    }
+            }
+    }
+}

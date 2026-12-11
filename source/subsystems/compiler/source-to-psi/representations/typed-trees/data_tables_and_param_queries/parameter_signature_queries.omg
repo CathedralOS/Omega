@@ -1,0 +1,275 @@
+public data TemplateCandidateState [copy] {
+    case Empty;
+    case Single;
+    case Ambiguous;
+}
+
+public data LifetimeTemplateCandidates [copy] {
+    state: TemplateCandidateState;
+    template: u32;
+}
+
+public data CacheState [copy] {
+    case Uncached;
+    case HitNone;
+    case HitSome;
+}
+
+public data ResolvedCacheEntry [copy] {
+    state: CacheState;
+    machine_symbol: u32;
+    blocks: bool;
+}
+
+public data ScopeParentCacheEntry [copy] {
+    cached: bool;
+    parent_symbol: u32;
+    has_parent: bool;
+}
+
+public data ScopeInfo [copy] {
+    parent_symbol: u32;
+    has_parent: bool;
+}
+
+public data ParamContractRow [copy] {
+    owner_symbol: u32;
+    param_symbol: u32;
+    has_retained_view: bool;
+    blocks: bool;
+}
+
+public data ContractLookup [copy] {
+    found: bool;
+    blocks: bool;
+}
+
+public machine include_template_candidate(
+    current: LifetimeTemplateCandidates,
+    template: u32
+) -> LifetimeTemplateCandidates {
+    let st: TemplateCandidateState = current.state;
+    match st {
+        TemplateCandidateState::Empty -> LifetimeTemplateCandidates { state: TemplateCandidateState::Single, template: template },
+        TemplateCandidateState::Single -> LifetimeTemplateCandidates { state: TemplateCandidateState::Ambiguous, template: 0u32 },
+        TemplateCandidateState::Ambiguous -> LifetimeTemplateCandidates { state: TemplateCandidateState::Ambiguous, template: 0u32 }
+    }
+}
+
+public machine unique_template_owner(
+    candidates: LifetimeTemplateCandidates
+) -> bool {
+    let st: TemplateCandidateState = candidates.state;
+    match st {
+        TemplateCandidateState::Empty -> false,
+        TemplateCandidateState::Single -> true,
+        TemplateCandidateState::Ambiguous -> false
+    }
+}
+
+machine has_retained_contract_loop(
+    rows: @[ParamContractRow],
+    param_symbol: u32,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> false,
+        false ->
+            match rows[idx].param_symbol == param_symbol && rows[idx].has_retained_view {
+                true -> true,
+                false -> has_retained_contract_loop(rows, param_symbol, idx + 1u64)
+            }
+    }
+}
+
+machine find_direct_contract_loop(
+    rows: @[ParamContractRow],
+    owner_symbol: u32,
+    param_symbol: u32,
+    idx: u64
+) -> ContractLookup
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> ContractLookup { found: false, blocks: false },
+        false -> {
+            let row: ParamContractRow = rows[idx];
+            match row.owner_symbol == owner_symbol && row.param_symbol == param_symbol {
+                false -> find_direct_contract_loop(rows, owner_symbol, param_symbol, idx + 1u64),
+                true ->
+                    match row.has_retained_view {
+                        true -> ContractLookup { found: true, blocks: row.blocks },
+                        false -> find_direct_contract_loop(rows, owner_symbol, param_symbol, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_in_scope_chain(
+    scopes: @[ScopeInfo],
+    templates: @[LifetimeTemplateCandidates],
+    rows: @[ParamContractRow],
+    scope_parents_cache: @mutable [ScopeParentCacheEntry],
+    owner_symbol: u32,
+    param_symbol: u32,
+    remaining: u64
+) -> ContractLookup
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ContractLookup { found: false, blocks: false },
+        false -> {
+            let direct: ContractLookup = find_direct_contract_loop(rows, owner_symbol, param_symbol, 0u64);
+            match direct.found {
+                true -> direct,
+                false -> {
+                    let slot: u64 = owner_symbol as u64;
+                    match slot < scope_parents_cache.length {
+                        false -> ContractLookup { found: false, blocks: false },
+                        true -> {
+                            let cached_entry: ScopeParentCacheEntry = scope_parents_cache[slot];
+                            match cached_entry.cached {
+                                true ->
+                                    match cached_entry.has_parent {
+                                        false -> ContractLookup { found: false, blocks: false },
+                                        true ->
+                                            resolve_in_scope_chain(
+                                                scopes,
+                                                templates,
+                                                rows,
+                                                scope_parents_cache,
+                                                cached_entry.parent_symbol,
+                                                param_symbol,
+                                                remaining - 1u64
+                                            )
+                                    },
+                                false -> {
+                                    let normalized: u32 = match slot < templates.length {
+                                        false -> owner_symbol,
+                                        true -> {
+                                            let cand: LifetimeTemplateCandidates = templates[slot];
+                                            match unique_template_owner(cand) {
+                                                true -> cand.template,
+                                                false -> owner_symbol
+                                            }
+                                        }
+                                    };
+                                    let norm_slot: u64 = normalized as u64;
+                                    match norm_slot < scopes.length {
+                                        false -> {
+                                            scope_parents_cache[slot] = ScopeParentCacheEntry { cached: true, parent_symbol: 0u32, has_parent: false };
+                                            ContractLookup { found: false, blocks: false }
+                                        },
+                                        true -> {
+                                            let info: ScopeInfo = scopes[norm_slot];
+                                            scope_parents_cache[slot] = ScopeParentCacheEntry {
+                                                cached: true,
+                                                parent_symbol: info.parent_symbol,
+                                                has_parent: info.has_parent
+                                            };
+                                            match info.has_parent {
+                                                false -> ContractLookup { found: false, blocks: false },
+                                                true ->
+                                                    resolve_in_scope_chain(
+                                                        scopes,
+                                                        templates,
+                                                        rows,
+                                                        scope_parents_cache,
+                                                        info.parent_symbol,
+                                                        param_symbol,
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_machines_for_param(
+    machines: @[u32],
+    scopes: @[ScopeInfo],
+    templates: @[LifetimeTemplateCandidates],
+    rows: @[ParamContractRow],
+    scope_parents_cache: @mutable [ScopeParentCacheEntry],
+    param_symbol: u32,
+    idx: u64
+) -> ResolvedCacheEntry
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx == machines.length {
+        true -> ResolvedCacheEntry {
+                state: CacheState::HitNone,
+                machine_symbol: 0u32,
+                blocks: false
+            },
+        false -> {
+            let machine_sym: u32 = machines[idx];
+            let lookup: ContractLookup = resolve_in_scope_chain(scopes, templates, rows, scope_parents_cache, machine_sym, param_symbol, 16u64);
+            match lookup.found {
+                true -> ResolvedCacheEntry {
+                        state: CacheState::HitSome,
+                        machine_symbol: machine_sym,
+                        blocks: lookup.blocks
+                    },
+                false -> scan_machines_for_param(machines, scopes, templates, rows, scope_parents_cache, param_symbol, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine query_machine_parameter_signature(
+    machines: @[u32],
+    scopes: @[ScopeInfo],
+    templates: @[LifetimeTemplateCandidates],
+    rows: @[ParamContractRow],
+    scope_parents_cache: @mutable [ScopeParentCacheEntry],
+    resolved_cache: @mutable [ResolvedCacheEntry],
+    param_symbol: u32
+) -> ResolvedCacheEntry {
+    let slot: u64 = param_symbol as u64;
+    match slot < resolved_cache.length {
+        false -> ResolvedCacheEntry {
+                state: CacheState::HitNone,
+                machine_symbol: 0u32,
+                blocks: false
+            },
+        true -> {
+            let existing: ResolvedCacheEntry = resolved_cache[slot];
+            let st: CacheState = existing.state;
+            match st {
+                CacheState::HitNone -> existing,
+                CacheState::HitSome -> existing,
+                CacheState::Uncached ->
+                    match has_retained_contract_loop(rows, param_symbol, 0u64) {
+                        false -> {
+                            let none_entry: ResolvedCacheEntry = ResolvedCacheEntry {
+                                state: CacheState::HitNone,
+                                machine_symbol: 0u32,
+                                blocks: false
+                            };
+                            resolved_cache[slot] = none_entry;
+                            none_entry
+                        },
+                        true -> {
+                            let answer: ResolvedCacheEntry = scan_machines_for_param(machines, scopes, templates, rows, scope_parents_cache, param_symbol, 0u64);
+                            resolved_cache[slot] = answer;
+                            answer
+                        }
+                    }
+            }
+        }
+    }
+}

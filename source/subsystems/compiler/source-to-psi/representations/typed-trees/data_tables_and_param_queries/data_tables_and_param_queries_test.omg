@@ -1,0 +1,161 @@
+use data_table_indexing.omg as dti;
+use parameter_signature_queries.omg as psq;
+
+public trait DataTablesAndParamQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_data_table_indexing()
+    satisfies DataTablesAndParamQueriesTests::run
+    crashes? Trap
+{
+    let roster: |dti|::RosterSpan = |dti|::RosterSpan { generation: 2u32, start_index: 10u32, live_len: 5u32 };
+    let handles: [|dti|::HandleRef; 4] = [
+        |dti|::HandleRef { generation: 1u32, arena_index: 11u32 },
+        |dti|::HandleRef { generation: 2u32, arena_index: 11u32 },
+        |dti|::HandleRef { generation: 2u32, arena_index: 13u32 },
+        |dti|::HandleRef { generation: 2u32, arena_index: 20u32 }
+    ];
+
+    let first: |dti|::OffsetQuery = |dti|::first_position_in_roster(@handles[..], roster);
+    require_true(first.found && first.position == 1u32);
+
+    let uniq_two: |dti|::OffsetQuery = |dti|::unique_position_in_roster(@handles[..], roster);
+    require_true(!uniq_two.found);
+
+    let single_handles: [|dti|::HandleRef; 2] = [
+        |dti|::HandleRef { generation: 1u32, arena_index: 11u32 },
+        |dti|::HandleRef { generation: 2u32, arena_index: 14u32 }
+    ];
+    let uniq_one: |dti|::OffsetQuery = |dti|::unique_position_in_roster(@single_handles[..], roster);
+    require_true(uniq_one.found && uniq_one.position == 4u32);
+
+    mutable out: [u32; 4] = zero_value::<[u32; 4]>();
+    let n: u64 = |dti|::collect_positions_in_roster(@handles[..], roster, @mutable out[..]);
+    require_true(n == 2u64 && out[0] == 1u32 && out[1] == 3u32);
+
+    let v1: |dti|::MemberIndexKey = |dti|::MemberIndexKey {
+        kind: |dti|::MemberKind::Variant,
+        symbol: 1u32,
+        payload_gen: 1u32,
+        payload_start: 4u32,
+        payload_count: 2u32
+    };
+    let v1_renamed: |dti|::MemberIndexKey = |dti|::MemberIndexKey {
+        kind: |dti|::MemberKind::Variant,
+        symbol: 2u32,
+        payload_gen: 1u32,
+        payload_start: 4u32,
+        payload_count: 2u32
+    };
+    let plan_rename: |dti|::MemberReindexPlan = |dti|::plan_member_reindex(v1, v1_renamed);
+    require_true(!plan_rename.reindex_field_symbol && plan_rename.reindex_variant_symbol && !plan_rename.reindex_payload);
+
+    let f1: |dti|::MemberIndexKey = |dti|::MemberIndexKey {
+        kind: |dti|::MemberKind::Field,
+        symbol: 2u32,
+        payload_gen: 0u32,
+        payload_start: 0u32,
+        payload_count: 0u32
+    };
+    let plan_switch: |dti|::MemberReindexPlan = |dti|::plan_member_reindex(v1, f1);
+    require_true(plan_switch.reindex_field_symbol && plan_switch.reindex_variant_symbol && plan_switch.reindex_payload);
+}
+
+public machine test_parameter_signature_queries()
+    satisfies DataTablesAndParamQueriesTests::run
+    crashes? Trap
+{
+    let empty_cand: |psq|::LifetimeTemplateCandidates = |psq|::LifetimeTemplateCandidates { state: |psq|::TemplateCandidateState::Empty, template: 0u32 };
+    let single_cand: |psq|::LifetimeTemplateCandidates = |psq|::include_template_candidate(empty_cand, 2u32);
+    require_true(|psq|::unique_template_owner(single_cand) && single_cand.template == 2u32);
+    let dup_cand: |psq|::LifetimeTemplateCandidates = |psq|::include_template_candidate(single_cand, 2u32);
+    require_true(!|psq|::unique_template_owner(dup_cand));
+
+    let machines: [u32; 2] = [3u32, 4u32];
+    let scopes: [|psq|::ScopeInfo; 5] = [
+        |psq|::ScopeInfo { parent_symbol: 0u32, has_parent: false },
+        |psq|::ScopeInfo { parent_symbol: 0u32, has_parent: false },
+        |psq|::ScopeInfo { parent_symbol: 1u32, has_parent: true },
+        |psq|::ScopeInfo { parent_symbol: 0u32, has_parent: false },
+        |psq|::ScopeInfo { parent_symbol: 1u32, has_parent: true }
+    ];
+    let templates: [|psq|::LifetimeTemplateCandidates; 5] = [empty_cand, empty_cand, empty_cand, single_cand, empty_cand];
+    let rows: [|psq|::ParamContractRow; 2] = [
+        |psq|::ParamContractRow {
+            owner_symbol: 1u32,
+            param_symbol: 5u32,
+            has_retained_view: true,
+            blocks: true
+        },
+        |psq|::ParamContractRow {
+            owner_symbol: 3u32,
+            param_symbol: 6u32,
+            has_retained_view: false,
+            blocks: false
+        }
+    ];
+    mutable scope_parents: [|psq|::ScopeParentCacheEntry; 8] = zero_value::<[|psq|::ScopeParentCacheEntry; 8]>();
+    mutable resolved: [|psq|::ResolvedCacheEntry; 8] = zero_value::<[|psq|::ResolvedCacheEntry; 8]>();
+
+    let neg: |psq|::ResolvedCacheEntry = |psq|::query_machine_parameter_signature(
+        @machines[..],
+        @scopes[..],
+        @templates[..],
+        @rows[..],
+        @mutable scope_parents[..],
+        @mutable resolved[..],
+        6u32
+    );
+    let neg_st: |psq|::CacheState = neg.state;
+    let neg_is_none: bool = match neg_st {
+        |psq|::CacheState::HitNone -> true,
+        |psq|::CacheState::HitSome -> false,
+        |psq|::CacheState::Uncached -> false
+    };
+    require_true(neg_is_none && !scope_parents[3].cached);
+
+    let first_hit: |psq|::ResolvedCacheEntry = |psq|::query_machine_parameter_signature(
+        @machines[..],
+        @scopes[..],
+        @templates[..],
+        @rows[..],
+        @mutable scope_parents[..],
+        @mutable resolved[..],
+        5u32
+    );
+    let first_st: |psq|::CacheState = first_hit.state;
+    let first_is_some: bool = match first_st {
+        |psq|::CacheState::HitSome -> true,
+        |psq|::CacheState::HitNone -> false,
+        |psq|::CacheState::Uncached -> false
+    };
+    require_true(first_is_some && first_hit.machine_symbol == 3u32 && first_hit.blocks && scope_parents[3].cached);
+
+    let cached_hit: |psq|::ResolvedCacheEntry = |psq|::query_machine_parameter_signature(
+        @machines[..],
+        @scopes[..],
+        @templates[..],
+        @rows[..],
+        @mutable scope_parents[..],
+        @mutable resolved[..],
+        5u32
+    );
+    require_true(cached_hit.machine_symbol == 3u32 && cached_hit.blocks);
+}

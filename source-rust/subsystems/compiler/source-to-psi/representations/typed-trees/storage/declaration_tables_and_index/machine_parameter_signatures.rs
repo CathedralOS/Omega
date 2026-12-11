@@ -3,16 +3,26 @@ use crate::source_state::declaration_tables::LifetimeTemplateCandidates;
 use crate::source_state::{machine, signature};
 use symbols::SymbolHandle;
 
+type ResolvedMachineParameterSignature<'program> = (
+    &'program machine::Machine,
+    &'program signature::StateSignature,
+);
+
 pub struct MachineParameterSignatureQueries<'program> {
     program: &'program TypedTrees,
     scope_parents: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
     templates: arena::HandleKeyMap<SymbolHandle, LifetimeTemplateCandidates>,
+    resolved:
+        arena::HandleKeyMap<SymbolHandle, Option<ResolvedMachineParameterSignature<'program>>>,
 }
 
 impl TypedTrees {
     pub fn machine_parameter_signature_queries(&self) -> MachineParameterSignatureQueries<'_> {
         let mut templates: arena::HandleKeyMap<SymbolHandle, LifetimeTemplateCandidates> =
             Default::default();
+        if !self.machine_specializations.is_empty() {
+            templates.reserve(self.machine_specializations.len());
+        }
         for (instance, template) in self
             .machine_specializations
             .iter()
@@ -28,6 +38,7 @@ impl TypedTrees {
             program: self,
             scope_parents: Default::default(),
             templates,
+            resolved: Default::default(),
         }
     }
 }
@@ -36,15 +47,18 @@ impl<'program> MachineParameterSignatureQueries<'program> {
     pub fn get(
         &mut self,
         symbol: SymbolHandle,
-    ) -> Option<(
-        &'program machine::Machine,
-        &'program signature::StateSignature,
-    )> {
+    ) -> Option<ResolvedMachineParameterSignature<'program>> {
+        if let Some(&cached) = self.resolved.get(&symbol) {
+            return cached;
+        }
         let program = self.program;
-        program.retained_static_machine_contract(symbol)?;
+        if program.retained_static_machine_contract(symbol).is_none() {
+            self.resolved.insert(symbol, None);
+            return None;
+        }
         let parents = &mut self.scope_parents;
         let templates = &self.templates;
-        program.machines().iter().find_map(|machine| {
+        let answer = program.machines().iter().find_map(|machine| {
             program
                 .machine_parameter_contract_in_with_scope_parents(machine, symbol, |owner| {
                     *parents.entry(owner).or_insert_with(|| {
@@ -57,7 +71,9 @@ impl<'program> MachineParameterSignatureQueries<'program> {
                     })
                 })
                 .map(|contract| (machine, contract.signature()))
-        })
+        });
+        self.resolved.insert(symbol, answer);
+        answer
     }
 }
 
