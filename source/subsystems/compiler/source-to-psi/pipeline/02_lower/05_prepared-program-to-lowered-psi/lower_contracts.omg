@@ -1546,13 +1546,14 @@ machine lower_contract_cmp(
         let k_fl: [u8; 5] = "float";
         let k_tb: [u8; 7] = "to_bits";
         let k_fb: [u8; 9] = "from_bits";
-        let k_pr: [u8; 5] = "proof";
         let k_id: [u8; 8] = "Identity";
         let k_st: [u8; 6] = "Strict";
         let is_tb: bool = |lcor|::span_eq(src, a_s, a_l, @k_fl[..]) && |lcor|::span_eq(src, n_s, n_l, @k_tb[..]);
         let is_fb: bool = |lcor|::span_eq(src, a_s, a_l, @k_fl[..]) && |lcor|::span_eq(src, n_s, n_l, @k_fb[..]);
-        let is_id: bool = |lcor|::span_eq(src, a_s, a_l, @k_pr[..]) && |lcor|::span_eq(src, n_s, n_l, @k_id[..]);
-        let is_strict: bool = |lcor|::span_eq(src, a_s, a_l, @k_pr[..]) && |lcor|::span_eq(src, n_s, n_l, @k_st[..]);
+        let owner_file: u64 = |lidx|::contract_file(prog, subst_did, ir.decl_id);
+        let foundation: bool = |lidx|::is_foundation_proof_import(src, prog, owner_file, a_s, a_l);
+        let is_id: bool = foundation && |lcor|::span_eq(src, n_s, n_l, @k_id[..]);
+        let is_strict: bool = foundation && |lcor|::span_eq(src, n_s, n_l, @k_st[..]);
         transition {
             is_cmp_or_arith -> lower_contract_arith_cmp(src, prog, ts, i, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             is_strict && rp > arg0_i && rp < 4095 -> do_strict(src, prog, ts, arg0_i, rp, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),

@@ -1822,7 +1822,6 @@ public machine check_m17_content(
             (flags & |psi|::CONT_CHK_NESTED_SEP) != 0 -> |cint|::reject(cs, |cst|::CHK_CONTENT_CONSERVATION, idx, ins.src_tok),
             (flags & |psi|::CONT_CHK_SPACE_MISMATCH) != 0 -> |cint|::reject(cs, |cst|::CHK_CONTENT_CONSERVATION, idx, ins.src_tok),
             (flags & |psi|::CONT_CHK_VERIFY_ARGS) != 0 -> verify_terms(ir, alg, ins.arg1, idx, ins.src_tok, cs),
-            (flags & |psi|::CONT_CHK_CONSERVED_OK) != 0 -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_CONTENT_CONSERVATION, idx, ins.src_tok)
         }
     }
@@ -1877,6 +1876,10 @@ public machine check_m17_content(
         requires v0 < |psi|::MAX_VALS, v1 < |psi|::MAX_VALS, v2 < 1024, v3 < 1024, v4 < 1024, v5 < 1024
         terminates?
     {
+        let exact: bool = exact_content_coordinate(cs, v0) && exact_content_coordinate(cs, v1) && exact_content_coordinate(cs, v2) && exact_content_coordinate(
+            cs,
+            v3
+        ) && exact_content_coordinate(cs, v4) && exact_content_coordinate(cs, v5);
         let in_lo: u64 = cs.val_lo[v0];
         let in_hi: u64 = cs.val_hi[v1];
         let l_lo: u64 = cs.val_lo[v2];
@@ -1885,9 +1888,9 @@ public machine check_m17_content(
         let r_hi: u64 = cs.val_hi[v5];
         let l_empty: bool = l_lo == l_hi;
         let r_empty: bool = r_lo == r_hi;
-        let ok: bool = in_lo <= in_hi && l_lo <= l_hi && r_lo <= r_hi && ((l_empty && r_empty && in_lo == in_hi) || (l_empty && !r_empty && r_lo == in_lo
-            && r_hi == in_hi) || (!l_empty && r_empty && l_lo == in_lo && l_hi == in_hi) || (!l_empty && !r_empty && l_lo == in_lo && l_hi == r_lo
-            && r_hi == in_hi) || (!l_empty && !r_empty && r_lo == in_lo && r_hi == l_lo && l_hi == in_hi));
+        let ok: bool = exact && in_lo <= in_hi && l_lo <= l_hi && r_lo <= r_hi && ((l_empty && r_empty && in_lo == in_hi) || (l_empty && !r_empty
+            && r_lo == in_lo && r_hi == in_hi) || (!l_empty && r_empty && l_lo == in_lo && l_hi == in_hi) || (!l_empty && !r_empty && l_lo == in_lo
+            && l_hi == r_lo && r_hi == in_hi) || (!l_empty && !r_empty && r_lo == in_lo && r_hi == l_lo && l_hi == in_hi));
         transition ok {
             true -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_CONTENT_CONSERVATION, idx, pos)
@@ -1922,13 +1925,24 @@ public machine check_m17_content(
         requires v0 < |psi|::MAX_VALS, v1 < |psi|::MAX_VALS, v2 < 1024
         terminates?
     {
+        let exact: bool = exact_content_coordinate(cs, v0) && exact_content_coordinate(cs, v1) && exact_content_coordinate(cs, v2);
         let q_in: u64 = cs.val_lo[v0];
         let q0: u64 = cs.val_lo[v1];
         let q1: u64 = cs.val_lo[v2];
-        transition q0 <= q_in && q_in - q0 == q1 {
+        transition exact && q0 <= q_in && q_in - q0 == q1 {
             true -> true,
             _ -> |cint|::reject(cs, |cst|::CHK_CONTENT_CONSERVATION, idx, pos)
         }
+    }
+
+    machine exact_content_coordinate(
+        check_state: @|cst|::CheckState,
+        value: u64
+    ) -> bool
+        requires value < |psi|::MAX_VALS
+        terminates?
+    {
+        value > 0 && check_state.val_known[value] == 1 && check_state.val_lo_neg[value] == 0 && check_state.val_hi_neg[value] == 0 && check_state.val_lo[value] == check_state.val_hi[value]
     }
 }
 

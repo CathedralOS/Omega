@@ -3006,15 +3006,13 @@ machine try_qual_call(
     let k_fl: [u8; 5] = "float";
     let k_tb: [u8; 7] = "to_bits";
     let k_fb: [u8; 9] = "from_bits";
-    let k_pr: [u8; 5] = "proof";
-    let k_id: [u8; 8] = "Identity";
     let is_tb: bool = |lcor|::span_eq(src, a_s, a_l, @k_fl[..]) && |lcor|::span_eq(src, n_s, n_l, @k_tb[..]);
     let is_fb: bool = |lcor|::span_eq(src, a_s, a_l, @k_fl[..]) && |lcor|::span_eq(src, n_s, n_l, @k_fb[..]);
-    let is_id: bool = |lcor|::span_eq(src, a_s, a_l, @k_pr[..]) && |lcor|::span_eq(src, n_s, n_l, @k_id[..]);
+    let is_id: bool = |lcor|::span_eq(src, n_s, n_l, "Identity") && is_foundation_proof_import(src, prog, scope_file, a_s, a_l);
     transition {
         is_tb -> do_q_to_bits(src, prog, ts, arg_i, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_fb -> do_q_from_bits(src, prog, ts, arg_i, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
-        is_id -> do_q_id(src, prog, ts, arg_i, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+        is_id -> do_q_id(src, prog, ts, i, arg_i, exp_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
         _ -> do_q_gen_call(src, prog, ts, arg_i, exp_ty, pos, base, scope_file, a_s, a_l, n_s, n_l, subst_did, subst_ca, res_vid, rval_sub, ir)
     }
     machine ret_qres(
@@ -3431,7 +3429,9 @@ machine try_qual_call(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         ts: @|lex|::SmallTokenStream,
+        call_token: u64,
         arg_i: u64,
+        expected_type: u16,
         pos: u64,
         base: u64,
         scope_file: u64,
@@ -3441,20 +3441,35 @@ machine try_qual_call(
         rval_sub: @|mcor|::TypeSubst,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
+        requires call_token < 4088
         terminates?
     {
-        let a: |lcor|::ExprResult = lower_qarg(src, prog, ts, arg_i, |psi|::TY_NONE, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir);
+        let inferred: bool = arg_i == call_token + 6;
+        let written_type: u16 = match arg_i == call_token + 10 && |lcor|::ctok_kind(ts, call_token + 7) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
+                ts,
+                call_token + 8
+            ) == |lex|::TOK_GT {
+            true -> |lcor|::resolve_builtin_type(src, |lcor|::ctok_abs_start(ts, call_token + 7, base), |lcor|::ctok_len(ts, call_token + 7)),
+            _ -> |psi|::TY_NONE
+        };
+        let supported: bool = inferred || written_type == |psi|::TY_BOOL || |psi|::int_bit_width(written_type) > 0;
+        let a: |lcor|::ExprResult = match supported && (expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL) {
+            true -> lower_qarg(src, prog, ts, arg_i, written_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        };
         let has_c: bool = a.val_id > 0 && a.next_tok < 4094 && |lcor|::ctok_kind(ts, a.next_tok) == |lex|::TOK_COMMA;
         let b: |lcor|::ExprResult = match has_c {
             true -> lower_qarg(src, prog, ts, a.next_tok + 1, a.type_id, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr(ir, pos)
         };
         let ok_rp: bool = b.val_id > 0 && b.next_tok < 4095 && |lcor|::ctok_kind(ts, b.next_tok) == |lex|::TOK_RPAREN;
-        let vid: u64 = match ok_rp {
+        let exact: bool = a.val_id > 0 && a.val_id < |psi|::MAX_VALS && b.val_id > 0 && b.val_id < |psi|::MAX_VALS && a.type_id == b.type_id && (a.type_id == |psi|::TY_BOOL
+            || |psi|::int_bit_width(a.type_id) > 0) && (inferred || a.type_id == written_type) && ir.vals[a.val_id].type_id == a.type_id && ir.vals[b.val_id].type_id == b.type_id;
+        let vid: u64 = match ok_rp && exact {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, a.val_id, b.val_id, 0, pos, ir),
             _ -> 0
         };
-        transition vid > 0 {
+        transition vid > 0 && b.next_tok < 4095 {
             true -> |lcor|::ExprResult {
                     val_id: vid,
                     type_id: |psi|::TY_BOOL,
@@ -7580,5 +7595,39 @@ machine emit_checked_subslice(
                 next_tok: next_token
             },
         _ -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+    }
+}
+
+// Proof primitives are selected by the bundle import, independent of its alias.
+public machine is_foundation_proof_import(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner_file: u64,
+    alias_start: u64,
+    alias_length: u64
+) -> bool
+    terminates?
+{
+    let import_index: u64 = |arena|::find_file_import(src, program, owner_file, alias_start, alias_length);
+    transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && owner_file < |arena|::MAX_FILES {
+        true -> {
+            let root_length: u64 = program.mods.imp_root_len[import_index];
+            let relative_start: u64 = program.mods.imp_rel_start[import_index];
+            let relative_length: u64 = program.mods.imp_rel_len[import_index];
+            let owner_package: u16 = program.mods.file_pkg_id[owner_file];
+            (root_length > 0 && |ptab|::canon_span_eq_lit(src, relative_start, relative_length, "language/core/proof/foundation.omg") && |pops|::resolve_pkg_dep(
+                src,
+                program,
+                owner_package,
+                program.mods.imp_root_start[import_index],
+                root_length
+            ) == |ptab|::PKG_OMEGA) || (root_length == 0 && owner_package == |ptab|::PKG_OMEGA && |ptab|::canon_span_eq_lit(
+                src,
+                relative_start,
+                relative_length,
+                "proof/foundation.omg"
+            ))
+        },
+        _ -> false
     }
 }
