@@ -1,0 +1,8 @@
+use build_session_test.omg as bstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_review_build_session" };
+    _ = builder.tests.group::<|bstest|::ReviewBuildSessionTests::run, |bstest|::with_review_build_session_bufs>();
+}

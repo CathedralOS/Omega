@@ -1,0 +1,136 @@
+use order.omg as ord;
+use session.omg as ses;
+
+public data ReviewBuildSessionBufs {
+    graph: |ord|::PackageClosureGraph;
+    ordered: [u64; 64];
+    bindings: |ses|::PackageSourceBindings;
+    session: |ses|::PackageBuildSession;
+}
+
+public trait ReviewBuildSessionTests {
+    machine run(
+        bufs: @mutable ReviewBuildSessionBufs
+    )
+        crashes? Trap;
+}
+
+public data ReviewBuildSessionTestFn = machine(bufs: @mutable ReviewBuildSessionBufs) crashes? Trap;
+
+public machine with_review_build_session_bufs<const Test: ReviewBuildSessionTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ReviewBuildSessionBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_dependency_first_package_order_diamond_and_canonical_sort(
+    bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    // Diamond DAG + disconnected node 4:
+    //   0 (key 100, root) -> [2 (key 30), 1 (key 20)]   (unsorted edges!)
+    //   1 (key 20)        -> [3 (key 10)]
+    //   2 (key 30)        -> [3 (key 10)]
+    //   3 (key 10)        -> []
+    //   4 (key 999)       -> []                         (unreachable)
+    // Deterministic post-order sorting edges by ascending key:
+    //   visit 0 -> visits 1 (key 20) first -> visits 3 (key 10) -> emit 10, emit 20 -> visits 2 (key 30) -> 3 already visited -> emit 30 -> emit 100.
+    bufs.graph.root_pos = 0u64;
+    bufs.graph.package_count = 5u64;
+    bufs.graph.edge_count = 4u64;
+
+    bufs.graph.nodes[0u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 0u64, edge_count: 2u64 };
+    bufs.graph.nodes[1u64] = |ord|::PackageGraphNode { package_key: 20u64, edge_start: 2u64, edge_count: 1u64 };
+    bufs.graph.nodes[2u64] = |ord|::PackageGraphNode { package_key: 30u64, edge_start: 3u64, edge_count: 1u64 };
+    bufs.graph.nodes[3u64] = |ord|::PackageGraphNode { package_key: 10u64, edge_start: 4u64, edge_count: 0u64 };
+    bufs.graph.nodes[4u64] = |ord|::PackageGraphNode { package_key: 999u64, edge_start: 4u64, edge_count: 0u64 };
+
+    bufs.graph.edge_targets[0u64] = 2u64; // key 30 listed before key 20
+    bufs.graph.edge_targets[1u64] = 1u64;
+    bufs.graph.edge_targets[2u64] = 3u64;
+    bufs.graph.edge_targets[3u64] = 3u64;
+
+    let res: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
+    assert_true(res.status == |ord|::ORDER_OK && res.count == 4u64);
+    assert_true(bufs.ordered[0u64] == 10u64);
+    assert_true(bufs.ordered[1u64] == 20u64);
+    assert_true(bufs.ordered[2u64] == 30u64);
+    assert_true(bufs.ordered[3u64] == 100u64);
+
+    // Invalid root position fails closed.
+    bufs.graph.root_pos = 9u64;
+    let bad: |ord|::PackageOrderResult = |ord|::dependency_first_package_order(@bufs.graph, @mutable bufs.ordered[..]);
+    assert_true(bad.status == |ord|::ORDER_ERR_INVALID_ROOT);
+}
+
+public machine test_package_source_bindings_size_for_and_slot_lookup(
+    bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    bufs.bindings = |ses|::source_bindings_for_count(3u64);
+    assert_true(|ses|::source_bindings_set(@mutable bufs.bindings, 1u64, 42u64));
+    assert_true(!|ses|::source_bindings_set(@mutable bufs.bindings, 3u64, 99u64));
+
+    // Same count retains existing bindings.
+    assert_true(|ses|::source_bindings_size_for(@mutable bufs.bindings, 3u64));
+    let kept: |ses|::SourceBindingSlot = |ses|::source_bindings_get(@bufs.bindings, 1u64);
+    assert_true(kept.bound && kept.binding_id == 42u64);
+
+    // Different count resizes and clears existing bindings.
+    assert_true(|ses|::source_bindings_size_for(@mutable bufs.bindings, 4u64));
+    let cleared: |ses|::SourceBindingSlot = |ses|::source_bindings_get(@bufs.bindings, 1u64);
+    assert_true(!cleared.bound && cleared.binding_id == 0u64);
+}
+
+public machine test_package_build_session_lifecycle_ceilings_and_dispose(
+    bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    bufs.session = |ses|::session_create();
+    assert_true(|ses|::session_require_open(@bufs.session) == |ses|::SESSION_OK);
+    assert_true(bufs.session.limits.work_ceiling == |ses|::PACKAGE_BUILD_WORK_CEILING);
+    assert_true(bufs.session.limits.log_ceiling == |ses|::PACKAGE_BUILD_LOG_CEILING);
+
+    let r0: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
+    assert_true(r0.status == |ses|::SESSION_OK && r0.occurrence_sequence == 0u64);
+    let r1: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, true);
+    assert_true(r1.status == |ses|::SESSION_OK && r1.occurrence_sequence == 1u64);
+    assert_true(bufs.session.filesystem_attempts_used == 2u64);
+
+    // Failed host directory creation aborts accounting commit without bumping attempts_used.
+    let fail_dir: |ses|::ReserveOccurrenceResult = |ses|::session_reserve_occurrence(@mutable bufs.session, false);
+    assert_true(fail_dir.status == |ses|::SESSION_ERR_STAGING_CREATE && bufs.session.filesystem_attempts_used == 2u64);
+
+    // Primary error is preserved even when cleanup fails.
+    let prim_kept: u8 = |ses|::session_dispose_preserving_primary(@mutable bufs.session, 77u8, false);
+    assert_true(prim_kept == 77u8);
+
+    // When primary succeeded (0), cleanup error surfaces; successful close is idempotent.
+    let cln_err: u8 = |ses|::session_dispose_preserving_primary(@mutable bufs.session, 0u8, false);
+    assert_true(cln_err == |ses|::SESSION_ERR_CLEANUP && bufs.session.active);
+    let cln_ok: u8 = |ses|::session_dispose_preserving_primary(@mutable bufs.session, 0u8, true);
+    assert_true(cln_ok == |ses|::SESSION_OK && !bufs.session.active && bufs.session.disposed);
+    assert_true(|ses|::session_close(@mutable bufs.session, false) == |ses|::SESSION_OK);
+    assert_true(|ses|::session_require_open(@bufs.session) == |ses|::SESSION_ERR_CLOSED);
+}

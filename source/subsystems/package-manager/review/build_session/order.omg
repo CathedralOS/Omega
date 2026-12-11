@@ -1,0 +1,299 @@
+// Dependency-first post-order scheduling of packages in a resolved closure.
+// Mirrors `source-rust/subsystems/package-manager/review/build_session/order.rs` 1:1
+// using an explicit-stack iterative DFS with deterministic key-sorted child traversal.
+
+public const MAX_PACKAGES: u64 = 64u64;
+public const MAX_EDGES: u64 = 256u64;
+public const MAX_DFS_STEPS: u64 = 1024u64;
+
+public const ORDER_OK: u8 = 0u8;
+public const ORDER_ERR_INVALID_ROOT: u8 = 1u8;
+public const ORDER_ERR_CAPACITY: u8 = 2u8;
+
+public data PackageGraphNode [copy] {
+    package_key: u64;
+    edge_start: u64;
+    edge_count: u64;
+}
+
+public data PackageClosureGraph [copy] {
+    root_pos: u64;
+    package_count: u64;
+    nodes: [PackageGraphNode; 64];
+    edge_count: u64;
+    edge_targets: [u64; 256];
+}
+
+public data PackageOrderResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine sort_edge_slice(
+    nodes: @[PackageGraphNode],
+    node_count: u64,
+    edges: @mutable [u64]
+)
+    requires node_count <= nodes.length
+{
+    match edges.length > 1u64 {
+        true -> outer(nodes, node_count, edges, 1u64),
+        _ -> {
+        }
+    }
+
+    machine outer(
+        nodes: @[PackageGraphNode],
+        node_count: u64,
+        edges: @mutable [u64],
+        i: u64
+    )
+        requires node_count <= nodes.length && i <= edges.length
+        terminates by edges.length - i
+    {
+        transition i < edges.length {
+            true -> {
+                let target_pos: u64 = edges[i];
+                shift(nodes, node_count, edges, target_pos, i);
+                outer(nodes, node_count, edges, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        nodes: @[PackageGraphNode],
+        node_count: u64,
+        edges: @mutable [u64],
+        target_pos: u64,
+        j: u64
+    )
+        requires node_count <= nodes.length && j < edges.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev_pos: u64 = edges[j - 1u64];
+                let should_swap: bool = target_pos < node_count && prev_pos < node_count && nodes[target_pos].package_key < nodes[prev_pos].package_key;
+                match should_swap {
+                    true -> {
+                        edges[j] = prev_pos;
+                        shift(nodes, node_count, edges, target_pos, j - 1u64)
+                    },
+                    _ -> {
+                        edges[j] = target_pos;
+                    }
+                }
+            },
+            _ -> {
+                edges[0u64] = target_pos;
+            }
+        }
+    }
+}
+
+machine copy_edges(
+    src: @[u64],
+    dst: @mutable [u64],
+    count: u64,
+    i: u64
+)
+    requires count <= src.length && count <= dst.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            dst[i] = src[i];
+            copy_edges(src, dst, count, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_all_node_edges(
+    graph: @PackageClosureGraph,
+    pkg_count: u64,
+    edge_count: u64,
+    sorted_edges: @mutable [u64],
+    i: u64
+)
+    requires pkg_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && edge_count <= sorted_edges.length && i <= pkg_count
+    terminates by pkg_count - i
+{
+    transition i < pkg_count {
+        true -> {
+            let n: PackageGraphNode = graph.nodes[i];
+            match n.edge_start <= edge_count && n.edge_count <= edge_count - n.edge_start {
+                true -> {
+                    let sub: @mutable [u64] = @mutable sorted_edges[n.edge_start..n.edge_start + n.edge_count];
+                    sort_edge_slice(@graph.nodes[..], pkg_count, sub);
+                },
+                _ -> {
+                }
+            };
+            sort_all_node_edges(graph, pkg_count, edge_count, sorted_edges, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors `order.rs::dependency_first_package_order`:
+// Emits reachable packages from `graph.root_pos` in deterministic dependency-first
+// post-order, visiting each package's outgoing dependencies in ascending `package_key` order.
+public machine dependency_first_package_order(
+    graph: @PackageClosureGraph,
+    out_keys: @mutable [u64]
+) -> PackageOrderResult {
+    match graph.package_count > MAX_PACKAGES || graph.edge_count > MAX_EDGES {
+        true -> PackageOrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
+        _ ->
+            match graph.root_pos >= graph.package_count {
+                true -> PackageOrderResult { status: ORDER_ERR_INVALID_ROOT, count: 0u64 },
+                _ -> {
+                    mutable sorted_edges: [u64; 256];
+                    copy_edges(@graph.edge_targets[..], @mutable sorted_edges[..], graph.edge_count, 0u64);
+                    sort_all_node_edges(graph, graph.package_count, graph.edge_count, @mutable sorted_edges[..], 0u64);
+                    mutable visited: [bool; 64];
+                    mutable stack_node: [u64; 64];
+                    mutable stack_child: [u64; 64];
+                    visited[graph.root_pos] = true;
+                    stack_node[0u64] = graph.root_pos;
+                    stack_child[0u64] = 0u64;
+                    dfs_loop(
+                        graph,
+                        graph.package_count,
+                        graph.edge_count,
+                        @sorted_edges[..],
+                        @mutable visited[..],
+                        @mutable stack_node[..],
+                        @mutable stack_child[..],
+                        1u64,
+                        out_keys,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
+    }
+
+    machine dfs_loop(
+        graph: @PackageClosureGraph,
+        pkg_count: u64,
+        edge_count: u64,
+        sorted_edges: @[u64],
+        visited: @mutable [bool],
+        stack_node: @mutable [u64],
+        stack_child: @mutable [u64],
+        top: u64,
+        out_keys: @mutable [u64],
+        written: u64,
+        steps: u64
+    ) -> PackageOrderResult
+        requires pkg_count <= MAX_PACKAGES
+            && edge_count <= MAX_EDGES
+            && edge_count <= sorted_edges.length
+            && visited.length == MAX_PACKAGES
+            && stack_node.length == MAX_PACKAGES
+            && stack_child.length == MAX_PACKAGES
+            && top <= MAX_PACKAGES
+            && written <= out_keys.length
+            && steps <= MAX_DFS_STEPS
+        terminates by MAX_DFS_STEPS - steps
+    {
+        transition top > 0u64 {
+            true ->
+                match steps >= MAX_DFS_STEPS {
+                    true -> PackageOrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
+                    _ -> {
+                        let frame: u64 = top - 1u64;
+                        let pos: u64 = stack_node[frame];
+                        let c_off: u64 = stack_child[frame];
+                        match pos < pkg_count {
+                            false -> PackageOrderResult { status: ORDER_ERR_INVALID_ROOT, count: 0u64 },
+                            _ -> {
+                                let node: PackageGraphNode = graph.nodes[pos];
+                                match c_off < node.edge_count && node.edge_start <= edge_count && c_off < edge_count - node.edge_start {
+                                    true -> {
+                                        stack_child[frame] = c_off + 1u64;
+                                        let e_idx: u64 = node.edge_start + c_off;
+                                        match e_idx < sorted_edges.length {
+                                            false -> PackageOrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
+                                            _ -> {
+                                                let target_pos: u64 = sorted_edges[e_idx];
+                                                match target_pos < pkg_count && target_pos < MAX_PACKAGES {
+                                                    false -> PackageOrderResult { status: ORDER_ERR_INVALID_ROOT, count: 0u64 },
+                                                    _ ->
+                                                        match visited[target_pos] {
+                                                            true ->
+                                                                dfs_loop(
+                                                                    graph,
+                                                                    pkg_count,
+                                                                    edge_count,
+                                                                    sorted_edges,
+                                                                    visited,
+                                                                    stack_node,
+                                                                    stack_child,
+                                                                    top,
+                                                                    out_keys,
+                                                                    written,
+                                                                    steps + 1u64
+                                                                ),
+                                                            _ ->
+                                                                match top < MAX_PACKAGES {
+                                                                    false -> PackageOrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
+                                                                    _ -> {
+                                                                        visited[target_pos] = true;
+                                                                        stack_node[top] = target_pos;
+                                                                        stack_child[top] = 0u64;
+                                                                        dfs_loop(
+                                                                            graph,
+                                                                            pkg_count,
+                                                                            edge_count,
+                                                                            sorted_edges,
+                                                                            visited,
+                                                                            stack_node,
+                                                                            stack_child,
+                                                                            top + 1u64,
+                                                                            out_keys,
+                                                                            written,
+                                                                            steps + 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ ->
+                                        match written < out_keys.length {
+                                            false -> PackageOrderResult { status: ORDER_ERR_CAPACITY, count: 0u64 },
+                                            _ -> {
+                                                out_keys[written] = node.package_key;
+                                                dfs_loop(
+                                                    graph,
+                                                    pkg_count,
+                                                    edge_count,
+                                                    sorted_edges,
+                                                    visited,
+                                                    stack_node,
+                                                    stack_child,
+                                                    frame,
+                                                    out_keys,
+                                                    written + 1u64,
+                                                    steps + 1u64
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                },
+            _ -> PackageOrderResult { status: ORDER_OK, count: written }
+        }
+    }
+}

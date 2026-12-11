@@ -1,0 +1,239 @@
+// Invocation-owned private staging session, resource ceilings, and position-indexed source bindings.
+// Mirrors `source-rust/subsystems/package-manager/review/build_session/bindings.rs`
+// and `source-rust/subsystems/package-manager/review/build_session/build_session.rs` 1:1.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const PACKAGE_BUILD_WORK_CEILING: u64 = 100000000u64;
+public const PACKAGE_BUILD_LOG_CEILING: u64 = 16777216u64; // 16 MiB
+public const PACKAGE_FILESYSTEM_ATTEMPT_CEILING: u64 = 65536u64;
+public const PACKAGE_LIVE_FILESYSTEM_HANDLE_CEILING: u64 = 4096u64;
+public const PACKAGE_LIVE_CELL_CEILING: u64 = 1048576u64;
+public const PACKAGE_LIVE_TEXT_BYTE_CEILING: u64 = 67108864u64; // 64 MiB
+public const PACKAGE_RESULT_CELL_CEILING: u64 = 1048576u64;
+public const PACKAGE_RESULT_TEXT_BYTE_CEILING: u64 = 67108864u64; // 64 MiB
+
+public const MAX_BINDING_SLOTS: u64 = 64u64;
+
+public const SESSION_OK: u8 = 0u8;
+public const SESSION_ERR_CLOSED: u8 = 1u8;
+public const SESSION_ERR_SEQUENCE_EXHAUSTED: u8 = 2u8;
+public const SESSION_ERR_FS_ATTEMPTS: u8 = 3u8;
+public const SESSION_ERR_STAGING_CREATE: u8 = 4u8;
+public const SESSION_ERR_CLEANUP: u8 = 5u8;
+
+public data SourceBindingSlot [copy] {
+    bound: bool;
+    binding_id: u64;
+}
+
+public data PackageSourceBindings [copy] {
+    collect_timings: bool;
+    slot_count: u64;
+    slots: [SourceBindingSlot; 64];
+}
+
+public data PackageBuildSessionLimits [copy] {
+    work_ceiling: u64;
+    log_ceiling: u64;
+    filesystem_attempt_ceiling: u64;
+    live_filesystem_handle_ceiling: u64;
+    live_cell_ceiling: u64;
+    live_text_byte_ceiling: u64;
+    result_cell_ceiling: u64;
+    result_text_byte_ceiling: u64;
+}
+
+public data PackageBuildSession [copy] {
+    limits: PackageBuildSessionLimits;
+    filesystem_attempts_used: u64;
+    next_occurrence: u64;
+    active: bool;
+    disposed: bool;
+}
+
+public data ReserveOccurrenceResult [copy] {
+    status: u8;
+    occurrence_sequence: u64;
+}
+
+public machine default_session_limits(
+) -> PackageBuildSessionLimits {
+    PackageBuildSessionLimits {
+        work_ceiling: PACKAGE_BUILD_WORK_CEILING,
+        log_ceiling: PACKAGE_BUILD_LOG_CEILING,
+        filesystem_attempt_ceiling: PACKAGE_FILESYSTEM_ATTEMPT_CEILING,
+        live_filesystem_handle_ceiling: PACKAGE_LIVE_FILESYSTEM_HANDLE_CEILING,
+        live_cell_ceiling: PACKAGE_LIVE_CELL_CEILING,
+        live_text_byte_ceiling: PACKAGE_LIVE_TEXT_BYTE_CEILING,
+        result_cell_ceiling: PACKAGE_RESULT_CELL_CEILING,
+        result_text_byte_ceiling: PACKAGE_RESULT_TEXT_BYTE_CEILING
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [SourceBindingSlot],
+    count: u64,
+    i: u64
+)
+    requires count <= slots.length && i <= count
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            slots[i] = SourceBindingSlot { bound: false, binding_id: 0u64 };
+            clear_slots(slots, count, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine source_bindings_for_count(
+    package_count: u64
+) -> PackageSourceBindings {
+    let clamped: u64 = match package_count <= MAX_BINDING_SLOTS {
+        true -> package_count,
+        _ -> MAX_BINDING_SLOTS
+    };
+    mutable slots: [SourceBindingSlot; 64];
+    PackageSourceBindings { collect_timings: false, slot_count: clamped, slots: slots }
+}
+
+// Mirrors `bindings.rs::size_for`: preserves existing slots when `package_count`
+// matches `slot_count`, otherwise resizes and clears all slots.
+public machine source_bindings_size_for(
+    bindings: @mutable PackageSourceBindings,
+    package_count: u64
+) -> bool {
+    match package_count > MAX_BINDING_SLOTS {
+        true -> false,
+        _ -> {
+            match bindings.slot_count != package_count {
+                true -> {
+                    clear_slots(@mutable bindings.slots[..], package_count, 0u64);
+                    bindings.slot_count = package_count;
+                },
+                _ -> {
+                }
+            };
+            true
+        }
+    }
+}
+
+public machine source_bindings_set(
+    bindings: @mutable PackageSourceBindings,
+    position: u64,
+    binding_id: u64
+) -> bool {
+    match position < bindings.slot_count && position < MAX_BINDING_SLOTS {
+        true -> {
+            bindings.slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine source_bindings_get(
+    bindings: @PackageSourceBindings,
+    position: u64
+) -> SourceBindingSlot {
+    match position < bindings.slot_count && position < MAX_BINDING_SLOTS {
+        true -> bindings.slots[position],
+        _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
+    }
+}
+
+public machine session_create(
+) -> PackageBuildSession {
+    PackageBuildSession {
+        limits: default_session_limits(),
+        filesystem_attempts_used: 0u64,
+        next_occurrence: 0u64,
+        active: true,
+        disposed: false
+    }
+}
+
+public machine session_require_open(
+    session: @PackageBuildSession
+) -> u8 {
+    match session.active {
+        true -> SESSION_OK,
+        _ -> SESSION_ERR_CLOSED
+    }
+}
+
+// Mirrors `build_session.rs::create_build_directory`:
+// Verifies open session, increments `next_occurrence` with overflow refusal,
+// charges one filesystem directory-creation attempt, and leaves `filesystem_attempts_used`
+// untouched if host directory creation fails (`host_create_ok == false`).
+public machine session_reserve_occurrence(
+    session: @mutable PackageBuildSession,
+    host_create_ok: bool
+) -> ReserveOccurrenceResult {
+    match !session.active {
+        true -> ReserveOccurrenceResult { status: SESSION_ERR_CLOSED, occurrence_sequence: 0u64 },
+        _ ->
+            match session.next_occurrence == U64_MAX {
+                true -> ReserveOccurrenceResult {
+                        status: SESSION_ERR_SEQUENCE_EXHAUSTED,
+                        occurrence_sequence: 0u64
+                    },
+                _ -> {
+                    let seq: u64 = session.next_occurrence;
+                    session.next_occurrence = seq + 1u64;
+                    match session.filesystem_attempts_used >= session.limits.filesystem_attempt_ceiling {
+                        true -> ReserveOccurrenceResult { status: SESSION_ERR_FS_ATTEMPTS, occurrence_sequence: 0u64 },
+                        _ ->
+                            match !host_create_ok {
+                                true -> ReserveOccurrenceResult {
+                                        status: SESSION_ERR_STAGING_CREATE,
+                                        occurrence_sequence: 0u64
+                                    },
+                                _ -> {
+                                    session.filesystem_attempts_used = session.filesystem_attempts_used + 1u64;
+                                    ReserveOccurrenceResult { status: SESSION_OK, occurrence_sequence: seq }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `build_session.rs::close`: idempotent when already closed.
+public machine session_close(
+    session: @mutable PackageBuildSession,
+    host_cleanup_ok: bool
+) -> u8 {
+    match !session.active {
+        true -> SESSION_OK,
+        _ ->
+            match !host_cleanup_ok {
+                true -> SESSION_ERR_CLEANUP,
+                _ -> {
+                    session.active = false;
+                    session.disposed = true;
+                    SESSION_OK
+                }
+            }
+    }
+}
+
+// Mirrors `build_session.rs::dispose`:
+// Runs `session_close`, never lets a cleanup failure overwrite a primary typed
+// error (`primary_status != 0`), and surfaces cleanup failure only when primary succeeded.
+public machine session_dispose_preserving_primary(
+    session: @mutable PackageBuildSession,
+    primary_status: u8,
+    host_cleanup_ok: bool
+) -> u8 {
+    let cleanup: u8 = session_close(session, host_cleanup_ok);
+    match primary_status != 0u8 {
+        true -> primary_status,
+        _ -> cleanup
+    }
+}
