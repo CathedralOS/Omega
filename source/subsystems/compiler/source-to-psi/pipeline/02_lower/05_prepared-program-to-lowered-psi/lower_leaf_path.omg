@@ -1603,7 +1603,13 @@ public machine lower_leaf_slice(
     transition k {
         |lex|::TOK_LBRACKET -> lower_scalar_array_leaf(src, toks, tcnt, i, base, leaf_ty, pos, ir),
         |lex|::TOK_AT -> lower_shared_leaf(src, toks, tcnt, i, base, leaf_ty, ir),
-        |lex|::TOK_STRING -> lower_string_leaf(src, i, pos, len, leaf_ty, ir),
+        |lex|::TOK_STRING -> {
+            let string_ty: u16 = match as_next == |lex|::TOK_PLUS && leaf_ty > |fir|::TY_QUAL_BASE && leaf_ty < |fir|::TY_LAYOUT_BASE {
+                true -> |fir|::TY_SLICE,
+                _ -> leaf_ty
+            };
+            lower_string_leaf(src, i, pos, len, string_ty, ir)
+        },
         2 -> lower_int_lit(src, i, pos, len, 0, int_leaf_ty, ir),
         5 -> lower_float_lit(src, i, pos, len, 0, leaf_ty, ir),
         1 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
@@ -2229,7 +2235,7 @@ public machine lower_leaf_slice(
         let cur_ic: u64 = ir.inst_count;
         transition {
             is_auto_dr && cur_ic < |fir|::MAX_INSTS - 1 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, ir),
-            (expected_ty == |fir|::TY_NONE || pty == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(pty))) && ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 ->
+            (expected_ty == |fir|::TY_NONE || pty == expected_ty || (expected_ty == |fir|::TY_DATA_BASE && |fir|::is_data_type(pty))) ->
                 do_rm(next_i, pos, pid, pty, do_move, ir),
             ir.inst_count >= |fir|::MAX_INSTS - 1 || ir.val_count >= |fir|::MAX_VALS - 1 -> |lcor|::err_expr_d(ir, 216, pos),
             is_dom_mis -> {
@@ -2248,16 +2254,18 @@ public machine lower_leaf_slice(
         do_move: bool,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
-        requires pid < |fir|::MAX_PLACES, ir.inst_count < |fir|::MAX_INSTS - 1, ir.val_count < |fir|::MAX_VALS - 1
+        requires pid < |fir|::MAX_PLACES
         terminates?
     {
         let fwd_v: u64 = match !do_move && ir.erased_mode == 0 && ir.cur_blk > 0 && (ir.place_ssa_blk[pid] as u64) == ir.cur_blk {
             true -> (ir.place_ssa_val[pid] as u64),
             _ -> 0
         };
-        transition fwd_v > 0 && fwd_v <= ir.val_count {
-            true -> |lcor|::ExprResult { val_id: fwd_v, type_id: ty, next_tok: next_i },
-            _ -> do_rm_emit(next_i, pos, pid, ty, do_move, ir)
+        transition {
+            fwd_v > 0 && fwd_v <= ir.val_count && fwd_v < |fir|::MAX_VALS && ir.vals[fwd_v].type_id == ty ->
+                |lcor|::ExprResult { val_id: fwd_v, type_id: ty, next_tok: next_i },
+            ir.inst_count < |fir|::MAX_INSTS - 1 && ir.val_count < |fir|::MAX_VALS - 1 -> do_rm_emit(next_i, pos, pid, ty, do_move, ir),
+            _ -> |lcor|::err_expr_d(ir, 216, pos)
         }
     }
 
