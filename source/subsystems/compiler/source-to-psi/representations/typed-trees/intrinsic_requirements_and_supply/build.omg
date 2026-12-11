@@ -1,0 +1,8 @@
+use intrinsic_requirements_and_supply_test.omg as irs;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_intrinsic_requirements_and_supply" };
+    _ = builder.tests.group::<|irs|::IntrinsicRequirementsAndSupplyTests::run>();
+}

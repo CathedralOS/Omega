@@ -1,0 +1,158 @@
+use intrinsic_requirements.omg as ir;
+use supply_and_data_shapes.omg as sd;
+
+public trait IntrinsicRequirementsAndSupplyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_indexed_intrinsic_requirements_and_policies()
+    satisfies IntrinsicRequirementsAndSupplyTests::run
+    crashes? Trap
+{
+    let machines: [|ir|::MachineReqRow; 2] = [
+        |ir|::MachineReqRow {
+            symbol: 1u32,
+            entry_state_symbol: 2u32,
+            is_top_level_req: true,
+            body_is_present: false,
+            type_param_count: 0u32,
+            state_count: 1u32,
+            has_two_segment_name: true,
+            has_non_empty_identity: true,
+            has_token_binding: false
+        },
+        |ir|::MachineReqRow {
+            symbol: 3u32,
+            entry_state_symbol: 4u32,
+            is_top_level_req: true,
+            body_is_present: true,
+            type_param_count: 0u32,
+            state_count: 1u32,
+            has_two_segment_name: true,
+            has_non_empty_identity: true,
+            has_token_binding: false
+        }
+    ];
+    let operators: [|ir|::OperatorReqRow; 1] = [|ir|::OperatorReqRow { symbol: 5u32, is_boundary: true, path_segment_count: 2u32, has_non_empty_identity: true }];
+    let inv: u32 = |ir|::INVALID_ID;
+    let op_by_sym: [u32; 6] = [inv, inv, inv, inv, inv, 0u32];
+    let machine_by_sym: [u32; 6] = [inv, 0u32, inv, 1u32, inv, inv];
+    let machine_by_entry_sym: [u32; 6] = [inv, inv, 0u32, inv, 1u32, inv];
+
+    // Lookup by machine symbol 1 -> TopLevel, call_target = entry state 2.
+    let r1: |ir|::ResolvedIntrinsicReq = |ir|::resolve_intrinsic_by_symbol_indexed(
+        1u32,
+        @operators[..],
+        @op_by_sym[..],
+        @machines[..],
+        @machine_by_sym[..],
+        @machine_by_entry_sym[..]
+    );
+    require_true(r1.kind == |ir|::REQ_TOP_LEVEL && r1.symbol == 1u32 && r1.call_target == 2u32 && !r1.uses_requirement_identity_as_schema);
+
+    // Lookup by entry state symbol 2 -> same machine via O(1) entry index!
+    let r2: |ir|::ResolvedIntrinsicReq = |ir|::resolve_intrinsic_by_symbol_indexed(
+        2u32,
+        @operators[..],
+        @op_by_sym[..],
+        @machines[..],
+        @machine_by_sym[..],
+        @machine_by_entry_sym[..]
+    );
+    require_true(r2.kind == |ir|::REQ_TOP_LEVEL && r2.symbol == 1u32 && r2.call_target == 2u32);
+
+    // Machine 3 has body_is_present = true -> rejected.
+    let r3: |ir|::ResolvedIntrinsicReq = |ir|::resolve_intrinsic_by_symbol_indexed(
+        3u32,
+        @operators[..],
+        @op_by_sym[..],
+        @machines[..],
+        @machine_by_sym[..],
+        @machine_by_entry_sym[..]
+    );
+    require_true(r3.kind == |ir|::REQ_NONE);
+
+    // Operator 5 resolves as Operator with requirement identity as schema.
+    let r5: |ir|::ResolvedIntrinsicReq = |ir|::resolve_intrinsic_by_symbol_indexed(
+        5u32,
+        @operators[..],
+        @op_by_sym[..],
+        @machines[..],
+        @machine_by_sym[..],
+        @machine_by_entry_sym[..]
+    );
+    require_true(r5.kind == |ir|::REQ_OPERATOR && r5.symbol == 5u32 && r5.uses_requirement_identity_as_schema);
+
+    // Arithmetic policy resolution: consistent Wrapping wins, conflicting Wrapping+Saturating reverts to Exact.
+    let consistent: [u8; 2] = [|ir|::DOMAIN_WRAPPING, |ir|::DOMAIN_WRAPPING];
+    let conflicting: [u8; 2] = [|ir|::DOMAIN_WRAPPING, |ir|::DOMAIN_SATURATING];
+    require_true(|ir|::return_arithmetic_domain(|ir|::DOMAIN_EXACT, @consistent[..]) == |ir|::DOMAIN_WRAPPING);
+    require_true(|ir|::return_arithmetic_domain(|ir|::DOMAIN_EXACT, @conflicting[..]) == |ir|::DOMAIN_EXACT);
+}
+
+public machine test_data_shapes_and_supply_realization()
+    satisfies IntrinsicRequirementsAndSupplyTests::run
+    crashes? Trap
+{
+    let empty: [u8; 0] = [];
+    let rec: [u8; 2] = [|sd|::MEMBER_FIELD, |sd|::MEMBER_FIELD];
+    let enm: [u8; 2] = [|sd|::MEMBER_VARIANT, |sd|::MEMBER_VARIANT];
+    let mix: [u8; 3] = [|sd|::MEMBER_FIELD, |sd|::MEMBER_VARIANT, |sd|::MEMBER_FIELD];
+
+    require_true(|sd|::shape_kind_from_members(@empty[..]) == |sd|::SHAPE_EMPTY);
+    require_true(|sd|::shape_kind_from_members(@rec[..]) == |sd|::SHAPE_RECORD);
+    require_true(|sd|::shape_kind_from_members(@enm[..]) == |sd|::SHAPE_ENUM);
+    require_true(|sd|::shape_kind_from_members(@mix[..]) == |sd|::SHAPE_MIXED);
+
+    require_true(!|sd|::type_parameter_demands_stronger_properties(|sd|::MULT_COPY, |sd|::MULT_AFFINE));
+    require_true(|sd|::type_parameter_demands_stronger_properties(|sd|::MULT_AFFINE, |sd|::MULT_COPY));
+    require_true(!|sd|::type_parameter_demands_stronger_properties(|sd|::MULT_COPY, |sd|::MULT_COPY));
+
+    let rows: [|sd|::ConformanceRow; 2] = [
+        |sd|::ConformanceRow {
+            requirement: 10u32,
+            realization_machine: 100u32,
+            machine_satisfies_target: false
+        },
+        |sd|::ConformanceRow {
+            requirement: 11u32,
+            realization_machine: 101u32,
+            machine_satisfies_target: true
+        }
+    ];
+    let fallbacks: [|sd|::FallbackMachineRow; 2] = [
+        |sd|::FallbackMachineRow {
+            symbol: 200u32,
+            satisfies_requirement: false,
+            provider_declaration: 50u32
+        },
+        |sd|::FallbackMachineRow {
+            symbol: 201u32,
+            satisfies_requirement: true,
+            provider_declaration: 50u32
+        }
+    ];
+
+    // Direct conformance row hit -> 100.
+    require_true(|sd|::resolve_supply_realization(true, true, 10u32, 50u32, @rows[..], @fallbacks[..]) == 100u32);
+    // Boundary token fallback via satisfying machine -> 101.
+    require_true(|sd|::resolve_supply_realization(true, true, 99u32, 50u32, @rows[..], @fallbacks[..]) == 101u32);
+    // Retired fallback unique machine -> 201.
+    require_true(|sd|::resolve_supply_realization(false, false, 99u32, 50u32, @rows[..], @fallbacks[..]) == 201u32);
+}

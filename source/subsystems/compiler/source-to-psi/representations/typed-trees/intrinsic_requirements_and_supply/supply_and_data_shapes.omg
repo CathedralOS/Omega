@@ -1,0 +1,171 @@
+/*
+    Data shape classification with early exit on Mixed, type-parameter
+    multiplicity compatibility, and unique supply realization resolution
+    (`declarations/data.rs`, `trait_definition/supply.rs`).
+*/
+
+public const INVALID_SYM: u32 = 4294967295u32;
+
+public const MEMBER_FIELD: u8 = 0u8;
+public const MEMBER_VARIANT: u8 = 1u8;
+
+public const SHAPE_EMPTY: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_ENUM: u8 = 2u8;
+public const SHAPE_MIXED: u8 = 3u8;
+
+public const MULT_AFFINE: u8 = 0u8;
+public const MULT_COPY: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public data ConformanceRow [copy] {
+    requirement: u32;
+    realization_machine: u32;
+    machine_satisfies_target: bool;
+}
+
+public data FallbackMachineRow [copy] {
+    symbol: u32;
+    satisfies_requirement: bool;
+    provider_declaration: u32;
+}
+
+machine shape_kind_loop(
+    members: @[u8],
+    idx: u64,
+    has_fields: bool,
+    has_variants: bool
+) -> u8
+    requires idx <= members.length
+    terminates by members.length - idx
+{
+    match has_fields && has_variants {
+        // Early exit once both fields and variants are seen.
+        true -> SHAPE_MIXED,
+        false ->
+            match idx == members.length {
+                true ->
+                    match has_fields {
+                        true -> SHAPE_RECORD,
+                        false ->
+                            match has_variants {
+                                true -> SHAPE_ENUM,
+                                false -> SHAPE_EMPTY
+                            }
+                    },
+                false ->
+                    match members[idx] == MEMBER_FIELD {
+                        true -> shape_kind_loop(members, idx + 1u64, true, has_variants),
+                        false -> shape_kind_loop(members, idx + 1u64, has_fields, true)
+                    }
+            }
+    }
+}
+
+public machine shape_kind_from_members(
+    members: @[u8]
+) -> u8 {
+    shape_kind_loop(members, 0u64, false, false)
+}
+
+public machine type_parameter_demands_stronger_properties(
+    requirement_mult: u8,
+    provider_mult: u8
+) -> bool {
+    provider_mult != MULT_AFFINE && requirement_mult != provider_mult
+}
+
+machine find_direct_conformance_row_loop(
+    rows: @[ConformanceRow],
+    requirement: u32,
+    idx: u64
+) -> u32
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> INVALID_SYM,
+        false -> {
+            let row: ConformanceRow = rows[idx];
+            match row.requirement == requirement {
+                true -> row.realization_machine,
+                false -> find_direct_conformance_row_loop(rows, requirement, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_unique_token_realization_loop(
+    rows: @[ConformanceRow],
+    idx: u64,
+    selected: u32
+) -> u32
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> selected,
+        false -> {
+            let row: ConformanceRow = rows[idx];
+            match row.machine_satisfies_target {
+                false -> find_unique_token_realization_loop(rows, idx + 1u64, selected),
+                true ->
+                    match selected == INVALID_SYM || selected == row.realization_machine {
+                        true -> find_unique_token_realization_loop(rows, idx + 1u64, row.realization_machine),
+                        // Conflicting realizations fail closed immediately.
+                        false -> INVALID_SYM
+                    }
+            }
+        }
+    }
+}
+
+machine find_unique_fallback_machine_loop(
+    machines: @[FallbackMachineRow],
+    provider: u32,
+    idx: u64,
+    selected: u32
+) -> u32
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx == machines.length {
+        true -> selected,
+        false -> {
+            let m: FallbackMachineRow = machines[idx];
+            // Check cheap `satisfies_requirement` before provider declaration match.
+            match m.satisfies_requirement && m.provider_declaration == provider {
+                false -> find_unique_fallback_machine_loop(machines, provider, idx + 1u64, selected),
+                true ->
+                    match selected == INVALID_SYM {
+                        true -> find_unique_fallback_machine_loop(machines, provider, idx + 1u64, m.symbol),
+                        false -> INVALID_SYM
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_supply_realization(
+    has_conformance_record: bool,
+    is_boundary_token_or_untyped_req: bool,
+    requirement: u32,
+    provider: u32,
+    rows: @[ConformanceRow],
+    fallback_machines: @[FallbackMachineRow]
+) -> u32 {
+    match has_conformance_record {
+        true -> {
+            let direct: u32 = find_direct_conformance_row_loop(rows, requirement, 0u64);
+            match direct != INVALID_SYM {
+                true -> direct,
+                false ->
+                    match is_boundary_token_or_untyped_req {
+                        true -> find_unique_token_realization_loop(rows, 0u64, INVALID_SYM),
+                        false -> INVALID_SYM
+                    }
+            }
+        },
+        false -> find_unique_fallback_machine_loop(fallback_machines, provider, 0u64, INVALID_SYM)
+    }
+}
