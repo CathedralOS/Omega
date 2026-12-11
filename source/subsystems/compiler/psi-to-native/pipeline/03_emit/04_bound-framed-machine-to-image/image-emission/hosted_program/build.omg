@@ -1,0 +1,8 @@
+use hosted_program_test.omg as hptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_hosted_program" };
+    _ = builder.tests.group::<|hptest|::HostedProgramTests::run>();
+}

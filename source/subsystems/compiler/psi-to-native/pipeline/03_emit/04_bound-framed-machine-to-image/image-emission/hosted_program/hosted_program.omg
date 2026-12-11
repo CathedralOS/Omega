@@ -1,0 +1,464 @@
+// Hosted loader entry verification and hosted program entry placement/fixup rules.
+// 1:1 port of image-emission/src/entries/hosted/{hosted_loader,hosted_program}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const TARGET_UNSUPPORTED: u64 = 0u64;
+public const TARGET_MACOS_ARM64: u64 = 1u64;
+public const TARGET_MACOS_X64: u64 = 2u64;
+public const TARGET_WINDOWS_X64: u64 = 3u64;
+public const TARGET_WINDOWS_ARM64: u64 = 4u64;
+public const TARGET_LINUX_X64: u64 = 5u64;
+public const TARGET_LINUX_ARM64: u64 = 6u64;
+
+public const MODE_LOADER_STACK: u64 = 0u64;
+public const MODE_LINUX_ARGUMENTS: u64 = 1u64;
+public const MODE_OWNED_STACK: u64 = 2u64;
+public const MODE_RECEIVER: u64 = 3u64;
+
+public const BACKING_LOADER: u64 = 0u64;
+public const BACKING_LINUX_ARGUMENTS: u64 = 1u64;
+public const BACKING_OWNED: u64 = 2u64;
+public const BACKING_RECEIVER: u64 = 3u64;
+
+public const SURFACE_NONE: u64 = 0u64;
+public const SURFACE_DARWIN_RECEIVER: u64 = 2u64;
+public const SURFACE_LINUX_RECEIVER: u64 = 3u64;
+public const SURFACE_LINUX_ARGUMENTS: u64 = 4u64;
+public const SURFACE_LINUX_ARM64_RECEIVER: u64 = 5u64;
+public const SURFACE_WINDOWS_RECEIVER: u64 = 6u64;
+public const SURFACE_DARWIN_UNIT: u64 = 7u64;
+public const SURFACE_DARWIN_X86_64_UNIT: u64 = 8u64;
+public const SURFACE_WINDOWS_UNIT: u64 = 9u64;
+public const SURFACE_WINDOWS_ARM64_UNIT: u64 = 10u64;
+public const SURFACE_LINUX_UNIT: u64 = 11u64;
+public const SURFACE_LINUX_ARM64_UNIT: u64 = 12u64;
+
+public data U32Result [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data U64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> U64Result {
+    match b <= MAX_U64 - a {
+        true -> U64Result { ok: true, value: a + b },
+        false -> U64Result { ok: false, value: 0u64 }
+    }
+}
+
+machine u32_at(
+    bytes: @[u8],
+    offset: u64
+) -> U32Result {
+    match offset <= MAX_U64 - 4u64 {
+        false -> U32Result { ok: false, value: 0u32 },
+        true ->
+            match offset + 4u64 <= bytes.length {
+                false -> U32Result { ok: false, value: 0u32 },
+                true -> {
+                    let b0: u32 = bytes[offset] as u32;
+                    let b1: u32 = bytes[offset + 1u64] as u32;
+                    let b2: u32 = bytes[offset + 2u64] as u32;
+                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    U32Result {
+                        ok: true,
+                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                    }
+                }
+            }
+    }
+}
+
+machine bytes_equal_at_loop(
+    haystack: @[u8],
+    offset: u64,
+    expected: @[u8],
+    index: u64
+) -> bool
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    match index >= expected.length {
+        true -> true,
+        false ->
+            match offset <= MAX_U64 - index {
+                false -> false,
+                true -> {
+                    let pos: u64 = offset + index;
+                    match pos < haystack.length {
+                        false -> false,
+                        true ->
+                            match haystack[pos] == expected[index] {
+                                false -> false,
+                                true -> bytes_equal_at_loop(haystack, offset, expected, index + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine bytes_equal_at(
+    haystack: @[u8],
+    offset: u64,
+    expected: @[u8]
+) -> bool {
+    match offset <= MAX_U64 - expected.length {
+        false -> false,
+        true ->
+            match offset + expected.length <= haystack.length {
+                false -> false,
+                true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
+            }
+    }
+}
+
+machine words_equal_at_loop(
+    bytes: @[u8],
+    offset: u64,
+    expected: @[u32],
+    index: u64
+) -> bool
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    match index >= expected.length {
+        true -> true,
+        false ->
+            match index <= 0x3fffffffffffffffu64 {
+                false -> false,
+                true -> {
+                    let byte_delta: u64 = index * 4u64;
+                    let pos: U64Result = checked_add_u64(offset, byte_delta);
+                    match !pos.ok {
+                        true -> false,
+                        false -> {
+                            let w: U32Result = u32_at(bytes, pos.value);
+                            match w.ok && w.value == expected[index] {
+                                false -> false,
+                                true -> words_equal_at_loop(bytes, offset, expected, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine check_aarch64_bl_target(
+    start: u64,
+    opening_len: u64,
+    branch_word: u32,
+    entry: u64
+) -> bool {
+    match (branch_word >> 26u32) == 0x25u32 {
+        false -> false,
+        true -> {
+            let pc: U64Result = checked_add_u64(start, opening_len);
+            match !pc.ok {
+                true -> false,
+                false -> {
+                    let imm26: u32 = branch_word & 0x03ffffffu32;
+                    match (imm26 & 0x02000000u32) == 0u32 {
+                        true -> {
+                            let disp: u64 = (imm26 as u64) * 4u64;
+                            let target: U64Result = checked_add_u64(pc.value, disp);
+                            target.ok && target.value == entry
+                        },
+                        false -> {
+                            let mag_words: u64 = 0x04000000u64 - (imm26 as u64);
+                            let mag_bytes: u64 = mag_words * 4u64;
+                            match pc.value >= mag_bytes {
+                                false -> false,
+                                true -> (pc.value - mag_bytes) == entry
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_x86_call_target(
+    start: u64,
+    prefix_len: u64,
+    bytes: @[u8],
+    entry: u64
+) -> bool {
+    match prefix_len < bytes.length && bytes[prefix_len] == 0xe8u8 {
+        false -> false,
+        true -> {
+            let disp_off: U64Result = checked_add_u64(prefix_len, 1u64);
+            match !disp_off.ok {
+                true -> false,
+                false -> {
+                    let raw: U32Result = u32_at(bytes, disp_off.value);
+                    let call_end: U64Result = checked_add_u64(prefix_len, 5u64);
+                    match !raw.ok || !call_end.ok {
+                        true -> false,
+                        false -> {
+                            let rip: U64Result = checked_add_u64(start, call_end.value);
+                            match !rip.ok {
+                                true -> false,
+                                false ->
+                                    match (raw.value & 0x80000000u32) == 0u32 {
+                                        true -> {
+                                            let target: U64Result = checked_add_u64(rip.value, raw.value as u64);
+                                            target.ok && target.value == entry
+                                        },
+                                        false -> {
+                                            let mag: u64 = 0x100000000u64 - (raw.value as u64);
+                                            match rip.value >= mag {
+                                                false -> false,
+                                                true -> (rip.value - mag) == entry
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine matches_hosted_loader_entry(
+    target: u64,
+    start: u64,
+    entry: u64,
+    bytes: @[u8]
+) -> bool {
+    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 {
+        true -> {
+            let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
+            let suffix: [u32; 3] = [0xa8c17bfdu32, 0x52800000u32, 0xd65f03c0u32];
+            match (start & 3u64) == 0u64 && bytes.length == 24u64 {
+                false -> false,
+                true -> {
+                    let branch: U32Result = u32_at(bytes, 8u64);
+                    branch.ok && words_equal_at_loop(bytes, 0u64, @prefix[..], 0u64) && words_equal_at_loop(bytes, 12u64, @suffix[..], 0u64) && check_aarch64_bl_target(
+                        start,
+                        8u64,
+                        branch.value,
+                        entry
+                    )
+                }
+            }
+        },
+        false ->
+            match target == TARGET_LINUX_ARM64 {
+                true -> {
+                    let suffix: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
+                    match (start & 3u64) == 0u64 && bytes.length == 20u64 {
+                        false -> false,
+                        true -> {
+                            let branch: U32Result = u32_at(bytes, 0u64);
+                            branch.ok && words_equal_at_loop(bytes, 4u64, @suffix[..], 0u64) && check_aarch64_bl_target(start, 0u64, branch.value, entry)
+                        }
+                    }
+                },
+                false ->
+                    match target == TARGET_LINUX_X64 {
+                        true -> {
+                            let suffix: [u8; 14] = [
+                                0xbfu8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0xb8u8,
+                                231u8,
+                                0u8,
+                                0u8,
+                                0u8,
+                                0x0fu8,
+                                5u8,
+                                0x0fu8,
+                                0x0bu8
+                            ];
+                            bytes.length == 19u64 && bytes_equal_at(bytes, 5u64, @suffix[..]) && check_x86_call_target(start, 0u64, bytes, entry)
+                        },
+                        false ->
+                            match target == TARGET_WINDOWS_X64 {
+                                true -> {
+                                    let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 40u8];
+                                    let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 40u8, 0x31u8, 0xc0u8, 0xc3u8];
+                                    bytes.length == 16u64 && bytes_equal_at(bytes, 0u64, @prefix[..]) && bytes_equal_at(bytes, 9u64, @suffix[..])
+                                        && check_x86_call_target(start, 4u64, bytes, entry)
+                                },
+                                false ->
+                                    match target == TARGET_MACOS_X64 {
+                                        true -> {
+                                            let prefix: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 8u8];
+                                            let suffix: [u8; 7] = [0x48u8, 0x83u8, 0xc4u8, 8u8, 0x31u8, 0xc0u8, 0xc3u8];
+                                            bytes.length == 16u64 && bytes_equal_at(bytes, 0u64, @prefix[..]) && bytes_equal_at(bytes, 9u64, @suffix[..])
+                                                && check_x86_call_target(start, 4u64, bytes, entry)
+                                        },
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine mode_matches_backing(
+    mode: u64,
+    backing: u64
+) -> bool {
+    (mode == MODE_LOADER_STACK && backing == BACKING_LOADER) || (mode == MODE_LINUX_ARGUMENTS && backing == BACKING_LINUX_ARGUMENTS) || (mode == MODE_OWNED_STACK
+        && backing == BACKING_OWNED) || (mode == MODE_RECEIVER && backing == BACKING_RECEIVER)
+}
+
+public machine is_internal_body_fixup(
+    is_body_destination: bool,
+    mode: u64,
+    is_aarch64: bool
+) -> bool {
+    is_body_destination && (mode != MODE_RECEIVER || is_aarch64)
+}
+
+machine fallback_unit_surface(
+    target: u64
+) -> U64Result {
+    match target == TARGET_MACOS_ARM64 {
+        true -> U64Result { ok: true, value: SURFACE_DARWIN_UNIT },
+        false ->
+            match target == TARGET_MACOS_X64 {
+                true -> U64Result { ok: true, value: SURFACE_DARWIN_X86_64_UNIT },
+                false ->
+                    match target == TARGET_WINDOWS_X64 {
+                        true -> U64Result { ok: true, value: SURFACE_WINDOWS_UNIT },
+                        false ->
+                            match target == TARGET_WINDOWS_ARM64 {
+                                true -> U64Result { ok: true, value: SURFACE_WINDOWS_ARM64_UNIT },
+                                false ->
+                                    match target == TARGET_LINUX_X64 {
+                                        true -> U64Result { ok: true, value: SURFACE_LINUX_UNIT },
+                                        false ->
+                                            match target == TARGET_LINUX_ARM64 {
+                                                true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_UNIT },
+                                                false -> U64Result { ok: false, value: SURFACE_NONE }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine select_entry_surface(
+    mode: u64,
+    target: u64
+) -> U64Result {
+    let unit_form: U64Result = fallback_unit_surface(target);
+    match !unit_form.ok {
+        true -> U64Result { ok: false, value: SURFACE_NONE },
+        false ->
+            match mode == MODE_LINUX_ARGUMENTS {
+                true -> U64Result { ok: true, value: SURFACE_LINUX_ARGUMENTS },
+                false ->
+                    match mode == MODE_RECEIVER && (target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64) {
+                        true -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
+                        false ->
+                            match mode == MODE_RECEIVER && target == TARGET_LINUX_X64 {
+                                true -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
+                                false ->
+                                    match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && (target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64) {
+                                        true -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
+                                        false ->
+                                            match (mode == MODE_RECEIVER || mode == MODE_OWNED_STACK) && target == TARGET_LINUX_ARM64 {
+                                                true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
+                                                false -> unit_form
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine encode_x86_rel32_fixup(
+    entry_text_offset: u64,
+    start: u64,
+    fixup_offset: u64
+) -> U32Result {
+    let origin: U64Result = checked_add_u64(start, fixup_offset);
+    match !origin.ok {
+        true -> U32Result { ok: false, value: 0u32 },
+        false -> {
+            let next_ip: U64Result = checked_add_u64(origin.value, 4u64);
+            match !next_ip.ok {
+                true -> U32Result { ok: false, value: 0u32 },
+                false ->
+                    match entry_text_offset >= next_ip.value {
+                        true -> {
+                            let delta: u64 = entry_text_offset - next_ip.value;
+                            match delta <= 0x7fffffffu64 {
+                                false -> U32Result { ok: false, value: 0u32 },
+                                true -> U32Result { ok: true, value: delta as u32 }
+                            }
+                        },
+                        false -> {
+                            let mag: u64 = next_ip.value - entry_text_offset;
+                            match mag <= 0x80000000u64 {
+                                false -> U32Result { ok: false, value: 0u32 },
+                                true -> {
+                                    let bits: u64 = 0x100000000u64 - mag;
+                                    match bits <= 0xffffffffu64 {
+                                        false -> U32Result { ok: false, value: 0u32 },
+                                        true -> U32Result { ok: true, value: bits as u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_aarch64_bl26_fixup(
+    entry_text_offset: u64,
+    start: u64,
+    fixup_offset: u64
+) -> U32Result {
+    let origin: U64Result = checked_add_u64(start, fixup_offset);
+    match !origin.ok || (origin.value & 3u64) != 0u64 {
+        true -> U32Result { ok: false, value: 0u32 },
+        false ->
+            match entry_text_offset >= origin.value {
+                true -> {
+                    let delta: u64 = entry_text_offset - origin.value;
+                    match (delta & 3u64) == 0u64 && delta < 134217728u64 {
+                        false -> U32Result { ok: false, value: 0u32 },
+                        true -> {
+                            let imm: u32 = ((delta / 4u64) as u32) & 0x03ffffffu32;
+                            U32Result { ok: true, value: 0x94000000u32 | imm }
+                        }
+                    }
+                },
+                false -> {
+                    let mag: u64 = origin.value - entry_text_offset;
+                    match (mag & 3u64) == 0u64 && mag <= 134217728u64 {
+                        false -> U32Result { ok: false, value: 0u32 },
+                        true -> {
+                            let words: u64 = mag / 4u64;
+                            let imm_u64: u64 = (0x04000000u64 - words) & 0x03ffffffu64;
+                            U32Result { ok: true, value: 0x94000000u32 | (imm_u64 as u32) }
+                        }
+                    }
+                }
+            }
+    }
+}

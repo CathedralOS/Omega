@@ -75,11 +75,17 @@ pub(crate) fn validate_image(
     let invalid = || invalid(artifact.target);
     let binding = artifact.hosted_receiver_binding().ok_or_else(invalid)?;
     validate_binding(artifact, binding)?;
-    let expected = crate::hosted_program::prepare(artifact)?.ok_or_else(invalid)?;
+    let expected = crate::hosted_program::prepare_shim(artifact)?.ok_or_else(invalid)?;
     if *shim != expected.shim {
         return Err(invalid());
     }
-    if expected.object != *object || expected.text != text || expected.relocations != *relocations {
+    let base_text_len = artifact.text_bytes.len();
+    if expected.object != *object
+        || text.len() != base_text_len + expected.shim_bytes.len()
+        || text.get(..base_text_len) != Some(artifact.text_bytes.as_slice())
+        || text.get(base_text_len..) != Some(expected.shim_bytes.as_slice())
+        || expected.relocations != *relocations
+    {
         return Err(invalid());
     }
     let (symbol, offset) = shim.symbol_offset();
@@ -121,7 +127,7 @@ pub(crate) fn validate_image(
         &context.backing,
         physical_recipes::hosted_program::HostedStackBacking::LinuxArguments(_)
     ) {
-        if shim_bytes != &expected.text[offset..end] {
+        if shim_bytes != expected.shim_bytes.as_slice() {
             return Err(invalid());
         }
         return Ok(());
