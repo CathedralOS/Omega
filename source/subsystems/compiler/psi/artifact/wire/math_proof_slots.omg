@@ -1168,3 +1168,504 @@ public machine mp_collect_and_bind_modules(
         }
     }
 }
+
+public data MpCarrierLookup [copy] {
+    found: bool;
+    carrier_key_hash: u64;
+}
+
+public data MpIndexedTheoremRow [copy] {
+    type_hash: u64;
+    semantic_hash: u64;
+    callable_hash: u64;
+    ensure_ordinal: u32;
+    evidence_pos: u32;
+    param_count: u32;
+    contract_hash: u64;
+    carrier_key_hash: u64;
+}
+
+machine mp_carrier_id_sorted(
+    rows: @[MpCarrierRow],
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= rows.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        false -> true,
+        true ->
+            match rows[idx].type_identity <= rows[idx + 1u64].type_identity {
+                true -> mp_carrier_id_sorted(rows, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine mp_carrier_sift(
+    rows: @mutable [MpCarrierRow],
+    cursor: u64
+)
+    reaches none
+    requires cursor < rows.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match rows[prev].type_identity > rows[cursor].type_identity {
+                true -> {
+                    let tmp: MpCarrierRow = rows[prev];
+                    rows[prev] = rows[cursor];
+                    rows[cursor] = tmp;
+                    mp_carrier_sift(rows, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine mp_carrier_sort_from(
+    rows: @mutable [MpCarrierRow],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            mp_carrier_sift(rows, idx);
+            mp_carrier_sort_from(rows, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+/// Sorts carrier rows by `type_identity` with an O(N) sorted fast path.
+/// Mirrors `mathematical_proof_actual::index_carriers_by_id`.
+public machine mp_index_carriers_by_id(
+    rows: @mutable [MpCarrierRow],
+    len: u64
+)
+    reaches none
+    requires len <= rows.length
+{
+    match len > 1u64 {
+        true -> {
+            match mp_carrier_id_sorted(rows, len, 0u64) {
+                true -> done(),
+                false -> mp_carrier_sort_from(rows, len, 1u64)
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+/// O(log C) binary-search lookup in a sorted `MpCarrierRow` table.
+/// Mirrors `mathematical_proof_actual::find_carrier_by_id`.
+public machine mp_find_carrier_by_id(
+    rows: @[MpCarrierRow],
+    len: u64,
+    target_id: u32
+) -> MpCarrierLookup
+    reaches none
+    requires len <= rows.length
+{
+    search(rows, target_id, 0u64, len)
+
+    machine search(
+        xs: @[MpCarrierRow],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> MpCarrierLookup
+        reaches none
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let key: u32 = xs[mid].type_identity;
+                        match key == target {
+                            true -> MpCarrierLookup { found: true, carrier_key_hash: xs[mid].carrier_key_hash },
+                            false ->
+                                match key < target {
+                                    true -> search(xs, target, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, target, lo, half)
+                                }
+                        }
+                    },
+                    false -> MpCarrierLookup { found: false, carrier_key_hash: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+machine mp_theorem_key_cmp(
+    a: MpIndexedTheoremRow,
+    b: MpIndexedTheoremRow
+) -> i8
+    reaches none
+{
+    match a.type_hash < b.type_hash {
+        true -> -1i8,
+        false ->
+            match a.type_hash > b.type_hash {
+                true -> 1i8,
+                false ->
+                    match a.semantic_hash < b.semantic_hash {
+                        true -> -1i8,
+                        false ->
+                            match a.semantic_hash > b.semantic_hash {
+                                true -> 1i8,
+                                false ->
+                                    match a.callable_hash < b.callable_hash {
+                                        true -> -1i8,
+                                        false ->
+                                            match a.callable_hash > b.callable_hash {
+                                                true -> 1i8,
+                                                false ->
+                                                    match a.ensure_ordinal < b.ensure_ordinal {
+                                                        true -> -1i8,
+                                                        false ->
+                                                            match a.ensure_ordinal > b.ensure_ordinal {
+                                                                true -> 1i8,
+                                                                false ->
+                                                                    match a.evidence_pos < b.evidence_pos {
+                                                                        true -> -1i8,
+                                                                        false ->
+                                                                            match a.evidence_pos > b.evidence_pos {
+                                                                                true -> 1i8,
+                                                                                false -> 0i8
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine mp_theorems_sorted(
+    rows: @[MpIndexedTheoremRow],
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= rows.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        false -> true,
+        true ->
+            match mp_theorem_key_cmp(rows[idx], rows[idx + 1u64]) <= 0i8 {
+                true -> mp_theorems_sorted(rows, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine mp_theorem_sift(
+    rows: @mutable [MpIndexedTheoremRow],
+    cursor: u64
+)
+    reaches none
+    requires cursor < rows.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match mp_theorem_key_cmp(rows[prev], rows[cursor]) > 0i8 {
+                true -> {
+                    let tmp: MpIndexedTheoremRow = rows[prev];
+                    rows[prev] = rows[cursor];
+                    rows[cursor] = tmp;
+                    mp_theorem_sift(rows, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine mp_theorem_sort_from(
+    rows: @mutable [MpIndexedTheoremRow],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            mp_theorem_sift(rows, idx);
+            mp_theorem_sort_from(rows, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine mp_theorem_lower_bound(
+    rows: @[MpIndexedTheoremRow],
+    lo: u64,
+    span: u64,
+    target: MpIndexedTheoremRow
+) -> u64
+    reaches none
+    requires lo <= rows.length
+    requires span <= rows.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match mp_theorem_key_cmp(rows[mid], target) < 0i8 {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_span: u64 = span_m1 - half;
+                            match next_lo <= rows.length && next_span <= rows.length - next_lo {
+                                true -> mp_theorem_lower_bound(rows, next_lo, next_span, target),
+                                false -> next_lo
+                            }
+                        },
+                        false -> mp_theorem_lower_bound(rows, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+/// Indexed O(N log N) unique matching of actual vs expected theorem roots
+/// without per-theorem candidate allocation.
+/// Mirrors `indexed_theorem_roots::verify_indexed_theorem_roots`.
+public machine mp_verify_indexed_theorems(
+    actual: @[MpIndexedTheoremRow],
+    expected_sorted: @mutable [MpIndexedTheoremRow],
+    matched: @mutable [bool]
+) -> u8
+    reaches none
+    requires expected_sorted.length <= matched.length
+{
+    let n: u64 = actual.length;
+    match n != expected_sorted.length {
+        true -> MP_ERR_KERNEL_CARRIER,
+        false -> {
+            match n > 1u64 {
+                true -> {
+                    match mp_theorems_sorted(expected_sorted, n, 0u64) {
+                        true -> {
+                        },
+                        false -> {
+                            mp_theorem_sort_from(expected_sorted, n, 1u64);
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            clear_flags(matched, n, 0u64);
+            verify_loop(actual, expected_sorted, matched, n, 0u64)
+        }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        len: u64,
+        idx: u64
+    )
+        reaches none
+        requires len <= flags.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            true -> {
+                flags[idx] = false;
+                clear_flags(flags, len, idx + 1u64)
+            },
+            false -> done()
+        }
+
+        machine done() {
+        }
+    }
+
+    machine scan_bucket(
+        expected: @[MpIndexedTheoremRow],
+        len: u64,
+        idx: u64,
+        target: MpIndexedTheoremRow,
+        found_count: u64,
+        found_pos: u64
+    ) -> u64
+        reaches none
+        requires len <= expected.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false ->
+                match found_count == 1u64 {
+                    true -> found_pos,
+                    false -> len
+                },
+            true ->
+                match mp_theorem_key_cmp(expected[idx], target) != 0i8 {
+                    true ->
+                        match found_count == 1u64 {
+                            true -> found_pos,
+                            false -> len
+                        },
+                    false ->
+                        match expected[idx].contract_hash == target.contract_hash {
+                            true ->
+                                match found_count == 0u64 {
+                                    true -> scan_bucket(expected, len, idx + 1u64, target, 1u64, idx),
+                                    false -> len
+                                },
+                            false -> scan_bucket(expected, len, idx + 1u64, target, found_count, found_pos)
+                        }
+                }
+        }
+    }
+
+    machine verify_loop(
+        actual: @[MpIndexedTheoremRow],
+        expected: @[MpIndexedTheoremRow],
+        matched: @mutable [bool],
+        len: u64,
+        idx: u64
+    ) -> u8
+        reaches none
+        requires len == actual.length
+        requires len == expected.length
+        requires len <= matched.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> MP_OK,
+            true -> {
+                let row: MpIndexedTheoremRow = actual[idx];
+                match row.evidence_pos >= row.param_count || row.type_hash == 0u64 || row.semantic_hash == 0u64 || row.callable_hash == 0u64 {
+                    true -> MP_ERR_SOURCE_CARRIER,
+                    false -> {
+                        let start: u64 = mp_theorem_lower_bound(expected, 0u64, len, row);
+                        match start < len {
+                            false -> MP_ERR_SOURCE_CARRIER,
+                            true -> {
+                                let pos: u64 = scan_bucket(expected, len, start, row, 0u64, 0u64);
+                                match pos < len {
+                                    false -> MP_ERR_SOURCE_CARRIER,
+                                    true ->
+                                        match matched[pos] {
+                                            true -> MP_ERR_SOURCE_CARRIER,
+                                            false -> {
+                                                matched[pos] = true;
+                                                match expected[pos].carrier_key_hash == row.carrier_key_hash {
+                                                    true -> verify_loop(actual, expected, matched, len, idx + 1u64),
+                                                    false -> MP_ERR_KERNEL_CARRIER
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Zero-allocation sorted subset check: returns `true` iff every assumption in
+/// sorted `closure` is present in sorted `granted`.
+/// Mirrors the zero-allocation happy path of `check_grants`.
+public machine mp_check_grants_sorted(
+    closure: @[u32],
+    granted: @[u32]
+) -> bool
+    reaches none
+{
+    step(closure, granted, 0u64, 0u64)
+
+    machine step(
+        closure: @[u32],
+        granted: @[u32],
+        ci: u64,
+        gi: u64
+    ) -> bool
+        reaches none
+        requires ci <= closure.length
+        requires gi <= granted.length
+        terminates by granted.length - gi
+    {
+        match ci == closure.length {
+            true -> true,
+            false ->
+                match gi == granted.length {
+                    true -> false,
+                    false -> {
+                        let c: u32 = closure[ci];
+                        let g: u32 = granted[gi];
+                        match g < c {
+                            true -> step(closure, granted, ci, gi + 1u64),
+                            false ->
+                                match g == c {
+                                    true -> step(closure, granted, ci + 1u64, gi + 1u64),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}

@@ -224,3 +224,66 @@ public machine test_math_proof_slot_collection_and_binding(
 
     assert_ok(|mp|::mp_collect_and_bind_modules(@bufs.actual, @bufs.expected, @mutable bufs.scratch) == |mp|::MP_OK);
 }
+
+public machine test_indexed_theorem_roots_carriers_and_grants(
+    bufs: @mutable MathProofSlotsTestBufs
+)
+    satisfies MathProofSlotsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Carrier indexing & O(log C) binary search on unsorted carriers.
+    mutable carriers: [|mp|::MpCarrierRow; 3] = [
+        |mp|::MpCarrierRow { type_identity: 30u32, carrier_key_hash: 3000u64 },
+        |mp|::MpCarrierRow { type_identity: 10u32, carrier_key_hash: 1000u64 },
+        |mp|::MpCarrierRow { type_identity: 20u32, carrier_key_hash: 2000u64 }
+    ];
+    |mp|::mp_index_carriers_by_id(@mutable carriers[..], 3u64);
+    let hit20: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 20u32);
+    let miss99: |mp|::MpCarrierLookup = |mp|::mp_find_carrier_by_id(@carriers[..], 3u64, 99u32);
+    assert_ok(hit20.found && hit20.carrier_key_hash == 2000u64 && !miss99.found);
+
+    // Indexed theorem-root unique matching: positive (out-of-order match), negative (carrier mismatch & duplicate ambiguous key).
+    let actual_rows: [|mp|::MpIndexedTheoremRow; 2] = [
+        |mp|::MpIndexedTheoremRow {
+            type_hash: 200u64,
+            semantic_hash: 20u64,
+            callable_hash: 2u64,
+            ensure_ordinal: 1u32,
+            evidence_pos: 0u32,
+            param_count: 2u32,
+            contract_hash: 77u64,
+            carrier_key_hash: 9002u64
+        },
+        |mp|::MpIndexedTheoremRow {
+            type_hash: 100u64,
+            semantic_hash: 10u64,
+            callable_hash: 1u64,
+            ensure_ordinal: 0u32,
+            evidence_pos: 1u32,
+            param_count: 2u32,
+            contract_hash: 66u64,
+            carrier_key_hash: 9001u64
+        }
+    ];
+    mutable expected_rows: [|mp|::MpIndexedTheoremRow; 2] = [actual_rows[0u64], actual_rows[1u64]];
+    mutable matched: [bool; 2] = [false, false];
+    assert_ok(|mp|::mp_verify_indexed_theorems(@actual_rows[..], @mutable expected_rows[..], @mutable matched[..]) == |mp|::MP_OK);
+
+    // Negative: carrier key mismatch -> MP_ERR_KERNEL_CARRIER.
+    expected_rows[0u64].carrier_key_hash = 9999u64;
+    assert_ok(|mp|::mp_verify_indexed_theorems(@actual_rows[..], @mutable expected_rows[..], @mutable matched[..]) == |mp|::MP_ERR_KERNEL_CARRIER);
+
+    // Negative: duplicate expected theorem with identical key/contract -> MP_ERR_SOURCE_CARRIER.
+    expected_rows[0u64] = actual_rows[1u64];
+    expected_rows[1u64] = actual_rows[1u64];
+    assert_ok(|mp|::mp_verify_indexed_theorems(@actual_rows[..], @mutable expected_rows[..], @mutable matched[..]) == |mp|::MP_ERR_SOURCE_CARRIER);
+
+    // Zero-allocation sorted grant check: subset accepted, missing grant rejected.
+    let closure_ok: [u32; 2] = [2u32, 7u32];
+    let closure_bad: [u32; 2] = [2u32, 8u32];
+    let granted: [u32; 4] = [1u32, 2u32, 5u32, 7u32];
+    assert_ok(|mp|::mp_check_grants_sorted(@closure_ok[..], @granted[..]));
+    assert_ok(!|mp|::mp_check_grants_sorted(@closure_bad[..], @granted[..]));
+    assert_ok(bufs.actual.carriers_len == 0u64);
+}
