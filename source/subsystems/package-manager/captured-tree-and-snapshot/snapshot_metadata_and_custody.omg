@@ -376,15 +376,15 @@ machine read_le_u32_in_u64(
 machine copy_id_into_buf(
     src: @[u8; 64],
     dst: @mutable [u8; 96],
-    idx: u64,
-    rem: u64
+    idx: u64
 )
-    terminates by rem
+    requires idx <= 64u64
+    terminates by 64u64 - idx
 {
-    transition (rem > 0u64 && idx < 64u64) {
+    transition (idx < 64u64) {
         true -> {
             dst[28u64 + idx] = src[idx];
-            copy_id_into_buf(src, dst, idx + 1u64, rem - 1u64)
+            copy_id_into_buf(src, dst, idx + 1u64)
         },
         false -> {
         }
@@ -405,7 +405,7 @@ public machine encode_local_snapshot_metadata(
     write_le_u64(@mutable buf, 4u64, file_count);
     write_le_u64(@mutable buf, 12u64, byte_count);
     write_le_u64(@mutable buf, 20u64, IDENTITY_HEX_LEN);
-    copy_id_into_buf(identity, @mutable buf, 0u64, 64u64);
+    copy_id_into_buf(identity, @mutable buf, 0u64);
     EncodedMeta {
         bytes: buf,
         len: EXACT_META_BYTES,
@@ -421,39 +421,34 @@ machine is_ascii_hex(
 
 machine check_hex64_loop(
     buf: @[u8; 96],
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires idx <= 64u64
+    terminates by 64u64 - idx
 {
-    transition (rem == 0u64) {
-        true -> true,
-        false -> {
-            transition (idx < 64u64) {
-                true -> {
-                    transition (is_ascii_hex(buf[28u64 + idx])) {
-                        true -> check_hex64_loop(buf, idx + 1u64, rem - 1u64),
-                        false -> false
-                    }
-                },
+    transition (idx < 64u64) {
+        true -> {
+            transition (is_ascii_hex(buf[28u64 + idx])) {
+                true -> check_hex64_loop(buf, idx + 1u64),
                 false -> false
             }
-        }
+        },
+        false -> true
     }
 }
 
 machine copy_id_out_loop(
     buf: @[u8; 96],
     dst: @mutable [u8; 64],
-    idx: u64,
-    rem: u64
+    idx: u64
 )
-    terminates by rem
+    requires idx <= 64u64
+    terminates by 64u64 - idx
 {
-    transition (rem > 0u64 && idx < 64u64) {
+    transition (idx < 64u64) {
         true -> {
             dst[idx] = buf[28u64 + idx];
-            copy_id_out_loop(buf, dst, idx + 1u64, rem - 1u64)
+            copy_id_out_loop(buf, dst, idx + 1u64)
         },
         false -> {
         }
@@ -491,7 +486,7 @@ public machine parse_local_snapshot_metadata(
                                     let file_count: u64 = read_le_u32_in_u64(buf, 4u64);
                                     let byte_count: u64 = read_le_u32_in_u64(buf, 12u64);
                                     let id_len: u64 = read_le_u32_in_u64(buf, 20u64);
-                                    transition (id_len != IDENTITY_HEX_LEN || len < EXACT_META_BYTES || !check_hex64_loop(buf, 0u64, 64u64)) {
+                                    transition (id_len != IDENTITY_HEX_LEN || len < EXACT_META_BYTES || !check_hex64_loop(buf, 0u64)) {
                                         true -> meta_err(ERR_INVALID_IDENTITY),
                                         false -> {
                                             // Check trailing bytes BEFORE allocating owned identity!
@@ -499,7 +494,7 @@ public machine parse_local_snapshot_metadata(
                                                 true -> meta_err(ERR_TRAILING_BYTES),
                                                 false -> {
                                                     mutable id_out: [u8; 64] = zero64();
-                                                    copy_id_out_loop(buf, @mutable id_out, 0u64, 64u64);
+                                                    copy_id_out_loop(buf, @mutable id_out, 0u64);
                                                     DecodedMeta {
                                                         err: META_OK,
                                                         file_count: file_count,
