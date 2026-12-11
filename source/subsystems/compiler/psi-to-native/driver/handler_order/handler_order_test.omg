@@ -1,0 +1,150 @@
+use handler_order.omg as ho;
+
+public trait HandlerOrderTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_shared_handlers_cycle_and_out_of_bounds()
+    satisfies HandlerOrderTests::run
+    crashes? Trap
+{
+    // Exact graph from handler_order.rs unit test:
+    // edges = [[2], [2], [], [1], [4]]
+    let dep_offsets: [u64; 6] = [0u64, 1u64, 2u64, 2u64, 3u64, 4u64];
+    let dep_targets: [u64; 4] = [2u64, 2u64, 1u64, 4u64];
+    let roots: [u64; 1] = [0u64];
+    let retained: [u64; 4] = [0u64, 3u64, 1u64, 2u64];
+
+    mutable states: [u8; 8];
+    mutable stack_nodes: [u64; 8];
+    mutable stack_next: [u64; 8];
+    mutable before_root: [u64; 8];
+    mutable after_root: [u64; 8];
+
+    // 1. Shared handlers precede each installer; ordinary callbacks follow root.
+    let res: |ho|::PlanOrderResult = |ho|::handler_planning_order(
+        @dep_offsets[..],
+        @dep_targets[..],
+        5u64,
+        @roots[..],
+        @retained[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(res.code == |ho|::OK);
+    assert_true(res.before_len == 2u64);
+    assert_true(before_root[0] == 2u64);
+    assert_true(before_root[1] == 0u64);
+    assert_true(res.after_len == 2u64);
+    assert_true(after_root[0] == 1u64);
+    assert_true(after_root[1] == 3u64);
+
+    // 2. Self-cycle on node 4 must be rejected.
+    let empty_roots: [u64; 0] = [];
+    let cyclic_ret: [u64; 1] = [4u64];
+    let cyc: |ho|::PlanOrderResult = |ho|::handler_planning_order(
+        @dep_offsets[..],
+        @dep_targets[..],
+        5u64,
+        @empty_roots[..],
+        @cyclic_ret[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(cyc.code == |ho|::ERR_CYCLIC_DEPENDENCY);
+
+    // 3. Out-of-roster handler (5) must be rejected.
+    let oob_roots: [u64; 1] = [5u64];
+    let oob: |ho|::PlanOrderResult = |ho|::handler_planning_order(
+        @dep_offsets[..],
+        @dep_targets[..],
+        5u64,
+        @oob_roots[..],
+        @empty_roots[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(oob.code == |ho|::ERR_OUTSIDE_ROSTER);
+}
+
+public machine test_deep_chain_and_empty_fast_path()
+    satisfies HandlerOrderTests::run
+    crashes? Trap
+{
+    // Chain 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 (must plan in reverse 7..=0).
+    let dep_offsets: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 7u64];
+    let dep_targets: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let roots: [u64; 1] = [0u64];
+    let empty: [u64; 0] = [];
+
+    mutable states: [u8; 8];
+    mutable stack_nodes: [u64; 8];
+    mutable stack_next: [u64; 8];
+    mutable before_root: [u64; 8];
+    mutable after_root: [u64; 8];
+
+    let res: |ho|::PlanOrderResult = |ho|::handler_planning_order(
+        @dep_offsets[..],
+        @dep_targets[..],
+        8u64,
+        @roots[..],
+        @empty[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(res.code == |ho|::OK);
+    assert_true(res.before_len == 8u64);
+    assert_true(res.after_len == 0u64);
+    assert_true(before_root[0] == 7u64);
+    assert_true(before_root[1] == 6u64);
+    assert_true(before_root[2] == 5u64);
+    assert_true(before_root[3] == 4u64);
+    assert_true(before_root[4] == 3u64);
+    assert_true(before_root[5] == 2u64);
+    assert_true(before_root[6] == 1u64);
+    assert_true(before_root[7] == 0u64);
+
+    // Empty roots + empty retained returns OK with zero lengths.
+    let res_empty: |ho|::PlanOrderResult = |ho|::handler_planning_order(
+        @dep_offsets[..],
+        @dep_targets[..],
+        8u64,
+        @empty[..],
+        @empty[..],
+        @mutable states[..],
+        @mutable stack_nodes[..],
+        @mutable stack_next[..],
+        @mutable before_root[..],
+        @mutable after_root[..]
+    );
+    assert_true(res_empty.code == |ho|::OK);
+    assert_true(res_empty.before_len == 0u64);
+    assert_true(res_empty.after_len == 0u64);
+}
