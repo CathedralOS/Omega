@@ -43,10 +43,16 @@ pub(super) fn validate_subject(
             "source-closure subject violates its request-count limit",
         ));
     }
+    if u32::try_from(packages.len()).is_err() || u32::try_from(edges.len()).is_err() {
+        return Err(Error::new(
+            "source-closure subject does not form one closed reachable acyclic graph",
+        ));
+    }
     for source in packages {
         validate_source_identity(source, limits.maximum_identity_bytes)?;
     }
     let mut authored = 0usize;
+    let mut max_purpose_aliases = 0usize;
     for projection in projections {
         authored = authored
             .checked_add(projection.authored_request_count())
@@ -55,7 +61,9 @@ pub(super) fn validate_subject(
                 Error::new("source-closure dependency projections exceed their request-count limit")
             })?;
         for purpose in DependencyPurpose::ALL {
-            for request in projection.requests(purpose) {
+            let purpose_requests = projection.requests(purpose);
+            max_purpose_aliases = max_purpose_aliases.max(purpose_requests.len());
+            for request in purpose_requests {
                 validate_dependency_request(&request.source, limits.maximum_request_bytes)?;
             }
         }
@@ -81,11 +89,20 @@ pub(super) fn validate_subject(
     }
     validate_root_request(root, &navigations[root_index], limits, budget)?;
     let mut previous: Option<&CanonicalDependencySourceSelection> = None;
+    let mut last_requester: Option<usize> = None;
+    let mut edge_targets = budget.reserve::<u32>(edges.len())?;
     for edge in edges {
         validate_source_identity(&edge.selected, limits.maximum_identity_bytes)?;
         validate_dependency_request(&edge.request, limits.maximum_request_bytes)?;
-        let requester = ResolvedSourceIdentity::index_in(packages, &edge.requester)
-            .ok_or_else(|| Error::new("dependency request names an unknown requester"))?;
+        let requester = match last_requester {
+            Some(index) if packages[index].key() == &edge.requester => index,
+            _ => {
+                let index = ResolvedSourceIdentity::index_in(packages, &edge.requester)
+                    .ok_or_else(|| Error::new("dependency request names an unknown requester"))?;
+                last_requester = Some(index);
+                index
+            }
+        };
         let projected = projections[requester]
             .requests(edge.purpose)
             .get(edge.dependency_index)
@@ -135,60 +152,61 @@ pub(super) fn validate_subject(
             &navigations[selected],
             budget,
         )?;
+        edge_targets.push(selected as u32);
         previous = Some(edge);
     }
-    if !edges.is_empty() {
-        let mut aliases = budget.reserve::<&str>(edges.len())?;
-        let mut edge_cursor = 0usize;
-        for (source, projection) in packages.iter().zip(projections) {
-            let start = edge_cursor;
-            while edge_cursor < edges.len() && &edges[edge_cursor].requester == source.key() {
-                edge_cursor += 1;
-            }
-            let selected = &edges[start..edge_cursor];
-            for purpose in DependencyPurpose::ALL {
-                let authored_requests = projection.requests(purpose);
-                let mut expected_index = 0usize;
-                aliases.clear();
-                for edge in selected.iter().filter(|edge| edge.purpose == purpose) {
-                    if edge.dependency_index != expected_index {
-                        return Err(Error::new(
-                            "dependency selections do not match the authored dependency list",
-                        ));
-                    }
-                    expected_index += 1;
-                    aliases.push(edge.alias.as_str());
-                }
-                if expected_index != authored_requests.len() {
+    if edges.is_empty() {
+        return walk::validate(packages.len(), &[], &edge_targets, root_index, budget);
+    }
+    let mut edge_ranges = budget.reserve::<(u32, u32)>(packages.len())?;
+    let mut aliases = budget.reserve::<&str>(max_purpose_aliases)?;
+    let mut edge_cursor = 0usize;
+    for (source, projection) in packages.iter().zip(projections) {
+        let start = edge_cursor;
+        while edge_cursor < edges.len() && &edges[edge_cursor].requester == source.key() {
+            edge_cursor += 1;
+        }
+        edge_ranges.push((start as u32, edge_cursor as u32));
+        let selected = &edges[start..edge_cursor];
+        for purpose in DependencyPurpose::ALL {
+            let authored_requests = projection.requests(purpose);
+            let mut expected_index = 0usize;
+            aliases.clear();
+            for edge in selected.iter().filter(|edge| edge.purpose == purpose) {
+                if edge.dependency_index != expected_index {
                     return Err(Error::new(
                         "dependency selections do not match the authored dependency list",
                     ));
                 }
-                if aliases.len() == 2 {
-                    if aliases[0] == aliases[1] {
-                        return Err(Error::new(
-                            "dependency aliases are not unique within their requester and purpose",
-                        ));
-                    }
-                } else if aliases.len() > 2 {
-                    aliases.sort_unstable();
-                    if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
-                        return Err(Error::new(
-                            "dependency aliases are not unique within their requester and purpose",
-                        ));
-                    }
+                expected_index += 1;
+                aliases.push(edge.alias.as_str());
+            }
+            if expected_index != authored_requests.len() {
+                return Err(Error::new(
+                    "dependency selections do not match the authored dependency list",
+                ));
+            }
+            if aliases.len() == 2 {
+                if aliases[0] == aliases[1] {
+                    return Err(Error::new(
+                        "dependency aliases are not unique within their requester and purpose",
+                    ));
+                }
+            } else if aliases.len() > 2 {
+                aliases.sort_unstable();
+                if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(Error::new(
+                        "dependency aliases are not unique within their requester and purpose",
+                    ));
                 }
             }
         }
     }
-    walk::validate(packages, edges, root_index, budget)
-}
-
-pub(super) fn selected_edge_range(
-    edges: &[CanonicalDependencySourceSelection],
-    source: &ResolvedSourceIdentity,
-) -> std::ops::Range<usize> {
-    let start = edges.partition_point(|edge| &edge.requester < source.key());
-    let len = edges[start..].partition_point(|edge| &edge.requester == source.key());
-    start..start + len
+    walk::validate(
+        packages.len(),
+        &edge_ranges,
+        &edge_targets,
+        root_index,
+        budget,
+    )
 }

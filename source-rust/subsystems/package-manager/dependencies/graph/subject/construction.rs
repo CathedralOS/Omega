@@ -139,8 +139,8 @@ impl CanonicalSourceClosureSubject {
             .iter()
             .map(|package| package.source().clone())
             .collect::<Vec<_>>();
-        if packages.len() > 1 {
-            packages.sort_by(|left, right| left.key().cmp(right.key()));
+        if packages.len() > 1 && !packages.is_sorted_by(|left, right| left.key() <= right.key()) {
+            packages.sort_unstable_by(|left, right| left.key().cmp(right.key()));
         }
         let mut package_navigations = Vec::with_capacity(packages.len());
         let mut package_dependency_projections = Vec::with_capacity(packages.len());
@@ -163,8 +163,13 @@ impl CanonicalSourceClosureSubject {
                 selected: selection.selected().clone(),
             })
             .collect::<Vec<_>>();
-        if dependency_requests.len() > 1 {
-            dependency_requests.sort_by(|left, right| {
+        if dependency_requests.len() > 1
+            && !dependency_requests.is_sorted_by(|left, right| {
+                (&left.requester, left.purpose, left.dependency_index)
+                    <= (&right.requester, right.purpose, right.dependency_index)
+            })
+        {
+            dependency_requests.sort_unstable_by(|left, right| {
                 left.requester
                     .cmp(&right.requester)
                     .then(left.purpose.cmp(&right.purpose))
