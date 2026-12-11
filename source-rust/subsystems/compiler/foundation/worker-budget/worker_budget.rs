@@ -510,10 +510,10 @@ impl<'scope> Scope<'scope> {
                 state: job.state,
                 _marker: PhantomData,
             };
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 (job.body)(&scope);
             }));
-            if let Err(payload) = res {
+            if let Err(payload) = panic_result {
                 state.record_panic(payload);
             }
             state.finish_one();
@@ -868,19 +868,19 @@ mod tests {
         budget.run(|| {
             for round in 0..4_000usize {
                 let items = [round, round + 1, round + 2, round + 3];
-                let sum: usize = items.par_iter().map(|&v| v).sum();
+                let sum: usize = items.par_iter().map(|&value| value).sum();
                 assert_eq!(sum, round * 4 + 6);
 
-                let acc = AtomicUsize::new(0);
-                scope(|s| {
-                    for k in 1..=4usize {
-                        let acc_ref = &acc;
-                        s.spawn(move |_| {
-                            acc_ref.fetch_add(k, Ordering::Relaxed);
+                let scoped_task_sum = AtomicUsize::new(0);
+                scope(|task_scope| {
+                    for task_value in 1..=4usize {
+                        let shared_task_sum = &scoped_task_sum;
+                        task_scope.spawn(move |_| {
+                            shared_task_sum.fetch_add(task_value, Ordering::Relaxed);
                         });
                     }
                 });
-                assert_eq!(acc.load(Ordering::Relaxed), 10);
+                assert_eq!(scoped_task_sum.load(Ordering::Relaxed), 10);
             }
         });
     }

@@ -587,23 +587,23 @@ impl<T: Send> IndexedParallelIterator for ParVec<T> {
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, T) + Sync,
     {
-        let len = self.items.len();
-        if len == 0 {
+        let item_count = self.items.len();
+        if item_count == 0 {
             return;
         }
         let slots = SlotVec::from_vec(self.items);
-        execute_indexed(len, step, |next_idx, total, step| {
+        execute_indexed(item_count, step, |next_item_index, item_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
+                if first_item_index >= item_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for idx in start..end {
-                    // SAFETY: `idx` is uniquely claimed.
-                    let item = unsafe { slots.take(idx) };
-                    consumer(&mut state, idx, item);
+                let end_item_index = (first_item_index + step).min(item_count);
+                for item_index in first_item_index..end_item_index {
+                    // SAFETY: `item_index` is uniquely claimed.
+                    let item = unsafe { slots.take(item_index) };
+                    consumer(&mut state, item_index, item);
                 }
             }
         });
