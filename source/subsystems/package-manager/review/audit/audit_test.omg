@@ -170,6 +170,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     ) == |au|::AUDIT_OK);
     // 2 edits (a->A) + 7 equals + 2 edits (b->B) = 11 edits total.
     assert_true(e_cnt.value == 11u64);
+    // Triangular trace charges frontier (37) + rows 0..4 (1+3+5+7 = 16) = 53 cells (no unused final row).
+    assert_true(budget.trace_cells == 53u64);
 
     mutable out_st: |au|::BoundedOutputState = |au|::bounded_output_new(4096u64);
     assert_true(|au|::render_hunks(
@@ -188,6 +190,23 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     let expected_exact: [u8; 170] = "hunk 1 4 1 4\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\nend_hunk\nhunk 6 4 6 4\ncontext lf 5\ncontext lf 6\ncontext lf 7\nremoved lf b\nadded lf B\nend_hunk\n";
     assert_true(out_st.len == 170u64);
     assert_true(|au|::bytes_equal(@bufs.out_buf[0u64..170u64], @expected_exact[..]));
+
+    // Identical inputs reach distance 0 with zero trace rows saved beyond the frontier (37).
+    mutable identical_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 100000u64, 100000u64);
+    mutable identical_count: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    assert_true(|au|::myers_diff(
+        @base_s[..],
+        @bufs.base_lines[..],
+        b_cnt.value,
+        @base_s[..],
+        @bufs.base_lines[..],
+        b_cnt.value,
+        @mutable identical_budget,
+        @mutable bufs.myers,
+        @mutable bufs.edits[..],
+        @mutable identical_count
+    ) == |au|::AUDIT_OK);
+    assert_true(identical_count.value == 9u64 && identical_budget.trace_cells == 37u64);
 
     mutable low_lines: |au|::DiffBudget = |au|::diff_budget_new(10u64, 100000u64, 100000u64);
     assert_true(|au|::diff_budget_add_lines(@mutable low_lines, 9u64, 9u64) == |au|::AUDIT_ERR_TOO_MANY_LINES);

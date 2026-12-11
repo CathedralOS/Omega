@@ -7,7 +7,9 @@ public const CONTEXT_LINES: u64 = 3u64;
 public const MAX_SIDE_LINES: u64 = 32u64;
 public const MAX_TOTAL_LINES: u64 = 64u64;
 public const MAX_FRONTIER_WIDTH: u64 = 129u64;
-public const MAX_TRACE_BUF: u64 = 8385u64;
+// Flat triangular trace: non-final rows 0..MAX_TOTAL_LINES store 2*d + 1 active
+// diagonals each, totaling sum_{d=0}^{63} (2*d + 1) = 64^2 = 4096 cells.
+public const MAX_TRACE_BUF: u64 = 4096u64;
 public const MAX_EDITS: u64 = 64u64;
 public const MAX_HUNKS: u64 = 64u64;
 
@@ -64,8 +66,9 @@ public data BoundedOutputState [copy] {
 public data MyersScratch {
     // Stores `x + 1` (0 represents unreachable `-1`) so all coordinates remain unsigned.
     frontier: [u64; 129];
-    // Flat 2D trace buffer: row `d` occupies `trace[d * width .. (d + 1) * width]`.
-    trace: [u64; 8385];
+    // Flat triangular trace buffer: row `d` stores only active diagonals `-d..=+d`
+    // at `trace[d * d .. (d + 1) * (d + 1)]` (length `2 * d + 1`).
+    trace: [u64; 4096];
 }
 
 data SnakeOut [copy] {
@@ -628,20 +631,25 @@ public machine myers_diff(
         }
     }
 
-    machine copy_frontier_to_trace(
+    machine copy_active_frontier_to_trace(
         frontier: @[u64],
+        frontier_start: u64,
         trace: @mutable [u64],
         row_start: u64,
-        width: u64,
-        i: u64
+        row_len: u64,
+        copy_offset: u64
     )
-        requires width <= frontier.length && row_start <= trace.length && width <= trace.length - row_start && i <= width
-        terminates by width - i
+        requires frontier_start <= frontier.length
+            && row_len <= frontier.length - frontier_start
+            && row_start <= trace.length
+            && row_len <= trace.length - row_start
+            && copy_offset <= row_len
+        terminates by row_len - copy_offset
     {
-        transition i < width {
+        transition copy_offset < row_len {
             true -> {
-                trace[row_start + i] = frontier[i];
-                copy_frontier_to_trace(frontier, trace, row_start, width, i + 1u64)
+                trace[row_start + copy_offset] = frontier[frontier_start + copy_offset];
+                copy_active_frontier_to_trace(frontier, frontier_start, trace, row_start, row_len, copy_offset + 1u64)
             },
             _ -> done()
         }
@@ -827,35 +835,50 @@ public machine myers_diff(
                 let dr: DiagResult = run_diagonals(base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, maximum, width, d, 0u64, budget, scratch);
                 match dr.status != AUDIT_OK {
                     true -> dr.status,
-                    _ -> {
-                        let ts: u8 = diff_budget_trace(budget, width);
-                        match ts != AUDIT_OK {
-                            true -> ts,
+                    _ ->
+                        match dr.reached {
+                            true -> reconstruct(base_n, cand_n, maximum, width, d, @scratch.trace[..], out_edits, out_edit_count),
                             _ -> {
-                                let row_start: u64 = d * width;
-                                copy_frontier_to_trace(@scratch.frontier[..], @mutable scratch.trace[..], row_start, width, 0u64);
-                                match dr.reached {
-                                    true -> reconstruct(base_n, cand_n, maximum, width, d + 1u64, @scratch.trace[..], out_edits, out_edit_count),
-                                    _ ->
-                                        run_distances(
-                                            base_bytes,
-                                            base_lines,
-                                            base_n,
-                                            cand_bytes,
-                                            cand_lines,
-                                            cand_n,
-                                            maximum,
-                                            width,
-                                            d + 1u64,
-                                            budget,
-                                            scratch,
-                                            out_edits,
-                                            out_edit_count
-                                        )
+                                let row_len: u64 = d * 2u64 + 1u64;
+                                let ts: u8 = diff_budget_trace(budget, row_len);
+                                match ts != AUDIT_OK {
+                                    true -> ts,
+                                    _ -> {
+                                        let row_start: u64 = d * d;
+                                        let frontier_start: u64 = maximum - d;
+                                        match row_start <= MAX_TRACE_BUF && row_len <= MAX_TRACE_BUF - row_start && frontier_start <= MAX_FRONTIER_WIDTH
+                                                && row_len <= MAX_FRONTIER_WIDTH - frontier_start {
+                                            false -> AUDIT_ERR_CAPACITY,
+                                            _ -> {
+                                                copy_active_frontier_to_trace(
+                                                    @scratch.frontier[..],
+                                                    frontier_start,
+                                                    @mutable scratch.trace[..],
+                                                    row_start,
+                                                    row_len,
+                                                    0u64
+                                                );
+                                                run_distances(
+                                                    base_bytes,
+                                                    base_lines,
+                                                    base_n,
+                                                    cand_bytes,
+                                                    cand_lines,
+                                                    cand_n,
+                                                    maximum,
+                                                    width,
+                                                    d + 1u64,
+                                                    budget,
+                                                    scratch,
+                                                    out_edits,
+                                                    out_edit_count
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
             },
             _ -> AUDIT_ERR_CAPACITY
@@ -867,7 +890,7 @@ public machine myers_diff(
         cand_n: u64,
         maximum: u64,
         width: u64,
-        trace_len: u64,
+        final_distance: u64,
         trace: @[u64],
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
@@ -876,12 +899,11 @@ public machine myers_diff(
             && cand_n <= MAX_SIDE_LINES
             && maximum == base_n + cand_n
             && width == maximum * 2u64 + 1u64
-            && trace_len >= 1u64
-            && trace_len <= maximum + 1u64
+            && final_distance <= maximum
             && trace.length == MAX_TRACE_BUF
             && out_edits.length >= MAX_EDITS
     {
-        let st: u8 = unwind_trace(base_n, cand_n, maximum, width, trace_len - 1u64, trace, out_edits, out_edit_count);
+        let st: u8 = unwind_trace(base_n, cand_n, maximum, width, final_distance, trace, out_edits, out_edit_count);
         match st != AUDIT_OK {
             true -> st,
             _ -> {
@@ -996,8 +1018,11 @@ public machine myers_diff(
     {
         transition d > 0u64 {
             true -> {
-                let prior_row: u64 = (d - 1u64) * width;
-                match prior_row <= MAX_TRACE_BUF - MAX_FRONTIER_WIDTH && x + maximum >= y && (x + maximum - y) < width && (x + maximum - y) < MAX_FRONTIER_WIDTH {
+                let prior_d: u64 = d - 1u64;
+                let prior_row: u64 = prior_d * prior_d;
+                let prior_len: u64 = prior_d * 2u64 + 1u64;
+                let prior_frontier_start: u64 = maximum - prior_d;
+                match prior_row <= MAX_TRACE_BUF && prior_len <= MAX_TRACE_BUF - prior_row && x + maximum >= y && (x + maximum - y) < width && (x + maximum - y) < MAX_FRONTIER_WIDTH {
                     false -> AUDIT_ERR_CAPACITY,
                     _ -> {
                         let idx: u64 = x + maximum - y;
@@ -1007,19 +1032,25 @@ public machine myers_diff(
                                 match idx == maximum + d {
                                     true -> false,
                                     _ ->
-                                        match idx > 0u64 && idx + 1u64 < width && idx + 1u64 < MAX_FRONTIER_WIDTH {
+                                        match idx > prior_frontier_start {
                                             true -> {
-                                                let left_idx: u64 = prior_row + (idx - 1u64);
-                                                let right_idx: u64 = prior_row + (idx + 1u64);
-                                                trace[left_idx] < trace[right_idx]
+                                                let center_local: u64 = idx - prior_frontier_start;
+                                                match center_local >= 1u64 && center_local + 1u64 < prior_len {
+                                                    true -> {
+                                                        let left_idx: u64 = prior_row + (center_local - 1u64);
+                                                        let right_idx: u64 = prior_row + (center_local + 1u64);
+                                                        trace[left_idx] < trace[right_idx]
+                                                    },
+                                                    _ -> false
+                                                }
                                             },
                                             _ -> false
                                         }
                                 }
                         };
                         let prior_idx_ok: bool = match is_down {
-                            true -> idx + 1u64 < width,
-                            _ -> idx > 0u64
+                            true -> idx + 1u64 < width && idx + 1u64 >= prior_frontier_start && (idx + 1u64 - prior_frontier_start) < prior_len,
+                            _ -> idx > 0u64 && idx - 1u64 >= prior_frontier_start && (idx - 1u64 - prior_frontier_start) < prior_len
                         };
                         match prior_idx_ok {
                             false -> AUDIT_ERR_CAPACITY,
@@ -1028,7 +1059,7 @@ public machine myers_diff(
                                     true -> idx + 1u64,
                                     _ -> idx - 1u64
                                 };
-                                let px_p1: u64 = trace[prior_row + prior_idx];
+                                let px_p1: u64 = trace[prior_row + (prior_idx - prior_frontier_start)];
                                 let prior_x: u64 = match px_p1 > 0u64 {
                                     true -> px_p1 - 1u64,
                                     _ -> 0u64

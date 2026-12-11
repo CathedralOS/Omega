@@ -524,10 +524,12 @@ pub(super) fn myers_diff(
         })?;
     frontier.resize(width, -1_isize);
     frontier[(offset + 1) as usize] = 0;
-    let mut trace = Vec::new();
+    // Flat triangular trace: non-final distance `d` stores only active diagonals
+    // `-d..=+d` (`2 * d + 1` cells) at `trace[d * d .. (d + 1) * (d + 1)]`.
+    let mut trace: Vec<isize> = Vec::new();
 
-    for distance in 0..=maximum {
-        let distance = isize::try_from(distance).expect("diff distance fits isize");
+    for distance_usize in 0..=maximum {
+        let distance = isize::try_from(distance_usize).expect("diff distance fits isize");
         let mut diagonal = -distance;
         while diagonal <= distance {
             budget.work()?;
@@ -550,53 +552,40 @@ pub(super) fn myers_diff(
             }
             frontier[index] = x;
             if x == baseline.len() as isize && y == candidate.len() as isize {
-                budget.trace(width)?;
-                trace
-                    .try_reserve(1)
-                    .map_err(|_| PackageSourcePatchError::DiffTraceExceeded {
-                        maximum_cells: budget.maximum_trace_cells,
-                    })?;
-                trace.push(clone_frontier(&frontier, budget.maximum_trace_cells)?);
                 return reconstruct_edits(
                     baseline.len(),
                     candidate.len(),
                     &trace,
-                    offset,
+                    distance_usize,
                     budget.maximum_trace_cells,
                 );
             }
             diagonal += 2;
         }
-        budget.trace(width)?;
-        trace
-            .try_reserve(1)
-            .map_err(|_| PackageSourcePatchError::DiffTraceExceeded {
+        let active_row_len = distance_usize
+            .checked_mul(2)
+            .and_then(|doubled| doubled.checked_add(1))
+            .ok_or(PackageSourcePatchError::DiffTraceExceeded {
                 maximum_cells: budget.maximum_trace_cells,
             })?;
-        trace.push(clone_frontier(&frontier, budget.maximum_trace_cells)?);
+        budget.trace(active_row_len)?;
+        trace.try_reserve(active_row_len).map_err(|_| {
+            PackageSourcePatchError::DiffTraceExceeded {
+                maximum_cells: budget.maximum_trace_cells,
+            }
+        })?;
+        let frontier_start =
+            usize::try_from(offset - distance).expect("active frontier start is nonnegative");
+        trace.extend_from_slice(&frontier[frontier_start..frontier_start + active_row_len]);
     }
     unreachable!("Myers traversal always reaches the final coordinate")
-}
-
-fn clone_frontier(
-    frontier: &[isize],
-    maximum_trace_cells: usize,
-) -> Result<Vec<isize>, PackageSourcePatchError> {
-    let mut cloned = Vec::new();
-    cloned.try_reserve_exact(frontier.len()).map_err(|_| {
-        PackageSourcePatchError::DiffTraceExceeded {
-            maximum_cells: maximum_trace_cells,
-        }
-    })?;
-    cloned.extend_from_slice(frontier);
-    Ok(cloned)
 }
 
 fn reconstruct_edits(
     baseline_len: usize,
     candidate_len: usize,
-    trace: &[Vec<isize>],
-    offset: isize,
+    trace: &[isize],
+    final_distance: usize,
     maximum_trace_cells: usize,
 ) -> Result<Vec<Edit>, PackageSourcePatchError> {
     let mut x = baseline_len as isize;
@@ -608,19 +597,22 @@ fn reconstruct_edits(
         .map_err(|_| PackageSourcePatchError::DiffTraceExceeded {
             maximum_cells: maximum_trace_cells,
         })?;
-    for distance in (1..trace.len()).rev() {
-        let prior = &trace[distance - 1];
-        let distance = distance as isize;
+    for distance_usize in (1..=final_distance).rev() {
+        let prior_distance = distance_usize - 1;
+        let prior_row = &trace[prior_distance * prior_distance..distance_usize * distance_usize];
+        let distance = distance_usize as isize;
+        let prior_offset = prior_distance as isize;
         let diagonal = x - y;
-        let index = usize::try_from(offset + diagonal).expect("trace index is nonnegative");
         let prior_diagonal = if diagonal == -distance
-            || (diagonal != distance && prior[index - 1] < prior[index + 1])
+            || (diagonal != distance
+                && prior_row[(prior_offset + diagonal - 1) as usize]
+                    < prior_row[(prior_offset + diagonal + 1) as usize])
         {
             diagonal + 1
         } else {
             diagonal - 1
         };
-        let prior_x = prior[(offset + prior_diagonal) as usize];
+        let prior_x = prior_row[(prior_offset + prior_diagonal) as usize];
         let prior_y = prior_x - prior_diagonal;
         while x > prior_x && y > prior_y {
             x -= 1;
@@ -739,5 +731,52 @@ fn advance_line_numbers(edit: Edit, baseline: &mut usize, candidate: &mut usize)
         }
         Edit::Remove { .. } => *baseline += 1,
         Edit::Add { .. } => *candidate += 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triangular_myers_diff_matches_expected_hunks_and_trace_cell_budget() {
+        let baseline_bytes = b"a\n1\n2\n3\n4\n5\n6\n7\nb\n";
+        let candidate_bytes = b"A\n1\n2\n3\n4\n5\n6\n7\nB\n";
+        let baseline_lines = split_lines(
+            baseline_bytes,
+            source_line_count(baseline_bytes),
+            MAXIMUM_LINES,
+        )
+        .unwrap();
+        let candidate_lines = split_lines(
+            candidate_bytes,
+            source_line_count(candidate_bytes),
+            MAXIMUM_LINES,
+        )
+        .unwrap();
+
+        let mut budget = DiffBudget::new();
+        let edits = myers_diff(&baseline_lines, &candidate_lines, &mut budget).unwrap();
+        assert_eq!(edits.len(), 11);
+        // Frontier (37) + triangular rows 0..4 (1 + 3 + 5 + 7 = 16) = 53 cells.
+        assert_eq!(budget.trace_cells, 53);
+
+        let mut output = BoundedOutput::new(4096);
+        render_hunks(&mut output, &baseline_lines, &candidate_lines, &edits).unwrap();
+        assert_eq!(
+            output.finish(),
+            "hunk 1 4 1 4\nremoved lf a\nadded lf A\ncontext lf 1\ncontext lf 2\ncontext lf 3\nend_hunk\nhunk 6 4 6 4\ncontext lf 5\ncontext lf 6\ncontext lf 7\nremoved lf b\nadded lf B\nend_hunk\n"
+        );
+
+        let mut identical_budget = DiffBudget::new();
+        let identical_edits =
+            myers_diff(&baseline_lines, &baseline_lines, &mut identical_budget).unwrap();
+        assert_eq!(identical_edits.len(), 9);
+        assert!(
+            identical_edits
+                .iter()
+                .all(|edit| matches!(edit, Edit::Equal { .. }))
+        );
+        assert_eq!(identical_budget.trace_cells, 37);
     }
 }
