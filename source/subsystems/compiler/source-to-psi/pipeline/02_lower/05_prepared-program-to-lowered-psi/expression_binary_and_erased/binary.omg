@@ -1,0 +1,334 @@
+// Stage 05 built-in binary operator selection, policy checking, address
+// arithmetic typing, and operand hints (mirroring read/bodies/expressions/binary.rs).
+
+public const BIN_OK: u64 = 0u64;
+public const BIN_REJECT: u64 = 1u64;
+public const BIN_FOREIGN: u64 = 2u64;
+
+public const OP_AND: u64 = 0u64;
+public const OP_OR: u64 = 1u64;
+public const OP_ADD: u64 = 2u64;
+public const OP_SUB: u64 = 3u64;
+public const OP_MUL: u64 = 4u64;
+public const OP_DIV: u64 = 5u64;
+public const OP_MOD: u64 = 6u64;
+public const OP_BIT_AND: u64 = 7u64;
+public const OP_BIT_OR: u64 = 8u64;
+public const OP_BIT_XOR: u64 = 9u64;
+public const OP_SHL: u64 = 10u64;
+public const OP_SHR: u64 = 11u64;
+public const OP_EQ: u64 = 12u64;
+public const OP_NE: u64 = 13u64;
+public const OP_LT: u64 = 14u64;
+public const OP_LE: u64 = 15u64;
+public const OP_GT: u64 = 16u64;
+public const OP_GE: u64 = 17u64;
+public const OP_CASE_MEM: u64 = 18u64;
+
+public const SCALAR_NONE: u64 = 0u64;
+public const SCALAR_BOOL: u64 = 1u64;
+public const SCALAR_U32: u64 = 2u64;
+public const SCALAR_U64: u64 = 3u64;
+public const SCALAR_I64: u64 = 4u64;
+public const SCALAR_ADDR: u64 = 5u64;
+public const SCALAR_UNBOUNDED_INT: u64 = 6u64;
+public const SCALAR_F32: u64 = 7u64;
+public const SCALAR_F64: u64 = 8u64;
+
+public const POL_NONE: u64 = 0u64;
+public const POL_WRAPPING: u64 = 1u64;
+public const POL_SATURATING: u64 = 2u64;
+
+public data OperandType [copy] {
+    present: bool;
+    is_scalar: bool;
+    has_domains: bool;
+    carrier: u64;
+    policy: u64;
+}
+
+public data BinarySelectionResult [copy] {
+    status: u64;
+    is_short_circuit: bool;
+    result_policy: u64;
+    result_carrier: u64;
+}
+
+machine is_integer_carrier(
+    carrier: u64
+) -> bool {
+    carrier == SCALAR_U32 || carrier == SCALAR_U64 || carrier == SCALAR_I64 || carrier == SCALAR_ADDR || carrier == SCALAR_UNBOUNDED_INT
+}
+
+machine is_shift_op(
+    op: u64
+) -> bool {
+    op == OP_SHL || op == OP_SHR
+}
+
+machine is_bitwise_op(
+    op: u64
+) -> bool {
+    op == OP_BIT_AND || op == OP_BIT_OR || op == OP_BIT_XOR
+}
+
+machine is_arith_op(
+    op: u64
+) -> bool {
+    op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD
+}
+
+machine is_equality_op(
+    op: u64
+) -> bool {
+    op == OP_EQ || op == OP_NE
+}
+
+machine is_ordering_op(
+    op: u64
+) -> bool {
+    op == OP_LT || op == OP_LE || op == OP_GT || op == OP_GE
+}
+
+machine op_admits_suffix(
+    op: u64
+) -> bool {
+    op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR
+}
+
+// Mirrors binary.rs::arithmetic_operand_hint.
+public machine arithmetic_operand_hint(
+    op: u64,
+    peer_carrier: u64,
+    expected_carrier: u64,
+    right_operand: bool
+) -> u64 {
+    match peer_carrier == SCALAR_ADDR && (op == OP_ADD || op == OP_SUB) {
+        false ->
+            match peer_carrier != SCALAR_NONE {
+                true -> peer_carrier,
+                false -> expected_carrier
+            },
+        true ->
+            match op == OP_ADD {
+                true -> SCALAR_U64,
+                false ->
+                    match right_operand {
+                        true -> SCALAR_U64,
+                        false -> SCALAR_ADDR
+                    }
+            }
+    }
+}
+
+// Mirrors binary.rs::address_arithmetic_result + address guard in binary_expression.
+public machine select_address_arithmetic(
+    op: u64,
+    left: OperandType,
+    right: OperandType,
+    suffix: u64
+) -> BinarySelectionResult {
+    let left_plain: bool = left.present && left.is_scalar && !left.has_domains && left.policy == POL_NONE;
+    let right_plain: bool = right.present && right.is_scalar && !right.has_domains && right.policy == POL_NONE;
+    match suffix != POL_NONE || !left_plain || !right_plain {
+        true -> BinarySelectionResult {
+                status: BIN_REJECT,
+                is_short_circuit: false,
+                result_policy: POL_NONE,
+                result_carrier: SCALAR_NONE
+            },
+        false ->
+            match op == OP_ADD {
+                true ->
+                    match (left.carrier == SCALAR_ADDR && right.carrier == SCALAR_U64) || (left.carrier == SCALAR_U64 && right.carrier == SCALAR_ADDR) {
+                        true -> BinarySelectionResult {
+                                status: BIN_OK,
+                                is_short_circuit: false,
+                                result_policy: POL_NONE,
+                                result_carrier: SCALAR_ADDR
+                            },
+                        false -> BinarySelectionResult {
+                                status: BIN_REJECT,
+                                is_short_circuit: false,
+                                result_policy: POL_NONE,
+                                result_carrier: SCALAR_NONE
+                            }
+                    },
+                false ->
+                    match op == OP_SUB {
+                        false -> BinarySelectionResult {
+                                status: BIN_REJECT,
+                                is_short_circuit: false,
+                                result_policy: POL_NONE,
+                                result_carrier: SCALAR_NONE
+                            },
+                        true ->
+                            match left.carrier == SCALAR_ADDR && right.carrier == SCALAR_U64 {
+                                true -> BinarySelectionResult {
+                                        status: BIN_OK,
+                                        is_short_circuit: false,
+                                        result_policy: POL_NONE,
+                                        result_carrier: SCALAR_ADDR
+                                    },
+                                false ->
+                                    match left.carrier == SCALAR_ADDR && right.carrier == SCALAR_ADDR {
+                                        true ->
+                                            BinarySelectionResult {
+                                                status: BIN_OK,
+                                                is_short_circuit: false,
+                                                result_policy: POL_NONE,
+                                                result_carrier: SCALAR_U64
+                                            },
+                                        false ->
+                                            BinarySelectionResult {
+                                                status: BIN_REJECT,
+                                                is_short_circuit: false,
+                                                result_policy: POL_NONE,
+                                                result_carrier: SCALAR_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors binary.rs::binary_selection.
+public machine select_binary_operator(
+    op: u64,
+    left: OperandType,
+    right: OperandType,
+    left_anon: bool,
+    right_anon: bool,
+    suffix: u64
+) -> BinarySelectionResult {
+    let rej: BinarySelectionResult = BinarySelectionResult {
+        status: BIN_REJECT,
+        is_short_circuit: false,
+        result_policy: POL_NONE,
+        result_carrier: SCALAR_NONE
+    };
+    let suffix_ok: bool = match suffix == POL_NONE {
+        true -> true,
+        false ->
+            op_admits_suffix(op) && !(left_anon && right_anon) && left.present && left.is_scalar && !left.has_domains && left.policy == POL_NONE
+                && is_integer_carrier(left.carrier) && left.carrier != SCALAR_UNBOUNDED_INT && right.present && right.is_scalar && !right.has_domains
+                && right.policy == POL_NONE && is_integer_carrier(right.carrier) && right.carrier != SCALAR_UNBOUNDED_INT && (is_shift_op(op)
+                || left.carrier == right.carrier)
+    };
+    match !suffix_ok || !left.present || !right.present {
+        true -> rej,
+        false ->
+            match !left.is_scalar || left.has_domains || !right.is_scalar || right.has_domains {
+                true -> rej,
+                false ->
+                    match op == OP_AND || op == OP_OR {
+                        true ->
+                            match left.carrier == SCALAR_BOOL && right.carrier == SCALAR_BOOL {
+                                true -> BinarySelectionResult {
+                                        status: BIN_OK,
+                                        is_short_circuit: true,
+                                        result_policy: POL_NONE,
+                                        result_carrier: SCALAR_BOOL
+                                    },
+                                false -> rej
+                            },
+                        false ->
+                            match op == OP_CASE_MEM {
+                                true -> rej,
+                                false -> {
+                                    let policies_conflict: bool = !is_shift_op(op) && left.policy != POL_NONE && right.policy != POL_NONE && left.policy != right.policy;
+                                    let mixed_policy_diff_carrier: bool = !is_shift_op(op) && (left.policy != POL_NONE) != (right.policy != POL_NONE)
+                                        && left.carrier != right.carrier;
+                                    match policies_conflict || mixed_policy_diff_carrier {
+                                        true -> rej,
+                                        false -> {
+                                            let operand_policy: u64 = match is_shift_op(op) {
+                                                true -> left.policy,
+                                                false ->
+                                                    match left.policy != POL_NONE {
+                                                        true -> left.policy,
+                                                        false -> right.policy
+                                                    }
+                                            };
+                                            let active_policy: u64 = match suffix != POL_NONE {
+                                                true -> suffix,
+                                                false -> operand_policy
+                                            };
+                                            let bad_unbounded_bit: bool = (is_bitwise_op(op) || is_shift_op(op)) && (left.carrier == SCALAR_UNBOUNDED_INT
+                                                || right.carrier == SCALAR_UNBOUNDED_INT);
+                                            match bad_unbounded_bit {
+                                                true -> rej,
+                                                false ->
+                                                    match is_arith_op(op) {
+                                                        true ->
+                                                            match is_integer_carrier(left.carrier) && left.carrier == right.carrier {
+                                                                true ->
+                                                                    BinarySelectionResult {
+                                                                        status: BIN_OK,
+                                                                        is_short_circuit: false,
+                                                                        result_policy: active_policy,
+                                                                        result_carrier: left.carrier
+                                                                    },
+                                                                false -> rej
+                                                            },
+                                                        false ->
+                                                            match is_bitwise_op(op) {
+                                                                true ->
+                                                                    match is_integer_carrier(left.carrier) && left.carrier == right.carrier {
+                                                                        true ->
+                                                                            BinarySelectionResult {
+                                                                                status: BIN_OK,
+                                                                                is_short_circuit: false,
+                                                                                result_policy: POL_NONE,
+                                                                                result_carrier: left.carrier
+                                                                            },
+                                                                        false -> rej
+                                                                    },
+                                                                false ->
+                                                                    match is_shift_op(op) {
+                                                                        true ->
+                                                                            match is_integer_carrier(left.carrier) && is_integer_carrier(right.carrier) {
+                                                                                true ->
+                                                                                    BinarySelectionResult {
+                                                                                        status: BIN_OK,
+                                                                                        is_short_circuit: false,
+                                                                                        result_policy: active_policy,
+                                                                                        result_carrier: left.carrier
+                                                                                    },
+                                                                                false -> rej
+                                                                            },
+                                                                        false ->
+                                                                            match is_equality_op(op) || is_ordering_op(op) {
+                                                                                false -> rej,
+                                                                                true -> {
+                                                                                    let int_cmp_ok: bool = is_integer_carrier(left.carrier) && is_integer_carrier(right.carrier)
+                                                                                        && (left.carrier == right.carrier || (left.policy == POL_NONE
+                                                                                        && right.policy == POL_NONE && suffix == POL_NONE && left.carrier != SCALAR_ADDR
+                                                                                        && right.carrier != SCALAR_ADDR));
+                                                                                    let bool_eq_ok: bool = is_equality_op(op) && left.carrier == SCALAR_BOOL
+                                                                                        && right.carrier == SCALAR_BOOL;
+                                                                                    match int_cmp_ok || bool_eq_ok {
+                                                                                        true ->
+                                                                                            BinarySelectionResult {
+                                                                                                status: BIN_OK,
+                                                                                                is_short_circuit: false,
+                                                                                                result_policy: POL_NONE,
+                                                                                                result_carrier: SCALAR_BOOL
+                                                                                            },
+                                                                                        false -> rej
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
