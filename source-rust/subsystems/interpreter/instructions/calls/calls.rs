@@ -434,7 +434,6 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             let types = self.structural_types();
             let mut owned_arrays = Vec::new();
-            let mut opaque_positions = Vec::new();
             for (position, parameter) in boundary_declaration
                 .structural_parameters
                 .iter()
@@ -446,10 +445,24 @@ impl<'artifact> TerminalExecution<'artifact> {
                         .is_some()
                 {
                     owned_arrays.push(position);
-                } else {
-                    opaque_positions.push(position);
                 }
             }
+            let opaque_positions = if owned_arrays.is_empty() {
+                Vec::new()
+            } else {
+                let mut positions = Vec::with_capacity(
+                    boundary_declaration.structural_parameters.len() - owned_arrays.len(),
+                );
+                let mut owned_cursor = 0usize;
+                for position in 0..boundary_declaration.structural_parameters.len() {
+                    if owned_arrays.get(owned_cursor) == Some(&position) {
+                        owned_cursor += 1;
+                    } else {
+                        positions.push(position);
+                    }
+                }
+                positions
+            };
             let cases = self.array_initialization.cases(&self.structural_cases);
             let boundary_arguments = if owned_arrays.is_empty() {
                 let args = self.prepare_boundary_arguments(
@@ -485,8 +498,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 )?;
                 validate_boundary_requirements(boundary_declaration, |index| {
                     opaque_positions
-                        .iter()
-                        .position(|position| *position == index)
+                        .binary_search(&index)
+                        .ok()
                         .and_then(|position| args.values.get(position))
                 })?;
                 args
@@ -1054,14 +1067,6 @@ impl<'artifact> TerminalExecution<'artifact> {
         program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => Call { callee, ref arguments, .. });
-        let arguments = if arguments.is_empty() {
-            Vec::new()
-        } else {
-            arguments
-                .iter()
-                .map(|argument| self.scalar_value(*argument))
-                .collect::<Result<Vec<_>, _>>()?
-        };
         let callee_id = callee;
         let callee = program.verified_machine(callee_id)?;
         if !callee.structural_parameters.is_empty()
@@ -1071,6 +1076,14 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             return Err(malformed());
         }
+        let arguments = if arguments.is_empty() {
+            Vec::new()
+        } else {
+            arguments
+                .iter()
+                .map(|argument| self.scalar_value(*argument))
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let values = bind_arguments(&callee.parameters, &arguments, self.account.as_ref())?;
         let caller = self.suspend_with(
             SuspendedCallResult::Scalar(operation.result.expect_scalar().id),

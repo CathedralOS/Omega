@@ -207,15 +207,11 @@ impl<'artifact> TerminalExecution<'artifact> {
                 }
                 let mut value = returned.value.clone();
                 value.structural_type = left.structural_type;
-                value.qualifications = value
-                    .qualifications
-                    .iter()
-                    .map(|domain| {
-                        selected.result_membership(*domain).ok_or_else(|| {
-                            reject("component returned an unmapped membership".to_owned())
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                for domain in &mut value.qualifications {
+                    *domain = selected.result_membership(*domain).ok_or_else(|| {
+                        reject("component returned an unmapped membership".to_owned())
+                    })?;
+                }
                 if value.qualifications.len() > 1 {
                     value.qualifications.sort();
                 }
