@@ -1,0 +1,8 @@
+use calling_signatures_test.omg as cstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_calling_signatures" };
+    _ = builder.tests.group::<|cstest|::CallingSignaturesTests::run>();
+}
