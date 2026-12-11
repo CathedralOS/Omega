@@ -228,7 +228,7 @@ machine parse_build_call_with_scan(
         transition {
             c2.kind != |lex|::TOK_COLON2 || !ok_ent -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
             tgt == |sa_cor|::TGT_NONE -> fail_cfg(cfg, |sa_cor|::CHK_BUILD_UNKNOWN_TARGET, ttok.start),
-            _ -> record_bind(ts, t_idx, tgt, ttok.start, cfg, st)
+            _ -> record_bind(ts, t_idx, tgt, ttok.start, |sa_cor|::span_eq(src, ptok.start, ptok.len, @s_pe[..]), cfg, st)
         }
     }
     machine record_bind(
@@ -236,6 +236,7 @@ machine parse_build_call_with_scan(
         t_idx: u64,
         tgt: u8,
         pos: u64,
+        is_program_entry: bool,
         cfg: @mutable |sa_cor|::BuildConfig,
         st: @mutable |sa_cor|::BuildScanState
     ) -> u64
@@ -244,7 +245,7 @@ machine parse_build_call_with_scan(
     {
         let bc: u64 = st.bind_count;
         transition tgt >= 1 && tgt <= 12 && bc < 32 {
-            true -> write_bind(ts, t_idx, tgt, pos, bc, st),
+            true -> write_bind(ts, t_idx, tgt, pos, is_program_entry, bc, st),
             _ ->
                 fail_cfg(
                     cfg,
@@ -261,6 +262,7 @@ machine parse_build_call_with_scan(
         t_idx: u64,
         tgt: u8,
         pos: u64,
+        is_program_entry: bool,
         bc: u64,
         st: @mutable |sa_cor|::BuildScanState
     ) -> u64
@@ -290,6 +292,14 @@ machine parse_build_call_with_scan(
         st.bind_tgt[bc] = tgt;
         st.bind_entry_s[bc] = etok.start;
         st.bind_entry_l[bc] = etok.len;
+        st.bind_hosted_entry[bc] = is_program_entry && tgt >= |sa_cor|::TGT_LINUX_X86_64 && tgt <= |sa_cor|::TGT_MACOS_X86_64;
+        let alias: |lex|::Token = match {
+            is_pipe && e0 < 4091 -> ts.tokens[e0 + 1],
+            is_q && e0 < 4093 -> ts.tokens[e0],
+            _ -> |lex|::Token { .. }
+        };
+        st.bind_alias_start[bc] = alias.start;
+        st.bind_alias_len[bc] = alias.len;
         st.bind_pos[bc] = pos;
         st.bind_count = bc + 1;
         t_idx + 4
@@ -2088,6 +2098,7 @@ machine parse_build_file_ex(
                 cfg.interp_entry_len = 0;
                 reapply_interp_cands(cfg, st, rm, 0);
                 cfg.bound_targets = 0;
+                cfg.hosted_entry_targets = 0;
                 let binds_ok: bool = reapply_binds(cfg, st, rm, 0);
                 cfg.native_bind_count = 0;
                 reapply_nat_binds(cfg, st, rm, 0);
@@ -2211,6 +2222,13 @@ machine parse_build_file_ex(
                     cfg.bound_targets = cfg.bound_targets | |sa_cor|::target_bit16(tgt);
                     cfg.target_entry_start[ti] = st.bind_entry_s[k];
                     cfg.target_entry_len[ti] = st.bind_entry_l[k];
+                    cfg.target_entry_alias_start[ti] = st.bind_alias_start[k];
+                    cfg.target_entry_alias_len[ti] = st.bind_alias_len[k];
+                    let target_bit: u16 = |sa_cor|::target_bit16(tgt);
+                    cfg.hosted_entry_targets = match st.bind_hosted_entry[k] {
+                        true -> cfg.hosted_entry_targets | target_bit,
+                        _ -> cfg.hosted_entry_targets & ~target_bit
+                    };
                     reapply_binds(cfg, st, rm, k + 1)
                 },
                 _ -> reapply_binds(cfg, st, rm, k + 1)

@@ -2695,7 +2695,7 @@ machine lower_predicate_atom(
             let view: u64 = match {
                 operand.val_id == 0 || operand.next_tok != arg + 1 -> 0,
                 ty == |psi|::TY_SLICE -> operand.val_id,
-                (ty == |psi|::TY_ARRAY || |psi|::is_borrow_type(ty)) && close > arg + 1 -> array_view(prog, operand.val_id, pos, ir),
+                (is_fixed_array(prog, ty) || |psi|::is_borrow_type(ty)) && close > arg + 1 -> array_view(prog, operand.val_id, pos, ir),
                 _ -> 0
             };
             let vid: u64 = match view > 0 {
@@ -2707,6 +2707,16 @@ machine lower_predicate_atom(
                 _ -> |lcor|::err_expr_d(ir, 115, pos)
             }
         }
+        machine is_fixed_array(
+            program: @|pops|::ProgramArena,
+            type_id: u16
+        ) -> bool
+            terminates?
+        {
+            let descriptor: u64 = type_id as u64;
+            type_id == |psi|::TY_ARRAY || (descriptor > 31 && descriptor < |arena|::MAX_TYPES && program.types[descriptor].kind == |arena|::TYK_ARRAY)
+        }
+
         // The contract observes the bound aggregate value. Its source slot still
         // represents that value only while the intervening instructions preserve it.
         machine array_view(
@@ -2747,8 +2757,8 @@ machine lower_predicate_atom(
                     true -> |psi|::strip_domains(prog, ir.places[pid].type_id),
                     _ -> |psi|::TY_NONE
                 };
-                let owned: bool = read.op == |psi|::OP_READ && ty == |psi|::TY_ARRAY;
-                let deref: bool = read.op == |psi|::OP_DEREF_READ && read.type_id == |psi|::TY_ARRAY;
+                let owned: bool = read.op == |psi|::OP_READ && is_fixed_array(prog, ty);
+                let deref: bool = read.op == |psi|::OP_DEREF_READ && is_fixed_array(prog, |psi|::strip_domains(prog, read.type_id));
                 let input: bool = pid > 0 && pid < |psi|::MAX_PLACES && ir.borrowed_array_params[pid] && (read.op == |psi|::OP_READ || read.op == |psi|::OP_REBORROW
                     && read.arg1 == |psi|::FIELD_WHOLE);
                 let field: u64 = ir.field_borrows[di].view_place as u64;
@@ -2906,7 +2916,15 @@ machine lower_predicate_atom(
             _ -> name + 2
         };
         let tf_hash: u64 = hash_pred_tf_args(src, ts, name, tf_lp, base);
+        let is_mere: bool = qualified && tf_lp == 0 && |lcor|::span_eq(src, pos, length, "IsMere") && bundled_relation_import(
+            src,
+            prog,
+            file,
+            |lcor|::ctok_abs_start(ts, i + 1, base),
+            |lcor|::ctok_len(ts, i + 1)
+        );
         transition {
+            is_mere && arg_i < 126 -> prove_mere_identity(src, prog, ts, arg_i, base, scope, owner, actuals, result, rval_sub, pos, ir),
             obs_bit > 0 && tf_lp == 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS && is_bool_m && tf_lp == 0 && name < 127 ->
                 apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
@@ -2917,6 +2935,189 @@ machine lower_predicate_atom(
             // An arithmetic builtin (such as embed) or scalar-returning machine call opens an arithmetic comparison.
             (did == 0 || !is_bool_m) && mdid == 0 && !qualified -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
+        }
+    }
+
+    machine bundled_relation_import(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        file: u64,
+        alias_start: u64,
+        alias_length: u64
+    ) -> bool
+        terminates?
+    {
+        let import_index: u64 = |arena|::find_file_import(source, program, file, alias_start, alias_length);
+        transition file < |arena|::MAX_FILES && import_index > 0 && import_index < |arena|::MAX_IMPORTS {
+            true ->
+                |ptab|::canon_span_eq_lit(
+                    source,
+                    program.mods.imp_rel_start[import_index],
+                    program.mods.imp_rel_len[import_index],
+                    "language/core/proof/relation.omg"
+                ) && |pops|::resolve_pkg_dep(
+                    source,
+                    program,
+                    program.mods.file_pkg_id[file],
+                    program.mods.imp_root_start[import_index],
+                    program.mods.imp_root_len[import_index]
+                ) == |ptab|::PKG_OMEGA,
+            _ -> false
+        }
+    }
+
+    // An identity in a plain inductive set is a mere proposition.
+    machine prove_mere_identity(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        relation_token: u64,
+        base: u64,
+        scope: u64,
+        owner: u64,
+        actuals: u64,
+        result: u64,
+        substitution: @|mcor|::TypeSubst,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires relation_token < 126
+        terminates?
+    {
+        let relation_decl: u64 = match scope > 0 && scope < |arena|::MAX_DECLS && |lcor|::ctok_kind(tokens, relation_token) == |lex|::TOK_IDENT
+                && |lcor|::ctok_kind(tokens, relation_token + 1) == |lex|::TOK_LPAREN {
+            true ->
+                |arena|::lookup_decl_scoped(
+                    source,
+                    program,
+                    0,
+                    program.decls[scope].file_id,
+                    |arena|::DECL_MATH_DEF,
+                    false,
+                    |lcor|::ctok_abs_start(tokens, relation_token, base),
+                    |lcor|::ctok_len(tokens, relation_token)
+                ),
+            _ -> 0
+        };
+        transition relation_decl > 0 && relation_decl < |arena|::MAX_DECLS {
+            true -> {
+                let relation: |ptab|::Decl = program.decls[relation_decl];
+                let carrier: u16 = match relation.param_count == 2 && relation.gparam_count == 0 && math_ret_is_pred(source, relation) {
+                    true -> relation_identity_type(source, program, relation),
+                    _ -> |psi|::TY_NONE
+                };
+                let saved_args: u64 = ir.call_arg_count;
+                let inner_close: u64 = match plain_identity_carrier(source, program, carrier) {
+                    true ->
+                        bind_math_args(
+                            source,
+                            program,
+                            tokens,
+                            relation_token + 2,
+                            base,
+                            owner,
+                            actuals,
+                            result,
+                            relation,
+                            0,
+                            false,
+                            substitution,
+                            position,
+                            ir
+                        ),
+                    _ -> 0
+                };
+                ir.call_arg_count = saved_args;
+                match inner_close > 0 && inner_close < 127 && |lcor|::ctok_kind(tokens, inner_close + 1) == |lex|::TOK_RPAREN {
+                    true -> {
+                        let saved_mode: u8 = ir.erased_mode;
+                        ir.erased_mode = |psi|::INST_ERASED;
+                        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, 1, position, ir);
+                        ir.erased_mode = saved_mode;
+                        match value > 0 {
+                            true -> |lcor|::ExprResult {
+                                    val_id: value,
+                                    type_id: |psi|::TY_BOOL,
+                                    next_tok: inner_close + 2
+                                },
+                            _ -> |lcor|::err_expr_d(ir, 115, position)
+                        }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 115, position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 115, position)
+        }
+    }
+
+    machine plain_identity_carrier(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        carrier: u16
+    ) -> bool
+        terminates?
+    {
+        let carrier_decl: u64 = |psi|::data_decl_id(carrier);
+        transition carrier_decl > 0 && carrier_decl < |arena|::MAX_DECLS {
+            true -> {
+                let declaration: |ptab|::Decl = program.decls[carrier_decl];
+                declaration.kind == |arena|::DECL_DATA && declaration.gparam_count == 0 && declaration.req_count == 0 && declaration.mono_origin_decl == 0
+                    && declaration.member_count > 0 && match (declaration.flags & |arena|::FLAG_IS_SUM) != 0 {
+                    true -> plain_identity_variants(source, program, declaration, carrier, 0),
+                    _ -> plain_identity_fields(source, program, declaration.file_id, |psi|::TY_NONE, declaration.first_member, declaration.member_count, 0)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine plain_identity_variants(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        carrier: u16,
+        offset: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            offset == declaration.member_count -> true,
+            offset < declaration.member_count && declaration.first_member < |arena|::MAX_VARIANTS && offset < |arena|::MAX_VARIANTS - declaration.first_member -> {
+                let variant: |ptab|::Variant = program.variants[declaration.first_member + offset];
+                transition plain_identity_fields(source, program, declaration.file_id, carrier, variant.first_field, variant.field_count, 0) {
+                    true -> plain_identity_variants(source, program, declaration, carrier, offset + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine plain_identity_fields(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        file: u64,
+        recursive_type: u16,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            offset == count -> true,
+            offset < count && first < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first -> {
+                let member_index: u64 = first + offset;
+                let field: |ptab|::Member = program.members[member_index];
+                let field_type: u16 = |llfp|::resolve_member_ir_ty(source, program, file, false, field);
+                let plain: bool = (program.member_flags[member_index] & |arena|::MEMBER_ERASED) == 0 && (field_type == |psi|::TY_BOOL || |lcor|::is_int_type(field_type)
+                    || (recursive_type != |psi|::TY_NONE && field_type == recursive_type));
+                transition plain {
+                    true -> plain_identity_fields(source, program, file, recursive_type, first, count, offset + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 

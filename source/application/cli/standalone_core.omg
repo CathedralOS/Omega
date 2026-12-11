@@ -68,6 +68,9 @@ public data BuildConfig {
     bound_targets: u16; // Bitmask (1 << TGT_*) of bound ProgramEntry targets
     target_entry_start: [u64; 16];
     target_entry_len: [u64; 16];
+    hosted_entry_targets: u16;
+    target_entry_alias_start: [u64; 16];
+    target_entry_alias_len: [u64; 16];
     provider_count: u64;
     native_bind_count: u64;
     admitted_unsafe_mask: u64;
@@ -322,6 +325,7 @@ public machine reset_build_config(
     cfg.err_code = 0;
     cfg.err_pos = 0;
     cfg.ok = false;
+    cfg.hosted_entry_targets = 0;
     cfg.target_entry_start[0] = 0;
     cfg.target_entry_len[0] = 0;
     cfg.target_entry_start[1] = 0;
@@ -645,6 +649,9 @@ public data BuildScanState {
     bind_tgt: [u8; 32];
     bind_entry_s: [u64; 32];
     bind_entry_l: [u64; 32];
+    bind_hosted_entry: [bool; 32];
+    bind_alias_start: [u64; 32];
+    bind_alias_len: [u64; 32];
     bind_pos: [u64; 32];
     nat_bind_count: u64;
     nat_bind_owner_m: [u8; 32];
