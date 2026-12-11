@@ -72,6 +72,7 @@ fn parse_git_tree_entries_with_policy(
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     let mut entries = Vec::new();
     let mut seen_paths: Vec<&[u8]> = Vec::new();
+    let mut entries_sorted = true;
     let mut blob_bytes = 0_u64;
     let mut submodule_edges: Vec<GitSubmoduleEdge> = Vec::new();
 
@@ -84,16 +85,19 @@ fn parse_git_tree_entries_with_policy(
         };
         let header = &record[..tab];
         let path = &record[tab + 1..];
-        let fields = header
+        let mut fields = header
             .split(|byte| byte.is_ascii_whitespace())
-            .filter(|field| !field.is_empty())
-            .collect::<Vec<_>>();
-        if fields.len() != 4 {
+            .filter(|field| !field.is_empty());
+        let (Some(mode), Some(object_type), Some(oid_bytes), Some(size_field), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
             return Err(git_tree_invalid(path, "malformed ls-tree header"));
-        }
-        let mode = fields[0];
-        let object_type = fields[1];
-        let oid = std::str::from_utf8(fields[2])
+        };
+        let oid = std::str::from_utf8(oid_bytes)
             .map_err(|_| git_tree_invalid(path, "object ID is not ASCII"))?;
         if !is_object_id(oid) {
             return Err(git_tree_invalid(path, "object ID has an invalid spelling"));
@@ -117,7 +121,7 @@ fn parse_git_tree_entries_with_policy(
                 commit: None,
             });
         }
-        let (size, kind) = match (mode, object_type, fields[3]) {
+        let (size, kind) = match (mode, object_type, size_field) {
             (b"160000", b"commit", b"-") => (0, GitTreeEntryKind::Gitlink),
             (b"040000", b"tree", b"-") => (0, GitTreeEntryKind::Tree),
             (b"100644", b"blob", size) => (
@@ -145,6 +149,7 @@ fn parse_git_tree_entries_with_policy(
         if seen_paths.last().is_none_or(|last| *last < path) {
             seen_paths.push(path);
         } else {
+            entries_sorted = false;
             match seen_paths.binary_search(&path) {
                 Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
                 Err(position) => seen_paths.insert(position, path),
@@ -181,7 +186,9 @@ fn parse_git_tree_entries_with_policy(
             edges: submodule_edges,
         });
     }
-    entries.sort_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+    if !entries_sorted && entries.len() > 1 {
+        entries.sort_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+    }
     for entry in &entries {
         for separator in entry
             .relative_bytes
@@ -240,9 +247,10 @@ pub(super) fn validate_git_path(
     if path.contains(&b'\\') {
         return Err(bad!(path => "backslashes are forbidden in portable package paths"));
     }
-    let components = path.split(|byte| *byte == b'/').collect::<Vec<_>>();
-    for component in &components {
-        if component.is_empty() || *component == b"." || *component == b".." {
+    let mut component_count = 0usize;
+    for component in path.split(|byte| *byte == b'/') {
+        component_count += 1;
+        if component.is_empty() || component == b"." || component == b".." {
             return Err(bad!(path => "path contains a traversal component"));
         }
         if component.eq_ignore_ascii_case(b".git") {
@@ -250,14 +258,14 @@ pub(super) fn validate_git_path(
         }
         validate_portable_git_component(path, component)?;
     }
-    let depth = components.len().saturating_sub(1);
+    let depth = component_count.saturating_sub(1);
     if depth > limits.max_depth {
         return Err(SourceResolveError::TooDeep {
             path: git_path_from_bytes(path)?,
             limit: limits.max_depth,
         });
     }
-    Ok(git_path_from_bytes(path)?.components().collect())
+    git_path_from_bytes(path)
 }
 
 fn validate_portable_git_component(

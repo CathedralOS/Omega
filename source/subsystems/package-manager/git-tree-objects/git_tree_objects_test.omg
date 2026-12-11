@@ -1,0 +1,215 @@
+use git_tree_parser_and_paths.omg as gp;
+use git_tree_projection.omg as pr;
+
+public trait GitTreeObjectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine gpath(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    e: u8,
+    f: u8,
+    g: u8,
+    h: u8,
+    len: u64
+) -> |gp|::GitPath32 {
+    |gp|::GitPath32 {
+        bytes: [
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: len
+    }
+}
+
+machine empty_row(
+) -> |gp|::GitEntryRow {
+    |gp|::GitEntryRow {
+        path: |gp|::empty_git_path(),
+        kind: 0u64,
+        size: 0u64,
+        oid_tag: 0u64
+    }
+}
+
+public machine test_portable_git_path_and_symlink_containment()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid path "src/a.om" (depth 1)
+    let ok_p: |gp|::GitPath32 = gpath(115u8, 114u8, 99u8, 47u8, 97u8, 46u8, 111u8, 109u8, 8u64);
+    assert_true(|gp|::validate_git_path(ok_p, 4u64) == |gp|::GIT_OK);
+    assert_true(|gp|::validate_git_path(ok_p, 0u64) == |gp|::ERR_TOO_DEEP);
+
+    // Reserved Windows device name "src/con.txt" -> ERR_RESERVED_DEVICE
+    let con_p: |gp|::GitPath32 = gpath(115u8, 47u8, 99u8, 111u8, 110u8, 46u8, 116u8, 0u8, 7u64);
+    assert_true(|gp|::validate_git_path(con_p, 4u64) == |gp|::ERR_RESERVED_DEVICE);
+
+    // Excluded ".GIT/cfg" -> ERR_GIT_METADATA
+    let git_p: |gp|::GitPath32 = gpath(46u8, 71u8, 73u8, 84u8, 47u8, 99u8, 0u8, 0u8, 6u64);
+    assert_true(|gp|::validate_git_path(git_p, 4u64) == |gp|::ERR_GIT_METADATA);
+
+    // Trailing dot "src/a." -> ERR_TRAILING_DOT_SPACE
+    let tdot: |gp|::GitPath32 = gpath(115u8, 47u8, 97u8, 46u8, 0u8, 0u8, 0u8, 0u8, 4u64);
+    assert_true(|gp|::validate_git_path(tdot, 4u64) == |gp|::ERR_TRAILING_DOT_SPACE);
+
+    // Symlink containment: link "src/link" (depth 1) -> "../ok" OK, "../../no" escapes!
+    let link_p: |gp|::GitPath32 = gpath(115u8, 47u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let ok_tgt: |gp|::GitPath32 = gpath(46u8, 46u8, 47u8, 111u8, 107u8, 0u8, 0u8, 0u8, 5u64);
+    let esc_tgt: |gp|::GitPath32 = gpath(46u8, 46u8, 47u8, 46u8, 46u8, 47u8, 120u8, 0u8, 7u64);
+    assert_true(|gp|::validate_git_symlink_target(link_p, ok_tgt) == |gp|::GIT_OK);
+    assert_true(|gp|::validate_git_symlink_target(link_p, esc_tgt) == |gp|::ERR_SYMLINK_ESCAPE);
+}
+
+public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64),
+        kind: |gp|::KIND_TREE,
+        size: 0u64,
+        oid_tag: 1u64
+    };
+    let r1: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(97u8, 47u8, 109u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 120u64,
+        oid_tag: 2u64
+    };
+    let r2: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(98u8, 47u8, 120u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_EXEC_FILE,
+        size: 80u64,
+        oid_tag: 3u64
+    };
+    let e: |gp|::GitEntryRow = empty_row();
+    let sorted_rows: [|gp|::GitEntryRow; 16] = [r0, r1, r2, e, e, e, e, e, e, e, e, e, e, e, e, e];
+    let res: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@sorted_rows, 3u64, 16u64, 1000u64, 4u64, true);
+    assert_true(res.err == |gp|::GIT_OK);
+    assert_true(res.already_sorted);
+    assert_true(res.sort_calls == 0u64);
+    assert_true(res.header_vec_allocs == 0u64);
+    assert_true(res.empty_arc_allocs == 0u64);
+    assert_true(res.total_blob_bytes == 200u64);
+
+    // Gitlink rejected in WholeTree mode, allowed in SelectedOnly graph mode!
+    let gl_row: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(115u8, 117u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_GITLINK,
+        size: 0u64,
+        oid_tag: 9u64
+    };
+    let gl_rows: [|gp|::GitEntryRow; 16] = [r0, gl_row, e, e, e, e, e, e, e, e, e, e, e, e, e, e];
+    let whole_err: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@gl_rows, 2u64, 16u64, 1000u64, 4u64, true);
+    assert_true(whole_err.err == |gp|::ERR_SUBMODULE_UNSUPPORTED);
+    let sel_ok: |gp|::TreeIngestResult = |gp|::ingest_git_tree_entries(@gl_rows, 2u64, 16u64, 1000u64, 4u64, false);
+    assert_true(sel_ok.err == |gp|::GIT_OK);
+}
+
+public machine test_member_projection_uses_partition_point_and_prefix_break()
+    satisfies GitTreeObjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
+    let e0: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(97u8, 47u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 10u64,
+        oid_tag: 1u64
+    };
+    let e1: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(97u8, 47u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 10u64,
+        oid_tag: 2u64
+    };
+    let e2: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(109u8, 47u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 20u64,
+        oid_tag: 3u64
+    };
+    let e3: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(109u8, 47u8, 115u8, 47u8, 98u8, 0u8, 0u8, 0u8, 5u64),
+        kind: |gp|::KIND_FILE,
+        size: 30u64,
+        oid_tag: 4u64
+    };
+    let e4: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(122u8, 47u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 10u64,
+        oid_tag: 5u64
+    };
+    let e5: |gp|::GitEntryRow = |gp|::GitEntryRow {
+        path: gpath(122u8, 47u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64),
+        kind: |gp|::KIND_FILE,
+        size: 10u64,
+        oid_tag: 6u64
+    };
+    let z: |gp|::GitEntryRow = empty_row();
+    let repo: [|gp|::GitEntryRow; 16] = [e0, e1, e2, e3, e4, e5, z, z, z, z, z, z, z, z, z, z];
+
+    // Project member prefix "m/" -> jumps directly to index 2, visits e2, e3, breaks on e4!
+    let prefix_m: |gp|::GitPath32 = gpath(109u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_m, 16u64, 4u64);
+    assert_true(proj.err == |gp|::GIT_OK);
+    assert_true(proj.projected_count == 2u64);
+    // Scanned ONLY 3 entries (e2, e3, and break on e4), skipping e0, e1, and e5!
+    assert_true(proj.entries_scanned == 3u64);
+    assert_true(proj.first_projected_depth == 0u64);
+}
