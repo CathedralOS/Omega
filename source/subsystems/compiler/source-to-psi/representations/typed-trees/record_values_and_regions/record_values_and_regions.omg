@@ -1,0 +1,313 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/record_values.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/regions.rs`
+//
+// Covers boundary-slot view validation (closed boundary trait inheriting an ordinary parent
+// unambiguously, zero witness fields taking precedence over open contracts), cycle-checked
+// const-record alias chain resolution, and AppliedTraitScope signature/abstract-projection
+// invariance across leading machine invocation frames.
+// Boundary-slot view outcomes.
+public const VIEW_NOT_BOUNDARY: u8 = 0u8;
+public const VIEW_OK: u8 = 1u8;
+public const VIEW_ERR_TARGET_BOUNDARY: u8 = 2u8;
+public const VIEW_ERR_UNBOUND_PARAMS: u8 = 3u8;
+public const VIEW_ERR_NOT_INHERITED: u8 = 4u8;
+public const VIEW_ERR_ARGS_MISMATCH: u8 = 5u8;
+public const VIEW_ERR_AMBIGUOUS: u8 = 6u8;
+public const VIEW_ERR_WITNESS_FIELDS: u8 = 7u8;
+public const VIEW_ERR_OPEN_CONTRACT: u8 = 8u8;
+
+// Const alias chain outcomes.
+public const CHAIN_TERMINAL_TARGET: u8 = 0u8;
+public const CHAIN_PENDING_COMPUTED: u8 = 1u8;
+public const CHAIN_CYCLE: u8 = 2u8;
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public data InheritedParentRow [copy] {
+    trait_symbol: u32;
+    is_boundary: bool;
+    matches_application: bool;
+    has_witness_fields: bool;
+    has_open_contract: bool;
+}
+
+public data ConstRecordRow [copy] {
+    symbol: u32;
+    has_evaluated_conformance: bool;
+    evaluated_conformance: u32;
+    initializer_is_name: bool;
+    initializer_target: u32;
+    has_record_schema: bool;
+}
+
+public data ChainResolveResult [copy] {
+    status: u8;
+    symbol: u32;
+}
+
+public data RegionFrameSummary [copy] {
+    is_machine_owner: bool;
+    lifetime_count: u32;
+}
+
+// 1:1 port of `TypedTrees::boundary_slot_view_scope`:
+// validates boundary-slot view of `slot` as ordinary parent `required_trait`, preserving
+// exact error precedence (witness-field refusal takes priority over open-contract refusal).
+public machine validate_boundary_slot_view(
+    slot_is_boundary: bool,
+    required_is_boundary: bool,
+    slot_has_open_params: bool,
+    required_trait: u32,
+    closed_schema: bool,
+    inherited: @[InheritedParentRow]
+) -> u8
+    reaches none
+{
+    match !slot_is_boundary {
+        true -> VIEW_NOT_BOUNDARY,
+        false ->
+            match required_is_boundary {
+                true -> VIEW_ERR_TARGET_BOUNDARY,
+                false ->
+                    match slot_has_open_params {
+                        true -> VIEW_ERR_UNBOUND_PARAMS,
+                        false -> scan(inherited, required_trait, closed_schema, 0u64, false, false, false, false)
+                    }
+            }
+    }
+
+    machine scan(
+        rows: @[InheritedParentRow],
+        req_trait: u32,
+        closed: bool,
+        idx: u64,
+        saw_same: bool,
+        matched: bool,
+        witness_err: bool,
+        contract_err: bool
+    ) -> u8
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match !matched {
+                    true ->
+                        match !saw_same {
+                            true -> VIEW_ERR_NOT_INHERITED,
+                            false -> VIEW_ERR_ARGS_MISMATCH
+                        },
+                    false ->
+                        match witness_err {
+                            true -> VIEW_ERR_WITNESS_FIELDS,
+                            false ->
+                                match contract_err {
+                                    true -> VIEW_ERR_OPEN_CONTRACT,
+                                    false -> VIEW_OK
+                                }
+                        }
+                },
+            true -> {
+                let row: InheritedParentRow = rows[idx];
+                match row.is_boundary || row.trait_symbol != req_trait {
+                    true -> scan(rows, req_trait, closed, idx + 1u64, saw_same, matched, witness_err, contract_err),
+                    false ->
+                        match !closed || row.matches_application {
+                            false -> scan(rows, req_trait, closed, idx + 1u64, true, matched, witness_err, contract_err),
+                            true ->
+                                match matched {
+                                    true -> VIEW_ERR_AMBIGUOUS,
+                                    false -> scan(rows, req_trait, closed, idx + 1u64, true, true, row.has_witness_fields, row.has_open_contract)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::pending_computed_record_constant` / `resolve_static_record_target`:
+// follows `const` name-alias chains, stopping on evaluated conformance, detecting cycles,
+// and distinguishing pending computed initializers from terminal non-const targets.
+public machine resolve_const_record_chain(
+    constants: @[ConstRecordRow],
+    start_symbol: u32,
+    visited: @mutable [u32]
+) -> ChainResolveResult
+    reaches none
+{
+    let max_steps: u64 = visited.length;
+    walk(constants, start_symbol, visited, 0u64, max_steps)
+
+    machine find_const(
+        rows: @[ConstRecordRow],
+        sym: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[idx].symbol == sym {
+                    true -> idx,
+                    false -> find_const(rows, sym, idx + 1u64)
+                }
+        }
+    }
+
+    machine seen(
+        buf: @[u32],
+        count: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= buf.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> false,
+            true ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> seen(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        rows: @[ConstRecordRow],
+        cur: u32,
+        vis: @mutable [u32],
+        vis_len: u64,
+        budget: u64
+    ) -> ChainResolveResult
+        requires vis_len <= vis.length
+        reaches none
+        terminates by budget
+    {
+        let pos: u64 = find_const(rows, cur, 0u64);
+        match pos < rows.length {
+            false -> ChainResolveResult { status: CHAIN_TERMINAL_TARGET, symbol: cur },
+            true ->
+                match seen(vis, vis_len, cur, 0u64) {
+                    true -> ChainResolveResult { status: CHAIN_CYCLE, symbol: INVALID_SYMBOL },
+                    false -> {
+                        let row: ConstRecordRow = rows[pos];
+                        match row.has_evaluated_conformance {
+                            true -> ChainResolveResult {
+                                    status: CHAIN_TERMINAL_TARGET,
+                                    symbol: row.evaluated_conformance
+                                },
+                            false ->
+                                match !row.has_record_schema {
+                                    true -> ChainResolveResult { status: CHAIN_TERMINAL_TARGET, symbol: INVALID_SYMBOL },
+                                    false ->
+                                        match !row.initializer_is_name {
+                                            true -> ChainResolveResult { status: CHAIN_PENDING_COMPUTED, symbol: cur },
+                                            false ->
+                                                match budget == 0u64 || vis_len >= vis.length {
+                                                    true -> ChainResolveResult { status: CHAIN_CYCLE, symbol: INVALID_SYMBOL },
+                                                    false -> {
+                                                        vis[vis_len] = cur;
+                                                        walk(rows, row.initializer_target, vis, vis_len + 1u64, budget - 1u64)
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Count leading machine-owned invocation frames in `AppliedTraitScope::region_scopes`.
+machine count_leading_machine_frames(
+    frames: @[RegionFrameSummary],
+    idx: u64
+) -> u64
+    requires idx <= frames.length
+    ensures result <= frames.length
+    reaches none
+    terminates by frames.length - idx
+{
+    match idx < frames.length {
+        false -> idx,
+        true ->
+            match frames[idx].is_machine_owner {
+                true -> count_leading_machine_frames(frames, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+// 1:1 port of `AppliedTraitScope::keeps_declared_signatures`:
+// leading machine invocation frames cannot alter trait member signatures; only frames after
+// them can introduce trait-level substitutions.
+public machine scope_keeps_declared_signatures(
+    decl_lifetime_count: u32,
+    frames: @[RegionFrameSummary],
+    scope_starts: @[u64],
+    total_substitutions: u64
+) -> bool
+    reaches none
+{
+    match decl_lifetime_count != 0u32 {
+        true -> false,
+        false -> {
+            let inv: u64 = count_leading_machine_frames(frames, 0u64);
+            match inv < scope_starts.length {
+                false -> false,
+                true -> scope_starts[inv] == total_substitutions
+            }
+        }
+    }
+}
+
+// 1:1 port of `AppliedTraitScope::is_abstract_projection_equivalent`:
+// requires zero trait type/lifetime params, zero substitutions after leading machine frames,
+// and zero lifetime bindings on all trailing non-machine frames.
+public machine scope_is_abstract_projection_equivalent(
+    decl_type_param_count: u32,
+    decl_lifetime_count: u32,
+    frames: @[RegionFrameSummary],
+    scope_starts: @[u64],
+    total_substitutions: u64
+) -> bool
+    reaches none
+{
+    match decl_type_param_count != 0u32 || decl_lifetime_count != 0u32 {
+        true -> false,
+        false -> {
+            let inv: u64 = count_leading_machine_frames(frames, 0u64);
+            match inv < scope_starts.length && scope_starts[inv] == total_substitutions {
+                false -> false,
+                true -> trailing_lifetimes_empty(frames, inv)
+            }
+        }
+    }
+
+    machine trailing_lifetimes_empty(
+        rows: @[RegionFrameSummary],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> true,
+            true ->
+                match rows[idx].lifetime_count == 0u32 {
+                    false -> false,
+                    true -> trailing_lifetimes_empty(rows, idx + 1u64)
+                }
+        }
+    }
+}
