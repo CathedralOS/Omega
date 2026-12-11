@@ -220,6 +220,7 @@ public const CHK_TXN_JOURNAL_INVALID: u8 = 231;
 public const CHK_SNAPSHOT_DRIFT: u8 = 232;
 public const CHK_DATA_INVARIANT_UNPROVED: u8 = 238;
 public const CHK_UNESTABLISHED: u8 = 233;
+public const CHK_PRIVATE_PROGRESS_UNPROVED: u8 = 244;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8 = 1;

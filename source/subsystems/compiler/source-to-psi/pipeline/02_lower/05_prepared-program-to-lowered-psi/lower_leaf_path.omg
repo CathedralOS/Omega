@@ -248,7 +248,7 @@ public machine resolve_type_in_file(
         };
         let bty: u16 = |lcor|::resolve_base_type_in_file(src, prog, fid, start, be - start);
         let mask: u64 = match bty != |psi|::TY_NONE {
-            true -> |psi|::resolve_domain_list_mask(src, prog, bty, in_off + 2, end_pos),
+            true -> |psi|::resolve_domain_list_mask_in_file(src, prog, bty, in_off + 2, end_pos, fid),
             _ -> 0
         };
         transition bty != |psi|::TY_NONE && mask != 0 {
