@@ -4,6 +4,7 @@ use {wire}/digest_encoder.omg as de;
 use build_handoffs.omg as handoffs;
 use dependency_graph.omg as dg;
 use input_identity.omg as id;
+use package_construction.omg as construct;
 
 public trait BuildInputsTests {
     machine run()
@@ -788,4 +789,648 @@ public machine test_required_handoff_instances_and_bundle_validation()
         200u64
     );
     require_true(build_target_mismatch.status == |handoffs|::BUNDLE_ERR_TARGET_MISMATCH);
+}
+
+public machine test_compatible_nested_capture_cases()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let file_digest_one: |dg|::PackageKeyDigest = make_digest(41u8);
+    let file_digest_two: |dg|::PackageKeyDigest = make_digest(42u8);
+    let link_digest: |dg|::PackageKeyDigest = make_digest(43u8);
+    let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
+
+    // Paths pool:
+    // 0..1: "m", 1..4: "m/o", 4..9: "m/d/a" (4..7: "m/d", 8..9: "a"),
+    // 9..20: "m/d/build/o" (9..18: "m/d/build"), 20..34: "m/d/OMEGA.LOCK", 34..39: "m/d/x"
+    let paths_pool: [u8; 39] = [
+        109u8,
+        109u8,
+        47u8,
+        111u8,
+        109u8,
+        47u8,
+        100u8,
+        47u8,
+        97u8,
+        109u8,
+        47u8,
+        100u8,
+        47u8,
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        47u8,
+        111u8,
+        109u8,
+        47u8,
+        100u8,
+        47u8,
+        79u8,
+        77u8,
+        69u8,
+        71u8,
+        65u8,
+        46u8,
+        76u8,
+        79u8,
+        67u8,
+        75u8,
+        109u8,
+        47u8,
+        100u8,
+        47u8,
+        120u8
+    ];
+    let mount_path: @[u8] = @paths_pool[4..7];
+    let child_entries: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 8u64, path_length: 1u64, node_kind: |construct|::NODE_FILE, executable: false, content_digest: file_digest_one }];
+
+    // 1. Disjoint parent (no "m/d" entry) accepted.
+    let disjoint_parent: [|construct|::CaptureEntryRow; 2] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 1u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_one
+        }
+    ];
+    require_true(|construct|::compatible_nested_capture(@disjoint_parent[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 2. Symlink at ancestor "m" refused.
+    let symlink_ancestor: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 0u64, path_length: 1u64, node_kind: |construct|::NODE_SYMLINK, executable: false, content_digest: link_digest }];
+    require_true(!|construct|::compatible_nested_capture(@symlink_ancestor[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 3. Regular file at mount point "m/d" refused.
+    let file_at_mount: [|construct|::CaptureEntryRow; 2] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_one
+        }
+    ];
+    require_true(!|construct|::compatible_nested_capture(@file_at_mount[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 4. Mount dir present without child's file refused.
+    let missing_child_file: [|construct|::CaptureEntryRow; 2] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        }
+    ];
+    require_true(!|construct|::compatible_nested_capture(@missing_child_file[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 5. Exact shared file + ignored child root exclusions (`build`, `build/o`, `OMEGA.LOCK`) accepted.
+    let matching_with_excluded: [|construct|::CaptureEntryRow; 6] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 5u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_one
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 9u64,
+            path_length: 9u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 9u64,
+            path_length: 11u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_two
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 20u64,
+            path_length: 14u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_two
+        }
+    ];
+    require_true(|construct|::compatible_nested_capture(@matching_with_excluded[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 6. Modified shared file content refused.
+    let changed_content: [|construct|::CaptureEntryRow; 3] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 5u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_two
+        }
+    ];
+    require_true(!|construct|::compatible_nested_capture(@changed_content[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+
+    // 7. Extra non-excluded file under mount ("m/d/x") refused.
+    let extra_file: [|construct|::CaptureEntryRow; 4] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 3u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 4u64,
+            path_length: 5u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_one
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 34u64,
+            path_length: 5u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: file_digest_one
+        }
+    ];
+    require_true(!|construct|::compatible_nested_capture(@extra_file[..], @paths_pool[..], mount_path, @child_entries[..], @paths_pool[..]));
+}
+
+public machine test_package_construction_acceptance_and_refusals()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let app_digest: |dg|::PackageKeyDigest = make_digest(1u8);
+    let dep_digest: |dg|::PackageKeyDigest = make_digest(2u8);
+    let kit_digest: |dg|::PackageKeyDigest = make_digest(3u8);
+    let ghost_digest: |dg|::PackageKeyDigest = make_digest(8u8);
+    let content_one: |dg|::PackageKeyDigest = make_digest(51u8);
+    let content_two: |dg|::PackageKeyDigest = make_digest(52u8);
+    let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
+
+    // 0..3: "app", 3..6: "dep", 6..9: "kit", 9..12: "Bad",
+    // 12..21: "/w/app/kt" (12..18: "/w/app"), 21..27: "/w/dep",
+    // 27..32: "r/dir", 32..35: "/tc", 35..37: "/w"
+    let string_pool: [u8; 37] = [
+        97u8,
+        112u8,
+        112u8,
+        100u8,
+        101u8,
+        112u8,
+        107u8,
+        105u8,
+        116u8,
+        66u8,
+        97u8,
+        100u8,
+        47u8,
+        119u8,
+        47u8,
+        97u8,
+        112u8,
+        112u8,
+        47u8,
+        107u8,
+        116u8,
+        47u8,
+        119u8,
+        47u8,
+        100u8,
+        101u8,
+        112u8,
+        114u8,
+        47u8,
+        100u8,
+        105u8,
+        114u8,
+        47u8,
+        116u8,
+        99u8,
+        47u8,
+        119u8
+    ];
+    // 0..4: "kt/a" (0..2: "kt", 3..4: "a")
+    let capture_paths: [u8; 4] = [107u8, 116u8, 47u8, 97u8];
+    let capture_entries: [|construct|::CaptureEntryRow; 4] = [
+        // Parent (app): 0..2 = ["kt" dir, "kt/a" content_one]
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 2u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 4u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: content_one
+        },
+        // Matching child (kit): 2..3 = ["a" content_one]
+        |construct|::CaptureEntryRow {
+            path_offset: 3u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: content_one
+        },
+        // Conflicting child (kit): 3..4 = ["a" content_two]
+        |construct|::CaptureEntryRow {
+            path_offset: 3u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_FILE,
+            executable: false,
+            content_digest: content_two
+        }
+    ];
+
+    let app_row: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: app_digest,
+        name_offset: 0u64,
+        name_length: 3u64,
+        source_root_offset: 12u64,
+        source_root_length: 6u64,
+        acquired_root_offset: 12u64,
+        acquired_root_length: 6u64,
+        has_captured_source: true,
+        has_canonical_metadata: true,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: true,
+        capture_entry_start: 0u64,
+        capture_entry_count: 2u64
+    };
+    let dep_row: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: dep_digest,
+        name_offset: 3u64,
+        name_length: 3u64,
+        source_root_offset: 21u64,
+        source_root_length: 6u64,
+        acquired_root_offset: 21u64,
+        acquired_root_length: 6u64,
+        has_captured_source: false,
+        has_canonical_metadata: false,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: false,
+        capture_entry_start: 0u64,
+        capture_entry_count: 0u64
+    };
+    let nested_kit_ok: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: kit_digest,
+        name_offset: 6u64,
+        name_length: 3u64,
+        source_root_offset: 12u64,
+        source_root_length: 9u64,
+        acquired_root_offset: 12u64,
+        acquired_root_length: 9u64,
+        has_captured_source: true,
+        has_canonical_metadata: false,
+        has_preparing_source: true,
+        preparing_root_offset: 12u64,
+        preparing_root_length: 9u64,
+        has_acquired_capture: true,
+        capture_entry_start: 2u64,
+        capture_entry_count: 1u64
+    };
+
+    let valid_packages: [|construct|::PackageSourceRow; 3] = [app_row, dep_row, nested_kit_ok];
+    let valid_edges: [|dg|::PackageDependencyEdge; 2] = [
+        |dg|::PackageDependencyEdge {
+            requester: app_digest,
+            target: dep_digest,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 3u64,
+            alias_len: 3u64
+        },
+        |dg|::PackageDependencyEdge {
+            requester: app_digest,
+            target: kit_digest,
+            purpose: |dg|::PURPOSE_BUILD,
+            alias_offset: 6u64,
+            alias_len: 3u64
+        }
+    ];
+
+    // 1. Valid 3-package graph with compatible nested capture and root build dependency accepted.
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @valid_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_OK);
+
+    // 2. Workspace root refused.
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_WORKSPACE,
+        @valid_packages[..],
+        @valid_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
+
+    // 3. Non-root canonical metadata refused.
+    let bad_meta_dep: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: dep_digest,
+        name_offset: 3u64,
+        name_length: 3u64,
+        source_root_offset: 21u64,
+        source_root_length: 6u64,
+        acquired_root_offset: 21u64,
+        acquired_root_length: 6u64,
+        has_captured_source: false,
+        has_canonical_metadata: true,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: false,
+        capture_entry_start: 0u64,
+        capture_entry_count: 0u64
+    };
+    let pkgs_bad_meta: [|construct|::PackageSourceRow; 2] = [app_row, bad_meta_dep];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs_bad_meta[..],
+        @valid_edges[0..1],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_METADATA);
+
+    // 4. Non-snake_case package name ("Bad") refused.
+    let bad_name_dep: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: dep_digest,
+        name_offset: 9u64,
+        name_length: 3u64,
+        source_root_offset: 21u64,
+        source_root_length: 6u64,
+        acquired_root_offset: 21u64,
+        acquired_root_length: 6u64,
+        has_captured_source: false,
+        has_canonical_metadata: false,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: false,
+        capture_entry_start: 0u64,
+        capture_entry_count: 0u64
+    };
+    let pkgs_bad_name: [|construct|::PackageSourceRow; 2] = [app_row, bad_name_dep];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs_bad_name[..],
+        @valid_edges[0..1],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_INVALID_PACKAGE_NAME);
+
+    // 5. Relative captured source root ("r/dir") refused.
+    let relative_cap_dep: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: dep_digest,
+        name_offset: 3u64,
+        name_length: 3u64,
+        source_root_offset: 27u64,
+        source_root_length: 5u64,
+        acquired_root_offset: 27u64,
+        acquired_root_length: 5u64,
+        has_captured_source: true,
+        has_canonical_metadata: false,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: false,
+        capture_entry_start: 0u64,
+        capture_entry_count: 0u64
+    };
+    let pkgs_rel_cap: [|construct|::PackageSourceRow; 2] = [app_row, relative_cap_dep];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs_rel_cap[..],
+        @valid_edges[0..1],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_RELATIVE_CAPTURED_ROOT);
+
+    // 6. Preparing acquisition mismatch refused.
+    let bad_prep_kit: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: kit_digest,
+        name_offset: 6u64,
+        name_length: 3u64,
+        source_root_offset: 12u64,
+        source_root_length: 9u64,
+        acquired_root_offset: 12u64,
+        acquired_root_length: 9u64,
+        has_captured_source: true,
+        has_canonical_metadata: false,
+        has_preparing_source: true,
+        preparing_root_offset: 21u64,
+        preparing_root_length: 6u64,
+        has_acquired_capture: true,
+        capture_entry_start: 2u64,
+        capture_entry_count: 1u64
+    };
+    let pkgs_bad_prep: [|construct|::PackageSourceRow; 2] = [app_row, bad_prep_kit];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs_bad_prep[..],
+        @valid_edges[1..2],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_PREPARING_ROOT_MISMATCH);
+
+    // 7. Conflicting nested capture content refused as CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS.
+    let nested_kit_conflict: |construct|::PackageSourceRow = |construct|::PackageSourceRow {
+        package_digest: kit_digest,
+        name_offset: 6u64,
+        name_length: 3u64,
+        source_root_offset: 12u64,
+        source_root_length: 9u64,
+        acquired_root_offset: 12u64,
+        acquired_root_length: 9u64,
+        has_captured_source: true,
+        has_canonical_metadata: false,
+        has_preparing_source: false,
+        preparing_root_offset: 0u64,
+        preparing_root_length: 0u64,
+        has_acquired_capture: true,
+        capture_entry_start: 3u64,
+        capture_entry_count: 1u64
+    };
+    let pkgs_overlap: [|construct|::PackageSourceRow; 2] = [app_row, nested_kit_conflict];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs_overlap[..],
+        @valid_edges[1..2],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS);
+
+    // 8. Missing root package refused.
+    require_true(|construct|::validate_package_construction(
+        @ghost_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[1..2],
+        @valid_edges[0..0],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_MISSING_ROOT_PACKAGE);
+
+    // 9. Non-root Build dependency refused.
+    let non_root_build_edges: [|dg|::PackageDependencyEdge; 2] = [
+        valid_edges[0u64],
+        |dg|::PackageDependencyEdge {
+            requester: dep_digest,
+            target: kit_digest,
+            purpose: |dg|::PURPOSE_BUILD,
+            alias_offset: 6u64,
+            alias_len: 3u64
+        }
+    ];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @non_root_build_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY);
+
+    // 10. Duplicate alias in same scope refused.
+    let dup_alias_edges: [|dg|::PackageDependencyEdge; 2] = [
+        valid_edges[0u64],
+        |dg|::PackageDependencyEdge {
+            requester: app_digest,
+            target: kit_digest,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 3u64,
+            alias_len: 3u64
+        }
+    ];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @dup_alias_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_DUPLICATE_ALIAS);
+
+    // 11. Unreachable package refused (kit omitted from edges).
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @valid_packages[..],
+        @valid_edges[0..1],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_UNREACHABLE_PACKAGE);
+
+    // 12. Dependency cycle (app -> dep -> app) refused.
+    let cycle_edges: [|dg|::PackageDependencyEdge; 2] = [
+        valid_edges[0u64],
+        |dg|::PackageDependencyEdge {
+            requester: dep_digest,
+            target: app_digest,
+            purpose: |dg|::PURPOSE_PRODUCT,
+            alias_offset: 0u64,
+            alias_len: 3u64
+        }
+    ];
+    let pkgs2: [|construct|::PackageSourceRow; 2] = [app_row, dep_row];
+    require_true(|construct|::validate_package_construction(
+        @app_digest,
+        |dg|::DECL_APPLICATION,
+        @pkgs2[..],
+        @cycle_edges[..],
+        @string_pool[..],
+        @capture_entries[..],
+        @capture_paths[..]
+    ).status == |construct|::CONSTRUCT_ERR_DEPENDENCY_CYCLE);
+
+    // 13. Toolchain root disjointness positive and negative twins.
+    require_true(|construct|::validate_toolchain_disjoint(@valid_packages[..], @string_pool[..], @string_pool[32..35]).status == |construct|::CONSTRUCT_OK);
+    require_true(|construct|::validate_toolchain_disjoint(@valid_packages[..], @string_pool[..], @string_pool[35..37]).status == |construct|::CONSTRUCT_ERR_TOOLCHAIN_OVERLAP);
 }
