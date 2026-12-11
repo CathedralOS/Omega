@@ -3846,6 +3846,12 @@ machine proves_live_integer_order(
     }
 }
 
+data PolyTarget [copy] {
+    kind: u8; // 0 = failed, 1 = atom (place_id, leaf_slot), 2 = inst (inst_index)
+    first: u64;
+    second: u64;
+}
+
 public machine check_assert_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -3860,7 +3866,7 @@ public machine check_assert_inst(
     transition {
         is_req && ins.imm == |psi|::EST_PROBE_BEGIN -> do_probe_begin(prog, ir, ins.dst, ins.arg0, ins.arg1, cs),
         is_req && ins.imm == |psi|::EST_PROBE_COMMIT -> do_probe_commit(prog, ir, ins.arg0, ins.arg1, ins.dst, cs),
-        ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> verify(ir, ins, idx, ins.arg0, err_code, cs),
+        ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> verify(prog, ir, ins, idx, ins.arg0, err_code, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
     machine do_probe_begin(
@@ -4047,6 +4053,7 @@ public machine check_assert_inst(
         }
     }
     machine verify(
+        prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         idx: u64,
@@ -4059,11 +4066,7 @@ public machine check_assert_inst(
     {
         let is_req: bool = ins.op == |psi|::OP_ASSERT_REQ;
         let pid: u64 = ins.arg1;
-        let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
-        let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
-            || eq_ok || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
-            || (is_req && proves_product_premise(ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(ir, cs, cv, idx)
-            || proves_float_bits_round_trip(ir, cs, cv, idx);
+        let proved: bool = prove_assert_tree(prog, ir, cs, cv, idx, is_req, 0);
 
         let skip_recast_uninit: bool = is_req && ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |psi|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |psi|::PLACE_LOCAL;
@@ -4094,6 +4097,464 @@ public machine check_assert_inst(
             },
             is_req && ins.imm == |psi|::ASSERT_SELECTED_CASE -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
+        }
+    }
+    machine prove_assert_tree(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        cv: u64,
+        idx: u64,
+        is_req: bool,
+        _depth: u64
+    ) -> bool
+        requires cv < 1024
+        terminates?
+    {
+        prove_node_0(prog, ir, cs, cv, idx, is_req)
+        machine prove_atom(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition cv < 1024 {
+                true ->
+                    (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1) || is_cmp_eq_struct_ok(
+                        ir,
+                        cs,
+                        cv
+                    ) || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
+                        || (is_req && proves_product_premise(ir, cs, cv, idx)) || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(
+                        ir,
+                        cs,
+                        cv,
+                        idx
+                    ) || proves_float_bits_round_trip(ir, cs, cv, idx) || proves_poly_eq(prog, ir, cv, idx),
+                _ -> false
+            }
+        }
+        machine prove_node_4(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            prove_atom(prog, ir, cs, cv, idx, is_req)
+        }
+        machine prove_node_3(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_4(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_4(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_4(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_4(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+        machine prove_node_2(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_3(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_3(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_3(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_3(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+        machine prove_node_1(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_2(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_2(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_2(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_2(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+        machine prove_node_0(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            cv: u64,
+            idx: u64,
+            is_req: bool
+        ) -> bool
+            terminates?
+        {
+            transition prove_atom(prog, ir, cs, cv, idx, is_req) {
+                true -> true,
+                _ -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, cv, idx);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let def_inst: |psi|::Inst = ir.insts[def_index];
+                            let args_ok: bool = def_inst.arg0 > 0 && def_inst.arg0 < 1024 && def_inst.arg1 > 0 && def_inst.arg1 < 1024;
+                            transition {
+                                args_ok && def_inst.op == |psi|::OP_LOG_AND -> {
+                                    let left_ok: bool = prove_node_1(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> prove_node_1(prog, ir, cs, def_inst.arg1, idx, is_req),
+                                        _ -> false
+                                    }
+                                },
+                                args_ok && def_inst.op == |psi|::OP_LOG_OR -> {
+                                    let left_ok: bool = prove_node_1(prog, ir, cs, def_inst.arg0, idx, is_req);
+                                    transition left_ok {
+                                        true -> true,
+                                        _ -> prove_node_1(prog, ir, cs, def_inst.arg1, idx, is_req)
+                                    }
+                                },
+                                _ -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+    machine proves_poly_eq(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cv: u64,
+        before: u64
+    ) -> bool
+        requires cv < 1024
+        terminates?
+    {
+        let def_index: u64 = |psi|::defining_inst(ir, cv, before);
+        transition def_index > 0 && def_index < |psi|::MAX_INSTS && ir.insts[def_index].op == |psi|::OP_CMP_EQ {
+            true -> {
+                let cmp_inst: |psi|::Inst = ir.insts[def_index];
+                let left: |polynomial|::PolyResult = eval_poly_0(prog, ir, cmp_inst.arg0, def_index);
+                let right: |polynomial|::PolyResult = match left.status == |polynomial|::POLY_OK {
+                    true -> eval_poly_0(prog, ir, cmp_inst.arg1, def_index),
+                    _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                };
+                match left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
+                    true -> {
+                        let diff: |polynomial|::PolyResult = |polynomial|::poly_merge(left.form, right.form, true, 0i64);
+                        diff.status == |polynomial|::POLY_OK && diff.form.len == 0
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+        machine resolve_value_target(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            is_slot: bool,
+            target_id: u64,
+            leaf_slot: u64,
+            before: u64,
+            steps: u64
+        ) -> PolyTarget
+            terminates?
+        {
+            transition {
+                steps >= 16 -> PolyTarget { kind: 0, first: 0, second: 0 },
+                is_slot && target_id > 0 && target_id < |psi|::MAX_PLACES && leaf_slot < 256 -> {
+                    let write_idx: u64 = find_slot_write(prog, ir, target_id, leaf_slot, before);
+                    transition write_idx > 0 && write_idx < |psi|::MAX_INSTS {
+                        true -> {
+                            let write_inst: |psi|::Inst = ir.insts[write_idx];
+                            let is_store: bool = write_inst.op == |psi|::OP_STORE;
+                            let is_data_fw: bool = write_inst.op == |psi|::OP_FIELD_WRITE && |psi|::is_data_type(|psi|::strip_domains(prog, write_inst.type_id));
+                            let src_place: u64 = unwrap_source_place(ir, write_inst.arg0, write_idx, 0);
+                            transition {
+                                is_store && src_place > 0 && src_place < |psi|::MAX_PLACES ->
+                                    resolve_value_target(prog, ir, true, src_place, leaf_slot, write_idx, steps + 1),
+                                is_store && leaf_slot == 0 -> resolve_value_target(prog, ir, false, write_inst.arg0, 0, write_idx, steps + 1),
+                                is_data_fw && src_place > 0 && src_place < |psi|::MAX_PLACES && write_inst.arg1 <= leaf_slot ->
+                                    resolve_value_target(prog, ir, true, src_place, leaf_slot - write_inst.arg1, write_idx, steps + 1),
+                                write_inst.op == |psi|::OP_FIELD_WRITE && !is_data_fw && write_inst.arg1 == leaf_slot ->
+                                    resolve_value_target(prog, ir, false, write_inst.arg0, 0, write_idx, steps + 1),
+                                _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+                            }
+                        },
+                        _ -> PolyTarget { kind: 1, first: target_id, second: leaf_slot }
+                    }
+                },
+                !is_slot && target_id > 0 && target_id < 1024 -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, target_id, before);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let inst: |psi|::Inst = ir.insts[def_index];
+                            transition {
+                                inst.op == |psi|::OP_EMBED || inst.op == |psi|::OP_ADMIT_DOMAIN || inst.op == |psi|::OP_STRIP_DOMAIN ->
+                                    resolve_value_target(prog, ir, false, inst.arg0, 0, def_index, steps + 1),
+                                inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE ->
+                                    resolve_value_target(prog, ir, true, inst.arg0, 0, def_index, steps + 1),
+                                inst.op == |psi|::OP_FIELD_READ -> resolve_value_target(prog, ir, true, inst.arg0, inst.arg1, def_index, steps + 1),
+                                _ -> PolyTarget { kind: 2, first: def_index, second: 0 }
+                            }
+                        },
+                        _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+                    }
+                },
+                _ -> PolyTarget { kind: 0, first: 0, second: 0 }
+            }
+        }
+        machine find_slot_write(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            place_id: u64,
+            leaf_slot: u64,
+            cursor: u64
+        ) -> u64
+            terminates?
+        {
+            transition cursor > 1 && cursor <= |psi|::MAX_INSTS {
+                true -> {
+                    let prev_index: u64 = cursor - 1;
+                    let inst: |psi|::Inst = ir.insts[prev_index];
+                    let is_ctrl: bool = inst.op == |psi|::OP_BRANCH || inst.op == |psi|::OP_JUMP || inst.op == |psi|::OP_RETURN;
+                    let matches_write: bool = (inst.op == |psi|::OP_STORE && inst.dst == place_id) || (inst.op == |psi|::OP_FIELD_WRITE && inst.dst == place_id
+                        && (inst.arg1 == leaf_slot || (inst.arg1 < leaf_slot && |psi|::is_data_type(|psi|::strip_domains(prog, inst.type_id)))));
+                    transition {
+                        is_ctrl -> 0,
+                        matches_write -> prev_index,
+                        _ -> find_slot_write(prog, ir, place_id, leaf_slot, prev_index)
+                    }
+                },
+                _ -> 0
+            }
+        }
+        machine unwrap_source_place(
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64,
+            steps: u64
+        ) -> u64
+            terminates?
+        {
+            transition value_id > 0 && value_id < 1024 && steps < 4 {
+                true -> {
+                    let def_index: u64 = |psi|::defining_inst(ir, value_id, before);
+                    transition def_index > 0 && def_index < |psi|::MAX_INSTS {
+                        true -> {
+                            let inst: |psi|::Inst = ir.insts[def_index];
+                            transition {
+                                inst.op == |psi|::OP_READ || inst.op == |psi|::OP_MOVE -> inst.arg0,
+                                inst.op == |psi|::OP_ADMIT_DOMAIN || inst.op == |psi|::OP_STRIP_DOMAIN ->
+                                    unwrap_source_place(ir, inst.arg0, def_index, steps + 1),
+                                _ -> 0
+                            }
+                        },
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+        machine eval_poly_leaf(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64
+        ) -> |polynomial|::PolyResult
+            terminates?
+        {
+            let target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            transition {
+                target.kind == 1 && target.first < |psi|::MAX_PLACES && target.second < 256 ->
+                    |polynomial|::PolyResult {
+                        status: |polynomial|::POLY_OK,
+                        form: |polynomial|::poly_atom((target.first * 256 + target.second) as u32, 0i64)
+                    },
+                target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && ir.insts[target.first].op == |psi|::OP_CONST_INT && ir.insts[target.first].imm <= 9223372036854775807u64 ->
+                    |polynomial|::PolyResult {
+                        status: |polynomial|::POLY_OK,
+                        form: |polynomial|::poly_constant(ir.insts[target.first].imm as i64, 0i64)
+                    },
+                _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+            }
+        }
+        machine combine_poly(
+            inst: |psi|::Inst,
+            left: |polynomial|::PolyResult,
+            right: |polynomial|::PolyResult
+        ) -> |polynomial|::PolyResult
+            terminates?
+        {
+            let is_sub: bool = inst.op == |psi|::OP_SUB_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_SUB);
+            let is_mul: bool = inst.op == |psi|::OP_MUL_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_MUL);
+            transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
+                true ->
+                    match is_mul {
+                        true -> |polynomial|::poly_product(left.form, right.form, 0i64),
+                        _ -> |polynomial|::poly_merge(left.form, right.form, is_sub, 0i64)
+                    },
+                _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+            }
+        }
+        machine is_poly_binop(
+            inst: |psi|::Inst
+        ) -> bool
+            terminates?
+        {
+            inst.op == |psi|::OP_ADD_TRAP || inst.op == |psi|::OP_SUB_TRAP || inst.op == |psi|::OP_MUL_TRAP || (inst.op == |psi|::OP_MATH_BINOP
+                && (inst.imm == |psi|::MATH_OP_ADD || inst.imm == |psi|::MATH_OP_SUB || inst.imm == |psi|::MATH_OP_MUL))
+        }
+        machine eval_poly_2(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64
+        ) -> |polynomial|::PolyResult
+            terminates?
+        {
+            let target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
+                true -> {
+                    let inst: |psi|::Inst = ir.insts[target.first];
+                    let left: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg0, target.first);
+                    let right: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg1, target.first);
+                    combine_poly(inst, left, right)
+                },
+                _ -> eval_poly_leaf(prog, ir, value_id, before)
+            }
+        }
+        machine eval_poly_1(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64
+        ) -> |polynomial|::PolyResult
+            terminates?
+        {
+            let target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
+                true -> {
+                    let inst: |psi|::Inst = ir.insts[target.first];
+                    let left: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg0, target.first);
+                    let right: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg1, target.first);
+                    combine_poly(inst, left, right)
+                },
+                _ -> eval_poly_leaf(prog, ir, value_id, before)
+            }
+        }
+        machine eval_poly_0(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            value_id: u64,
+            before: u64
+        ) -> |polynomial|::PolyResult
+            terminates?
+        {
+            let target: PolyTarget = resolve_value_target(prog, ir, false, value_id, 0, before, 0);
+            transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
+                true -> {
+                    let inst: |psi|::Inst = ir.insts[target.first];
+                    let left: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg0, target.first);
+                    let right: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg1, target.first);
+                    combine_poly(inst, left, right)
+                },
+                _ -> eval_poly_leaf(prog, ir, value_id, before)
+            }
         }
     }
     // Check whether an asserted boolean formula `cv` (e.g. a disjunctive precondition
