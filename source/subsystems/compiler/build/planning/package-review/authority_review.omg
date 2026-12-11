@@ -1,0 +1,902 @@
+// Package-review authority classification, hosted-service supplier nomination,
+// flat-CSR multi-root native execution call-path BFS, unsafe admission range
+// queries, and deployment-target request scoping.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/`:
+// - `authority_review/authority.rs`
+// - `authority_review/hosted_services.rs`
+// - `authority_review/native_execution.rs`
+// - `authority_review/unsafe_authority/admission.rs`
+// - `package_review.rs` (`reviewed_build_requests`)
+
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_build_providers}/acceptance.omg as acc;
+
+// PackageReviewDangerousAuthorityClass tags (mirroring `authority.rs`).
+public const DANGEROUS_CLASS_NONE: u8 = 0u8;
+public const DANGEROUS_CLASS_NETWORK: u8 = 1u8;
+public const DANGEROUS_CLASS_FILESYSTEM: u8 = 2u8;
+public const DANGEROUS_CLASS_PROCESS: u8 = 3u8;
+public const DANGEROUS_CLASS_MACHINE_CONTROL: u8 = 4u8;
+public const DANGEROUS_CLASS_PORT_IO: u8 = 5u8;
+public const DANGEROUS_CLASS_INTERRUPT_CONTROL: u8 = 6u8;
+public const DANGEROUS_CLASS_INTERRUPT_ENTRY: u8 = 7u8;
+public const DANGEROUS_CLASS_ROOT_MEMORY: u8 = 8u8;
+public const DANGEROUS_CLASS_NATIVE_IMAGE_LOAD: u8 = 9u8;
+public const DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION: u8 = 10u8;
+
+// CompilerIntrinsicExecutionIdentity tags for hosted service nomination (`hosted_services.rs`).
+public const INTRINSIC_NONE: u8 = 0u8;
+public const INTRINSIC_HOSTED_EXIT_PROCESS_I32: u8 = 1u8;
+public const INTRINSIC_HOSTED_READ_BYTE: u8 = 2u8;
+public const INTRINSIC_HOSTED_WRITE_BYTE_I32: u8 = 3u8;
+
+// Capacities for flat-CSR native execution call-path BFS.
+public const CSR_MAX_NODES: u64 = 64u64;
+public const CSR_MAX_EDGES: u64 = 256u64;
+public const CSR_MAX_TARGETS: u64 = 32u64;
+public const CSR_MAX_PATH_STEPS: u64 = 512u64;
+public const CSR_MAX_PATHS: u64 = 64u64;
+public const NO_SLOT: u32 = 4294967295u32;
+
+public machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    match a.length == b.length {
+        true -> walk(a, b, 0u64),
+        _ -> false
+    }
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        i: u64
+    ) -> bool
+        requires x.length == y.length && i <= x.length
+        terminates by x.length - i
+    {
+        transition i < x.length {
+            true ->
+                match x[i] == y[i] {
+                    true -> walk(x, y, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Critical authority classification (`authority_review/authority.rs`)
+// ---------------------------------------------------------------------------
+
+// Maps a `CoreVocabulary` primary tag + sub-tag (for `CV_UNSAFE_ATOM`) to its
+// `PackageReviewDangerousAuthorityClass` tag, or `DANGEROUS_CLASS_NONE`.
+public machine critical_class(
+    vocab_tag: u8,
+    sub_tag: u8
+) -> u8 {
+    match vocab_tag {
+        35u8 -> DANGEROUS_CLASS_NETWORK,
+        39u8 -> DANGEROUS_CLASS_FILESYSTEM,
+        29u8 -> DANGEROUS_CLASS_PROCESS,
+        30u8 -> DANGEROUS_CLASS_PROCESS,
+        33u8 -> DANGEROUS_CLASS_PROCESS,
+        24u8 -> DANGEROUS_CLASS_MACHINE_CONTROL,
+        25u8 -> DANGEROUS_CLASS_PORT_IO,
+        26u8 -> DANGEROUS_CLASS_INTERRUPT_CONTROL,
+        27u8 -> DANGEROUS_CLASS_INTERRUPT_ENTRY,
+        28u8 -> DANGEROUS_CLASS_ROOT_MEMORY,
+        38u8 -> DANGEROUS_CLASS_NATIVE_IMAGE_LOAD,
+        37u8 ->
+            match sub_tag == |cv|::UNSAFE_FOREIGN_CODE_EXECUTION {
+                true -> DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION,
+                _ -> DANGEROUS_CLASS_NONE
+            },
+        _ -> DANGEROUS_CLASS_NONE
+    }
+}
+
+// Mirrors the semantic-binding role classification at the end of `authority.rs::critical_services`.
+public machine semantic_binding_critical_class(
+    role: u8
+) -> u8 {
+    match role {
+        1u8 -> DANGEROUS_CLASS_PROCESS,
+        2u8 -> DANGEROUS_CLASS_FILESYSTEM,
+        _ -> DANGEROUS_CLASS_NONE
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Hosted service supplier nomination (`authority_review/hosted_services.rs`)
+// ---------------------------------------------------------------------------
+
+public data HostedSupplierPlan [copy] {
+    has_provider_pkg: bool;
+    provider_pkg: [u8; 32];
+    has_origin_pkg: bool;
+    origin_pkg: [u8; 32];
+    has_trait_pkg: bool;
+    trait_pkg: [u8; 32];
+}
+
+public data HostedSupplierResult [copy] {
+    matched: bool;
+    supplier: [u8; 32];
+    role: u8;
+}
+
+public data HostedMethodExpectation [copy] {
+    matched: bool;
+    intrinsic_tag: u8;
+    authority_bit: u32;
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+// Mirrors `hosted_services.rs::hosted_supplier`:
+// The plan and its provider must share the same supplier package identity.
+// `ProcessExit` requires `trait_pkg == None`; `Console` requires `trait_pkg == Some(supplier)`.
+public machine hosted_supplier(
+    plan: @HostedSupplierPlan,
+    trait_name: @[u8]
+) -> HostedSupplierResult {
+    let none_res: HostedSupplierResult = HostedSupplierResult {
+        matched: false,
+        supplier: zero_digest(),
+        role: |acc|::ROLE_INVALID
+    };
+    match plan.has_provider_pkg && plan.has_origin_pkg {
+        true ->
+            match bytes_eq(@plan.provider_pkg[..], @plan.origin_pkg[..]) {
+                true -> {
+                    let pe: [u8; 11] = "ProcessExit";
+                    let con: [u8; 7] = "Console";
+                    match !plan.has_trait_pkg && bytes_eq(trait_name, @pe[..]) {
+                        true -> HostedSupplierResult {
+                                matched: true,
+                                supplier: plan.provider_pkg,
+                                role: |acc|::ROLE_PROCESS_EXIT
+                            },
+                        _ ->
+                            match plan.has_trait_pkg && bytes_eq(@plan.trait_pkg[..], @plan.provider_pkg[..]) && bytes_eq(trait_name, @con[..]) {
+                                true -> HostedSupplierResult {
+                                        matched: true,
+                                        supplier: plan.provider_pkg,
+                                        role: |acc|::ROLE_CONSOLE_IO
+                                    },
+                                _ -> none_res
+                            }
+                    }
+                },
+                _ -> none_res
+            },
+        _ -> none_res
+    }
+}
+
+// Mirrors the `(role, method.name)` match in `hosted_services.rs::nominations`.
+public machine hosted_method_expectation(
+    role: u8,
+    method_name: @[u8]
+) -> HostedMethodExpectation {
+    let none_exp: HostedMethodExpectation = HostedMethodExpectation {
+        matched: false,
+        intrinsic_tag: INTRINSIC_NONE,
+        authority_bit: 0u32
+    };
+    let m_exit: [u8; 12] = "exit_process";
+    let m_read: [u8; 9] = "read_byte";
+    let m_write: [u8; 10] = "write_byte";
+    match role {
+        1u8 ->
+            match bytes_eq(method_name, @m_exit[..]) {
+                true ->
+                    HostedMethodExpectation {
+                        matched: true,
+                        intrinsic_tag: INTRINSIC_HOSTED_EXIT_PROCESS_I32,
+                        authority_bit: |acc|::AUTH_PROCESS_TERMINATION
+                    },
+                _ -> none_exp
+            },
+        10u8 ->
+            match bytes_eq(method_name, @m_read[..]) {
+                true -> HostedMethodExpectation {
+                        matched: true,
+                        intrinsic_tag: INTRINSIC_HOSTED_READ_BYTE,
+                        authority_bit: |acc|::AUTH_PROCESS_INPUT
+                    },
+                _ ->
+                    match bytes_eq(method_name, @m_write[..]) {
+                        true ->
+                            HostedMethodExpectation {
+                                matched: true,
+                                intrinsic_tag: INTRINSIC_HOSTED_WRITE_BYTE_I32,
+                                authority_bit: |acc|::AUTH_PROCESS_OUTPUT
+                            },
+                        _ -> none_exp
+                    }
+            },
+        _ -> none_exp
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Flat-CSR multi-root BFS (`authority_review/native_execution.rs`)
+// ---------------------------------------------------------------------------
+
+public data CallableNode [copy] {
+    is_boundary: bool;
+    id: u32;
+}
+
+public data CallableEdge [copy] {
+    from: CallableNode;
+    to: CallableNode;
+}
+
+public data CsrCallGraph {
+    max_machine: u64;
+    max_boundary: u64;
+    total_nodes: u64;
+    edge_count: u64;
+    offsets: [u32; 65];
+    write_cursor: [u32; 64];
+    targets: [CallableNode; 256];
+}
+
+public data DiscoveredPath [copy] {
+    target_slot: u32;
+    step_start: u32;
+    step_end: u32;
+}
+
+public data BfsCallPathScratch {
+    visited_gen: [u32; 64];
+    has_parent: [bool; 64];
+    parent: [CallableNode; 64];
+    queue: [CallableNode; 64];
+    boundary_target_slot: [u32; 64];
+    generation: u32;
+    temp_rev: [CallableNode; 64];
+    steps: [CallableNode; 512];
+    step_len: u64;
+    paths: [DiscoveredPath; 64];
+    path_count: u64;
+}
+
+public machine callable_node_index(
+    node: CallableNode,
+    max_machine: u64
+) -> u64 {
+    match node.is_boundary {
+        true ->
+            match max_machine <= 1000000u64 {
+                true -> max_machine + (node.id as u64),
+                _ -> 1000000u64
+            },
+        _ -> node.id as u64
+    }
+}
+
+public machine callable_node_eq(
+    a: CallableNode,
+    b: CallableNode
+) -> bool {
+    a.is_boundary == b.is_boundary && a.id == b.id
+}
+
+// Builds a flat CSR adjacency list in O(V + E) over dense machine/boundary indices.
+public machine csr_build(
+    graph: @mutable CsrCallGraph,
+    max_machine: u64,
+    max_boundary: u64,
+    edges: @[CallableEdge]
+) -> bool {
+    match max_machine <= CSR_MAX_NODES && max_boundary <= CSR_MAX_NODES - max_machine && edges.length <= CSR_MAX_EDGES {
+        true -> {
+            let total: u64 = max_machine + max_boundary;
+            graph.max_machine = max_machine;
+            graph.max_boundary = max_boundary;
+            graph.total_nodes = total;
+            graph.edge_count = edges.length;
+            zero_offsets(graph, 0u64, total + 1u64);
+            let counted: bool = count_degrees(graph, edges, 0u64, max_machine, total);
+            match counted {
+                true -> {
+                    prefix_sum(graph, 0u64, total);
+                    fill_targets(graph, edges, 0u64, max_machine, total)
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine zero_offsets(
+        g: @mutable CsrCallGraph,
+        i: u64,
+        limit: u64
+    )
+        requires i <= limit && limit <= 65u64
+        terminates by limit - i
+    {
+        transition i < limit {
+            true -> {
+                g.offsets[i] = 0u32;
+                zero_offsets(g, i + 1u64, limit)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_degrees(
+        g: @mutable CsrCallGraph,
+        es: @[CallableEdge],
+        i: u64,
+        mm: u64,
+        total: u64
+    ) -> bool
+        requires i <= es.length && total <= 64u64 && es.length <= 256u64
+        terminates by es.length - i
+    {
+        transition i < es.length {
+            true -> {
+                let fi: u64 = callable_node_index(es[i].from, mm);
+                let ti: u64 = callable_node_index(es[i].to, mm);
+                match fi < total && ti < total {
+                    true -> {
+                        let slot: u64 = fi + 1u64;
+                        match g.offsets[slot] < 256u32 {
+                            true -> {
+                                g.offsets[slot] = g.offsets[slot] + 1u32;
+                                count_degrees(g, es, i + 1u64, mm, total)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine prefix_sum(
+        g: @mutable CsrCallGraph,
+        i: u64,
+        total: u64
+    )
+        requires i <= total && total <= 64u64
+        terminates by total - i
+    {
+        transition i < total {
+            true -> {
+                g.write_cursor[i] = g.offsets[i];
+                let a: u32 = g.offsets[i];
+                let b: u32 = g.offsets[i + 1u64];
+                let sum: u32 = match a <= 256u32 && b <= 256u32 {
+                    true -> a + b,
+                    _ -> 256u32
+                };
+                g.offsets[i + 1u64] = sum;
+                prefix_sum(g, i + 1u64, total)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine fill_targets(
+        g: @mutable CsrCallGraph,
+        es: @[CallableEdge],
+        i: u64,
+        mm: u64,
+        total: u64
+    ) -> bool
+        requires i <= es.length && total <= 64u64 && es.length <= 256u64
+        terminates by es.length - i
+    {
+        transition i < es.length {
+            true -> {
+                let fi: u64 = callable_node_index(es[i].from, mm);
+                match fi < total {
+                    true -> {
+                        let dst: u64 = g.write_cursor[fi] as u64;
+                        match dst < es.length && dst < 256u64 {
+                            true -> {
+                                g.targets[dst] = es[i].to;
+                                g.write_cursor[fi] = (dst as u32) + 1u32;
+                                fill_targets(g, es, i + 1u64, mm, total)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Runs generation-stamped BFS from every root machine over `graph`, recording
+// shortest paths to every boundary in `target_boundaries` using O(1) CSR slices
+// and O(1) dense target-slot lookup.
+public machine bfs_collect_boundary_paths(
+    graph: @CsrCallGraph,
+    roots: @[u32],
+    target_boundaries: @[u32],
+    sc: @mutable BfsCallPathScratch
+) -> bool {
+    match graph.total_nodes <= CSR_MAX_NODES && graph.max_boundary <= CSR_MAX_NODES && target_boundaries.length <= CSR_MAX_TARGETS {
+        true -> {
+            sc.generation = 0u32;
+            sc.step_len = 0u64;
+            sc.path_count = 0u64;
+            zero_visited(sc, 0u64, graph.total_nodes);
+            init_target_slots(sc, 0u64, graph.max_boundary);
+            let ok_targets: bool = install_targets(sc, target_boundaries, 0u64, graph.max_boundary);
+            match ok_targets {
+                true -> run_roots(graph, roots, 0u64, sc),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine zero_visited(
+        s: @mutable BfsCallPathScratch,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= 64u64
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                s.visited_gen[i] = 0u32;
+                s.has_parent[i] = false;
+                zero_visited(s, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine init_target_slots(
+        s: @mutable BfsCallPathScratch,
+        i: u64,
+        n: u64
+    )
+        requires i <= n && n <= 64u64
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                s.boundary_target_slot[i] = NO_SLOT;
+                init_target_slots(s, i + 1u64, n)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine install_targets(
+        s: @mutable BfsCallPathScratch,
+        ts: @[u32],
+        i: u64,
+        max_b: u64
+    ) -> bool
+        requires i <= ts.length && ts.length <= 32u64 && max_b <= 64u64
+        terminates by ts.length - i
+    {
+        transition i < ts.length {
+            true -> {
+                let bid: u64 = ts[i] as u64;
+                match bid < max_b && bid < 64u64 {
+                    true -> {
+                        match s.boundary_target_slot[bid] == NO_SLOT {
+                            true -> {
+                                s.boundary_target_slot[bid] = i as u32;
+                                install_targets(s, ts, i + 1u64, max_b)
+                            },
+                            _ -> install_targets(s, ts, i + 1u64, max_b)
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine run_roots(
+        g: @CsrCallGraph,
+        rs: @[u32],
+        ri: u64,
+        s: @mutable BfsCallPathScratch
+    ) -> bool
+        requires ri <= rs.length && g.total_nodes <= 64u64 && g.max_boundary <= 64u64
+        terminates by rs.length - ri
+    {
+        transition ri < rs.length {
+            true -> {
+                let root_id: u32 = rs[ri];
+                let start: CallableNode = CallableNode { is_boundary: false, id: root_id };
+                let start_idx: u64 = callable_node_index(start, g.max_machine);
+                match start_idx < g.total_nodes {
+                    true -> {
+                        let gen: u32 = match s.generation < 4294967294u32 {
+                            true -> s.generation + 1u32,
+                            _ -> 1u32
+                        };
+                        s.generation = gen;
+                        s.visited_gen[start_idx] = gen;
+                        s.has_parent[start_idx] = false;
+                        s.queue[0] = start;
+                        let ok_bfs: bool = bfs_loop(g, s, 0u64, 1u64, gen);
+                        match ok_bfs {
+                            true -> run_roots(g, rs, ri + 1u64, s),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine bfs_loop(
+        g: @CsrCallGraph,
+        s: @mutable BfsCallPathScratch,
+        head: u64,
+        tail: u64,
+        gen: u32
+    ) -> bool
+        requires head <= tail && tail <= 64u64 && g.total_nodes <= 64u64 && g.max_boundary <= 64u64
+        terminates by 64u64 - head
+    {
+        transition head < tail {
+            true -> {
+                let node: CallableNode = s.queue[head];
+                let rec_ok: bool = maybe_record_target(g, s, node);
+                match rec_ok {
+                    true -> {
+                        let idx: u64 = callable_node_index(node, g.max_machine);
+                        match idx < g.total_nodes {
+                            true -> {
+                                let estart: u64 = g.offsets[idx] as u64;
+                                let eend: u64 = g.offsets[idx + 1u64] as u64;
+                                match estart <= eend && eend <= g.edge_count && eend <= 256u64 {
+                                    true -> {
+                                        let next_tail: u64 = expand_neighbors(g, s, node, estart, eend, tail, gen);
+                                        match next_tail <= 64u64 && next_tail >= tail {
+                                            true -> bfs_loop(g, s, head + 1u64, next_tail, gen),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine expand_neighbors(
+        g: @CsrCallGraph,
+        s: @mutable BfsCallPathScratch,
+        from: CallableNode,
+        ei: u64,
+        eend: u64,
+        tail: u64,
+        gen: u32
+    ) -> u64
+        requires ei <= eend && eend <= 256u64 && tail <= 64u64 && g.total_nodes <= 64u64
+        terminates by eend - ei
+    {
+        transition ei < eend {
+            true -> {
+                let next: CallableNode = g.targets[ei];
+                let nidx: u64 = callable_node_index(next, g.max_machine);
+                let next_tail: u64 = match nidx < g.total_nodes {
+                    true ->
+                        match s.visited_gen[nidx] != gen {
+                            true ->
+                                match tail < 64u64 {
+                                    true -> {
+                                        s.visited_gen[nidx] = gen;
+                                        s.has_parent[nidx] = true;
+                                        s.parent[nidx] = from;
+                                        s.queue[tail] = next;
+                                        tail + 1u64
+                                    },
+                                    _ -> tail
+                                },
+                            _ -> tail
+                        },
+                    _ -> tail
+                };
+                expand_neighbors(g, s, from, ei + 1u64, eend, next_tail, gen)
+            },
+            _ -> tail
+        }
+    }
+
+    machine maybe_record_target(
+        g: @CsrCallGraph,
+        s: @mutable BfsCallPathScratch,
+        node: CallableNode
+    ) -> bool
+        requires g.total_nodes <= 64u64 && g.max_boundary <= 64u64
+    {
+        match node.is_boundary {
+            true -> {
+                let bid: u64 = node.id as u64;
+                match bid < g.max_boundary {
+                    true -> {
+                        let slot: u32 = s.boundary_target_slot[bid];
+                        match slot != NO_SLOT {
+                            true -> record_path(g, s, node, slot),
+                            _ -> true
+                        }
+                    },
+                    _ -> true
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine record_path(
+        g: @CsrCallGraph,
+        s: @mutable BfsCallPathScratch,
+        leaf: CallableNode,
+        slot: u32
+    ) -> bool
+        requires g.total_nodes <= 64u64
+    {
+        let rev_len: u64 = unwind_parent(g, s, leaf, 0u64);
+        match rev_len > 0u64 && rev_len <= 64u64 && s.path_count < CSR_MAX_PATHS && s.step_len <= CSR_MAX_PATH_STEPS && rev_len <= CSR_MAX_PATH_STEPS - s.step_len {
+            true -> {
+                let start: u64 = s.step_len;
+                copy_reversed(s, rev_len, 0u64, start);
+                let end_pos: u64 = start + rev_len;
+                s.paths[s.path_count] = DiscoveredPath {
+                    target_slot: slot,
+                    step_start: start as u32,
+                    step_end: end_pos as u32
+                };
+                s.step_len = end_pos;
+                s.path_count = s.path_count + 1u64;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine unwind_parent(
+        g: @CsrCallGraph,
+        s: @mutable BfsCallPathScratch,
+        cur: CallableNode,
+        count: u64
+    ) -> u64
+        requires count <= 64u64 && g.total_nodes <= 64u64
+        terminates by 64u64 - count
+    {
+        transition count < 64u64 {
+            true -> {
+                s.temp_rev[count] = cur;
+                let idx: u64 = callable_node_index(cur, g.max_machine);
+                match idx < g.total_nodes {
+                    true ->
+                        match s.has_parent[idx] {
+                            true -> {
+                                let next_cur: CallableNode = s.parent[idx];
+                                unwind_parent(g, s, next_cur, count + 1u64)
+                            },
+                            _ -> count + 1u64
+                        },
+                    _ -> count + 1u64
+                }
+            },
+            _ -> count
+        }
+    }
+
+    machine copy_reversed(
+        s: @mutable BfsCallPathScratch,
+        rev_len: u64,
+        k: u64,
+        dst_start: u64
+    )
+        requires rev_len <= 64u64 && k <= rev_len && dst_start <= 512u64 && rev_len <= 512u64 - dst_start
+        terminates by rev_len - k
+    {
+        transition k < rev_len {
+            true -> {
+                let src_idx: u64 = (rev_len - 1u64) - k;
+                s.steps[dst_start + k] = s.temp_rev[src_idx];
+                copy_reversed(s, rev_len, k + 1u64, dst_start)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Unsafe admission lookup (`authority_review/unsafe_authority/admission.rs`)
+//    and deployment target scoping (`package_review.rs::reviewed_build_requests`)
+// ---------------------------------------------------------------------------
+
+public const ADMISSION_PRODUCT: u8 = 0u8;
+public const ADMISSION_DEPENDENCY: u8 = 1u8;
+
+public data UnsafeAdmissionRow [copy] {
+    origin: CallableNode;
+    admission_kind: u8;
+    path_id: u32;
+}
+
+public data AdmissionRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine callable_lt(
+    a: CallableNode,
+    b: CallableNode
+) -> bool {
+    match !a.is_boundary && b.is_boundary {
+        true -> true,
+        _ ->
+            match a.is_boundary == b.is_boundary {
+                true -> a.id < b.id,
+                _ -> false
+            }
+    }
+}
+
+// Binary-search range lookup over `origin`-sorted admission rows (`admission.rs::for_callable`).
+public machine unsafe_admission_range_for_callable(
+    rows: @[UnsafeAdmissionRow],
+    callable: CallableNode
+) -> AdmissionRange {
+    let start: u64 = lower_bound(rows, callable, 0u64, rows.length);
+    match start <= rows.length {
+        true -> {
+            let end: u64 = scan_end(rows, callable, start);
+            AdmissionRange { start: start, end: end }
+        },
+        _ -> AdmissionRange { start: rows.length, end: rows.length }
+    }
+
+    machine lower_bound(
+        rs: @[UnsafeAdmissionRow],
+        target: CallableNode,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= rs.length && span <= rs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rs.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                match callable_lt(rs[mid].origin, target) {
+                                    true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
+                                    _ -> lower_bound(rs, target, lo, half)
+                                }
+                            },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine scan_end(
+        rs: @[UnsafeAdmissionRow],
+        target: CallableNode,
+        i: u64
+    ) -> u64
+        requires i <= rs.length
+        terminates by rs.length - i
+    {
+        transition i < rs.length {
+            true ->
+                match callable_node_eq(rs[i].origin, target) {
+                    true -> scan_end(rs, target, i + 1u64),
+                    _ -> i
+                },
+            _ -> i
+        }
+    }
+}
+
+public data ScopedBuildRequest [copy] {
+    has_selected_target: bool;
+    selected_target: u8;
+    build_execution_profile: u8;
+}
+
+public data TargetScopeResult [copy] {
+    ok: bool;
+    scoped: ScopedBuildRequest;
+}
+
+// Mirrors `PlannedProduct::reviewed_build_requests` (`package_review.rs`):
+// rejects a request already bound to a different deployment target; otherwise
+// pins it to `target` while preserving `build_execution_profile`.
+public machine review_build_request_for_target(
+    req: ScopedBuildRequest,
+    target: u8
+) -> TargetScopeResult {
+    match req.has_selected_target && req.selected_target != target {
+        true -> TargetScopeResult { ok: false, scoped: req },
+        _ ->
+            TargetScopeResult {
+                ok: true,
+                scoped: ScopedBuildRequest {
+                    has_selected_target: true,
+                    selected_target: target,
+                    build_execution_profile: req.build_execution_profile
+                }
+            }
+    }
+}

@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use package_review_test.omg as prtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_package_review" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers" }));
+    _ = builder.tests.group::<|prtest|::PackageReviewTests::run, |prtest|::with_package_review_bufs>();
+}

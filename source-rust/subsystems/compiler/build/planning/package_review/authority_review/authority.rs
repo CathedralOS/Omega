@@ -44,13 +44,10 @@ pub(in crate::planning::package_review) fn critical_services(
             .core_vocabulary(declaration.symbol)
             .and_then(critical_class)
         {
-            let nominal = input.nominal(declaration.symbol)?;
-            match classified_declarations.binary_search_by(|entry| entry.0.cmp(&nominal)) {
-                Ok(slot) => classified_declarations[slot].1 = class,
-                Err(slot) => classified_declarations.insert(slot, (nominal, class)),
-            }
+            classified_declarations.push((input.nominal(declaration.symbol)?, class));
         }
     }
+    compact_last_by_key(&mut classified_declarations);
     for service in policy
         .callables
         .callables
@@ -80,4 +77,71 @@ pub(in crate::planning::package_review) fn critical_services(
     classes.sort();
     classes.dedup();
     Ok(classes)
+}
+
+/// Stable-sort `(key, value)` pairs by key and keep the last value for each
+/// distinct key in O(N log N) without O(N^2) sorted `Vec::insert` shifts.
+fn compact_last_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
+    if entries.len() <= 1 {
+        return;
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut write = 0usize;
+    for read in 1..entries.len() {
+        if entries[write].0 == entries[read].0 {
+            entries.swap(write, read);
+        } else {
+            write += 1;
+            if write != read {
+                entries.swap(write, read);
+            }
+        }
+    }
+    entries.truncate(write + 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn critical_class_maps_expected_core_vocabulary() {
+        assert_eq!(
+            critical_class(CoreVocabulary::MachineControlService),
+            Some(Class::MachineControl)
+        );
+        assert_eq!(
+            critical_class(CoreVocabulary::NativeImageLoadService),
+            Some(Class::NativeImageLoad)
+        );
+        assert_eq!(
+            critical_class(CoreVocabulary::UnsafeAtom(UnsafeAtom::ForeignCodeExecution)),
+            Some(Class::ForeignCodeExecution)
+        );
+        assert_eq!(
+            critical_class(CoreVocabulary::UnsafeAtom(UnsafeAtom::RawMemoryRead)),
+            None
+        );
+        assert_eq!(critical_class(CoreVocabulary::StandardErrorService), None);
+    }
+
+    #[test]
+    fn compact_last_by_key_sorts_and_retains_last_value_for_duplicates() {
+        let mut entries = vec![
+            (3u32, Class::Network),
+            (1u32, Class::Process),
+            (3u32, Class::Filesystem),
+            (2u32, Class::PortIo),
+            (1u32, Class::RootMemory),
+        ];
+        compact_last_by_key(&mut entries);
+        assert_eq!(
+            entries,
+            vec![
+                (1u32, Class::RootMemory),
+                (2u32, Class::PortIo),
+                (3u32, Class::Filesystem),
+            ]
+        );
+    }
 }

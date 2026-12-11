@@ -184,20 +184,24 @@ fn collect_boundary_call_paths(
     implementations.sort_by_key(|row| (row.boundary, row.machine));
     implementations.dedup_by_key(|row| (row.boundary, row.machine));
 
+    let mut public_machine_symbols: Vec<(u32, u32)> = input
+        .typed()
+        .machines()
+        .iter()
+        .filter(|machine| machine.is_public)
+        .map(|machine| (machine.symbol.arena_index(), machine.symbol.generation()))
+        .collect();
+    public_machine_symbols.sort_unstable();
+    public_machine_symbols.dedup();
+
     let mut roots: Vec<MachineId> = Vec::new();
     if let Some(Callable::Machine(entry)) = module.entry {
         roots.push(entry);
     }
     for (machine, symbol) in elaboration.machines.iter() {
-        if input.owns(*symbol, package)? {
-            let is_public = input
-                .typed()
-                .machines()
-                .iter()
-                .any(|m| m.symbol == *symbol && m.is_public);
-            if is_public {
-                roots.push(machine);
-            }
+        let key = (symbol.arena_index(), symbol.generation());
+        if public_machine_symbols.binary_search(&key).is_ok() && input.owns(*symbol, package)? {
+            roots.push(machine);
         }
     }
     roots.sort_unstable();
@@ -248,19 +252,58 @@ fn collect_boundary_call_paths(
     edges.sort_unstable();
     edges.dedup();
 
+    let target_ids: Vec<BoundaryMachineId> = targets.iter().map(|&(id, _, _, _)| id).collect();
+    let raw_paths_by_target = collect_raw_boundary_call_paths(&roots, &target_ids, &edges);
+
+    let mut result = Vec::with_capacity(targets.len());
+    for raw_paths in raw_paths_by_target {
+        let mut named_paths = Vec::with_capacity(raw_paths.len());
+        for raw in raw_paths {
+            let mut named = Vec::with_capacity(raw.len());
+            for step in raw {
+                let symbol = match step {
+                    Callable::Machine(id) => elaboration.machines.get(id),
+                    Callable::Boundary(id) => elaboration.boundaries.get(id),
+                }
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "package review lost a callable on a native execution path",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                    ]
+                })?;
+                named.push(input.nominal(*symbol)?);
+            }
+            named_paths.push(named);
+        }
+        named_paths.sort();
+        named_paths.dedup();
+        result.push(named_paths);
+    }
+    Ok(result)
+}
+
+/// Runs multi-root BFS over a flat CSR call graph with dense O(1) target slot
+/// lookup, returning raw shortest call paths grouped by `targets` index.
+fn collect_raw_boundary_call_paths(
+    roots: &[MachineId],
+    targets: &[BoundaryMachineId],
+    edges: &[(Callable, Callable)],
+) -> Vec<Vec<Vec<Callable>>> {
     let mut max_machine: usize = 0;
     let mut max_boundary: usize = 0;
     let mut track = |callable: Callable| match callable {
         Callable::Machine(id) => max_machine = max_machine.max(id.get() as usize + 1),
         Callable::Boundary(id) => max_boundary = max_boundary.max(id.get() as usize + 1),
     };
-    for &root in &roots {
+    for &root in roots {
         track(Callable::Machine(root));
     }
-    for &(boundary, _, _, _) in targets {
+    for &boundary in targets {
         track(Callable::Boundary(boundary));
     }
-    for &(from, to) in &edges {
+    for &(from, to) in edges {
         track(from);
         track(to);
     }
@@ -272,13 +315,42 @@ fn collect_boundary_call_paths(
         }
     };
 
+    // Build flat CSR adjacency list in O(V + E) so BFS visits neighbors in O(1)
+    // without binary-searching `edges` on every popped node.
+    let mut edge_offsets = vec![0usize; total_nodes + 1];
+    for &(from, _) in edges {
+        edge_offsets[node_index(from) + 1] += 1;
+    }
+    for idx in 0..total_nodes {
+        edge_offsets[idx + 1] += edge_offsets[idx];
+    }
+    let mut write_cursor = edge_offsets[..total_nodes].to_vec();
+    let mut edge_targets = match edges.first() {
+        Some(&(_, seed)) => vec![seed; edges.len()],
+        None => Vec::new(),
+    };
+    for &(from, to) in edges {
+        let idx = node_index(from);
+        edge_targets[write_cursor[idx]] = to;
+        write_cursor[idx] += 1;
+    }
+
+    // Dense O(1) boundary-id -> target-slot table.
+    let mut boundary_target_slot = vec![u32::MAX; max_boundary];
+    for (slot, &boundary) in targets.iter().enumerate() {
+        let id = boundary.get() as usize;
+        if boundary_target_slot[id] == u32::MAX {
+            boundary_target_slot[id] = slot as u32;
+        }
+    }
+
     let mut result = vec![Vec::new(); targets.len()];
     let mut visited_gen: Vec<u32> = vec![0; total_nodes];
     let mut parent: Vec<Option<Callable>> = vec![None; total_nodes];
     let mut queue = VecDeque::new();
     let mut generation: u32 = 0;
 
-    for root in roots {
+    for &root in roots {
         generation = generation.wrapping_add(1);
         if generation == 0 {
             visited_gen.fill(0);
@@ -291,39 +363,21 @@ fn collect_boundary_call_paths(
         parent[start_idx] = None;
         queue.push_back(start);
         while let Some(node) = queue.pop_front() {
-            if let Callable::Boundary(boundary) = node
-                && let Some(slot) = targets.iter().position(|(id, _, _, _)| *id == boundary)
-            {
-                let mut raw = Vec::new();
-                let mut cursor = Some(node);
-                while let Some(step) = cursor {
-                    raw.push(step);
-                    cursor = parent[node_index(step)];
-                }
-                raw.reverse();
-                let mut named = Vec::with_capacity(raw.len());
-                for step in raw {
-                    let symbol = match step {
-                        Callable::Machine(id) => elaboration.machines.get(id),
-                        Callable::Boundary(id) => elaboration.boundaries.get(id),
+            if let Callable::Boundary(boundary) = node {
+                let slot = boundary_target_slot[boundary.get() as usize];
+                if slot != u32::MAX {
+                    let mut raw = Vec::new();
+                    let mut cursor = Some(node);
+                    while let Some(step) = cursor {
+                        raw.push(step);
+                        cursor = parent[node_index(step)];
                     }
-                    .ok_or_else(|| {
-                        vec![
-                            Diagnostic::error(
-                                "package review lost a callable on a native execution path",
-                            )
-                            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
-                        ]
-                    })?;
-                    named.push(input.nominal(*symbol)?);
+                    raw.reverse();
+                    result[slot as usize].push(raw);
                 }
-                result[slot].push(named);
             }
-            let edge_start = edges.partition_point(|&(from, _)| from < node);
-            for &(from, next) in &edges[edge_start..] {
-                if from != node {
-                    break;
-                }
+            let idx = node_index(node);
+            for &next in &edge_targets[edge_offsets[idx]..edge_offsets[idx + 1]] {
                 let next_idx = node_index(next);
                 if visited_gen[next_idx] != generation {
                     visited_gen[next_idx] = generation;
@@ -333,9 +387,58 @@ fn collect_boundary_call_paths(
             }
         }
     }
-    for paths in &mut result {
-        paths.sort();
-        paths.dedup();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csr_bfs_collects_shortest_boundary_paths_across_multiple_roots_and_cycles() {
+        let m0 = MachineId::new(1).unwrap();
+        let m1 = MachineId::new(2).unwrap();
+        let m2 = MachineId::new(3).unwrap();
+        let b0 = BoundaryMachineId::new(1).unwrap();
+        let b1 = BoundaryMachineId::new(2).unwrap();
+        let b2 = BoundaryMachineId::new(3).unwrap();
+
+        let mut edges = vec![
+            (Callable::Machine(m0), Callable::Machine(m1)),
+            (Callable::Machine(m1), Callable::Machine(m0)), // cycle
+            (Callable::Machine(m1), Callable::Boundary(b0)),
+            (Callable::Boundary(b0), Callable::Machine(m2)),
+            (Callable::Machine(m2), Callable::Boundary(b1)),
+            (Callable::Machine(m2), Callable::Boundary(b0)),
+        ];
+        edges.sort_unstable();
+        edges.dedup();
+
+        let paths = collect_raw_boundary_call_paths(&[m0, m2], &[b0, b1, b2], &edges);
+        assert_eq!(
+            paths[0],
+            vec![
+                vec![
+                    Callable::Machine(m0),
+                    Callable::Machine(m1),
+                    Callable::Boundary(b0),
+                ],
+                vec![Callable::Machine(m2), Callable::Boundary(b0)],
+            ]
+        );
+        assert_eq!(
+            paths[1],
+            vec![
+                vec![
+                    Callable::Machine(m0),
+                    Callable::Machine(m1),
+                    Callable::Boundary(b0),
+                    Callable::Machine(m2),
+                    Callable::Boundary(b1),
+                ],
+                vec![Callable::Machine(m2), Callable::Boundary(b1)],
+            ]
+        );
+        assert!(paths[2].is_empty());
     }
-    Ok(result)
 }

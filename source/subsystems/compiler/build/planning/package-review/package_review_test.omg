@@ -1,0 +1,282 @@
+// Unit tests for `source/subsystems/compiler/build/planning/package-review/`.
+// Validates 1:1 parity with `authority_review/{authority,hosted_services,native_execution,unsafe_authority/admission}.rs`
+// and `package_review.rs::reviewed_build_requests`.
+
+use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
+use {compiler_build_providers}/acceptance.omg as acc;
+use authority_review.omg as ar;
+
+public data PackageReviewTestBufs {
+    graph: |ar|::CsrCallGraph;
+    bfs: |ar|::BfsCallPathScratch;
+}
+
+public trait PackageReviewTests {
+    machine run(
+        bufs: @mutable PackageReviewTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) crashes? Trap terminates?;
+
+public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: PackageReviewTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine fill_digest(
+    b: u8
+) -> [u8; 32] {
+    [
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b,
+        b
+    ]
+}
+
+public machine test_critical_authority_classes_and_hosted_suppliers(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    // Critical CoreVocabulary classifications (`authority.rs`).
+    require_true(|ar|::critical_class(|cv|::CV_NETWORK_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NETWORK);
+    require_true(|ar|::critical_class(|cv|::CV_FILESYSTEM_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
+    require_true(|ar|::critical_class(|cv|::CV_STANDARD_INPUT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::CV_STANDARD_OUTPUT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::CV_PROCESS_EXIT_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::critical_class(|cv|::CV_STANDARD_ERROR_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::CV_MACHINE_CONTROL_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_MACHINE_CONTROL);
+    require_true(|ar|::critical_class(|cv|::CV_PORT_IO_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_PORT_IO);
+    require_true(|ar|::critical_class(|cv|::CV_INTERRUPT_CONTROL_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_INTERRUPT_CONTROL);
+    require_true(|ar|::critical_class(|cv|::CV_INTERRUPT_ENTRY_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_INTERRUPT_ENTRY);
+    require_true(|ar|::critical_class(|cv|::CV_ROOT_MEMORY_ACCESS_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_ROOT_MEMORY);
+    require_true(|ar|::critical_class(|cv|::CV_NATIVE_IMAGE_LOAD_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NATIVE_IMAGE_LOAD);
+    require_true(|ar|::critical_class(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_FOREIGN_CODE_EXECUTION) == |ar|::DANGEROUS_CLASS_FOREIGN_CODE_EXECUTION);
+    require_true(|ar|::critical_class(|cv|::CV_UNSAFE_ATOM, |cv|::UNSAFE_RAW_MEMORY_READ) == |ar|::DANGEROUS_CLASS_NONE);
+
+    // Semantic binding role critical classes.
+    require_true(|ar|::semantic_binding_critical_class(|acc|::ROLE_PROCESS_EXIT) == |ar|::DANGEROUS_CLASS_PROCESS);
+    require_true(|ar|::semantic_binding_critical_class(|acc|::ROLE_FILESYSTEM_HOST) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
+    require_true(|ar|::semantic_binding_critical_class(|acc|::ROLE_CONSOLE_IO) == |ar|::DANGEROUS_CLASS_NONE);
+
+    // Mirrors `hosted_services.rs::tests::selected_hosted_provider_keeps_its_supplier_in_a_different_consumers_product`.
+    let consumer: [u8; 32] = fill_digest(1u8);
+    let supplier: [u8; 32] = fill_digest(2u8);
+    let n_console: [u8; 7] = "Console";
+    let n_stdin: [u8; 13] = "StandardInput";
+    let n_stdout: [u8; 14] = "StandardOutput";
+    let n_exit: [u8; 11] = "ProcessExit";
+
+    let plan_console: |ar|::HostedSupplierPlan = |ar|::HostedSupplierPlan {
+        has_provider_pkg: true,
+        provider_pkg: supplier,
+        has_origin_pkg: true,
+        origin_pkg: supplier,
+        has_trait_pkg: true,
+        trait_pkg: supplier
+    };
+    let r_con: |ar|::HostedSupplierResult = |ar|::hosted_supplier(@plan_console, @n_console[..]);
+    require_true(r_con.matched && r_con.role == |acc|::ROLE_CONSOLE_IO && |ar|::bytes_eq(@r_con.supplier[..], @supplier[..]));
+
+    // Mismatched origin package is rejected.
+    let plan_bad_origin: |ar|::HostedSupplierPlan = |ar|::HostedSupplierPlan {
+        has_provider_pkg: true,
+        provider_pkg: supplier,
+        has_origin_pkg: true,
+        origin_pkg: consumer,
+        has_trait_pkg: true,
+        trait_pkg: supplier
+    };
+    require_true(!|ar|::hosted_supplier(@plan_bad_origin, @n_console[..]).matched);
+
+    // Mismatched trait package is rejected for Console.
+    let plan_bad_trait: |ar|::HostedSupplierPlan = |ar|::HostedSupplierPlan {
+        has_provider_pkg: true,
+        provider_pkg: supplier,
+        has_origin_pkg: true,
+        origin_pkg: supplier,
+        has_trait_pkg: true,
+        trait_pkg: consumer
+    };
+    require_true(!|ar|::hosted_supplier(@plan_bad_trait, @n_console[..]).matched);
+
+    // Core ProcessExit has trait_pkg == None; StandardInput/StandardOutput are not nominated directly.
+    let plan_core: |ar|::HostedSupplierPlan = |ar|::HostedSupplierPlan {
+        has_provider_pkg: true,
+        provider_pkg: supplier,
+        has_origin_pkg: true,
+        origin_pkg: supplier,
+        has_trait_pkg: false,
+        trait_pkg: fill_digest(0u8)
+    };
+    require_true(!|ar|::hosted_supplier(@plan_core, @n_stdin[..]).matched);
+    require_true(!|ar|::hosted_supplier(@plan_core, @n_stdout[..]).matched);
+    let r_exit: |ar|::HostedSupplierResult = |ar|::hosted_supplier(@plan_core, @n_exit[..]);
+    require_true(r_exit.matched && r_exit.role == |acc|::ROLE_PROCESS_EXIT && |ar|::bytes_eq(@r_exit.supplier[..], @supplier[..]));
+    // ProcessExit with non-None trait package is rejected.
+    require_true(!|ar|::hosted_supplier(@plan_console, @n_exit[..]).matched);
+
+    // Hosted method expectations (`exit_process`, `read_byte`, `write_byte`).
+    let m_exit: [u8; 12] = "exit_process";
+    let m_read: [u8; 9] = "read_byte";
+    let m_write: [u8; 10] = "write_byte";
+    let m_other: [u8; 5] = "flush";
+
+    let e_exit: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_PROCESS_EXIT, @m_exit[..]);
+    require_true(e_exit.matched && e_exit.intrinsic_tag == |ar|::INTRINSIC_HOSTED_EXIT_PROCESS_I32 && e_exit.authority_bit == |acc|::AUTH_PROCESS_TERMINATION);
+    let e_read: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_read[..]);
+    require_true(e_read.matched && e_read.intrinsic_tag == |ar|::INTRINSIC_HOSTED_READ_BYTE && e_read.authority_bit == |acc|::AUTH_PROCESS_INPUT);
+    let e_write: |ar|::HostedMethodExpectation = |ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_write[..]);
+    require_true(e_write.matched && e_write.intrinsic_tag == |ar|::INTRINSIC_HOSTED_WRITE_BYTE_I32 && e_write.authority_bit == |acc|::AUTH_PROCESS_OUTPUT);
+    require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_CONSOLE_IO, @m_other[..]).matched);
+    require_true(!|ar|::hosted_method_expectation(|acc|::ROLE_PROCESS_EXIT, @m_read[..]).matched);
+    bufs.bfs.generation = 0u32;
+}
+
+public machine test_csr_call_paths_unsafe_admission_and_target_scope(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    let m0: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 0u32 };
+    let m1: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 1u32 };
+    let m2: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 2u32 };
+    let b0: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 0u32 };
+    let b1: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1u32 };
+
+    // Graph with cycle m0 <-> m1, provider edge b0 -> m2, and targets [b0, b1, b2(unreachable)].
+    let edges: [|ar|::CallableEdge; 6] = [
+        |ar|::CallableEdge { from: m0, to: m1 },
+        |ar|::CallableEdge { from: m1, to: m0 },
+        |ar|::CallableEdge { from: m1, to: b0 },
+        |ar|::CallableEdge { from: b0, to: m2 },
+        |ar|::CallableEdge { from: m2, to: b1 },
+        |ar|::CallableEdge { from: m2, to: b0 }
+    ];
+    require_true(|ar|::csr_build(@mutable bufs.graph, 3u64, 3u64, @edges[..]));
+
+    let roots: [u32; 2] = [0u32, 2u32];
+    let targets: [u32; 3] = [0u32, 1u32, 2u32];
+    require_true(|ar|::bfs_collect_boundary_paths(@bufs.graph, @roots[..], @targets[..], @mutable bufs.bfs));
+
+    // Root m0 discovers: b0 via [m0, m1, b0] (len 3) and b1 via [m0, m1, b0, m2, b1] (len 5).
+    // Root m2 discovers: b1 via [m2, b1] (len 2) and b0 via [m2, b0] (len 2).
+    // Target b2 is unreachable (0 paths). Total = 4 paths.
+    require_true(bufs.bfs.path_count == 4u64);
+
+    let p0: |ar|::DiscoveredPath = bufs.bfs.paths[0];
+    require_true(p0.target_slot == 0u32 && p0.step_start == 0u32 && p0.step_end == 3u32);
+    require_true(|ar|::callable_node_eq(bufs.bfs.steps[0], m0));
+    require_true(|ar|::callable_node_eq(bufs.bfs.steps[1], m1));
+    require_true(|ar|::callable_node_eq(bufs.bfs.steps[2], b0));
+
+    let p1: |ar|::DiscoveredPath = bufs.bfs.paths[1];
+    require_true(p1.target_slot == 1u32 && p1.step_start == 3u32 && p1.step_end == 8u32);
+    require_true(|ar|::callable_node_eq(bufs.bfs.steps[3], m0));
+    require_true(|ar|::callable_node_eq(bufs.bfs.steps[7], b1));
+
+    let p2: |ar|::DiscoveredPath = bufs.bfs.paths[2];
+    let p3: |ar|::DiscoveredPath = bufs.bfs.paths[3];
+    require_true(p2.step_start == 8u32 && p2.step_end == 10u32 && p3.step_start == 10u32 && p3.step_end == 12u32);
+    require_true((p2.target_slot == 0u32 && p3.target_slot == 1u32) || (p2.target_slot == 1u32 && p3.target_slot == 0u32));
+
+    // Sorted unsafe admission binary-search range lookup (`unsafe_authority/admission.rs`).
+    let rows: [|ar|::UnsafeAdmissionRow; 4] = [
+        |ar|::UnsafeAdmissionRow {
+            origin: m0,
+            admission_kind: |ar|::ADMISSION_PRODUCT,
+            path_id: 10u32
+        },
+        |ar|::UnsafeAdmissionRow {
+            origin: m2,
+            admission_kind: |ar|::ADMISSION_PRODUCT,
+            path_id: 20u32
+        },
+        |ar|::UnsafeAdmissionRow {
+            origin: m2,
+            admission_kind: |ar|::ADMISSION_DEPENDENCY,
+            path_id: 21u32
+        },
+        |ar|::UnsafeAdmissionRow {
+            origin: b0,
+            admission_kind: |ar|::ADMISSION_DEPENDENCY,
+            path_id: 30u32
+        }
+    ];
+    let r_m2: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], m2);
+    require_true(r_m2.start == 1u64 && r_m2.end == 3u64);
+    let r_m1: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], m1);
+    require_true(r_m1.start == r_m1.end);
+    let r_b0: |ar|::AdmissionRange = |ar|::unsafe_admission_range_for_callable(@rows[..], b0);
+    require_true(r_b0.start == 3u64 && r_b0.end == 4u64);
+
+    // Deployment target scoping (`package_review.rs::reviewed_build_requests`).
+    let unscoped: |ar|::ScopedBuildRequest = |ar|::ScopedBuildRequest {
+        has_selected_target: false,
+        selected_target: 0u8,
+        build_execution_profile: 1u8
+    };
+    let s_ok: |ar|::TargetScopeResult = |ar|::review_build_request_for_target(unscoped, 2u8);
+    require_true(s_ok.ok && s_ok.scoped.has_selected_target && s_ok.scoped.selected_target == 2u8 && s_ok.scoped.build_execution_profile == 1u8);
+    let s_same: |ar|::TargetScopeResult = |ar|::review_build_request_for_target(s_ok.scoped, 2u8);
+    require_true(s_same.ok && s_same.scoped.selected_target == 2u8);
+    let s_mismatch: |ar|::TargetScopeResult = |ar|::review_build_request_for_target(s_ok.scoped, 3u8);
+    require_true(!s_mismatch.ok);
+}
