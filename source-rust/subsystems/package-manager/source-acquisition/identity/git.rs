@@ -50,9 +50,9 @@ impl SourceLineage {
     pub(crate) fn git_with_transport(locator: &str) -> Result<(Self, GitTransport), IdentityError> {
         let parsed = ParsedGitLocator::parse(locator)?;
         let transport = parsed.transport;
-        let lineage = if parsed.host == "github.com" {
+        let lineage = if parsed.host.eq_ignore_ascii_case("github.com") {
             GitHubRepositoryLineage::from_parsed(parsed).map(Self::GitHub)
-        } else if parsed.host == "gitlab.com" {
+        } else if parsed.host.eq_ignore_ascii_case("gitlab.com") {
             GitLabRepositoryLineage::from_parsed(parsed).map(Self::GitLab)
         } else {
             GenericGitLineage::from_parsed(parsed).map(Self::Git)
@@ -115,7 +115,7 @@ pub struct GitHubRepositoryLineage {
 }
 
 impl GitHubRepositoryLineage {
-    fn from_parsed(parsed: ParsedGitLocator) -> Result<Self, IdentityError> {
+    fn from_parsed(parsed: ParsedGitLocator<'_>) -> Result<Self, IdentityError> {
         if parsed.port.is_some() {
             return Err(IdentityError::PortNotAllowed);
         }
@@ -123,9 +123,7 @@ impl GitHubRepositoryLineage {
             GitTransport::Https if parsed.user.is_some() => {
                 return Err(IdentityError::CredentialsNotAllowed);
             }
-            GitTransport::SshUrl | GitTransport::ScpLike
-                if parsed.user.as_deref() != Some("git") =>
-            {
+            GitTransport::SshUrl | GitTransport::ScpLike if parsed.user != Some("git") => {
                 return Err(IdentityError::UnexpectedGitHubSshUser);
             }
             _ => {}
@@ -167,7 +165,7 @@ pub struct GitLabRepositoryLineage {
 }
 
 impl GitLabRepositoryLineage {
-    fn from_parsed(parsed: ParsedGitLocator) -> Result<Self, IdentityError> {
+    fn from_parsed(parsed: ParsedGitLocator<'_>) -> Result<Self, IdentityError> {
         if parsed.port.is_some() {
             return Err(IdentityError::PortNotAllowed);
         }
@@ -175,22 +173,25 @@ impl GitLabRepositoryLineage {
             GitTransport::Https if parsed.user.is_some() => {
                 return Err(IdentityError::CredentialsNotAllowed);
             }
-            GitTransport::SshUrl | GitTransport::ScpLike
-                if parsed.user.as_deref() != Some("git") =>
-            {
+            GitTransport::SshUrl | GitTransport::ScpLike if parsed.user != Some("git") => {
                 return Err(IdentityError::UnexpectedGitLabSshUser);
             }
             _ => {}
         }
 
         let repository_path = match parsed.repository_path.strip_suffix(".git") {
-            Some(stripped) => validate_repository_path(stripped)?,
+            Some(stripped) => {
+                validate_repository_path(stripped)?;
+                stripped
+            }
             None => parsed.repository_path,
         };
         if !repository_path.contains('/') {
             return Err(IdentityError::MalformedRepositoryPath);
         }
-        Ok(Self { repository_path })
+        Ok(Self {
+            repository_path: repository_path.to_owned(),
+        })
     }
 
     pub fn repository_path(&self) -> &str {
@@ -208,13 +209,13 @@ pub struct GenericGitLineage {
 }
 
 impl GenericGitLineage {
-    fn from_parsed(parsed: ParsedGitLocator) -> Result<Self, IdentityError> {
+    fn from_parsed(parsed: ParsedGitLocator<'_>) -> Result<Self, IdentityError> {
         Ok(Self {
             transport: parsed.transport,
-            user: parsed.user,
-            host: parsed.host,
+            user: parsed.user.map(str::to_owned),
+            host: parsed.host.to_ascii_lowercase(),
             port: parsed.port,
-            repository_path: parsed.repository_path,
+            repository_path: parsed.repository_path.to_owned(),
         })
     }
 
@@ -231,7 +232,7 @@ impl GenericGitLineage {
     }
 
     pub fn port(&self) -> Option<u16> {
-        self.port.as_ref().map(CanonicalPort::get)
+        self.port.map(CanonicalPort::get)
     }
 
     pub fn repository_path(&self) -> &str {

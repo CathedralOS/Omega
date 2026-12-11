@@ -14,41 +14,44 @@ transaction state machine (`wiki/spec/packages/{review,acceptance}.md`):
 public const CHK_REVIEW_PRE_EXEC: u8 = 158;
 
 // Core critical service catalog bits (`wiki/spec/packages/review.md#critical-service-audit-policy`):
-public const CRIT_FS_CONTENT_READ: u64      = 1;     // bit 0
-public const CRIT_FS_CONTENT_WRITE: u64     = 2;     // bit 1
-public const CRIT_FS_META_QUERY: u64        = 4;     // bit 2
-public const CRIT_FS_META_MUTATION: u64     = 8;     // bit 3
-public const CRIT_DIR_ENUM: u64             = 16;    // bit 4
-public const CRIT_FS_NS_MUTATION: u64       = 32;    // bit 5
-public const CRIT_STDIN: u64                = 64;    // bit 6
-public const CRIT_STDOUT: u64               = 128;   // bit 7
-public const CRIT_PROCESS_EXIT: u64         = 256;   // bit 8
-public const CRIT_NETWORK: u64              = 512;   // bit 9 (incl. 5 children)
-public const CRIT_IRQ_CONTROL: u64          = 1024;  // bit 10
-public const CRIT_IRQ_ENTRY: u64            = 2048;  // bit 11
-public const CRIT_PORT_IO: u64              = 4096;  // bit 12
-public const CRIT_ROOT_MEM_ACCESS: u64      = 8192;  // bit 13
-public const CRIT_MACHINE_CONTROL: u64      = 16384; // bit 14
-public const CRIT_CORE_CATALOG_MASK: u64    = 32767; // bits 0..14
+public const CRIT_FS_CONTENT_READ: u64 = 1; // bit 0
+public const CRIT_FS_CONTENT_WRITE: u64 = 2; // bit 1
+public const CRIT_FS_META_QUERY: u64 = 4; // bit 2
+public const CRIT_FS_META_MUTATION: u64 = 8; // bit 3
+public const CRIT_DIR_ENUM: u64 = 16; // bit 4
+public const CRIT_FS_NS_MUTATION: u64 = 32; // bit 5
+public const CRIT_STDIN: u64 = 64; // bit 6
+public const CRIT_STDOUT: u64 = 128; // bit 7
+public const CRIT_PROCESS_EXIT: u64 = 256; // bit 8
+public const CRIT_NETWORK: u64 = 512; // bit 9 (incl. 5 children)
+public const CRIT_IRQ_CONTROL: u64 = 1024; // bit 10
+public const CRIT_IRQ_ENTRY: u64 = 2048; // bit 11
+public const CRIT_PORT_IO: u64 = 4096; // bit 12
+public const CRIT_ROOT_MEM_ACCESS: u64 = 8192; // bit 13
+public const CRIT_MACHINE_CONTROL: u64 = 16384; // bit 14
+public const CRIT_CORE_CATALOG_MASK: u64 = 32767; // bits 0..14
 
-public const REV_NONE: u8     = 0;
-public const REV_PENDING: u8  = 1;
+public const REV_NONE: u8 = 0;
+public const REV_PENDING: u8 = 1;
 public const REV_ACCEPTED: u8 = 2;
 public const REV_REJECTED: u8 = 3;
 
 public data ReviewTxn {
     dirty: u8;
-    state: u8;                  // REV_*
-    policy_mask: u64;           // CRIT_CORE_CATALOG_MASK | custom root audit services
-    observed_reach_mask: u64;   // Projected package reach
-    critical_findings_mask: u64;// observed_reach_mask & policy_mask
-    restricted_req_mask: u64;   // Build-host restricted actions requested
-    accepted_req_mask: u64;     // Explicitly accepted build-host actions
+    state: u8; // REV_*
+    policy_mask: u64; // CRIT_CORE_CATALOG_MASK | custom root audit services
+    observed_reach_mask: u64; // Projected package reach
+    critical_findings_mask: u64; // observed_reach_mask & policy_mask
+    restricted_req_mask: u64; // Build-host restricted actions requested
+    accepted_req_mask: u64; // Explicitly accepted build-host actions
     err_code: u8;
     ok: bool;
 }
 
-public machine begin_review_txn(txn: @mutable ReviewTxn, custom_audit_mask: u64) terminates? {
+public machine begin_review_txn(
+    txn: @mutable ReviewTxn,
+    custom_audit_mask: u64
+) {
     txn.dirty = 1;
     txn.state = REV_PENDING;
     txn.policy_mask = CRIT_CORE_CATALOG_MASK | custom_audit_mask;
@@ -60,60 +63,70 @@ public machine begin_review_txn(txn: @mutable ReviewTxn, custom_audit_mask: u64)
     txn.ok = true;
 }
 
-public machine audit_add_custom_service(txn: @mutable ReviewTxn, custom_bit: u64) terminates? {
+public machine audit_add_custom_service(
+    txn: @mutable ReviewTxn,
+    custom_bit: u64
+) {
     txn.dirty = 1;
     txn.policy_mask = txn.policy_mask | custom_bit;
     txn.critical_findings_mask = txn.observed_reach_mask & txn.policy_mask;
 }
 
-public machine project_audit_findings(txn: @mutable ReviewTxn, reach_mask: u64, restricted_reqs: u64) terminates? {
+public machine project_audit_findings(
+    txn: @mutable ReviewTxn,
+    reach_mask: u64,
+    restricted_reqs: u64
+) {
     txn.dirty = 1;
     txn.observed_reach_mask = reach_mask;
     txn.critical_findings_mask = reach_mask & txn.policy_mask;
     txn.restricted_req_mask = restricted_reqs;
 }
 
-public machine review_accept(txn: @mutable ReviewTxn) -> u8 terminates? {
+public machine review_accept(
+    txn: @mutable ReviewTxn
+) -> u8 {
     transition txn.state == REV_PENDING {
-        true -> do_accept(txn),
-        _ -> fail_rev(txn)
-    }
-    machine do_accept(txn: @mutable ReviewTxn) -> u8 terminates? {
-        txn.state = REV_ACCEPTED;
-        txn.accepted_req_mask = txn.restricted_req_mask;
-        txn.err_code = 0;
-        txn.ok = true;
-        0
-    }
-    machine fail_rev(txn: @mutable ReviewTxn) -> u8 terminates? {
-        txn.err_code = CHK_REVIEW_PRE_EXEC;
-        txn.ok = false;
-        CHK_REVIEW_PRE_EXEC
+        true -> {
+            txn.state = REV_ACCEPTED;
+            txn.accepted_req_mask = txn.restricted_req_mask;
+            txn.err_code = 0;
+            txn.ok = true;
+            0
+        },
+        _ -> {
+            txn.err_code = CHK_REVIEW_PRE_EXEC;
+            txn.ok = false;
+            CHK_REVIEW_PRE_EXEC
+        }
     }
 }
 
-public machine review_reject(txn: @mutable ReviewTxn) -> u8 terminates? {
+public machine review_reject(
+    txn: @mutable ReviewTxn
+) -> u8 {
     transition txn.state == REV_PENDING {
-        true -> do_reject(txn),
-        _ -> fail_rev(txn)
-    }
-    machine do_reject(txn: @mutable ReviewTxn) -> u8 terminates? {
-        txn.state = REV_REJECTED;
-        txn.accepted_req_mask = 0;
-        txn.err_code = 0;
-        txn.ok = true;
-        0
-    }
-    machine fail_rev(txn: @mutable ReviewTxn) -> u8 terminates? {
-        txn.err_code = CHK_REVIEW_PRE_EXEC;
-        txn.ok = false;
-        CHK_REVIEW_PRE_EXEC
+        true -> {
+            txn.state = REV_REJECTED;
+            txn.accepted_req_mask = 0;
+            txn.err_code = 0;
+            txn.ok = true;
+            0
+        },
+        _ -> {
+            txn.err_code = CHK_REVIEW_PRE_EXEC;
+            txn.ok = false;
+            CHK_REVIEW_PRE_EXEC
+        }
     }
 }
 
 // Pre-execution gate: refuses any restricted build action unless transaction is REV_ACCEPTED
 // and the requested action bit is covered by `accepted_req_mask`.
-public machine can_execute_build_action(txn: @ReviewTxn, action_mask: u64) -> u8 terminates? {
+public machine can_execute_build_action(
+    txn: @ReviewTxn,
+    action_mask: u64
+) -> u8 {
     let ok: bool = txn.state == REV_ACCEPTED && ((action_mask & (~txn.accepted_req_mask)) == 0);
     transition ok {
         true -> 0,
@@ -123,33 +136,53 @@ public machine can_execute_build_action(txn: @ReviewTxn, action_mask: u64) -> u8
 
 // --- Audit Detail Formatter (`--details`) ---
 
-machine rev_append(dst: @mutable [u8; 1024], pos: @mutable u64, s: @[u8]) terminates? {
+machine rev_append(
+    dst: @mutable [u8; 1024],
+    pos: @mutable u64,
+    s: @[u8]
+) {
     let base: u64 = $pos;
     transition base <= 1024 && s.length <= 1024 - base {
         true -> walk(dst, base, s, 0, pos),
-        _ -> {}
-    }
-    machine walk(dst: @mutable [u8; 1024], base: u64, s: @[u8], i: u64, pos: @mutable u64)
-    requires base <= 1024, s.length <= 1024 - base terminates? {
-        transition i < s.length {
-            true -> step(dst, base, s, i, pos),
-            _ -> { $pos = base + s.length; }
+        _ -> {
         }
     }
-    machine step(dst: @mutable [u8; 1024], base: u64, s: @[u8], i: u64, pos: @mutable u64)
-    requires base <= 1024, s.length <= 1024 - base, i < s.length terminates? {
-        dst[base + i] = s[i];
-        transition { _ -> walk(dst, base, s, i + 1, pos) }
+    machine walk(
+        dst: @mutable [u8; 1024],
+        base: u64,
+        s: @[u8],
+        i: u64,
+        pos: @mutable u64
+    )
+        requires base <= 1024, s.length <= 1024 - base, i <= s.length
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            true -> {
+                dst[base + i] = s[i];
+                walk(dst, base, s, i + 1, pos)
+            },
+            _ -> {
+                $pos = base + s.length;
+            }
+        }
     }
 }
 
-machine rev_append_flag(dst: @mutable [u8; 1024], pos: @mutable u64, mask: u64, bit: u64, label: @[u8]) terminates? {
+machine rev_append_flag(
+    dst: @mutable [u8; 1024],
+    pos: @mutable u64,
+    mask: u64,
+    bit: u64,
+    label: @[u8]
+) {
     match (mask & bit) != 0 {
         true -> {
             rev_append(dst, pos, " ");
             rev_append(dst, pos, label);
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
@@ -157,7 +190,7 @@ public machine format_review_audit_details(
     txn: @ReviewTxn,
     out_buf: @mutable [u8; 1024],
     out_len: @mutable u64
-) -> u8 terminates? {
+) -> u8 {
     mutable p: u64 = 0;
     rev_append(out_buf, @mutable p, "review_state: ");
     match txn.state {

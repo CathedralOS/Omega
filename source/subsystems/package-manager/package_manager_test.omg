@@ -34,11 +34,10 @@ public data PackageManagerTestBufs {
     pw_host_roles: [u64; 8];
 }
 
-public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap terminates?;
+public data PackageManagerTestFn = machine(bufs: @mutable PackageManagerTestBufs) crashes? Trap;
 
 public machine with_package_manager_bufs<const Test: PackageManagerTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PackageManagerTestBufs;
     Test(@mutable bufs);
@@ -63,8 +62,7 @@ public trait PackageManagerTests {
     machine run(
         bufs: @mutable PackageManagerTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_occurrence_roster_derivation_and_baseline_lookup(
@@ -72,7 +70,6 @@ public machine test_occurrence_roster_derivation_and_baseline_lookup(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond closure:
     //   10 (root) --Product--> 20
@@ -133,7 +130,6 @@ public machine test_acceptance_row_merge_and_source_replacements(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted baseline vs candidate acceptance rows:
     //   (11, key 1): identical text -> skipped when occurrence_changed=false, emitted when true
@@ -235,7 +231,6 @@ public machine test_closure_validation_and_canonical_walk(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Valid diamond closure: 10 -> 20, 10 -> 30, 20 -> 40, 30 -> 40.
     let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
@@ -453,7 +448,6 @@ public machine test_shortest_paths_and_dependency_first_order(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Packages: [10, 20, 30, 40, 50]
     // Authored edges (grouped by requester):
@@ -541,7 +535,6 @@ public machine test_reconcile_limits_acquired_cache_and_conflicts(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     let root: |rec|::PackageCustodyRow = |rec|::PackageCustodyRow {
         key_hash: 100u64,
@@ -618,7 +611,6 @@ public machine test_compilation_scope_product_vs_build_reachability(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Graph:
     //   0 (root) --product--> 1 --product--> 2
@@ -668,7 +660,6 @@ public machine test_source_acquisition_paths_and_git_tree_order(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Canonical paths accept normal relative paths and reject `.`, `..`, empty components, `\\`, and Windows drive prefixes.
     let good_path: [u8; 9] = [115u8, 114u8, 99u8, 47u8, 97u8, 46u8, 111u8, 109u8, 103u8]; // "src/a.omg"
@@ -703,7 +694,6 @@ public machine test_git_snapshot_shape_verification(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     let exp_dirs: [u64; 2] = [10u64, 20u64];
     let exp_leaves: [|sa|::GitLeafExpectation; 2] = [
@@ -788,7 +778,6 @@ public machine test_semantic_bindings_and_restricted_build_grants(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     let closure_keys: [u64; 2] = [10u64, 20u64];
     let roster: [|rp|::RosterOccurrenceRow; 2] = [
@@ -846,7 +835,6 @@ public machine test_two_pointer_snapshot_patch_merge(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     let baseline: [|rp|::SnapshotEntryRow; 3] = [
         |rp|::SnapshotEntryRow {
@@ -895,7 +883,6 @@ public machine test_successor_demands_and_workspace_roster(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     let prepared: [|pw|::PreparedRequestRow; 3] = [
         |pw|::PreparedRequestRow {
@@ -974,7 +961,6 @@ public machine test_bundled_catalog_aliases_and_host_roles(
 )
     satisfies PackageManagerTests::run
     crashes? Trap
-    terminates?
 {
     // Bundled catalog sorted insert and binary search lookup.
     let b1: |pw|::BundledInsertOutcome = |pw|::insert_bundled_catalog_row(
