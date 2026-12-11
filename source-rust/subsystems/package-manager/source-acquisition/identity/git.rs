@@ -183,12 +183,11 @@ impl GitLabRepositoryLineage {
             _ => {}
         }
 
-        let repository_path = parsed
-            .repository_path
-            .strip_suffix(".git")
-            .unwrap_or(&parsed.repository_path);
-        let repository_path = validate_repository_path(repository_path)?;
-        if repository_path.split('/').count() < 2 {
+        let repository_path = match parsed.repository_path.strip_suffix(".git") {
+            Some(stripped) => validate_repository_path(stripped)?,
+            None => parsed.repository_path,
+        };
+        if !repository_path.contains('/') {
             return Err(IdentityError::MalformedRepositoryPath);
         }
         Ok(Self { repository_path })

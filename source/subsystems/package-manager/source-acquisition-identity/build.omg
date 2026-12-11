@@ -1,0 +1,8 @@
+use source_acquisition_identity_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_source_acquisition_identity" };
+    _ = builder.tests.group::<|tests|::SourceAcquisitionIdentityTests::run>();
+}

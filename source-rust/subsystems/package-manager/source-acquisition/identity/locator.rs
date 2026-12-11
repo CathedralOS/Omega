@@ -20,13 +20,15 @@ impl ParsedGitLocator {
         }
 
         if let Some((scheme, remainder)) = locator.split_once("://") {
-            return match scheme.to_ascii_lowercase().as_str() {
-                "https" => Self::parse_url(GitTransport::Https, remainder),
-                "ssh" => Self::parse_url(GitTransport::SshUrl, remainder),
-                _ => Err(IdentityError::UnsupportedGitProtocol {
-                    scheme: scheme.to_owned(),
-                }),
-            };
+            if scheme.eq_ignore_ascii_case("https") {
+                return Self::parse_url(GitTransport::Https, remainder);
+            }
+            if scheme.eq_ignore_ascii_case("ssh") {
+                return Self::parse_url(GitTransport::SshUrl, remainder);
+            }
+            return Err(IdentityError::UnsupportedGitProtocol {
+                scheme: scheme.to_owned(),
+            });
         }
 
         Self::parse_scp_like(locator)
@@ -42,10 +44,7 @@ impl ParsedGitLocator {
 
         let (user, host_and_port) = match authority.rsplit_once('@') {
             Some((user_info, host)) => {
-                if user_info.is_empty()
-                    || user_info.contains(':')
-                    || authority.matches('@').count() != 1
-                {
+                if user_info.is_empty() || user_info.contains(':') || user_info.contains('@') {
                     return Err(IdentityError::CredentialsNotAllowed);
                 }
                 if transport == GitTransport::Https {
@@ -105,12 +104,12 @@ impl CanonicalPort {
         {
             return Err(IdentityError::MalformedGitLocator);
         }
-        let port = value
+        let _ = value
             .parse::<u16>()
             .ok()
             .filter(|port| *port != 0)
             .ok_or(IdentityError::MalformedGitLocator)?;
-        Ok(Self(port.to_string()))
+        Ok(Self(value.to_owned()))
     }
 
     pub(super) fn get(&self) -> u16 {
@@ -123,11 +122,16 @@ impl CanonicalPort {
 }
 
 fn parse_host_and_port(value: &str) -> Result<(String, Option<CanonicalPort>), IdentityError> {
-    if value.starts_with('[') || value.contains(']') || value.matches(':').count() > 1 {
+    if value.starts_with('[') || value.contains(']') {
         return Err(IdentityError::MalformedGitLocator);
     }
     let (host, port) = match value.rsplit_once(':') {
-        Some((host, port)) => (host, Some(CanonicalPort::parse(port)?)),
+        Some((host, port)) => {
+            if host.contains(':') {
+                return Err(IdentityError::MalformedGitLocator);
+            }
+            (host, Some(CanonicalPort::parse(port)?))
+        }
         None => (value, None),
     };
     Ok((validate_host(host)?, port))
@@ -163,13 +167,7 @@ fn validate_ssh_user(value: &str) -> Result<(), IdentityError> {
 }
 
 pub(super) fn validate_repository_path(value: &str) -> Result<String, IdentityError> {
-    if value.is_empty()
-        || value.starts_with('/')
-        || value.ends_with('/')
-        || value.contains('\\')
-        || value.contains('%')
-        || value.bytes().any(|byte| byte.is_ascii_control())
-    {
+    if value.is_empty() || value.starts_with('/') || value.ends_with('/') {
         return Err(IdentityError::MalformedRepositoryPath);
     }
     for component in value.split('/') {
