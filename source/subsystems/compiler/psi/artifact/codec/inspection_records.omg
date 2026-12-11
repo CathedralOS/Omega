@@ -39,9 +39,7 @@ public machine read(
     budget: |closed|::PsiLoadLimits,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8]
-) -> InspectionRecords
-    terminates?
-{
+) -> InspectionRecords {
     mutable metadata: |publication|::PublishedEntryMetadata;
     read_with_metadata(bytes, budget, identities, declaration_scratch, @mutable metadata)
 }
@@ -52,9 +50,7 @@ public machine read_with_metadata(
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> InspectionRecords
-    terminates?
-{
+) -> InspectionRecords {
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
     transition {
@@ -106,9 +102,7 @@ machine optimization_matches(
     bytes: @[u8],
     enc: @mutable |digest|::DomainDigestEncoder,
     module: |loading|::TerminalPsiIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     let opt: |loading|::OptExecRecordResult = |loading|::opt_exec_record_decode(enc, bytes);
     transition {
         opt.status != |loading|::OPT_EXEC_OK -> false,
@@ -125,9 +119,7 @@ machine read_publication(
     layout: RecordLayout,
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> InspectionRecords
-    terminates?
-{
+) -> InspectionRecords {
     let at: |envelope|::EnvelopeSlices = layout.sections;
     transition {
         at.pub_metadata_start > bytes.length || at.pub_metadata_len > bytes.length - at.pub_metadata_start -> InspectionRecords::InvalidEnvelope,
@@ -167,9 +159,7 @@ machine read_declarations(
     bytes: @[u8],
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> DeclarationResult
-    terminates?
-{
+) -> DeclarationResult {
     mutable r: |reader|::RecordReader;
     mutable w: |writer|::RecordWriter;
     let limit: |limits|::RecordLimits = |limits|::record_limits_default();
@@ -198,9 +188,7 @@ machine read_declarations(
 machine evidence_header(
     bytes: @[u8],
     layout: RecordLayout
-) -> InspectionRecords
-    terminates?
-{
+) -> InspectionRecords {
     mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
     let magic: [u8; 8] = "PSIOEVD\0";
     let markers: u32 = 1u32 | (143u32 << 16u32);
@@ -223,14 +211,15 @@ machine evidence_header(
 machine same(
     a: @[u8],
     b: @[u8],
-    i: u64
+    byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= a.length
+    terminates by a.length - byte_index
 {
     transition {
         a.length != b.length -> false,
-        i >= a.length || i >= b.length -> true,
-        a[i] != b[i] -> false,
-        _ -> same(a, b, i + 1)
+        byte_index == a.length -> true,
+        a[byte_index] != b[byte_index] -> false,
+        _ -> same(a, b, byte_index + 1)
     }
 }

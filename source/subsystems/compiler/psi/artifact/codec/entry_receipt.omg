@@ -93,9 +93,7 @@ public machine prepare_program_entry_receipt(
     source_signature_identity: [u8; 32],
     artifact_semantic: |cm|::TerminalPsiIdentity,
     out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
-) -> u8
-    terminates?
-{
+) -> u8 {
     match entry.resolved_count != 1u64 {
         true -> ENTRY_ERR_MULTIPLICITY,
         _ -> {
@@ -271,9 +269,7 @@ public machine check_entry_receipt_request(
     req: @ProgramEntryReceiptRequest,
     source_machine_name: @[u8],
     out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !req.present {
         true -> ENTRY_ERR_MISSING_DECL,
         _ ->
