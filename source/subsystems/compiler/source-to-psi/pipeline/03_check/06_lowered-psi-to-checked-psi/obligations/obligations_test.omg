@@ -1,0 +1,338 @@
+// Verification suite for Stage 06 obligations (`batch_and_inputs` and
+// `formation_and_extents`).
+
+use batch_and_inputs.omg as bi;
+use formation_and_extents.omg as fe;
+
+public trait Stage06ObligationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: LPT priority ordering, early cancellation of higher IDs, full search
+// merging, and deterministic lowest-ID refusal selection.
+public machine test_lpt_batch_scheduling_and_lowest_refusal()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Machine 1: low prio (2), OK
+    // Machine 3: medium prio (10), REFUSED (Unsupported)
+    // Machine 8: high prio (50 = 10 + 4*8 + 8), REFUSED (Violation) -> runs FIRST in LPT!
+    // Machine 40: tiny prio (1), would refuse -> SKIPPED because 40 > first_failure(8)
+    let raw_jobs: [|bi|::BatchJobRow; 4] = [
+        |bi|::BatchJobRow {
+            machine_id: 1u64,
+            obligations_len: 1u64,
+            knowledge_len: 0u64,
+            join_obligations: 0u64,
+            block_count: 1u64,
+            priority: 0u64
+        },
+        |bi|::BatchJobRow {
+            machine_id: 3u64,
+            obligations_len: 2u64,
+            knowledge_len: 0u64,
+            join_obligations: 1u64,
+            block_count: 4u64,
+            priority: 0u64
+        },
+        |bi|::BatchJobRow {
+            machine_id: 8u64,
+            obligations_len: 10u64,
+            knowledge_len: 5u64,
+            join_obligations: 8u64,
+            block_count: 8u64,
+            priority: 0u64
+        },
+        |bi|::BatchJobRow {
+            machine_id: 40u64,
+            obligations_len: 0u64,
+            knowledge_len: 0u64,
+            join_obligations: 0u64,
+            block_count: 1u64,
+            priority: 0u64
+        }
+    ];
+    let j0: |bi|::BatchJobRow = |bi|::empty_batch_job();
+    mutable scheduled: [|bi|::BatchJobRow; 4] = [j0, j0, j0, j0];
+    let n: u64 = |bi|::schedule_lpt_jobs(@raw_jobs[..], @mutable scheduled[..]);
+    assert_true(n == 4u64);
+    // LPT order: #8 (prio 50), #3 (prio 10), #1 (prio 2), #40 (prio 1).
+    assert_true(scheduled[0u64].machine_id == 8u64 && scheduled[0u64].priority == 50u64);
+    assert_true(scheduled[1u64].machine_id == 3u64 && scheduled[1u64].priority == 10u64);
+    assert_true(scheduled[2u64].machine_id == 1u64 && scheduled[2u64].priority == 2u64);
+    assert_true(scheduled[3u64].machine_id == 40u64 && scheduled[3u64].priority == 1u64);
+
+    let specs: [|bi|::JobOutcomeSpec; 4] = [
+        |bi|::JobOutcomeSpec {
+            machine_id: 1u64,
+            will_refuse: false,
+            refusal_code: |bi|::REFUSAL_NONE,
+            search_steps: 4u64
+        },
+        |bi|::JobOutcomeSpec {
+            machine_id: 3u64,
+            will_refuse: true,
+            refusal_code: |bi|::REFUSAL_UNSUPPORTED,
+            search_steps: 7u64
+        },
+        |bi|::JobOutcomeSpec {
+            machine_id: 8u64,
+            will_refuse: true,
+            refusal_code: |bi|::REFUSAL_VIOLATION,
+            search_steps: 19u64
+        },
+        |bi|::JobOutcomeSpec {
+            machine_id: 40u64,
+            will_refuse: true,
+            refusal_code: |bi|::REFUSAL_VIOLATION,
+            search_steps: 99u64
+        }
+    ];
+    let v0: |bi|::BatchVerdictRow = |bi|::empty_batch_verdict();
+    mutable verdicts: [|bi|::BatchVerdictRow; 4] = [v0, v0, v0, v0];
+    let summary: |bi|::BatchSummary = |bi|::execute_lpt_batch(@scheduled[..], n, @specs[..], @mutable verdicts[..]);
+    // Even though #8 failed first in LPT order, #3 is the lowest failing machine ID!
+    assert_true(!summary.all_ok);
+    assert_true(summary.first_refusal_machine == 3u64);
+    assert_true(summary.first_refusal_code == |bi|::REFUSAL_UNSUPPORTED);
+    // #40 was canceled cleanly; search steps sum = 19 + 7 + 4 = 30.
+    assert_true(summary.executed_jobs == 3u64 && summary.skipped_jobs == 1u64);
+    assert_true(summary.total_search_steps == 30u64);
+    // Verdicts restored to ascending identity order: 1, 3, 8, 40.
+    assert_true(verdicts[0u64].machine_id == 1u64 && verdicts[1u64].machine_id == 3u64);
+    assert_true(verdicts[2u64].machine_id == 8u64 && verdicts[3u64].machine_id == 40u64);
+    assert_true(verdicts[3u64].status == |bi|::STATUS_SKIPPED);
+}
+
+// Test 2: Linear O(N) machine input association with first-carried-offer semantics.
+public machine test_linear_machine_inputs_and_first_carried_offer()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let sources: [|bi|::MachineSourceSlice; 3] = [
+        |bi|::MachineSourceSlice { machine_id: 1u64, branches_off: 0u64, branches_len: 2u64 },
+        |bi|::MachineSourceSlice { machine_id: 2u64, branches_off: 2u64, branches_len: 0u64 },
+        |bi|::MachineSourceSlice { machine_id: 3u64, branches_off: 2u64, branches_len: 1u64 }
+    ];
+    let requirements: [u64; 2] = [2u64, 99u64];
+    let carried: [|bi|::CarriedOfferRow; 4] = [
+        |bi|::CarriedOfferRow { specialization_machine_id: 3u64, offer_index: 0u64 },
+        |bi|::CarriedOfferRow { specialization_machine_id: 99u64, offer_index: 1u64 },
+        |bi|::CarriedOfferRow { specialization_machine_id: 1u64, offer_index: 2u64 },
+        |bi|::CarriedOfferRow { specialization_machine_id: 3u64, offer_index: 3u64 }
+    ];
+    let m0: |bi|::MachineInputRow = |bi|::empty_machine_input();
+    mutable inputs: [|bi|::MachineInputRow; 3] = [m0, m0, m0];
+    let prep: |bi|::PreparedInputsSummary = |bi|::prepare_machine_inputs(3u64, @sources[..], @requirements[..], @carried[..], @mutable inputs[..]);
+    // Exact linear visits: 3 (init) + 3 (sources) + 2 (requirements) + 4 (carried) = 12.
+    assert_true(prep.machines_len == 3u64 && prep.association_visits == 12u64);
+
+    let l1: |bi|::MachineInputLookup = |bi|::lookup_machine_input(@inputs[..], prep.machines_len, 1u64);
+    assert_true(l1.found && l1.input.branches_len == 2u64 && l1.input.has_carried && l1.input.carried_index == 2u64 && !l1.input.requirement);
+
+    let l2: |bi|::MachineInputLookup = |bi|::lookup_machine_input(@inputs[..], prep.machines_len, 2u64);
+    assert_true(l2.found && l2.input.branches_len == 0u64 && !l2.input.has_carried && l2.input.requirement);
+
+    // Duplicate carried offer #3 keeps the FIRST offer index (0), ignoring index 3.
+    let l3: |bi|::MachineInputLookup = |bi|::lookup_machine_input(@inputs[..], prep.machines_len, 3u64);
+    assert_true(l3.found && l3.input.branches_off == 2u64 && l3.input.branches_len == 1u64 && l3.input.has_carried && l3.input.carried_index == 0u64);
+
+    // Out-of-bounds machine fails closed with ForeignIdentity.
+    let l99: |bi|::MachineInputLookup = |bi|::lookup_machine_input(@inputs[..], prep.machines_len, 99u64);
+    assert_true(!l99.found && l99.refusal_code == |bi|::REFUSAL_FOREIGN_IDENTITY);
+}
+
+// Test 3: Formation multi-push disjunction rollback, alignment legality, and version resolution.
+public machine test_formation_disjunction_pop_alignment_and_versions()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_MALFORMED) == |fe|::REFUSAL_FOREIGN_IDENTITY);
+    assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_VIOLATION) == |fe|::REFUSAL_VIOLATION);
+    assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_UNSUPPORTED) == |fe|::REFUSAL_UNSUPPORTED);
+
+    assert_true(|fe|::check_alignment_access(|fe|::ACCESS_WRITE_ONLY_BORROW, false) == |fe|::ERR_VIOLATION);
+    assert_true(|fe|::check_alignment_access(|fe|::ACCESS_SHARED_BORROW, true) == |fe|::ERR_UNSUPPORTED);
+    assert_true(|fe|::check_alignment_access(|fe|::ACCESS_SHARED_BORROW, false) == |fe|::ERR_OK);
+
+    // Owned param without referent stays Entry even at completion; MutableBorrow switches to Current.
+    assert_true(|fe|::resolve_observation_version(true, true, |fe|::ACCESS_OWNED, false, false) == |fe|::VERSION_ENTRY);
+    assert_true(|fe|::resolve_observation_version(true, true, |fe|::ACCESS_MUTABLE_BORROW, false, false) == |fe|::VERSION_CURRENT);
+    assert_true(|fe|::resolve_observation_version(true, true, |fe|::ACCESS_MUTABLE_BORROW, false, true) == |fe|::VERSION_ENTRY);
+
+    mutable premises_buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let p0: |fe|::ProvedLogEntry = |fe|::ProvedLogEntry { premise_depth: 0u64, goal_id: 0u64 };
+    mutable proved_log: [|fe|::ProvedLogEntry; 8] = [p0, p0, p0, p0, p0, p0, p0, p0];
+
+    let s0: |fe|::FormationScopeState = |fe|::empty_formation_scope();
+    // Goal 1 proved at depth 0 (outer scope).
+    let s1: |fe|::FormationScopeState = |fe|::record_proved_goal(s0, 1u64, @mutable proved_log[..]);
+    // Push 2 disjunction premises (`a != 0`, `b != 0`) -> depth 2.
+    let disj: [u64; 2] = [10u64, 20u64];
+    let s2: |fe|::FormationScopeState = |fe|::push_implication_premises(s1, @disj[..], @mutable premises_buf[..]);
+    assert_true(s2.premises_len == 2u64);
+    // Goal 5 (`b != 0` division guard) proved at depth 2.
+    let s3: |fe|::FormationScopeState = |fe|::record_proved_goal(s2, 5u64, @mutable proved_log[..]);
+    assert_true(|fe|::has_proved_goal(s3, 1u64) && |fe|::has_proved_goal(s3, 5u64));
+
+    // Pop both temporary premises in one call: goal 5 MUST be discarded, goal 1 MUST remain!
+    let s4: |fe|::FormationScopeState = |fe|::pop_implication_premises(s3, 2u64, @proved_log[..]);
+    assert_true(s4.premises_len == 0u64 && s4.proved_log_len == 1u64);
+    assert_true(|fe|::has_proved_goal(s4, 1u64));
+    assert_true(!|fe|::has_proved_goal(s4, 5u64));
+}
+
+// Test 4: Dense stamped ParameterExtentClassifier (cycles, opaque referents,
+// repeat-query O(1) reuse) and static scalar parameter suffix calculation.
+public machine test_parameter_extent_classifier_and_static_suffix()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parameter order: [Scalar, Structural, Scalar, Scalar], 2 value binders -> 2 static scalars.
+    let order: [bool; 4] = [true, false, true, true];
+    let suf: |fe|::StaticScalarSuffix = |fe|::first_static_scalar(@order[..], 2u64, 3u64);
+    assert_true(suf.valid && suf.start_index == 1u64);
+    let bad_suf: |fe|::StaticScalarSuffix = |fe|::first_static_scalar(@order[..], 5u64, 3u64);
+    assert_true(!bad_suf.valid);
+
+    // Graph:
+    // t1 <-> t2 pure cycle with literal array over abstract opaque t6 -> false
+    // t3 -> literal array of t4; t4 -> parameter array -> true
+    // t5 -> quotient t1 + literal array of t3 -> true (clean t1 does not poison t5!)
+    // t7 -> missing & non-opaque -> true (fails closed!)
+    let nodes: [|fe|::StructuralTypeNode; 5] = [
+        |fe|::StructuralTypeNode {
+            type_id: 1u64,
+            has_quotient_carrier: true,
+            quotient_carrier: 2u64,
+            shape_kind: |fe|::SHAPE_FIXED_LITERAL,
+            child_type_id: 6u64
+        },
+        |fe|::StructuralTypeNode {
+            type_id: 2u64,
+            has_quotient_carrier: true,
+            quotient_carrier: 1u64,
+            shape_kind: |fe|::SHAPE_FIXED_LITERAL,
+            child_type_id: 6u64
+        },
+        |fe|::StructuralTypeNode {
+            type_id: 3u64,
+            has_quotient_carrier: false,
+            quotient_carrier: 0u64,
+            shape_kind: |fe|::SHAPE_FIXED_LITERAL,
+            child_type_id: 4u64
+        },
+        |fe|::StructuralTypeNode {
+            type_id: 4u64,
+            has_quotient_carrier: false,
+            quotient_carrier: 0u64,
+            shape_kind: |fe|::SHAPE_FIXED_PARAM,
+            child_type_id: 6u64
+        },
+        |fe|::StructuralTypeNode {
+            type_id: 5u64,
+            has_quotient_carrier: true,
+            quotient_carrier: 1u64,
+            shape_kind: |fe|::SHAPE_FIXED_LITERAL,
+            child_type_id: 3u64
+        }
+    ];
+    let referents: [|fe|::ReferentRow; 1] = [|fe|::ReferentRow { type_id: 6u64, abstract_opaque: true }];
+    mutable outcomes: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    let r1: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @referents[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        0u64,
+        @mutable pending[..],
+        1u64
+    );
+    assert_true(!r1.has_parameter_extent && !r1.reused_outcome);
+
+    // Repeat query on t1 reuses outcome directly in O(1) without advancing stamp!
+    let r1_again: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @referents[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        r1.next_stamp,
+        @mutable pending[..],
+        1u64
+    );
+    assert_true(!r1_again.has_parameter_extent && r1_again.reused_outcome && r1_again.next_stamp == r1.next_stamp);
+
+    let r5: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @referents[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        r1_again.next_stamp,
+        @mutable pending[..],
+        5u64
+    );
+    assert_true(r5.has_parameter_extent && !r5.reused_outcome);
+
+    let r6: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @referents[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        r5.next_stamp,
+        @mutable pending[..],
+        6u64
+    );
+    assert_true(!r6.has_parameter_extent);
+
+    let r7: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @referents[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        r6.next_stamp,
+        @mutable pending[..],
+        7u64
+    );
+    assert_true(r7.has_parameter_extent);
+}

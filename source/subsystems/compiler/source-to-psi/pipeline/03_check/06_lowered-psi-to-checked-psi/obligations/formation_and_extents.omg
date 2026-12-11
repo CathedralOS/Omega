@@ -1,0 +1,466 @@
+// Stage 06 contract formation scope mechanics and parameter-extent classification.
+//
+// 1:1 port of key mechanisms from source-rust/.../06_lowered-program-to-checked-program/
+// src/obligations/{formation/formation.rs, formation/clauses.rs, minted.rs}:
+// - Binding error -> RefusalReason mapping
+// - Scoped implication premise push/pop with proved-goal rollback
+// - Write-only alignment violation & sum-case unsupported checks
+// - Entry vs Current observation version resolution
+// - Proof-static scalar parameter suffix calculation
+// - Dense stamped `ParameterExtentClassifier` (backported from our PR #12527)
+
+public const ERR_OK: u64 = 0u64;
+public const ERR_MALFORMED: u64 = 1u64;
+public const ERR_VIOLATION: u64 = 2u64;
+public const ERR_UNSUPPORTED: u64 = 3u64;
+
+public const REFUSAL_NONE: u64 = 0u64;
+public const REFUSAL_FOREIGN_IDENTITY: u64 = 1u64;
+public const REFUSAL_VIOLATION: u64 = 2u64;
+public const REFUSAL_UNSUPPORTED: u64 = 3u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const VERSION_ENTRY: u64 = 0u64;
+public const VERSION_CURRENT: u64 = 1u64;
+
+public const SHAPE_PLAIN: u64 = 0u64;
+public const SHAPE_FIXED_LITERAL: u64 = 1u64;
+public const SHAPE_FIXED_PARAM: u64 = 2u64;
+public const SHAPE_REFERENCE: u64 = 3u64;
+
+public const EXTENT_UNKNOWN: u64 = 0u64;
+public const EXTENT_CLEAN: u64 = 1u64;
+public const EXTENT_HAS_PARAM: u64 = 2u64;
+
+public data ProvedLogEntry [copy] {
+    premise_depth: u64;
+    goal_id: u64;
+}
+
+public data FormationScopeState [copy] {
+    premises_len: u64;
+    proved_log_len: u64;
+    proved_goals_mask: u64;
+}
+
+public data StaticScalarSuffix [copy] {
+    valid: bool;
+    start_index: u64;
+}
+
+public data StructuralTypeNode [copy] {
+    type_id: u64;
+    has_quotient_carrier: bool;
+    quotient_carrier: u64;
+    shape_kind: u64;
+    child_type_id: u64;
+}
+
+public data ReferentRow [copy] {
+    type_id: u64;
+    abstract_opaque: bool;
+}
+
+public data ExtentClassifyResult [copy] {
+    has_parameter_extent: bool;
+    next_stamp: u64;
+    reused_outcome: bool;
+}
+
+public machine empty_formation_scope(
+) -> FormationScopeState {
+    FormationScopeState {
+        premises_len: 0u64,
+        proved_log_len: 0u64,
+        proved_goals_mask: 0u64
+    }
+}
+
+// Maps formation `BindingError` to Stage 06 `RefusalReason`.
+public machine map_binding_error_to_refusal(
+    err_kind: u64
+) -> u64 {
+    match err_kind == ERR_MALFORMED {
+        true -> REFUSAL_FOREIGN_IDENTITY,
+        false ->
+            match err_kind == ERR_VIOLATION {
+                true -> REFUSAL_VIOLATION,
+                false ->
+                    match err_kind == ERR_UNSUPPORTED {
+                        true -> REFUSAL_UNSUPPORTED,
+                        false -> REFUSAL_NONE
+                    }
+            }
+    }
+}
+
+// Checks alignment observation legality on a contract structural read.
+public machine check_alignment_access(
+    root_access: u64,
+    has_case_segment: bool
+) -> u64 {
+    match root_access == ACCESS_WRITE_ONLY_BORROW {
+        true -> ERR_VIOLATION,
+        false ->
+            match has_case_segment {
+                true -> ERR_UNSUPPORTED,
+                false -> ERR_OK
+            }
+    }
+}
+
+// Resolves Entry vs Current observation version for field/indexed/byte/case reads.
+public machine resolve_observation_version(
+    has_param_position: bool,
+    is_completion: bool,
+    root_access: u64,
+    has_referent_segment: bool,
+    requested_entry: bool
+) -> u64 {
+    let live: bool = root_access != ACCESS_OWNED || has_referent_segment;
+    match has_param_position && (!is_completion || !live || requested_entry) {
+        true -> VERSION_ENTRY,
+        false -> VERSION_CURRENT
+    }
+}
+
+machine bit_for_goal(
+    goal_id: u64
+) -> u64 {
+    match goal_id < 64u64 {
+        true -> 1u64 << goal_id,
+        false -> 0u64
+    }
+}
+
+// Pushes `count` implication/disjunction premises onto the scope stack.
+public machine push_implication_premises(
+    scope: FormationScopeState,
+    premise_ids: @[u64],
+    premises_buf: @mutable [u64]
+) -> FormationScopeState
+    terminates?
+{
+    push_premises_step(scope, premise_ids, 0u64, premises_buf)
+}
+
+machine push_premises_step(
+    scope: FormationScopeState,
+    premise_ids: @[u64],
+    idx: u64,
+    premises_buf: @mutable [u64]
+) -> FormationScopeState
+    terminates?
+{
+    match idx < premise_ids.length && scope.premises_len < premises_buf.length {
+        false -> scope,
+        true -> {
+            premises_buf[scope.premises_len] = premise_ids[idx];
+            let next_scope: FormationScopeState = FormationScopeState {
+                premises_len: scope.premises_len + 1u64,
+                proved_log_len: scope.proved_log_len,
+                proved_goals_mask: scope.proved_goals_mask
+            };
+            push_premises_step(next_scope, premise_ids, idx + 1u64, premises_buf)
+        }
+    }
+}
+
+// Records a proved goal tagged with the current premise depth so popping
+// temporary disjunction premises cannot leak proved goals to sibling arms.
+public machine record_proved_goal(
+    scope: FormationScopeState,
+    goal_id: u64,
+    proved_log: @mutable [ProvedLogEntry]
+) -> FormationScopeState {
+    let mask_bit: u64 = bit_for_goal(goal_id);
+    match mask_bit == 0u64 || (scope.proved_goals_mask & mask_bit) != 0u64 {
+        true -> scope,
+        false ->
+            match scope.proved_log_len < proved_log.length {
+                false -> scope,
+                true -> {
+                    proved_log[scope.proved_log_len] = ProvedLogEntry { premise_depth: scope.premises_len, goal_id: goal_id };
+                    FormationScopeState {
+                        premises_len: scope.premises_len,
+                        proved_log_len: scope.proved_log_len + 1u64,
+                        proved_goals_mask: scope.proved_goals_mask | mask_bit
+                    }
+                }
+            }
+    }
+}
+
+public machine has_proved_goal(
+    scope: FormationScopeState,
+    goal_id: u64
+) -> bool {
+    let mask_bit: u64 = bit_for_goal(goal_id);
+    mask_bit != 0u64 && (scope.proved_goals_mask & mask_bit) != 0u64
+}
+
+machine pop_proved_log_step(
+    new_premise_len: u64,
+    log_len: u64,
+    mask: u64,
+    proved_log: @[ProvedLogEntry]
+) -> FormationScopeState
+    terminates?
+{
+    match log_len > 0u64 && log_len - 1u64 < proved_log.length {
+        false -> FormationScopeState {
+                premises_len: new_premise_len,
+                proved_log_len: log_len,
+                proved_goals_mask: mask
+            },
+        true -> {
+            let top: ProvedLogEntry = proved_log[log_len - 1u64];
+            match top.premise_depth > new_premise_len {
+                false -> FormationScopeState {
+                        premises_len: new_premise_len,
+                        proved_log_len: log_len,
+                        proved_goals_mask: mask
+                    },
+                true -> {
+                    let cleared: u64 = mask & (~bit_for_goal(top.goal_id));
+                    pop_proved_log_step(new_premise_len, log_len - 1u64, cleared, proved_log)
+                }
+            }
+        }
+    }
+}
+
+// Pops `count` temporary premises and discards every goal proved under them.
+public machine pop_implication_premises(
+    scope: FormationScopeState,
+    count: u64,
+    proved_log: @[ProvedLogEntry]
+) -> FormationScopeState
+    terminates?
+{
+    let new_len: u64 = match scope.premises_len >= count {
+        true -> scope.premises_len - count,
+        false -> 0u64
+    };
+    pop_proved_log_step(new_len, scope.proved_log_len, scope.proved_goals_mask, proved_log)
+}
+
+// --- Static scalar suffix (`minted.rs::first_static_scalar`) ---
+
+machine count_scalar_tail_step(
+    order_is_scalar: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= order_is_scalar.length && acc <= idx
+    terminates?
+{
+    match idx < order_is_scalar.length {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match order_is_scalar[idx] {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_scalar_tail_step(order_is_scalar, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Computes the starting index in `parameters` of proof-static scalar inputs.
+public machine first_static_scalar(
+    order_is_scalar: @[bool],
+    value_binders: u64,
+    scalar_params_len: u64
+) -> StaticScalarSuffix
+    terminates?
+{
+    match value_binders > order_is_scalar.length {
+        true -> StaticScalarSuffix { valid: false, start_index: 0u64 },
+        false -> {
+            let authored: u64 = order_is_scalar.length - value_binders;
+            let static_scalars: u64 = count_scalar_tail_step(order_is_scalar, authored, 0u64);
+            match static_scalars > scalar_params_len {
+                true -> StaticScalarSuffix { valid: false, start_index: 0u64 },
+                false -> StaticScalarSuffix { valid: true, start_index: scalar_params_len - static_scalars }
+            }
+        }
+    }
+}
+
+// --- Dense stamped `ParameterExtentClassifier` (`minted.rs`) ---
+
+machine find_type_node_step(
+    nodes: @[StructuralTypeNode],
+    type_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < nodes.length {
+        false -> nodes.length,
+        true ->
+            match nodes[idx].type_id == type_id {
+                true -> idx,
+                false -> find_type_node_step(nodes, type_id, idx + 1u64)
+            }
+    }
+}
+
+machine is_abstract_opaque_step(
+    referents: @[ReferentRow],
+    type_id: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < referents.length {
+        false -> false,
+        true ->
+            match referents[idx].type_id == type_id && referents[idx].abstract_opaque {
+                true -> true,
+                false -> is_abstract_opaque_step(referents, type_id, idx + 1u64)
+            }
+    }
+}
+
+machine classify_dfs_step(
+    nodes: @[StructuralTypeNode],
+    referents: @[ReferentRow],
+    outcomes: @[u64],
+    visited_stamp: @mutable [u64],
+    stamp: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> bool
+    terminates?
+{
+    match pending_len > 0u64 && pending_len - 1u64 < pending.length {
+        false -> false,
+        true -> {
+            let pop_len: u64 = pending_len - 1u64;
+            let cur_id: u64 = pending[pop_len];
+            let has_slot: bool = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
+            let known: u64 = match has_slot {
+                true -> outcomes[cur_id - 1u64],
+                false -> EXTENT_UNKNOWN
+            };
+            match known == EXTENT_HAS_PARAM {
+                true -> true,
+                false ->
+                    match known == EXTENT_CLEAN {
+                        true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                        false -> {
+                            let already_seen: bool = match has_slot {
+                                true -> visited_stamp[cur_id - 1u64] == stamp,
+                                false -> false
+                            };
+                            match already_seen {
+                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                                false -> {
+                                    match has_slot {
+                                        true -> {
+                                            visited_stamp[cur_id - 1u64] = stamp;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    let n_idx: u64 = find_type_node_step(nodes, cur_id, 0u64);
+                                    match n_idx < nodes.length {
+                                        false ->
+                                            match is_abstract_opaque_step(referents, cur_id, 0u64) {
+                                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len),
+                                                false -> true
+                                            },
+                                        true -> {
+                                            let decl: StructuralTypeNode = nodes[n_idx];
+                                            match decl.shape_kind == SHAPE_FIXED_PARAM {
+                                                true -> true,
+                                                false -> {
+                                                    let p1: u64 = match decl.has_quotient_carrier && pop_len < pending.length {
+                                                        true -> {
+                                                            pending[pop_len] = decl.quotient_carrier;
+                                                            pop_len + 1u64
+                                                        },
+                                                        false -> pop_len
+                                                    };
+                                                    let has_child: bool = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE)
+                                                        && decl.child_type_id > 0u64;
+                                                    let p2: u64 = match has_child && p1 < pending.length {
+                                                        true -> {
+                                                            pending[p1] = decl.child_type_id;
+                                                            p1 + 1u64
+                                                        },
+                                                        false -> p1
+                                                    };
+                                                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, p2)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Classifies `root_id`, reusing dense `outcomes` in O(1) on repeat queries.
+public machine classify_parameter_extent(
+    nodes: @[StructuralTypeNode],
+    referents: @[ReferentRow],
+    outcomes: @mutable [u64],
+    visited_stamp: @mutable [u64],
+    stamp: u64,
+    pending: @mutable [u64],
+    root_id: u64
+) -> ExtentClassifyResult
+    terminates?
+{
+    let has_root_slot: bool = root_id > 0u64 && root_id - 1u64 < outcomes.length;
+    let existing: u64 = match has_root_slot {
+        true -> outcomes[root_id - 1u64],
+        false -> EXTENT_UNKNOWN
+    };
+    match existing != EXTENT_UNKNOWN {
+        true -> ExtentClassifyResult {
+                has_parameter_extent: existing == EXTENT_HAS_PARAM,
+                next_stamp: stamp,
+                reused_outcome: true
+            },
+        false -> {
+            let next_stamp: u64 = match stamp < 18446744073709551615u64 {
+                true -> stamp + 1u64,
+                false -> 1u64
+            };
+            let found: bool = match pending.length > 0u64 {
+                false -> true,
+                true -> {
+                    pending[0u64] = root_id;
+                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, next_stamp, pending, 1u64)
+                }
+            };
+            match has_root_slot {
+                true -> {
+                    outcomes[root_id - 1u64] = match found {
+                        true -> EXTENT_HAS_PARAM,
+                        false -> EXTENT_CLEAN
+                    };
+                },
+                false -> {
+                }
+            };
+            ExtentClassifyResult {
+                has_parameter_extent: found,
+                next_stamp: next_stamp,
+                reused_outcome: false
+            }
+        }
+    }
+}

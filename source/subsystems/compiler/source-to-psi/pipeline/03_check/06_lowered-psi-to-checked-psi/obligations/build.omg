@@ -1,0 +1,11 @@
+// Build plan for Stage 06 obligations (LPT machine batch scheduling, linear
+// machine input association, formation scope rollback, and extent classifier).
+
+use obligations_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_obligations" };
+    _ = builder.tests.group::<|test_mod|::Stage06ObligationsTests::run>();
+}
