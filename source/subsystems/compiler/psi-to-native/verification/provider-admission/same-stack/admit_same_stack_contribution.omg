@@ -62,9 +62,7 @@ public machine is_power_of_two(
 
 public machine digest_is_zero(
     digest: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(digest, 0u64)
 
     machine walk(
@@ -72,7 +70,7 @@ public machine digest_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -88,9 +86,7 @@ public machine digest_is_zero(
 public machine digest_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
@@ -99,7 +95,7 @@ public machine digest_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -115,9 +111,7 @@ public machine digest_eq(
 public machine digest_cmp(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     walk(a, b, 0u64)
 
     machine walk(
@@ -126,7 +120,7 @@ public machine digest_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -142,9 +136,7 @@ public machine digest_cmp(
 
 public machine admitted_contribution_report_fingerprint(
     candidate: @SameStackContributionAdmissionCandidate
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_u64(@mutable hash, candidate.provider_plan_report_identity);
     |fnv|::fnv1a_bytes(@mutable hash, @candidate.provider_plan_commitment[..]);
@@ -158,9 +150,7 @@ public machine admitted_contribution_report_fingerprint(
 public machine admitted_contribution_commitment(
     enc: @mutable |de|::DomainDigestEncoder,
     candidate: @SameStackContributionAdmissionCandidate
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 38] = "omega.task.same-stack-contribution.v1\0";
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_u64(enc, candidate.provider_plan_report_identity);
@@ -179,9 +169,7 @@ public machine admit_same_stack_contribution(
     selected_provider_plan_commitment: @[u8; 32],
     selected_requirement_identity: u32,
     out: @mutable AdmittedSameStackContribution
-) -> u8
-    terminates?
-{
+) -> u8 {
     let sel_zero: bool = digest_is_zero(selected_provider_plan_commitment);
     let cand_zero: bool = digest_is_zero(@candidate.provider_plan_commitment);
     let comm_eq: bool = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
@@ -216,7 +204,6 @@ machine insert_sorted_unique(
     item: [u8; 32]
 ) -> u64
     requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
-    terminates?
 {
     find_pos(arr, cnt, item, 0u64)
 
@@ -227,7 +214,7 @@ machine insert_sorted_unique(
         pos: u64
     ) -> u64
         requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
-        terminates?
+        terminates by cnt - pos
     {
         transition pos < cnt {
             true -> {
@@ -249,7 +236,6 @@ machine insert_sorted_unique(
         item: [u8; 32]
     ) -> u64
         requires cnt <= MAX_HOSTED_FOREIGN_FRAMES, pos <= cnt
-        terminates?
     {
         transition cnt < MAX_HOSTED_FOREIGN_FRAMES {
             true -> {
@@ -267,7 +253,7 @@ machine insert_sorted_unique(
         pos: u64
     )
         requires i < MAX_HOSTED_FOREIGN_FRAMES, pos <= i
-        terminates?
+        terminates by i - pos
     {
         transition i > pos {
             true -> {
@@ -288,9 +274,7 @@ public machine with_hosted_foreign_frames(
     enc: @mutable |de|::DomainDigestEncoder,
     admitted: @mutable AdmittedSameStackContribution,
     receipts: @[[u8; 32]]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition receipts.length == 0u64 {
         true -> ERR_OK,
         _ -> apply_receipts(enc, admitted, receipts)
@@ -300,9 +284,7 @@ public machine with_hosted_foreign_frames(
         enc: @mutable |de|::DomainDigestEncoder,
         admitted: @mutable AdmittedSameStackContribution,
         receipts: @[[u8; 32]]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         mutable unique: [[u8; 32]; 64];
         let u_cnt: u64 = collect_unique(receipts, 0u64, @mutable unique, 0u64);
         transition u_cnt > MAX_HOSTED_FOREIGN_FRAMES {
@@ -318,7 +300,7 @@ public machine with_hosted_foreign_frames(
         cnt: u64
     ) -> u64
         requires i <= receipts.length, cnt <= MAX_HOSTED_FOREIGN_FRAMES
-        terminates?
+        terminates by receipts.length - i
     {
         transition i < receipts.length {
             true -> {
@@ -339,7 +321,6 @@ public machine with_hosted_foreign_frames(
         u_cnt: u64
     ) -> u8
         requires u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
-        terminates?
     {
         let cur_cnt: u64 = admitted.hosted_foreign_frame_count;
         transition cur_cnt > MAX_HOSTED_FOREIGN_FRAMES {
@@ -371,7 +352,7 @@ public machine with_hosted_foreign_frames(
         dst_cnt: u64
     ) -> u64
         requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, dst_cnt <= MAX_HOSTED_FOREIGN_FRAMES
-        terminates?
+        terminates by u_cnt - i
     {
         transition i < u_cnt {
             true -> {
@@ -392,7 +373,7 @@ public machine with_hosted_foreign_frames(
         u_cnt: u64
     )
         requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
-        terminates?
+        terminates by u_cnt - i
     {
         transition i < u_cnt {
             true -> {

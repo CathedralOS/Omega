@@ -337,9 +337,7 @@ machine zero_mech_buf(
 
 public machine digest32_is_zero(
     d: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(d, 0u64)
 
     machine walk(
@@ -347,7 +345,7 @@ public machine digest32_is_zero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -364,9 +362,7 @@ public machine digest32_is_zero(
 public machine digest32_cmp(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     walk(a, b, 0u64)
 
     machine walk(
@@ -375,7 +371,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -397,18 +393,14 @@ public machine digest32_cmp(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     digest32_cmp(a, b) == 0i8
 }
 
 public machine bytes_cmp(
     a: @[u8],
     b: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     walk(a, b, 0u64)
 
     machine walk(
@@ -417,7 +409,7 @@ public machine bytes_cmp(
         i: u64
     ) -> i8
         requires i <= a.length && i <= b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length && i < b.length {
             true -> {
@@ -454,7 +446,7 @@ machine copy_bytes_at(
 ) -> u64
     requires pos <= dst.length && src.length <= dst.length - pos && i <= src.length
     ensures result == pos + src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -471,7 +463,6 @@ public machine mechanism_compiler_intrinsic(
     encoded_intrinsic: @[u8]
 ) -> TerminalMechanismIdentity
     requires encoded_intrinsic.length <= MAX_INTRINSIC_IDENTITY_BYTES
-    terminates?
 {
     mutable buf: [u8; 76] = zero_intrinsic_buf();
     _ = copy_bytes_at(@mutable buf[..], 0u64, encoded_intrinsic, 0u64);
@@ -633,9 +624,7 @@ machine put_be_u32(
 public machine dde_be_u32(
     enc: @mutable |dde|::DomainDigestEncoder,
     v: u32
-)
-    terminates?
-{
+) {
     let b: [u8; 4] = [
         ((v >> 24u32) & 255u32) as u8,
         ((v >> 16u32) & 255u32) as u8,
@@ -648,9 +637,7 @@ public machine dde_be_u32(
 public machine dde_be_u64(
     enc: @mutable |dde|::DomainDigestEncoder,
     v: u64
-)
-    terminates?
-{
+) {
     let b: [u8; 8] = [
         ((v >> 56u64) & 255u64) as u8,
         ((v >> 48u64) & 255u64) as u8,
@@ -668,9 +655,7 @@ public machine dde_be_u64(
 // `terminal_mechanism_identity_bytes` byte-for-byte.
 public machine encode_terminal_mechanism_identity(
     mech: TerminalMechanismIdentity
-) -> EncodedMechanismBytes
-    terminates?
-{
+) -> EncodedMechanismBytes {
     mutable out: [u8; 160] = zero_mech_buf();
     transition mech.kind {
         0u8 -> {
@@ -770,9 +755,7 @@ public machine encode_terminal_mechanism_identity(
 public machine compare_mechanism_identities(
     left: TerminalMechanismIdentity,
     right: TerminalMechanismIdentity
-) -> i8
-    terminates?
-{
+) -> i8 {
     let le: EncodedMechanismBytes = encode_terminal_mechanism_identity(left);
     let re: EncodedMechanismBytes = encode_terminal_mechanism_identity(right);
     transition le.ok && re.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES && re.len <= MAX_MECHANISM_IDENTITY_BYTES {
@@ -784,9 +767,7 @@ public machine compare_mechanism_identities(
 public machine encode_mechanism_to_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     mech: TerminalMechanismIdentity
-)
-    terminates?
-{
+) {
     let encoded: EncodedMechanismBytes = encode_terminal_mechanism_identity(mech);
     transition encoded.ok && encoded.len <= MAX_MECHANISM_IDENTITY_BYTES {
         true -> {

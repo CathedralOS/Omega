@@ -12,11 +12,10 @@ public data PaTestBufs {
     ret_align: [u64; 8];
 }
 
-public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap terminates?;
+public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap;
 
 public machine with_pa_bufs<const Test: PaTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PaTestBufs;
     Test(@mutable bufs);
@@ -26,8 +25,7 @@ public trait ProviderAdmissionTests {
     machine run(
         bufs: @mutable PaTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -49,7 +47,6 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Left:  site 1 -> Open, site 3 -> Closed, site 5 -> Open
     // Right: site 1 -> Open, site 2 -> Closed, site 3 -> Open
@@ -99,7 +96,6 @@ public machine test_review_context_table_validation(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.handles_out[0u64].acq_site <= 18446744073709551615u64);
     let bounds_ok: [|ah|::BoundaryDeclRow; 2] = [
@@ -128,7 +124,6 @@ public machine test_static_interrupt_admission_validation(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.bits_out[0u64].mask <= 18446744073709551615u64);
     let regs: [|ah|::InterruptRegRow; 2] = [
@@ -173,7 +168,6 @@ public machine test_task_wcsu_stack_composition(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // Root (id=1, susp, local=24, align=8) -> SuspChild (id=2, susp, local=32, align=16) & Leaf (id=3, non-susp, local=48, align=16).
     // Fixed total: align_up(24, 16) + max(32, 48) = 32 + 48 = 80, align = 16.
@@ -316,7 +310,6 @@ public machine test_assumed_installation_and_callback_placements(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let regs: [|tse|::RegSite; 2] = [
         |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
@@ -354,7 +347,6 @@ public machine test_provider_candidate_selection(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let cands: [|ib|::CandidateRow; 3] = [
         |ib|::CandidateRow {
@@ -455,7 +447,6 @@ public machine test_source_evaluated_import_rejoin(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let plans: [|ib|::ExactPlanRow; 2] = [
         |ib|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 111u64 },

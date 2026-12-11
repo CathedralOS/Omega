@@ -83,9 +83,7 @@ public machine site_lt(
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     eq_loop(a, b, 0u64)
 
     machine eq_loop(
@@ -94,7 +92,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -110,9 +108,7 @@ public machine digest32_eq(
 public machine entry_view_eq(
     a: AdmittedInstalledInterruptEntryView,
     b: AdmittedInstalledInterruptEntryView
-) -> bool
-    terminates?
-{
+) -> bool {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.application_index == b.application_index
         && a.target_arch == b.target_arch && a.callback_function_hash == b.callback_function_hash && digest32_eq(a.entry_psi, b.entry_psi)
 }
@@ -144,9 +140,7 @@ public machine check_entry_execution_current(
     entry: AdmittedInstalledInterruptEntryView,
     current_entries: @[AdmittedInstalledInterruptEntryView],
     current_scopes: @[AdmittedInstalledInterruptScopeView]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let bootstrap_bad: bool = !scope.has_bootstrap_assumption || !digest32_eq(scope.bootstrap_psi, current_psi) || scope.bootstrap_installation != scope.operation_id;
     let fatal_bad: bool = scope.fatal_entry_count > 0u32 && !scope.has_delivery_assumption;
     let header_bad: bool = !digest32_eq(current_psi, entry.entry_psi) || entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id
@@ -166,7 +160,7 @@ public machine check_entry_execution_current(
         exact_match: bool
     ) -> u8
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true ->
@@ -194,7 +188,7 @@ public machine check_entry_execution_current(
         matched_valid: bool
     ) -> u8
         requires i <= scopes.length
-        terminates?
+        terminates by scopes.length - i
     {
         transition i < scopes.length {
             true ->

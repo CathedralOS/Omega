@@ -269,9 +269,7 @@ public machine leaf_has_native_binding_receipt(
 
 public machine validate_leaf(
     leaf: TerminalAuthorityClosureLeaf
-) -> LeafValidationResult
-    terminates?
-{
+) -> LeafValidationResult {
     let bad_checked_boundary: bool = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
         || !(leaf.mechanism.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && leaf.mechanism.sub_kind == |mech|::FOREIGN_ARG_CHECKED && !|mech|::digest32_is_zero(@leaf.mechanism.contract_digest)));
     transition bad_checked_boundary {
@@ -338,9 +336,7 @@ public machine validate_leaf(
 
     machine check_permitted(
         leaf: TerminalAuthorityClosureLeaf
-    ) -> LeafValidationResult
-        terminates?
-    {
+    ) -> LeafValidationResult {
         transition leaf.permitted.some {
             true -> {
                 transition !leaf.exercised.some {
@@ -415,9 +411,7 @@ machine cmp_opt_digest32(
     a: @[u8; 32],
     b_some: bool,
     b: @[u8; 32]
-) -> i8
-    terminates?
-{
+) -> i8 {
     transition a_some {
         false -> {
             transition b_some {
@@ -481,9 +475,7 @@ machine cmp_invocation_site(
 public machine cmp_origin(
     a: TerminalAuthorityClosureLeafOrigin,
     b: TerminalAuthorityClosureLeafOrigin
-) -> i8
-    terminates?
-{
+) -> i8 {
     let c0: i8 = cmp_u8(a.kind, b.kind);
     transition c0 != 0i8 {
         true -> c0,
@@ -555,9 +547,7 @@ machine cmp_identity_text(
     right_idx: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     let l_some: bool = left_idx > 0u32 && ((left_idx - 1u32) as u64) < id_spans.length;
     let r_some: bool = right_idx > 0u32 && ((right_idx - 1u32) as u64) < id_spans.length;
     transition l_some {
@@ -598,9 +588,7 @@ public machine compare_closure_leaves(
     right: TerminalAuthorityClosureLeaf,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> i8
-    terminates?
-{
+) -> i8 {
     transition left.custody.kind == CUSTODY_PROGRAM_ROOT && right.custody.kind == CUSTODY_PROGRAM_ROOT {
         true -> {
             let c0: i8 = cmp_checked_root_site(origin_checked_root_site(left.origin), origin_checked_root_site(right.origin));
@@ -667,9 +655,7 @@ public machine compare_closure_leaves(
 public machine same_closure_leaf_key(
     left: TerminalAuthorityClosureLeaf,
     right: TerminalAuthorityClosureLeaf
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.custody.kind == right.custody.kind {
         true -> {
             transition left.custody.kind {
@@ -695,9 +681,7 @@ machine sort_leaves_in_place(
     leaves: @mutable [TerminalAuthorityClosureLeaf],
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-)
-    terminates?
-{
+) {
     transition leaves.length <= 1u64 {
         true -> done(),
         _ -> outer(leaves, id_spans, id_text_pool, 1u64)
@@ -713,7 +697,7 @@ machine sort_leaves_in_place(
         i: u64
     )
         requires i <= leaves.length
-        terminates?
+        terminates by leaves.length - i
     {
         transition i < leaves.length {
             true -> {
@@ -733,7 +717,7 @@ machine sort_leaves_in_place(
         j: u64
     )
         requires j < leaves.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -760,9 +744,7 @@ machine dde_identity_text(
     idx: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-)
-    terminates?
-{
+) {
     transition idx > 0u32 && ((idx - 1u32) as u64) < id_spans.length {
         true -> {
             let sp: IdentitySpan = id_spans[(idx - 1u32) as u64];
@@ -782,9 +764,7 @@ machine dde_identity_text(
 machine encode_authority_classes(
     enc: @mutable |dde|::DomainDigestEncoder,
     disp: |auth|::TerminalAuthorityDisposition
-)
-    terminates?
-{
+) {
     mutable tags: [u8; 16] = [
         0u8,
         0u8,
@@ -823,9 +803,7 @@ public machine compute_closure_review_identity(
     leaves: @[TerminalAuthorityClosureLeaf],
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 43] = "omega.terminal-authority.closure-review.v6\0";
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_raw(enc, @terminal_artifact_identity[..]);
@@ -847,9 +825,7 @@ public machine compute_closure_review_identity(
     machine encode_permission_policy(
         enc: @mutable |dde|::DomainDigestEncoder,
         permission_policy: OptPermissionPolicy
-    )
-        terminates?
-    {
+    ) {
         transition permission_policy.some {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
@@ -868,7 +844,7 @@ public machine compute_closure_review_identity(
         i: u64
     )
         requires i <= leaves.length
-        terminates?
+        terminates by leaves.length - i
     {
         transition i < leaves.length {
             true -> {
@@ -884,9 +860,7 @@ public machine compute_closure_review_identity(
         custody: TerminalAuthorityClosureCustody,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
-    )
-        terminates?
-    {
+    ) {
         transition custody.kind {
             0u8 -> {
                 |dde|::dde_byte(enc, 0u8);
@@ -906,9 +880,7 @@ public machine compute_closure_review_identity(
     machine encode_selected_plan(
         enc: @mutable |dde|::DomainDigestEncoder,
         custody: TerminalAuthorityClosureCustody
-    )
-        terminates?
-    {
+    ) {
         transition custody.kind == CUSTODY_SELECTED_REQUIREMENT {
             true -> |dde|::dde_raw(enc, @custody.plan_or_receipt[..]),
             _ -> done()
@@ -918,9 +890,7 @@ public machine compute_closure_review_identity(
     machine encode_cleanup_ordinal(
         enc: @mutable |dde|::DomainDigestEncoder,
         site: |id|::InvocationSite
-    )
-        terminates?
-    {
+    ) {
         transition site.kind == |id|::INVOC_SITE_CLEANUP {
             true -> |mech|::dde_be_u32(enc, site.action_ordinal),
             _ -> done()
@@ -930,9 +900,7 @@ public machine compute_closure_review_identity(
     machine encode_origin(
         enc: @mutable |dde|::DomainDigestEncoder,
         origin: TerminalAuthorityClosureLeafOrigin
-    )
-        terminates?
-    {
+    ) {
         transition origin.kind {
             0u8 -> |dde|::dde_byte(enc, 0u8),
             2u8 -> {
@@ -964,9 +932,7 @@ public machine compute_closure_review_identity(
     machine encode_opt_disp(
         enc: @mutable |dde|::DomainDigestEncoder,
         opt: |auth|::OptDisposition
-    )
-        terminates?
-    {
+    ) {
         transition opt.some {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
@@ -981,9 +947,7 @@ public machine compute_closure_review_identity(
         leaf: TerminalAuthorityClosureLeaf,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
-    )
-        terminates?
-    {
+    ) {
         encode_custody(enc, leaf.custody, id_spans, id_text_pool);
         dde_identity_text(enc, leaf.custody.requirement_identity, id_spans, id_text_pool);
         encode_selected_plan(enc, leaf.custody);
@@ -1007,9 +971,7 @@ public machine review_closure_leaves(
     leaves: @mutable [TerminalAuthorityClosureLeaf],
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> ReviewReceiptResult
-    terminates?
-{
+) -> ReviewReceiptResult {
     sort_leaves_in_place(leaves, id_spans, id_text_pool);
     transition has_duplicate_key(@leaves[..]) {
         true -> ReviewReceiptResult {
@@ -1059,9 +1021,7 @@ public machine review_closure_leaves(
 
     machine has_duplicate_key(
         leaves: @[TerminalAuthorityClosureLeaf]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition leaves.length < 2u64 {
             true -> false,
             _ -> walk(leaves, 0u64)
@@ -1072,7 +1032,7 @@ public machine review_closure_leaves(
             i: u64
         ) -> bool
             requires leaves.length >= 2u64 && i <= leaves.length - 1u64
-            terminates?
+            terminates by leaves.length - 1u64 - i
         {
             transition i < leaves.length - 1u64 {
                 true -> {
@@ -1092,7 +1052,7 @@ public machine review_closure_leaves(
         i: u64
     ) -> bool
         requires i <= leaves.length
-        terminates?
+        terminates by leaves.length - i
     {
         transition i < leaves.length {
             true -> {
@@ -1112,7 +1072,7 @@ public machine review_closure_leaves(
         i: u64
     ) -> LeafValidationResult
         requires i <= leaves.length
-        terminates?
+        terminates by leaves.length - i
     {
         transition i < leaves.length {
             true -> {
