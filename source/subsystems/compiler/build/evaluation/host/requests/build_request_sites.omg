@@ -9,11 +9,12 @@ use {omega_interpreter}/psi_wire.omg as publication;
 public const PATH_DEPENDENCY: u8 = |source_binding|::PATH_DEPENDENCY;
 public const VALIDATE_DEPENDENCY: u8 = |source_binding|::VALIDATE_DEPENDENCY;
 
-// A single fresh output consumes one captured source image and its checked
-// machine bodies. A second publication cannot append to that output.
+// The Build host provides its retained toolchain bytes independently of the
+// checked program’s source arena. A second publication cannot append to this output.
 public machine publish_checked_build(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
+    captured_bytes: @[u8],
     installed_prelude: @|custody|::SourceFile,
     bodies: @[|psi|::TerminalMachine],
     checks: @[|check|::CheckState],
@@ -23,7 +24,7 @@ public machine publish_checked_build(
 {
     transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
         true -> {
-            let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
+            let file: u64 = selected_prelude(source, declarations, captured_bytes, installed_prelude, program);
             transition file > 0 {
                 true -> {
                     let ok: bool = walk(source, declarations, file, bodies, checks, program, 0);
@@ -64,6 +65,7 @@ public machine publish_checked_build(
 public machine publish_checked_build_machine(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
+    captured_bytes: @[u8],
     installed_prelude: @|custody|::SourceFile,
     body: @|psi|::TerminalMachine,
     checked: @|check|::CheckState,
@@ -71,7 +73,7 @@ public machine publish_checked_build_machine(
 ) -> bool
     terminates?
 {
-    let file: u64 = selected_prelude(source, declarations, installed_prelude, program);
+    let file: u64 = selected_prelude(source, declarations, captured_bytes, installed_prelude, program);
     transition file > 0 {
         true -> {
             let ok: bool = append_machine(source, declarations, file, body, checked, program);
@@ -85,13 +87,14 @@ public machine publish_checked_build_machine(
 machine selected_prelude(
     source: @[u8],
     declarations: @|pops|::ProgramArena,
+    captured_bytes: @[u8],
     installed_prelude: @|custody|::SourceFile,
     program: @|codec|::PsiModule
 ) -> u64
     terminates?
 {
     transition !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0 {
-        true -> |source_binding|::selected_prelude(source, declarations, installed_prelude),
+        true -> |source_binding|::selected_prelude(source, declarations, captured_bytes, installed_prelude),
         _ -> 0
     }
 }
