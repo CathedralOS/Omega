@@ -83,9 +83,10 @@ impl Program<'_> {
                     if identity.is_empty() {
                         return Err(foreign(id, "case without a declaration identity"));
                     }
-                    let mut payload = Vec::new();
-                    let mut payload_symbols = Vec::new();
-                    for (position, field) in typed.data_payload_fields(variant).iter().enumerate() {
+                    let payload_fields = typed.data_payload_fields(variant);
+                    let mut payload = Vec::with_capacity(payload_fields.len());
+                    let mut payload_symbols = Vec::with_capacity(payload_fields.len());
+                    for (position, field) in payload_fields.iter().enumerate() {
                         if is_erased(field) {
                             erased.push(self.declared_erased(
                                 id,
@@ -378,11 +379,14 @@ impl Program<'_> {
         record: StructuralTypeId,
         symbol: SymbolHandle,
     ) -> Checked<Option<usize>> {
+        if !symbol.is_valid() {
+            return Ok(None);
+        }
         Ok(self
             .source(id, record)?
             .erased
             .iter()
-            .position(|erased| symbol.is_valid() && *erased == symbol))
+            .position(|erased| *erased == symbol))
     }
 
     /// What the field symbol of a member names in `record`: a field, or a
@@ -396,10 +400,10 @@ impl Program<'_> {
         record: Opened,
         symbol: SymbolHandle,
     ) -> Checked<Member> {
-        if self.erased_member(id, record.record(), symbol)?.is_some() {
+        let source = self.source(id, record.record())?;
+        if symbol.is_valid() && source.erased.contains(&symbol) {
             return Err(reject_unpositioned(id, "read of an erased field of data"));
         }
-        let source = self.source(id, record.record())?;
         if let Some(field) = source.fields.iter().position(|field| *field == symbol) {
             return Ok(Member::Field(field));
         }
@@ -469,6 +473,9 @@ impl Program<'_> {
         let record = record.record();
         let declared = self.declared_field_type(id, record, field)?;
         let substitution = self.field_regions(id, record, regions)?;
+        if substitution.is_empty() {
+            return Ok(declared);
+        }
         Ok(self.substitute(declared, &substitution))
     }
 
@@ -496,6 +503,9 @@ impl Program<'_> {
         let record = record.record();
         let declared = self.declared_payload_type(id, record, case, field)?;
         let substitution = self.field_regions(id, record, regions)?;
+        if substitution.is_empty() {
+            return Ok(declared);
+        }
         Ok(self.substitute(declared, &substitution))
     }
 

@@ -8,6 +8,9 @@ impl Program<'_> {
         record: StructuralTypeId,
     ) -> Checked<Vec<(SymbolHandle, StructuralFieldId, ScalarType)>> {
         let data = self.data_type(id, record)?;
+        if data.erased.is_empty() {
+            return Ok(Vec::new());
+        }
         let source = self.source(id, record)?;
         let mut found = Vec::new();
         for (symbol, erased) in source.erased.iter().zip(&data.erased) {
@@ -149,7 +152,12 @@ impl Program<'_> {
         let Some(ValueType::Record(record, _, _)) = operand.result else {
             return Ok(operand);
         };
-        if self.record_value_indices(id, record)?.is_empty() {
+        if !self
+            .data_type(id, record)?
+            .erased
+            .iter()
+            .any(|erased| erased.value_index)
+        {
             return Ok(operand);
         }
         let source = operand.source;
@@ -342,7 +350,8 @@ impl Program<'_> {
             })();
             self.source_scope = outer;
             let expected = expected?;
-            let mut path = prefix.to_vec();
+            let mut path = Vec::with_capacity(prefix.len() + 1);
+            path.extend_from_slice(prefix);
             path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
                 field_id,
             ));
@@ -734,8 +743,8 @@ impl Program<'_> {
                     ));
                 }
                 enum ZeroExpansion {
-                    Record(Vec<crate::body::RecordField>),
-                    Sum(Vec<crate::body::RecordField>),
+                    Record(Vec<ValueType>),
+                    Sum(Vec<ValueType>),
                     FixedArray {
                         element: semantic_vocabulary::StructuralTypeId,
                         qualification: crate::body::Qualification,
@@ -744,9 +753,13 @@ impl Program<'_> {
                     Opaque,
                 }
                 let expansion = match &data.shape {
-                    StorageShape::Record(fields) => ZeroExpansion::Record(fields.clone()),
+                    StorageShape::Record(fields) => {
+                        ZeroExpansion::Record(fields.iter().map(|field| field.value_type).collect())
+                    }
                     StorageShape::Sum(cases) => match cases.first() {
-                        Some(case) => ZeroExpansion::Sum(case.fields.clone()),
+                        Some(case) => ZeroExpansion::Sum(
+                            case.fields.iter().map(|field| field.value_type).collect(),
+                        ),
                         None => ZeroExpansion::Opaque,
                     },
                     StorageShape::FixedArray {
@@ -764,8 +777,12 @@ impl Program<'_> {
                     ZeroExpansion::Record(declared) => {
                         let substitution = self.field_regions(id, record, regions)?;
                         let mut fields = Vec::with_capacity(declared.len());
-                        for (position, field) in declared.into_iter().enumerate() {
-                            let field_type = self.substitute(field.value_type, &substitution);
+                        for (position, value_type) in declared.into_iter().enumerate() {
+                            let field_type = if substitution.is_empty() {
+                                value_type
+                            } else {
+                                self.substitute(value_type, &substitution)
+                            };
                             fields.push((
                                 position,
                                 self.field_zero(id, field_type, omitted, source, mutable_default)?,
@@ -781,8 +798,12 @@ impl Program<'_> {
                     ZeroExpansion::Sum(declared) => {
                         let substitution = self.field_regions(id, record, regions)?;
                         let mut fields = Vec::with_capacity(declared.len());
-                        for (position, field) in declared.into_iter().enumerate() {
-                            let field_type = self.substitute(field.value_type, &substitution);
+                        for (position, value_type) in declared.into_iter().enumerate() {
+                            let field_type = if substitution.is_empty() {
+                                value_type
+                            } else {
+                                self.substitute(value_type, &substitution)
+                            };
                             fields.push((
                                 position,
                                 self.field_zero(id, field_type, omitted, source, mutable_default)?,
