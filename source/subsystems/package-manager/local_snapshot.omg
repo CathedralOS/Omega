@@ -17,13 +17,13 @@ use package_key.omg as pkey;
 
 public const CHK_SNAPSHOT_DRIFT: u8 = 232;
 
-public const SNAP_ENTRY_FILE: u8    = 0;
+public const SNAP_ENTRY_FILE: u8 = 0;
 public const SNAP_ENTRY_SYMLINK: u8 = 1;
 
 public data SnapTree {
-    count: u8;                 // 0..=16
-    entry_kind: [u8; 16];      // SNAP_ENTRY_FILE or SNAP_ENTRY_SYMLINK
-    is_root_ctrl: [u8; 16];    // 1 if root control-state file (rejected)
+    count: u8; // 0..=16
+    entry_kind: [u8; 16]; // SNAP_ENTRY_FILE or SNAP_ENTRY_SYMLINK
+    is_root_ctrl: [u8; 16]; // 1 if root control-state file (rejected)
     path_hash: [u64; 16];
     size: [u64; 16];
     mtime_ns: [u64; 16];
@@ -31,58 +31,88 @@ public data SnapTree {
     content_hash: [u64; 16];
 }
 
-public machine reset_snap_tree(t: @mutable SnapTree) terminates? {
+public machine reset_snap_tree(
+    t: @mutable SnapTree
+) {
     t.count = 0;
     clr(t, 0);
-    machine clr(t: @mutable SnapTree, i: u64) terminates? {
-        transition i < 16 { true -> step(t, i), _ -> {} }
-    }
-    machine step(t: @mutable SnapTree, i: u64)
-    requires i < 16 terminates? {
-        t.entry_kind[i] = 0;
-        t.is_root_ctrl[i] = 0;
-        t.path_hash[i] = 0;
-        t.size[i] = 0;
-        t.mtime_ns[i] = 0;
-        t.perms[i] = 0;
-        t.content_hash[i] = 0;
-        transition { _ -> clr(t, i + 1) }
+    machine clr(
+        t: @mutable SnapTree,
+        i: u64
+    )
+        requires i <= 16
+        terminates by 16 - i
+    {
+        transition i < 16 {
+            true -> {
+                t.entry_kind[i] = 0;
+                t.is_root_ctrl[i] = 0;
+                t.path_hash[i] = 0;
+                t.size[i] = 0;
+                t.mtime_ns[i] = 0;
+                t.perms[i] = 0;
+                t.content_hash[i] = 0;
+                clr(t, i + 1)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-machine ascii_lower(b: u8) -> u8 terminates? {
-    transition b >= 65 && b <= 90 { true -> (b + 32), _ -> b }
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    transition b >= 65 && b <= 90 {
+        true -> (b + 32),
+        _ -> b
+    }
 }
 
-machine eq_ci(a: @[u8], lit: @[u8]) -> bool terminates? {
+machine eq_ci(
+    a: @[u8],
+    lit: @[u8]
+) -> bool {
     transition a.length == lit.length {
         true -> walk(a, lit, 0),
         _ -> false
     }
-    machine walk(a: @[u8], lit: @[u8], i: u64) -> bool
-    requires a.length == lit.length terminates? {
-        transition i < lit.length { true -> step(a, lit, i), _ -> true }
-    }
-    machine step(a: @[u8], lit: @[u8], i: u64) -> bool
-    requires a.length == lit.length, i < lit.length terminates? {
-        transition ascii_lower(a[i]) == lit[i] {
-            true -> walk(a, lit, i + 1),
-            _ -> false
+    machine walk(
+        a: @[u8],
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires a.length == lit.length, i <= lit.length
+        terminates by lit.length - i
+    {
+        transition i < lit.length {
+            true -> {
+                transition ascii_lower(a[i]) == lit[i] {
+                    true -> walk(a, lit, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }
 
 // Root `omega.lock` (case-insensitive), `.git`, `build/.omega-owner` are
 // excluded project control state; nested `sub/omega.lock` is ordinary source.
-public machine local_snap_is_excluded_control_path(rel_path: @[u8]) -> bool terminates? {
-    eq_ci(rel_path, "omega.lock")
-        || eq_ci(rel_path, ".git")
-        || eq_ci(rel_path, "build/.omega-owner")
+public machine local_snap_is_excluded_control_path(
+    rel_path: @[u8]
+) -> bool {
+    eq_ci(rel_path, "omega.lock") || eq_ci(rel_path, ".git") || eq_ci(rel_path, "build/.omega-owner")
 }
 
-machine put_u64_le(buf: @mutable [u8; 32], off: u64, v: u64)
-requires off <= 24 terminates? {
-    buf[off]     = (v & 255) as u8;
+machine put_u64_le(
+    buf: @mutable [u8; 32],
+    off: u64,
+    v: u64
+)
+    requires off <= 24
+{
+    buf[off] = (v & 255) as u8;
     buf[off + 1] = ((v >> 8) & 255) as u8;
     buf[off + 2] = ((v >> 16) & 255) as u8;
     buf[off + 3] = ((v >> 24) & 255) as u8;
@@ -92,14 +122,22 @@ requires off <= 24 terminates? {
     buf[off + 7] = ((v >> 56) & 255) as u8;
 }
 
-public machine local_snap_capture(tree: @SnapTree, out_digest: @mutable |pkey|::Digest32) -> u8 terminates? {
+public machine local_snap_capture(
+    tree: @SnapTree,
+    out_digest: @mutable |pkey|::Digest32
+) -> u8 {
     let n: u64 = tree.count as u64;
     transition n <= 16 {
         true -> run(tree, n, out_digest),
         _ -> CHK_SNAPSHOT_DRIFT
     }
-    machine run(tree: @SnapTree, n: u64, out_digest: @mutable |pkey|::Digest32) -> u8
-    requires n <= 16 terminates? {
+    machine run(
+        tree: @SnapTree,
+        n: u64,
+        out_digest: @mutable |pkey|::Digest32
+    ) -> u8
+        requires n <= 16
+    {
         mutable ctx: |pkey|::Blake3Ctx;
         |pkey|::blake3_init(@mutable ctx);
         |pkey|::blake3_update_bytes(@mutable ctx, "source-v2\n");
@@ -112,49 +150,98 @@ public machine local_snap_capture(tree: @SnapTree, out_digest: @mutable |pkey|::
             _ -> CHK_SNAPSHOT_DRIFT
         }
     }
-    machine walk(tree: @SnapTree, i: u64, n: u64, ctx: @mutable |pkey|::Blake3Ctx) -> bool
-    requires n <= 16, i <= n terminates? {
-        transition i < n { true -> step(tree, i, n, ctx), _ -> true }
-    }
-    machine step(tree: @SnapTree, i: u64, n: u64, ctx: @mutable |pkey|::Blake3Ctx) -> bool
-    requires n <= 16, i < n terminates? {
-        transition tree.entry_kind[i] != SNAP_ENTRY_FILE || tree.is_root_ctrl[i] != 0 {
-            true -> false,
-            _ -> {
-                mutable rec: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-                put_u64_le(@mutable rec, 0, tree.path_hash[i]);
-                put_u64_le(@mutable rec, 8, tree.size[i]);
-                put_u64_le(@mutable rec, 16, tree.perms[i] as u64);
-                put_u64_le(@mutable rec, 24, tree.content_hash[i]);
-                |pkey|::blake3_update_bytes(ctx, @rec[..]);
-                walk(tree, i + 1, n, ctx)
-            }
+    machine walk(
+        tree: @SnapTree,
+        i: u64,
+        n: u64,
+        ctx: @mutable |pkey|::Blake3Ctx
+    ) -> bool
+        requires n <= 16, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                transition tree.entry_kind[i] != SNAP_ENTRY_FILE || tree.is_root_ctrl[i] != 0 {
+                    true -> false,
+                    _ -> {
+                        mutable rec: [u8; 32] = [
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0
+                        ];
+                        put_u64_le(@mutable rec, 0, tree.path_hash[i]);
+                        put_u64_le(@mutable rec, 8, tree.size[i]);
+                        put_u64_le(@mutable rec, 16, tree.perms[i] as u64);
+                        put_u64_le(@mutable rec, 24, tree.content_hash[i]);
+                        |pkey|::blake3_update_bytes(ctx, @rec[..]);
+                        walk(tree, i + 1, n, ctx)
+                    }
+                }
+            },
+            _ -> true
         }
     }
 }
 
-public machine local_snap_check_drift(captured: @SnapTree, live: @SnapTree) -> u8 terminates? {
+public machine local_snap_check_drift(
+    captured: @SnapTree,
+    live: @SnapTree
+) -> u8 {
     let n: u64 = captured.count as u64;
     transition captured.count != live.count || n > 16 {
         true -> CHK_SNAPSHOT_DRIFT,
         _ -> walk(captured, live, 0, n)
     }
-    machine walk(c: @SnapTree, l: @SnapTree, i: u64, n: u64) -> u8
-    requires n <= 16, i <= n terminates? {
-        transition i < n { true -> step(c, l, i, n), _ -> 0 }
-    }
-    machine step(c: @SnapTree, l: @SnapTree, i: u64, n: u64) -> u8
-    requires n <= 16, i < n terminates? {
-        let ok_kind: bool = c.entry_kind[i] == SNAP_ENTRY_FILE && l.entry_kind[i] == SNAP_ENTRY_FILE;
-        let ok_ctrl: bool = c.is_root_ctrl[i] == 0 && l.is_root_ctrl[i] == 0;
-        let ok_meta: bool = c.path_hash[i] == l.path_hash[i]
-            && c.size[i] == l.size[i]
-            && c.mtime_ns[i] == l.mtime_ns[i]
-            && c.perms[i] == l.perms[i]
-            && c.content_hash[i] == l.content_hash[i];
-        transition ok_kind && ok_ctrl && ok_meta {
-            true -> walk(c, l, i + 1, n),
-            _ -> CHK_SNAPSHOT_DRIFT
+    machine walk(
+        c: @SnapTree,
+        l: @SnapTree,
+        i: u64,
+        n: u64
+    ) -> u8
+        requires n <= 16, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let ok_kind: bool = c.entry_kind[i] == SNAP_ENTRY_FILE && l.entry_kind[i] == SNAP_ENTRY_FILE;
+                let ok_ctrl: bool = c.is_root_ctrl[i] == 0 && l.is_root_ctrl[i] == 0;
+                let ok_meta: bool = c.path_hash[i] == l.path_hash[i] && c.size[i] == l.size[i] && c.mtime_ns[i] == l.mtime_ns[i] && c.perms[i] == l.perms[i]
+                    && c.content_hash[i] == l.content_hash[i];
+                transition ok_kind && ok_ctrl && ok_meta {
+                    true -> walk(c, l, i + 1, n),
+                    _ -> CHK_SNAPSHOT_DRIFT
+                }
+            },
+            _ -> 0
         }
     }
 }

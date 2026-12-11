@@ -3,19 +3,21 @@
 // host or repository path characters.
 
 use super::{GitTransport, IdentityError};
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 #[derive(Debug)]
-pub(super) struct ParsedGitLocator {
+pub(super) struct ParsedGitLocator<'a> {
     pub(super) transport: GitTransport,
-    pub(super) user: Option<String>,
-    pub(super) host: String,
+    pub(super) user: Option<&'a str>,
+    pub(super) host: &'a str,
     pub(super) port: Option<CanonicalPort>,
-    pub(super) repository_path: String,
+    pub(super) repository_path: &'a str,
 }
 
-impl ParsedGitLocator {
-    pub(super) fn parse(locator: &str) -> Result<Self, IdentityError> {
-        if locator.contains('?') || locator.contains('#') {
+impl<'a> ParsedGitLocator<'a> {
+    pub(super) fn parse(locator: &'a str) -> Result<Self, IdentityError> {
+        if locator.as_bytes().iter().any(|&b| b == b'?' || b == b'#') {
             return Err(IdentityError::QueryOrFragmentNotAllowed);
         }
 
@@ -34,7 +36,7 @@ impl ParsedGitLocator {
         Self::parse_scp_like(locator)
     }
 
-    fn parse_url(transport: GitTransport, remainder: &str) -> Result<Self, IdentityError> {
+    fn parse_url(transport: GitTransport, remainder: &'a str) -> Result<Self, IdentityError> {
         let (authority, path) = remainder
             .split_once('/')
             .ok_or(IdentityError::MalformedGitLocator)?;
@@ -44,14 +46,16 @@ impl ParsedGitLocator {
 
         let (user, host_and_port) = match authority.rsplit_once('@') {
             Some((user_info, host)) => {
-                if user_info.is_empty() || user_info.contains(':') || user_info.contains('@') {
+                if user_info.is_empty()
+                    || user_info.as_bytes().iter().any(|&b| b == b':' || b == b'@')
+                {
                     return Err(IdentityError::CredentialsNotAllowed);
                 }
                 if transport == GitTransport::Https {
                     return Err(IdentityError::CredentialsNotAllowed);
                 }
                 validate_ssh_user(user_info)?;
-                (Some(user_info.to_owned()), host)
+                (Some(user_info), host)
             }
             None => {
                 if transport == GitTransport::SshUrl {
@@ -61,17 +65,18 @@ impl ParsedGitLocator {
             }
         };
         let (host, port) = parse_host_and_port(host_and_port)?;
+        validate_repository_path(path)?;
 
         Ok(Self {
             transport,
             user,
             host,
             port,
-            repository_path: validate_repository_path(path)?,
+            repository_path: path,
         })
     }
 
-    fn parse_scp_like(locator: &str) -> Result<Self, IdentityError> {
+    fn parse_scp_like(locator: &'a str) -> Result<Self, IdentityError> {
         let (user_and_host, path) = locator
             .split_once(':')
             .ok_or(IdentityError::MalformedGitLocator)?;
@@ -82,46 +87,91 @@ impl ParsedGitLocator {
             return Err(IdentityError::MalformedGitLocator);
         }
         validate_ssh_user(user)?;
+        validate_host(host)?;
+        validate_repository_path(path)?;
 
         Ok(Self {
             transport: GitTransport::ScpLike,
-            user: Some(user.to_owned()),
-            host: validate_host(host)?,
+            user: Some(user),
+            host,
             port: None,
-            repository_path: validate_repository_path(path)?,
+            repository_path: path,
         })
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct CanonicalPort(String);
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CanonicalPort {
+    value: u16,
+    digits: [u8; 5],
+    len: u8,
+}
 
 impl CanonicalPort {
     fn parse(value: &str) -> Result<Self, IdentityError> {
-        if value.is_empty()
-            || !value.bytes().all(|byte| byte.is_ascii_digit())
-            || value.starts_with('0')
-        {
+        let bytes = value.as_bytes();
+        if bytes.is_empty() || bytes.len() > 5 || bytes[0] == b'0' {
             return Err(IdentityError::MalformedGitLocator);
         }
-        let _ = value
-            .parse::<u16>()
-            .ok()
-            .filter(|port| *port != 0)
-            .ok_or(IdentityError::MalformedGitLocator)?;
-        Ok(Self(value.to_owned()))
+        let mut parsed = 0u16;
+        let mut digits = [0u8; 5];
+        for (index, &byte) in bytes.iter().enumerate() {
+            if !byte.is_ascii_digit() {
+                return Err(IdentityError::MalformedGitLocator);
+            }
+            parsed = parsed
+                .checked_mul(10)
+                .and_then(|current| current.checked_add(u16::from(byte - b'0')))
+                .ok_or(IdentityError::MalformedGitLocator)?;
+            digits[index] = byte;
+        }
+        if parsed == 0 {
+            return Err(IdentityError::MalformedGitLocator);
+        }
+        Ok(Self {
+            value: parsed,
+            digits,
+            len: bytes.len() as u8,
+        })
     }
 
-    pub(super) fn get(&self) -> u16 {
-        self.0.parse().expect("canonical port is a valid u16")
+    pub(super) const fn get(self) -> u16 {
+        self.value
     }
 
     pub(super) fn as_bytes(&self) -> &[u8] {
-        self.0.as_bytes()
+        &self.digits[..usize::from(self.len)]
     }
 }
 
-fn parse_host_and_port(value: &str) -> Result<(String, Option<CanonicalPort>), IdentityError> {
+impl PartialEq for CanonicalPort {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl Eq for CanonicalPort {}
+
+impl PartialOrd for CanonicalPort {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for CanonicalPort {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_bytes().cmp(other.as_bytes())
+    }
+}
+
+impl Hash for CanonicalPort {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let text = std::str::from_utf8(self.as_bytes()).expect("ASCII decimal port");
+        text.hash(state);
+    }
+}
+
+fn parse_host_and_port(value: &str) -> Result<(&str, Option<CanonicalPort>), IdentityError> {
     if value.starts_with('[') || value.contains(']') {
         return Err(IdentityError::MalformedGitLocator);
     }
@@ -134,10 +184,11 @@ fn parse_host_and_port(value: &str) -> Result<(String, Option<CanonicalPort>), I
         }
         None => (value, None),
     };
-    Ok((validate_host(host)?, port))
+    validate_host(host)?;
+    Ok((host, port))
 }
 
-fn validate_host(value: &str) -> Result<String, IdentityError> {
+fn validate_host(value: &str) -> Result<(), IdentityError> {
     if value.is_empty()
         || value.starts_with('.')
         || value.ends_with('.')
@@ -152,7 +203,7 @@ fn validate_host(value: &str) -> Result<String, IdentityError> {
     {
         return Err(IdentityError::MalformedGitLocator);
     }
-    Ok(value.to_ascii_lowercase())
+    Ok(())
 }
 
 fn validate_ssh_user(value: &str) -> Result<(), IdentityError> {
@@ -166,7 +217,7 @@ fn validate_ssh_user(value: &str) -> Result<(), IdentityError> {
     Ok(())
 }
 
-pub(super) fn validate_repository_path(value: &str) -> Result<String, IdentityError> {
+pub(super) fn validate_repository_path(value: &str) -> Result<(), IdentityError> {
     if value.is_empty() || value.starts_with('/') || value.ends_with('/') {
         return Err(IdentityError::MalformedRepositoryPath);
     }
@@ -178,7 +229,7 @@ pub(super) fn validate_repository_path(value: &str) -> Result<String, IdentityEr
             return Err(IdentityError::MalformedRepositoryPath);
         }
     }
-    Ok(value.to_owned())
+    Ok(())
 }
 
 fn is_repository_path_byte(byte: u8) -> bool {

@@ -851,9 +851,7 @@ machine pm_validate_git_source(
     git_commit_hex: @[u8],
     offline: bool,
     out_arg_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_arg_count = 0;
     transition {
         offline -> |fgit|::GIT_ACQ_ERR_OFFLINE,
@@ -863,9 +861,7 @@ machine pm_validate_git_source(
     }
     machine build_args(
         out_arg_count: @mutable u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         mutable hargs: |fgit|::HardenedGitArgs;
         let ok: bool = |fgit|::build_hardened_git_args(@mutable hargs);
         transition ok {
@@ -896,9 +892,7 @@ machine pm_live_mutate_build(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8
-    terminates?
-{
+) -> u8 {
     reset_pm_live_txn_result(out);
     mutable git_arg_cnt: u64 = 0;
     let git_rc: u8 = match is_git {
@@ -941,9 +935,7 @@ machine pm_live_mutate_build(
         dep_name: @[u8],
         new_src_expr: @[u8],
         out: @mutable PmLiveTxnResult
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let edit_rc: u8 = match cmd_kind {
             1 -> |ebuild|::editable_build_install(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
             2 -> |ebuild|::editable_build_update(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
@@ -1072,9 +1064,7 @@ public machine pm_live_install(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8
-    terminates?
-{
+) -> u8 {
     pm_live_mutate_build(
         TXN_CMD_INSTALL,
         build_src,
@@ -1115,9 +1105,7 @@ public machine pm_live_update(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8
-    terminates?
-{
+) -> u8 {
     pm_live_mutate_build(
         TXN_CMD_UPDATE,
         build_src,
@@ -1151,9 +1139,7 @@ public machine pm_live_audit_details(
     custom_audit_mask: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmAuditDetailsOut
-) -> u8
-    terminates?
-{
+) -> u8 {
     reset_pm_audit_details_out(out);
     let git_bad: bool = is_git && |sec|::check_transport_locator(git_locator) != 0;
     transition git_bad {
@@ -1172,9 +1158,7 @@ public machine pm_live_audit_details(
         custom_audit_mask: u64,
         txn: @mutable |rev|::ReviewTxn,
         out: @mutable PmAuditDetailsOut
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         mutable view: |ebuild|::EditableBuildView;
         let _prc: u8 = |ebuild|::editable_build_project(build_src, build_len, @mutable view);
         |rev|::begin_review_txn(txn, custom_audit_mask);
@@ -1308,9 +1292,7 @@ public machine pm_live_discard_review(
     live_lock: @[u8],
     live_lock_len: u64,
     txn: @mutable |rev|::ReviewTxn
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable rec: JournalRecord;
     let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
     transition drc != 0 {
@@ -1325,9 +1307,7 @@ public machine pm_live_discard_review(
         live_lock: @[u8],
         live_lock_len: u64,
         txn: @mutable |rev|::ReviewTxn
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let rc: u8 = txn_discard_review(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len);
         transition rc == 0 {
             true -> {
