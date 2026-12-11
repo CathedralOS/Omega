@@ -1,5 +1,6 @@
 use affine_truth_bounds.omg as atb;
 use modular_normal_form.omg as mnf;
+use polynomial_normal_form.omg as pnf;
 
 public trait IntegerBoundsAndOpenTermsTests {
     machine run()
@@ -112,4 +113,54 @@ public machine test_modular_normal_form_and_cast_intervals()
     require_true(inter.non_empty && inter.lo == 0i64 && inter.hi == 127i64);
     let disjoint: |mnf|::IntervalResult = |mnf|::cast_interval_intersect(-10i64, -1i64, 0i64, 10i64);
     require_true(!disjoint.non_empty);
+}
+
+public machine test_polynomial_normal_form_product_merge_and_offset()
+    satisfies IntegerBoundsAndOpenTermsTests::run
+    crashes? Trap
+{
+    // Difference of squares: (x + y) * (x - y) == x^2 - y^2 (cross terms cancel!).
+    let x: |pnf|::PolyNormalForm = |pnf|::poly_atom(1u32, 0i64);
+    let y: |pnf|::PolyNormalForm = |pnf|::poly_atom(2u32, 0i64);
+    let x_plus_y: |pnf|::PolyResult = |pnf|::poly_merge(x, y, false, 0i64);
+    let x_minus_y: |pnf|::PolyResult = |pnf|::poly_merge(x, y, true, 0i64);
+    require_true(x_plus_y.status == |pnf|::POLY_OK && x_minus_y.status == |pnf|::POLY_OK);
+
+    let prod: |pnf|::PolyResult = |pnf|::poly_product(x_plus_y.form, x_minus_y.form, 0i64);
+    require_true(prod.status == |pnf|::POLY_OK && prod.form.len == 2u64);
+
+    let x2: |pnf|::PolyResult = |pnf|::poly_product(x, x, 0i64);
+    let y2: |pnf|::PolyResult = |pnf|::poly_product(y, y, 0i64);
+    let x2_minus_y2: |pnf|::PolyResult = |pnf|::poly_merge(x2.form, y2.form, true, 0i64);
+    let cd_zero: |pnf|::ConstDiffResult = |pnf|::poly_constant_difference(prod.form, x2_minus_y2.form);
+    require_true(cd_zero.is_constant && cd_zero.diff == 0i64);
+
+    // Subject offset positive twin: ((x + 3) + y) - y == x + 3 -> (var=1, offset=+3)
+    let c3: |pnf|::PolyNormalForm = |pnf|::poly_constant(3i64, 0i64);
+    let x_p3: |pnf|::PolyResult = |pnf|::poly_merge(x, c3, false, 0i64);
+    let x_p3_py: |pnf|::PolyResult = |pnf|::poly_merge(x_p3.form, y, false, 0i64);
+    let cancelled: |pnf|::PolyResult = |pnf|::poly_merge(x_p3_py.form, y, true, 0i64);
+    let off_ok: |pnf|::SubjectOffsetResult = |pnf|::poly_subject_offset(cancelled.form);
+    require_true(off_ok.found && off_ok.var_id == 1u32 && off_ok.offset == 3i64);
+
+    // Constant difference positive twin: (x + 3) - x == +3
+    let cd_3: |pnf|::ConstDiffResult = |pnf|::poly_constant_difference(cancelled.form, x);
+    require_true(cd_3.is_constant && cd_3.diff == 3i64);
+
+    // Negative twins for subject_offset and constant_difference:
+    // 1. x^2 + 3 is quadratic -> subject_offset returns false.
+    let x2_p3: |pnf|::PolyResult = |pnf|::poly_merge(x2.form, c3, false, 0i64);
+    require_true(!|pnf|::poly_subject_offset(x2_p3.form).found);
+    // 2. 2*x has coefficient 2 != 1 -> subject_offset returns false.
+    let two_x: |pnf|::PolyResult = |pnf|::poly_merge(x, x, false, 0i64);
+    require_true(!|pnf|::poly_subject_offset(two_x.form).found);
+    // 3. x + y vs x differs by non-constant y -> constant_difference returns is_constant=false.
+    require_true(!|pnf|::poly_constant_difference(x_plus_y.form, x).is_constant);
+
+    // Modular product mod 256: (x + 16) * (x + 16) == x^2 + 32x (256 vanishes mod 256!).
+    let c16: |pnf|::PolyNormalForm = |pnf|::poly_constant(16i64, 256i64);
+    let x_p16: |pnf|::PolyResult = |pnf|::poly_merge(x, c16, false, 256i64);
+    let sq_mod: |pnf|::PolyResult = |pnf|::poly_product(x_p16.form, x_p16.form, 256i64);
+    require_true(sq_mod.status == |pnf|::POLY_OK && sq_mod.form.len == 2u64);
+    require_true(sq_mod.form.terms[0u64].coeff == 32i64 && sq_mod.form.terms[1u64].coeff == 1i64);
 }

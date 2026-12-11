@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 
 use bignum::BigInt;
 use semantic_vocabulary::IntegerMathTerm;
@@ -11,25 +10,66 @@ use super::closed_integer::{
 
 const MAXIMUM_MONOMIALS: usize = 4_096;
 
-type Monomial = BTreeMap<IntegerMathTerm, u32>;
+/// Sorted `(atom, exponent)` pairs with strictly increasing atoms and nonzero
+/// exponents. Replaces `BTreeMap<IntegerMathTerm, u32>` with contiguous storage.
+type Monomial = Vec<(IntegerMathTerm, u32)>;
 
-type NormalForm = BTreeMap<Monomial, BigInt>;
+/// Sorted `(monomial, coefficient)` pairs with strictly increasing monomials
+/// and nonzero coefficients. Replaces `BTreeMap<Monomial, BigInt>` with
+/// contiguous storage and linear two-pointer merges.
+type NormalForm = Vec<(Monomial, BigInt)>;
 
 fn constant(value: BigInt) -> NormalForm {
     if value.is_zero() {
-        return NormalForm::new();
+        return Vec::new();
     }
-    let mut form = NormalForm::new();
-    form.insert(Monomial::new(), value);
-    form
+    vec![(Vec::new(), value)]
 }
 
 fn atom(term: &IntegerMathTerm) -> NormalForm {
-    let mut monomial = Monomial::new();
-    monomial.insert(term.clone(), 1);
-    let mut form = NormalForm::new();
-    form.insert(monomial, BigInt::from_u128(1));
-    form
+    vec![(vec![(term.clone(), 1)], BigInt::from_u128(1))]
+}
+
+fn multiply_monomials(
+    left: &Monomial,
+    right: &Monomial,
+) -> Result<Monomial, ClosedIntegerEvaluationError> {
+    if right.is_empty() {
+        return Ok(left.clone());
+    }
+    if left.is_empty() {
+        return Ok(right.clone());
+    }
+    let mut combined = Vec::with_capacity(left.len() + right.len());
+    let (mut li, mut ri) = (0, 0);
+    while li < left.len() && ri < right.len() {
+        match left[li].0.cmp(&right[ri].0) {
+            Ordering::Less => {
+                combined.push(left[li].clone());
+                li += 1;
+            }
+            Ordering::Greater => {
+                combined.push(right[ri].clone());
+                ri += 1;
+            }
+            Ordering::Equal => {
+                let exp = left[li]
+                    .1
+                    .checked_add(right[ri].1)
+                    .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
+                combined.push((left[li].0.clone(), exp));
+                li += 1;
+                ri += 1;
+            }
+        }
+    }
+    if li < left.len() {
+        combined.extend_from_slice(&left[li..]);
+    }
+    if ri < right.len() {
+        combined.extend_from_slice(&right[ri..]);
+    }
+    Ok(combined)
 }
 
 #[derive(Default)]
@@ -66,41 +106,61 @@ impl Normalizer {
     fn merge(
         &mut self,
         difference: &mut NormalForm,
-        mut added: NormalForm,
+        added: NormalForm,
         negate: bool,
     ) -> Result<(), ClosedIntegerEvaluationError> {
-        use std::collections::btree_map::Entry;
-
         if added.is_empty() {
             return Ok(());
         }
         self.charge(added.len())?;
-        if !negate && difference.len() < added.len() {
-            std::mem::swap(difference, &mut added);
+        if difference.is_empty() && !negate && self.modulus.is_none() {
+            *difference = added;
+            return Ok(());
         }
-        for (monomial, coefficient) in added {
-            let coefficient = if negate {
-                coefficient.negate()
-            } else {
-                coefficient
-            };
-            match difference.entry(monomial) {
-                Entry::Occupied(mut entry) => {
-                    let merged = self.coefficient(entry.get().add(&coefficient));
-                    if merged.is_zero() {
-                        entry.remove();
-                    } else {
-                        *entry.get_mut() = merged;
+        let left = std::mem::take(difference);
+        let mut out = Vec::with_capacity(left.len() + added.len());
+        let mut left_iter = left.into_iter().peekable();
+        let mut right_iter = added.into_iter().peekable();
+        loop {
+            match (left_iter.peek(), right_iter.peek()) {
+                (Some((lm, _)), Some((rm, _))) => match lm.cmp(rm) {
+                    Ordering::Less => out.push(left_iter.next().unwrap()),
+                    Ordering::Greater => {
+                        let (rm, rc) = right_iter.next().unwrap();
+                        let rc = if negate { rc.negate() } else { rc };
+                        let merged = self.coefficient(rc);
+                        if !merged.is_zero() {
+                            out.push((rm, merged));
+                        }
                     }
-                }
-                Entry::Vacant(entry) => {
-                    let merged = self.coefficient(coefficient);
-                    if !merged.is_zero() {
-                        entry.insert(merged);
+                    Ordering::Equal => {
+                        let (lm, lc) = left_iter.next().unwrap();
+                        let (_, rc) = right_iter.next().unwrap();
+                        let rc = if negate { rc.negate() } else { rc };
+                        let merged = self.coefficient(lc.add(&rc));
+                        if !merged.is_zero() {
+                            out.push((lm, merged));
+                        }
                     }
+                },
+                (Some(_), None) => {
+                    out.extend(left_iter);
+                    break;
                 }
+                (None, Some(_)) => {
+                    for (rm, rc) in right_iter {
+                        let rc = if negate { rc.negate() } else { rc };
+                        let merged = self.coefficient(rc);
+                        if !merged.is_zero() {
+                            out.push((rm, merged));
+                        }
+                    }
+                    break;
+                }
+                (None, None) => break,
             }
         }
+        *difference = out;
         Ok(())
     }
 
@@ -109,54 +169,45 @@ impl Normalizer {
         left: &NormalForm,
         right: &NormalForm,
     ) -> Result<NormalForm, ClosedIntegerEvaluationError> {
-        use std::collections::btree_map::Entry;
-
         if left.is_empty() || right.is_empty() {
-            return Ok(NormalForm::new());
+            return Ok(Vec::new());
         }
-        self.charge(
-            left.len()
-                .checked_mul(right.len())
-                .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?,
-        )?;
-        let mut result = NormalForm::new();
+        let pairs = left
+            .len()
+            .checked_mul(right.len())
+            .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
+        self.charge(pairs)?;
+        let mut terms = Vec::with_capacity(pairs);
         for (left_monomial, left_coefficient) in left {
             for (right_monomial, right_coefficient) in right {
                 let coefficient = self.coefficient(left_coefficient.mul(right_coefficient));
                 if coefficient.is_zero() {
                     continue;
                 }
-                let monomial = if right_monomial.is_empty() {
-                    left_monomial.clone()
-                } else if left_monomial.is_empty() {
-                    right_monomial.clone()
-                } else {
-                    let mut combined = left_monomial.clone();
-                    for (atom, exponent) in right_monomial {
-                        if let Some(existing) = combined.get_mut(atom) {
-                            *existing = existing
-                                .checked_add(*exponent)
-                                .ok_or(ClosedIntegerEvaluationError::ResourceLimitExceeded)?;
-                        } else {
-                            combined.insert(atom.clone(), *exponent);
-                        }
-                    }
-                    combined
-                };
-                match result.entry(monomial) {
-                    Entry::Occupied(mut entry) => {
-                        let merged = self.coefficient(entry.get().add(&coefficient));
-                        if merged.is_zero() {
-                            entry.remove();
-                        } else {
-                            *entry.get_mut() = merged;
-                        }
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(coefficient);
-                    }
-                }
+                let monomial = multiply_monomials(left_monomial, right_monomial)?;
+                terms.push((monomial, coefficient));
             }
+        }
+        if terms.len() <= 1 {
+            return Ok(terms);
+        }
+        terms.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut result: NormalForm = Vec::with_capacity(terms.len());
+        let mut iter = terms.into_iter();
+        let (mut cur_m, mut cur_c) = iter.next().unwrap();
+        for (m, c) in iter {
+            if m == cur_m {
+                cur_c = self.coefficient(cur_c.add(&c));
+            } else {
+                if !cur_c.is_zero() {
+                    result.push((cur_m, cur_c));
+                }
+                cur_m = m;
+                cur_c = c;
+            }
+        }
+        if !cur_c.is_zero() {
+            result.push((cur_m, cur_c));
         }
         Ok(result)
     }
@@ -223,13 +274,16 @@ pub fn integer_subject_offset(
         return None;
     }
     check_integer_math_term_size(term, term).ok()?;
-    let mut form = Normalizer::default().normalize(term).ok()?;
-    let offset = form.remove(&Monomial::new()).unwrap_or_else(BigInt::zero);
-    let (monomial, coefficient) = form.pop_first()?;
-    if !form.is_empty() || coefficient != BigInt::from_u64(1) || monomial.len() != 1 {
+    let form = Normalizer::default().normalize(term).ok()?;
+    let (offset, (monomial, coefficient)) = match form.as_slice() {
+        [(m0, c0), (m1, c1)] if m0.is_empty() => (c0.clone(), (m1, c1)),
+        [(m0, c0)] if !m0.is_empty() => (BigInt::zero(), (m0, c0)),
+        _ => return None,
+    };
+    if *coefficient != BigInt::from_u64(1) || monomial.len() != 1 {
         return None;
     }
-    let (IntegerMathTerm::MathValue { value, source_type }, 1) = monomial.first_key_value()? else {
+    let (IntegerMathTerm::MathValue { value, source_type }, 1) = &monomial[0] else {
         return None;
     };
     Some((*value, *source_type, offset))
@@ -261,11 +315,9 @@ pub(crate) fn constant_difference(
     let right = normalizer.normalize(right)?;
     let mut difference = left;
     normalizer.merge(&mut difference, right, true)?;
-    Ok(match difference.len() {
-        0 => Some(BigInt::zero()),
-        1 => difference
-            .pop_first()
-            .and_then(|(monomial, coefficient)| monomial.is_empty().then_some(coefficient)),
+    Ok(match difference.as_slice() {
+        [] => Some(BigInt::zero()),
+        [(monomial, coefficient)] if monomial.is_empty() => Some(coefficient.clone()),
         _ => None,
     })
 }
