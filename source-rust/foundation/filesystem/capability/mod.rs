@@ -605,7 +605,7 @@ pub mod fs {
         type Item = io::Result<DirEntry>;
 
         fn next(&mut self) -> Option<Self::Item> {
-            self.0.next().map(|res| res.map(DirEntry))
+            self.0.next().map(|entry_result| entry_result.map(DirEntry))
         }
     }
 
