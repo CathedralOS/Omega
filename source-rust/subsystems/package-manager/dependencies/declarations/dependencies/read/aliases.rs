@@ -2,6 +2,7 @@
 
 use super::ProjectedDependencies;
 use crate::declarations::{AliasName, PackageName};
+use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,8 +57,29 @@ pub(super) fn validate_alias_uniqueness(
     if authored_dependencies.len() <= 1 {
         return Ok(());
     }
+    if authored_dependencies.len() == 2 {
+        let first_alias = authored_dependencies[0]
+            .source
+            .explicit_alias()
+            .map_or_else(|| selected_package_names[0].as_str(), AliasName::as_str);
+        let second_alias = authored_dependencies[1]
+            .source
+            .explicit_alias()
+            .map_or_else(|| selected_package_names[1].as_str(), AliasName::as_str);
+        if first_alias == second_alias {
+            return Err(DependencyAliasError::DuplicateAlias {
+                alias: authored_dependencies[1]
+                    .source
+                    .resolved_alias(&selected_package_names[1]),
+                first_occurrence: 0,
+                conflicting_occurrence: 1,
+            });
+        }
+        return Ok(());
+    }
 
-    let mut aliases: Vec<(&str, usize)> = Vec::with_capacity(authored_dependencies.len());
+    let mut seen_unsorted: Option<HashMap<&str, usize>> = None;
+    let mut previous_alias: Option<(&str, usize)> = None;
     for (occurrence, (dependency, package_name)) in authored_dependencies
         .iter()
         .zip(selected_package_names)
@@ -67,15 +89,52 @@ pub(super) fn validate_alias_uniqueness(
             .source
             .explicit_alias()
             .map_or_else(|| package_name.as_str(), AliasName::as_str);
-        match aliases.binary_search_by(|(existing, _)| (*existing).cmp(alias_str)) {
-            Ok(pos) => {
+        if let Some(seen) = &mut seen_unsorted {
+            if let Some(&first_occurrence) = seen.get(alias_str) {
                 return Err(DependencyAliasError::DuplicateAlias {
                     alias: dependency.source.resolved_alias(package_name),
-                    first_occurrence: aliases[pos].1,
+                    first_occurrence,
                     conflicting_occurrence: occurrence,
                 });
             }
-            Err(insert_pos) => aliases.insert(insert_pos, (alias_str, occurrence)),
+            seen.insert(alias_str, occurrence);
+        } else if let Some((previous, first_occurrence)) = previous_alias {
+            match previous.cmp(alias_str) {
+                std::cmp::Ordering::Less => previous_alias = Some((alias_str, occurrence)),
+                std::cmp::Ordering::Equal => {
+                    return Err(DependencyAliasError::DuplicateAlias {
+                        alias: dependency.source.resolved_alias(package_name),
+                        first_occurrence,
+                        conflicting_occurrence: occurrence,
+                    });
+                }
+                std::cmp::Ordering::Greater => {
+                    let mut seen = HashMap::with_capacity(authored_dependencies.len());
+                    for (prior_occurrence, (prior_dependency, prior_name)) in authored_dependencies
+                        [..occurrence]
+                        .iter()
+                        .zip(&selected_package_names[..occurrence])
+                        .enumerate()
+                    {
+                        let prior_alias = prior_dependency
+                            .source
+                            .explicit_alias()
+                            .map_or_else(|| prior_name.as_str(), AliasName::as_str);
+                        seen.insert(prior_alias, prior_occurrence);
+                    }
+                    if let Some(&prior_first) = seen.get(alias_str) {
+                        return Err(DependencyAliasError::DuplicateAlias {
+                            alias: dependency.source.resolved_alias(package_name),
+                            first_occurrence: prior_first,
+                            conflicting_occurrence: occurrence,
+                        });
+                    }
+                    seen.insert(alias_str, occurrence);
+                    seen_unsorted = Some(seen);
+                }
+            }
+        } else {
+            previous_alias = Some((alias_str, occurrence));
         }
     }
     Ok(())
