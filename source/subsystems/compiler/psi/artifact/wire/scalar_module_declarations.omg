@@ -26,9 +26,7 @@ public machine read(
     identities: u64,
     machine: u64,
     parameters: @mutable [u32]
-) -> ScalarDeclarationResult
-    terminates?
-{
+) -> ScalarDeclarationResult {
     mutable graph: ScalarGraph;
     transition read_graph(bytes, first_table, identities, machine, parameters, @mutable graph) && graph.count == 1 && graph.call_count == 0 {
         true -> ScalarDeclarationResult::Located { layout: graph.rows[0].decl },
@@ -62,9 +60,7 @@ machine locate(
 machine prelude(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
-) -> bool
-    terminates?
-{
+) -> bool {
     // Proof, identity formation, scalar qualification and quotient catalogs.
     empty_lists(bytes, pos, 5) && empty_lists(bytes, pos, 2) && empty_lists(bytes, pos, 8) && empty_lists(bytes, pos, 3)
         // Folded-constant target and dependencies, scalar applications and their conditions.
@@ -77,9 +73,7 @@ machine checked_row(
     identities: u64,
     parameters: @mutable [u32],
     row: @mutable CheckedScalar
-) -> bool
-    terminates?
-{
+) -> bool {
     transition byte_is(bytes, pos, 2) {
         false -> false,
         true -> {
@@ -116,14 +110,15 @@ machine known_parameters(
     indices: @[u32],
     count: u64,
     used: u64,
-    i: u64
+    param_index: u64
 ) -> bool
-    terminates?
+    requires param_index <= used
+    terminates by used - param_index
 {
     transition {
-        i == used -> true,
-        i >= indices.length || !known(indices[i], count) -> false,
-        _ -> known_parameters(indices, count, used, i + 1)
+        param_index == used -> true,
+        param_index >= indices.length || !known(indices[param_index], count) -> false,
+        _ -> known_parameters(indices, count, used, param_index + 1)
     }
 }
 
@@ -159,7 +154,7 @@ machine empty_lists(
     pos: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool
-    terminates?
+    terminates by count
 {
     transition {
         count == 0 -> true,
@@ -174,9 +169,7 @@ machine callable_header(
     index: u32,
     callable: u32,
     name_start: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         // The proof declaration and its checked callable must agree.
         !count_is(bytes, pos, index) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> false,
@@ -184,7 +177,7 @@ machine callable_header(
         _ -> {
             let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
             transition {
-                !package.ok || !nonzero(bytes, package.start, package.end) -> false,
+                !package.ok || package.start > package.end || !nonzero(bytes, package.start, package.end) -> false,
                 // Product eligible, carries checked body, no type parameters.
                 !byte_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
                 !byte_is(bytes, pos, 1) -> false,
@@ -199,9 +192,7 @@ machine evaluation(
     pos: @mutable |cursor|::Cursor,
     name_start: u64,
     package: |cursor|::TakeRangeResult
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: pos.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
     pos.offset = rr.offset;
@@ -227,7 +218,7 @@ machine same(
     b: u64,
     left: u64
 ) -> bool
-    terminates?
+    terminates by left
 {
     transition {
         left == 0 -> true,
@@ -240,7 +231,8 @@ machine nonzero(
     at: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires at <= end
+    terminates by end - at
 {
     transition {
         at >= end || at >= bytes.length -> false,
@@ -252,9 +244,7 @@ machine nonzero(
 public machine complete_tail(
     bytes: @[u8],
     first: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first };
     // Target applications and native nominal layouts, boundary demands,
     // callbacks, interrupts, provider applications, task activations, package
@@ -269,9 +259,7 @@ public machine fixed_unsigned_widths(
     bytes: @[u8],
     count: u64,
     out: @mutable [u16]
-) -> bool
-    terminates?
-{
+) -> bool {
     fixed_unsigned_widths_at(bytes, 26, count, out)
 }
 
@@ -280,9 +268,7 @@ public machine fixed_unsigned_widths_at(
     identity_start: u64,
     count: u64,
     out: @mutable [u16]
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
     transition count <= out.length {
         true -> widths(bytes, @mutable rr, count, out, 0),
@@ -296,18 +282,14 @@ public machine scalar_types(
     identity_start: u64,
     count: u64,
     out: @mutable [|body|::ScalarType]
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable rr: |record|::WireReader = |record|::WireReader { offset: identity_start };
     count <= out.length && resolved_types(bytes, @mutable rr, count, out, 0)
 }
 
 machine scalar_identity(
     text: @[u8]
-) -> |body|::ScalarType
-    terminates?
-{
+) -> |body|::ScalarType {
     let boolean: [u8; 42] = "named(name(compiler-type\\(atom\\(bool\\)\\)))";
     let width: u16 = integer_width(text);
     transition {
@@ -327,9 +309,7 @@ data ReadScalarIdentity [copy] {
 machine read_scalar_identity(
     bytes: @[u8],
     rr: @mutable |record|::WireReader
-) -> ReadScalarIdentity
-    terminates?
-{
+) -> ReadScalarIdentity {
     let row: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
     transition row.status == |error|::CODEC_OK && row.start <= bytes.length && row.len <= bytes.length - row.start {
         true -> ReadScalarIdentity {
@@ -345,19 +325,20 @@ machine resolved_types(
     rr: @mutable |record|::WireReader,
     count: u64,
     out: @mutable [|body|::ScalarType],
-    i: u64
+    identity_index: u64
 ) -> bool
-    terminates?
+    requires identity_index <= count
+    terminates by count - identity_index
 {
     transition {
-        i == count -> true,
-        i >= out.length -> false,
+        identity_index == count -> true,
+        identity_index >= out.length -> false,
         _ -> {
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
             transition row.ok {
                 true -> {
-                    out[i] = row.scalar_type;
-                    resolved_types(bytes, rr, count, out, i + 1)
+                    out[identity_index] = row.scalar_type;
+                    resolved_types(bytes, rr, count, out, identity_index + 1)
                 },
                 _ -> false
             }
@@ -370,22 +351,23 @@ machine widths(
     rr: @mutable |record|::WireReader,
     count: u64,
     out: @mutable [u16],
-    i: u64
+    identity_index: u64
 ) -> bool
-    terminates?
+    requires identity_index <= count
+    terminates by count - identity_index
 {
     transition {
-        i == count -> true,
-        i >= out.length -> false,
+        identity_index == count -> true,
+        identity_index >= out.length -> false,
         _ -> {
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
             transition row.ok {
                 true -> {
-                    out[i] = match row.scalar_type.signed {
+                    out[identity_index] = match row.scalar_type.signed {
                         true -> 0,
                         _ -> row.scalar_type.width
                     };
-                    widths(bytes, rr, count, out, i + 1)
+                    widths(bytes, rr, count, out, identity_index + 1)
                 },
                 _ -> false
             }
@@ -395,9 +377,7 @@ machine widths(
 
 machine integer_width(
     text: @[u8]
-) -> u16
-    terminates?
-{
+) -> u16 {
     let prefix: [u8; 32] = "named(name(compiler-type\\(atom\\(";
     let suffix: [u8; 6] = "\\)\\)))";
     transition {
@@ -421,14 +401,15 @@ machine piece(
     text: @[u8],
     at: u64,
     pattern: @[u8],
-    i: u64
+    pattern_index: u64
 ) -> bool
-    terminates?
+    requires pattern_index <= pattern.length
+    terminates by pattern.length - pattern_index
 {
     transition {
-        i == pattern.length -> true,
-        at >= text.length || i >= pattern.length || text[at] != pattern[i] -> false,
-        _ -> piece(text, at + 1, pattern, i + 1)
+        pattern_index == pattern.length -> true,
+        at >= text.length || text[at] != pattern[pattern_index] -> false,
+        _ -> piece(text, at + 1, pattern, pattern_index + 1)
     }
 }
 
@@ -436,9 +417,7 @@ machine pure_envelope(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     machine: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     byte_is(bytes, pos, 1) && id_is(bytes, pos, machine) && empty_lists(bytes, pos, 2) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(
         bytes,
         pos,
@@ -468,18 +447,19 @@ machine name_positions(
     pos: @mutable |cursor|::Cursor,
     count: u64,
     offsets: @mutable [u64],
-    i: u64
+    identity_index: u64
 ) -> bool
-    terminates?
+    requires identity_index <= count
+    terminates by count - identity_index
 {
     transition {
-        i == count -> true,
-        i >= offsets.length -> false,
+        identity_index == count -> true,
+        identity_index >= offsets.length -> false,
         _ -> {
-            offsets[i] = pos.offset;
+            offsets[identity_index] = pos.offset;
             let len: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
             transition len.ok && |cursor|::cursor_take(bytes, pos, len.value as u64).ok {
-                true -> name_positions(bytes, pos, count, offsets, i + 1),
+                true -> name_positions(bytes, pos, count, offsets, identity_index + 1),
                 _ -> false
             }
         }
@@ -493,9 +473,7 @@ public machine read_graph(
     entry: u64,
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
-) -> bool
-    terminates?
-{
+) -> bool {
     entry != 0 && decode_graph(bytes, 26, first_table, identities, parameters, graph) && machine_index(graph, entry) != graph.count
 }
 
@@ -506,9 +484,7 @@ public machine decode_graph(
     identities: u64,
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     mutable strings: |cursor|::Cursor = |cursor|::Cursor { offset: identity_start };
     mutable offsets: [u64; 4096];
@@ -556,22 +532,23 @@ machine declarations(
     parameters: @mutable [u32],
     graph: @mutable ScalarGraph,
     declared: @mutable [bool],
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length -> false,
         _ -> {
             mutable row: CheckedScalar;
             transition checked_row(bytes, p, identities, parameters, @mutable row) && (row.callable as u64) < declared.length && !declared[row.callable as u64] {
                 false -> false,
                 true -> {
                     declared[row.callable as u64] = true;
-                    graph.rows[i].decl = locate(row, 0, 0);
-                    graph.rows[i].callable = row.callable;
-                    declarations(bytes, p, identities, parameters, graph, declared, i + 1)
+                    graph.rows[row_index].decl = locate(row, 0, 0);
+                    graph.rows[row_index].callable = row.callable;
+                    declarations(bytes, p, identities, parameters, graph, declared, row_index + 1)
                 }
             }
         }
@@ -583,17 +560,18 @@ machine headers(
     p: @mutable |cursor|::Cursor,
     graph: @ScalarGraph,
     offsets: @[u64],
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length -> false,
         _ -> {
-            let c: u32 = graph.rows[i].callable;
-            transition (c as u64) < offsets.length && callable_header(bytes, p, (i + 1) as u32, c, offsets[c as u64]) {
-                true -> headers(bytes, p, graph, offsets, i + 1),
+            let c: u32 = graph.rows[row_index].callable;
+            transition (c as u64) < offsets.length && callable_header(bytes, p, (row_index + 1) as u32, c, offsets[c as u64]) {
+                true -> headers(bytes, p, graph, offsets, row_index + 1),
                 _ -> false
             }
         }
@@ -604,20 +582,21 @@ machine associations(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length || !count_is(bytes, p, (i + 1) as u32) || !byte_is(bytes, p, 1) -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length || !count_is(bytes, p, (row_index + 1) as u32) || !byte_is(bytes, p, 1) -> false,
         _ -> {
             let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-            graph.rows[i].decl.
+            graph.rows[row_index].decl.
             machine = id.value;
             // Named envelope and terminal body vectors use MachineId minus one as their coordinate.
-            transition id.ok && id.value == i + 1 {
-                true -> associations(bytes, p, graph, i + 1),
+            transition id.ok && id.value == row_index + 1 {
+                true -> associations(bytes, p, graph, row_index + 1),
                 _ -> false
             }
         }
@@ -639,16 +618,17 @@ machine plans(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     count: u64,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= count
+    terminates by count - row_index
 {
     transition {
-        i == count -> true,
-        i >= 128 -> false,
+        row_index == count -> true,
+        row_index >= 128 -> false,
         _ -> {
-            transition count_is(bytes, p, (i + 1) as u32) && empty_lists(bytes, p, 3) && byte_is(bytes, p, 1) {
-                true -> plans(bytes, p, count, i + 1),
+            transition count_is(bytes, p, (row_index + 1) as u32) && empty_lists(bytes, p, 3) && byte_is(bytes, p, 1) {
+                true -> plans(bytes, p, count, row_index + 1),
                 _ -> false
             }
         }
@@ -659,16 +639,17 @@ machine ordinals(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     count: u64,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= count
+    terminates by count - row_index
 {
     transition {
-        i == count -> true,
-        i >= 128 -> false,
+        row_index == count -> true,
+        row_index >= 128 -> false,
         _ -> {
-            transition count_is(bytes, p, (i + 1) as u32) {
-                true -> ordinals(bytes, p, count, i + 1),
+            transition count_is(bytes, p, (row_index + 1) as u32) {
+                true -> ordinals(bytes, p, count, row_index + 1),
                 _ -> false
             }
         }
@@ -679,13 +660,14 @@ machine summaries(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length || !count_is(bytes, p, (i + 1) as u32) -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length || !count_is(bytes, p, (row_index + 1) as u32) -> false,
         _ -> {
             let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             let first: u64 = graph.call_count;
@@ -693,11 +675,11 @@ machine summaries(
             transition {
                 !n.ok || first > graph.sites.length || count > graph.sites.length - first -> false,
                 _ -> {
-                    graph.rows[i].first_call = first;
-                    graph.rows[i].call_count = count;
+                    graph.rows[row_index].first_call = first;
+                    graph.rows[row_index].call_count = count;
                     graph.call_count = first + count;
-                    transition summary_calls(bytes, p, graph, i, first, first + count) && count_is(bytes, p, 0) {
-                        true -> summaries(bytes, p, graph, i + 1),
+                    transition summary_calls(bytes, p, graph, row_index, first, first + count) && count_is(bytes, p, 0) {
+                        true -> summaries(bytes, p, graph, row_index + 1),
                         _ -> false
                     }
                 }
@@ -711,14 +693,15 @@ machine summary_calls(
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
     owner: u64,
-    at: u64,
+    site_index: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires site_index <= end
+    terminates by end - site_index
 {
     transition {
-        at == end -> true,
-        at >= graph.sites.length || !count_is(bytes, p, 0) -> false,
+        site_index == end -> true,
+        site_index >= graph.sites.length || !count_is(bytes, p, 0) -> false,
         _ -> {
             let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             let ordinal: u64 = target.value as u64;
@@ -726,9 +709,9 @@ machine summary_calls(
                 !target.ok || ordinal == 0 || (ordinal - 1) == owner || ordinal > graph.count || ordinal > graph.rows.length || !empty_lists(bytes, p, 3) ->
                     false,
                 _ -> {
-                    graph.sites[at].callee = graph.rows[ordinal - 1].decl.
+                    graph.sites[site_index].callee = graph.rows[ordinal - 1].decl.
                     machine;
-                    summary_calls(bytes, p, graph, owner, at + 1, end)
+                    summary_calls(bytes, p, graph, owner, site_index + 1, end)
                 }
             }
         }
@@ -739,18 +722,19 @@ machine behaviors(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length -> false,
         _ -> {
-            let row: GraphMachine = graph.rows[i];
+            let row: GraphMachine = graph.rows[row_index];
             transition row.first_call <= graph.sites.length && row.call_count <= graph.sites.length - row.first_call && id_is(bytes, p, row.decl.machine)
                     && count_is(bytes, p, row.call_count as u32) && invocation_rows(bytes, p, graph, row.first_call, row.first_call + row.call_count, 0) {
-                true -> behaviors(bytes, p, graph, i + 1),
+                true -> behaviors(bytes, p, graph, row_index + 1),
                 _ -> false
             }
         }
@@ -761,25 +745,26 @@ machine invocation_rows(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @mutable ScalarGraph,
-    i: u64,
+    site_index: u64,
     end: u64,
     previous: u64
 ) -> bool
-    terminates?
+    requires site_index <= end
+    terminates by end - site_index
 {
     transition {
-        i == end -> true,
-        i >= graph.sites.length || !byte_is(bytes, p, 0) -> false,
+        site_index == end -> true,
+        site_index >= graph.sites.length || !byte_is(bytes, p, 0) -> false,
         _ -> {
             let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
             transition !block.ok || block.value == 0 || !byte_is(bytes, p, 0) {
                 true -> false,
                 _ -> {
                     let operation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, p);
-                    graph.sites[i].block = block.value;
-                    graph.sites[i].operation = operation.value;
-                    transition operation.ok && operation.value > previous && id_is(bytes, p, graph.sites[i].callee) {
-                        true -> invocation_rows(bytes, p, graph, i + 1, end, operation.value),
+                    graph.sites[site_index].block = block.value;
+                    graph.sites[site_index].operation = operation.value;
+                    transition operation.ok && operation.value > previous && id_is(bytes, p, graph.sites[site_index].callee) {
+                        true -> invocation_rows(bytes, p, graph, site_index + 1, end, operation.value),
                         _ -> false
                     }
                 }
@@ -792,16 +777,17 @@ machine envelopes(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
     graph: @ScalarGraph,
-    i: u64
+    row_index: u64
 ) -> bool
-    terminates?
+    requires row_index <= graph.count
+    terminates by graph.count - row_index
 {
     transition {
-        i == graph.count -> true,
-        i >= graph.rows.length -> false,
+        row_index == graph.count -> true,
+        row_index >= graph.rows.length -> false,
         _ -> {
-            transition pure_envelope(bytes, p, graph.rows[i].decl.machine) {
-                true -> envelopes(bytes, p, graph, i + 1),
+            transition pure_envelope(bytes, p, graph.rows[row_index].decl.machine) {
+                true -> envelopes(bytes, p, graph, row_index + 1),
                 _ -> false
             }
         }

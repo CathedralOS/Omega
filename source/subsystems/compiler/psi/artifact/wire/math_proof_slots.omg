@@ -126,7 +126,7 @@ machine mp_fnv1a(
 ) -> u64
     requires i <= data.length
     reaches none
-    terminates?
+    terminates by data.length - i
 {
     transition i < data.length {
         true -> {
@@ -141,7 +141,6 @@ public machine mp_interner_reset(
     tbl: @mutable MpTermRowInterner
 )
     reaches none
-    terminates?
 {
     tbl.row_bytes_len = 0u64;
     tbl.row_offsets[0u64] = 0u32;
@@ -155,7 +154,7 @@ machine mp_interner_clear_buckets(
 )
     requires i <= MP_BUCKETS
     reaches none
-    terminates?
+    terminates by MP_BUCKETS - i
 {
     transition i < MP_BUCKETS {
         true -> {
@@ -175,7 +174,7 @@ machine mp_bytes_eq(
 ) -> bool
     requires start <= MP_MAX_BYTES && needle.length <= MP_MAX_BYTES && start + needle.length <= slab.length && i <= needle.length
     reaches none
-    terminates?
+    terminates by needle.length - i
 {
     transition i < needle.length {
         true -> {
@@ -196,7 +195,7 @@ machine mp_copy_bytes(
 )
     requires start <= MP_MAX_BYTES && src.length <= MP_MAX_BYTES && start + src.length <= dst.length && i <= src.length
     reaches none
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -217,7 +216,7 @@ machine mp_probe_chain(
 ) -> u32
     requires steps <= MP_MAX_ITEMS && tbl.row_bytes_len <= MP_MAX_BYTES && row.length <= MP_MAX_BYTES
     reaches none
-    terminates?
+    terminates by MP_MAX_ITEMS - steps
 {
     transition cur == MP_NONE || steps >= MP_MAX_ITEMS {
         true -> MP_NONE,
@@ -253,7 +252,6 @@ public machine mp_intern_term_row(
     row: @[u8]
 ) -> u32
     reaches none
-    terminates?
 {
     transition tbl.count > MP_MAX_ITEMS || tbl.row_bytes_len > MP_MAX_BYTES || row.length > MP_MAX_BYTES {
         true -> MP_NONE,
@@ -478,7 +476,7 @@ machine mp_validate_id_tail(
 ) -> u8
     requires i <= entries.length && sorted_len <= scratch_sorted.length
     reaches none
-    terminates?
+    terminates by entries.length - i
 {
     transition i < entries.length {
         true -> {
@@ -508,7 +506,6 @@ public machine mp_validate_identity_table(
     scratch: @mutable MpSlotScratch
 ) -> u8
     reaches none
-    terminates?
 {
     transition entries.length == 0u64 || entries.length > MP_MAX_ITEMS {
         true -> MP_ERR_IDENTITY_TABLE,
@@ -527,7 +524,6 @@ machine mp_slot_key_cmp(
     b: MpSlotRecord
 ) -> i8
     reaches none
-    terminates?
 {
     transition a.k0 != b.k0 {
         true -> {
@@ -685,7 +681,7 @@ machine mp_check_carriers(
         && ids_len <= ids_buf.length
         && texts_len <= texts_buf.length
     reaches none
-    terminates?
+    terminates by m.carriers_len - i
 {
     transition i < m.carriers_len {
         true -> {
@@ -733,7 +729,7 @@ machine mp_count_block_target(
 ) -> u64
     requires b_start <= b_end && b_end <= MP_MAX_ITEMS && i <= b_end && hits <= MP_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by b_end - i
 {
     transition i < b_end {
         true -> {
@@ -755,7 +751,7 @@ machine mp_find_block_sig(
 ) -> u64
     requires i <= b_end && b_end <= MP_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by b_end - i
 {
     transition i < b_end {
         true -> {
@@ -780,7 +776,7 @@ machine mp_collect_ops(
     requires i <= end && end <= MP_MAX_ITEMS && out_len <= out.length
     ensures result <= MP_ERR_LEN
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -838,7 +834,6 @@ machine mp_collect_edge_slot(
     requires b_start <= b_end && b_end <= MP_MAX_ITEMS && out_len <= out.length
     ensures result <= MP_ERR_LEN
     reaches none
-    terminates?
 {
     let hits: u64 = mp_count_block_target(m, b_start, b_end, target_id, b_start, 0u64);
     transition hits != 1u64 {
@@ -896,7 +891,7 @@ machine mp_collect_blocks(
     requires m.ops_len <= MP_MAX_ITEMS && b_start <= b_end && b_end <= MP_MAX_ITEMS && i <= b_end && bid_len <= bid_buf.length && out_len <= out.length
     ensures result <= MP_ERR_LEN
     reaches none
-    terminates?
+    terminates by b_end - i
 {
     transition i < b_end {
         true -> {
@@ -1013,7 +1008,7 @@ machine mp_collect_machines(
         && out_len <= out.length
     ensures result <= MP_ERR_LEN
     reaches none
-    terminates?
+    terminates by m.machines_len - i
 {
     transition i < m.machines_len {
         true -> {
@@ -1052,7 +1047,7 @@ machine mp_clear_matched(
 )
     requires i <= MP_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by MP_MAX_ITEMS - i
 {
     transition i < MP_MAX_ITEMS {
         true -> {
@@ -1069,7 +1064,6 @@ machine mp_bind_slot_pair(
     b: MpSlotRecord
 ) -> bool
     reaches none
-    terminates?
 {
     a.target_machine == b.target_machine && a.target_block == b.target_block && a.owner_decl_hash == b.owner_decl_hash && a.callee_decl_hash == b.callee_decl_hash
         && a.owner_formals_sig == b.owner_formals_sig && a.callee_formals_sig == b.callee_formals_sig && a.block_formals_sig == b.block_formals_sig
@@ -1084,7 +1078,7 @@ machine mp_bind_all_slots(
 ) -> u8
     requires n <= MP_MAX_ITEMS && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -1114,7 +1108,6 @@ public machine mp_collect_and_bind_modules(
     scratch: @mutable MpSlotScratch
 ) -> u8
     reaches none
-    terminates?
 {
     transition actual.identities_len > MP_MAX_ITEMS || actual.carriers_len > MP_MAX_ITEMS || actual.machines_len > 16u64 || actual.blocks_len > MP_MAX_ITEMS
             || actual.ops_len > MP_MAX_ITEMS || expected.identities_len > MP_MAX_ITEMS || expected.carriers_len > MP_MAX_ITEMS || expected.machines_len > 16u64

@@ -11,8 +11,7 @@ use verification.omg as ver;
 
 public trait PsiArtifactWireTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -521,7 +520,6 @@ machine same_prefix(
 public machine test_scalar_type_identity_and_trailing_catalogs()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
-    terminates?
 {
     let boolean: [u8; 46] = "\x2A\0\0\0named(name(compiler-type\\(atom\\(bool\\)\\)))";
     mutable retained: [|scalar_values|::ScalarType; 1];

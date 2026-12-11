@@ -178,7 +178,6 @@ machine tl_is_pow2(
     v: u64
 ) -> bool
     reaches none
-    terminates?
 {
     v != 0u64 && ((v & (v - 1u64)) == 0u64)
 }
@@ -189,7 +188,6 @@ machine tl_id_valid(
 ) -> bool
     requires m.identities_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
 {
     transition id > 0u32 && ((id as u64) <= m.identities_len) {
         true -> m.identities_valid[(id as u64) - 1u64],
@@ -310,7 +308,6 @@ machine tl_insert_key(
 ) -> u8
     requires scratch.keys_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
 {
     let n: u64 = scratch.keys_len;
     let pos: u64 = tl_u64_lb(@scratch.keys[..], 0u64, n, key);
@@ -353,7 +350,7 @@ machine tl_find_type(
     requires m.types_len <= TL_MAX_ITEMS && i <= m.types_len
     ensures result <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by m.types_len - i
 {
     transition i < m.types_len {
         true -> {
@@ -381,7 +378,7 @@ machine tl_fields_match(
         && sem_start + len <= TL_MAX_ITEMS
         && i <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -418,7 +415,7 @@ machine tl_collect_live_indices(
         && out_len <= i
     ensures result <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -444,7 +441,7 @@ machine tl_u64_strictly_inc(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -467,7 +464,7 @@ machine tl_u32_strictly_inc(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -489,7 +486,7 @@ machine tl_u64_slice_contains(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -509,7 +506,7 @@ machine tl_scope_has_numbered(
 ) -> bool
     requires i <= end && end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -531,7 +528,7 @@ machine tl_scope_check_numbered_order(
 ) -> bool
     requires i <= end && end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -555,7 +552,7 @@ machine tl_scope_retired_conflict(
 ) -> bool
     requires in_start <= in_end && in_end <= TL_MAX_ITEMS && ret_start <= ret_end && ret_end <= TL_MAX_ITEMS && i <= in_end
     reaches none
-    terminates?
+    terminates by in_end - i
 {
     transition i < in_end {
         true -> {
@@ -579,7 +576,7 @@ machine tl_find_live_field(
     requires live_len <= TL_MAX_ITEMS && i <= live_len
     ensures result <= live_len
     reaches none
-    terminates?
+    terminates by live_len - i
 {
     transition i < live_len {
         true -> {
@@ -615,7 +612,7 @@ machine tl_validate_scope_fields(
         && ordinal <= in_len
         && scratch.keys_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by in_len - ordinal
 {
     transition ordinal < in_len {
         true -> {
@@ -692,7 +689,6 @@ machine tl_validate_scope(
         && ret_end <= TL_MAX_ITEMS
         && scratch.keys_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
 {
     let live_len: u64 = tl_collect_live_indices(m, scratch, rep_start, sem_start, 0u64, fields_len, 0u64);
     scratch.live_len = live_len;
@@ -727,7 +723,7 @@ machine tl_check_stored_match_live(
 ) -> bool
     requires stored_start <= TL_MAX_ITEMS && live_len <= TL_MAX_ITEMS && stored_start + live_len <= TL_MAX_ITEMS && i <= live_len
     reaches none
-    terminates?
+    terminates by live_len - i
 {
     transition i < live_len {
         true -> {
@@ -753,7 +749,7 @@ machine tl_cases_has_numbered(
 ) -> bool
     requires i <= end && end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -775,7 +771,7 @@ machine tl_cases_check_numbered_order(
 ) -> bool
     requires i <= end && end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -816,7 +812,7 @@ machine tl_check_tagged_cases(
         && m.schema_fields_len <= TL_MAX_ITEMS
         && m.retired_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by cases_len - pos
 {
     transition pos < cases_len {
         true -> {
@@ -903,7 +899,7 @@ machine tl_check_overlay_in_stored(
 ) -> bool
     requires stored_start <= stored_end && stored_end <= TL_MAX_ITEMS && ov_i <= ov_end && ov_end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by ov_end - ov_i
 {
     transition ov_i < ov_end {
         true -> {
@@ -932,7 +928,7 @@ machine tl_check_target_inputs_order(
 ) -> bool
     requires i <= end && end <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -974,7 +970,7 @@ machine tl_check_realizations(
         && ((sem.fields_start as u64) + (sem.fields_len as u64) <= TL_MAX_ITEMS)
         && rec.fields_len == sem.fields_len
     reaches none
-    terminates?
+    terminates by count - i
 {
     transition i < count {
         true -> {
@@ -1146,7 +1142,7 @@ machine tl_has_matching_app(
 ) -> bool
     requires m.apps_len <= 16u64 && i <= m.apps_len
     reaches none
-    terminates?
+    terminates by m.apps_len - i
 {
     transition i < m.apps_len {
         true -> {
@@ -1166,7 +1162,7 @@ machine tl_check_orphans(
 ) -> u8
     requires m.types_len <= TL_MAX_ITEMS && m.apps_len <= 16u64 && i <= m.types_len
     reaches none
-    terminates?
+    terminates by m.types_len - i
 {
     transition i < m.types_len {
         true -> {
@@ -1207,7 +1203,7 @@ machine tl_check_apps(
         && i <= m.apps_len
         && scratch.records_len <= TL_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by m.apps_len - i
 {
     transition i < m.apps_len {
         true -> {
@@ -1338,7 +1334,6 @@ public machine tl_validate_module(
     scratch: @mutable TargetLayoutsScratch
 ) -> u8
     reaches none
-    terminates?
 {
     transition m.identities_len > TL_MAX_ITEMS || m.types_len > TL_MAX_ITEMS || m.fields_len > TL_MAX_ITEMS || m.cases_len > TL_MAX_ITEMS || m.apps_len > 16u64
             || m.target_inputs_len > TL_MAX_ITEMS || m.realizations_len > TL_MAX_ITEMS || m.schema_fields_len > TL_MAX_ITEMS || m.retired_len > TL_MAX_ITEMS

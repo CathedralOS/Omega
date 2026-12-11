@@ -167,7 +167,6 @@ public machine ps_zero_scratch(
     scratch: @mutable ProofScopeScratch
 )
     reaches none
-    terminates?
 {
     ps_zero_loop(scratch, 0u64)
 }
@@ -178,7 +177,7 @@ machine ps_zero_loop(
 )
     requires i <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by PS_MAX_ITEMS - i
 {
     transition i < PS_MAX_ITEMS {
         true -> {
@@ -199,7 +198,6 @@ machine ps_decl_valid(
 ) -> bool
     requires m.decls_len <= PS_MAX_ITEMS
     reaches none
-    terminates?
 {
     id > 0u32 && ((id as u64) <= m.decls_len)
 }
@@ -211,7 +209,6 @@ machine ps_decl_slot(
     requires m.decls_len <= PS_MAX_ITEMS
     ensures result <= PS_MAX_ITEMS
     reaches none
-    terminates?
 {
     transition id > 0u32 && ((id as u64) <= m.decls_len) {
         true -> (id as u64) - 1u64,
@@ -225,7 +222,6 @@ machine ps_text_valid(
 ) -> bool
     requires m.identity_len <= PS_MAX_ITEMS
     reaches none
-    terminates?
 {
     transition id > 0u32 && ((id as u64) <= m.identity_len) {
         true -> m.identity_nonempty[(id as u64) - 1u64],
@@ -239,7 +235,7 @@ machine ps_check_decls(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.identity_len <= PS_MAX_ITEMS && i <= m.decls_len
     reaches none
-    terminates?
+    terminates by m.decls_len - i
 {
     transition i < m.decls_len {
         true -> {
@@ -284,7 +280,7 @@ machine ps_check_sync_targets(
 ) -> u8
     requires m.identity_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -314,7 +310,7 @@ machine ps_check_headers(
         && m.sync_targets_len <= PS_MAX_ITEMS
         && i <= m.headers_len
     reaches none
-    terminates?
+    terminates by m.headers_len - i
 {
     transition i < m.headers_len {
         true -> {
@@ -393,7 +389,7 @@ machine ps_check_pending_eval(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.pending_eval_len <= PS_MAX_ITEMS && i <= m.pending_eval_len
     reaches none
-    terminates?
+    terminates by m.pending_eval_len - i
 {
     transition i < m.pending_eval_len {
         true -> {
@@ -415,7 +411,7 @@ machine ps_slice_contains_u32(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -436,7 +432,7 @@ machine ps_slice_all_distinct_inner(
 ) -> bool
     requires i < end && j <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - j
 {
     transition j < end {
         true -> {
@@ -456,7 +452,7 @@ machine ps_slice_all_distinct_u32(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -477,7 +473,7 @@ machine ps_find_call_summary(
     requires m.graph_machines_len <= PS_MAX_ITEMS && i <= m.graph_machines_len
     ensures result >= i, result <= m.graph_machines_len
     reaches none
-    terminates?
+    terminates by m.graph_machines_len - i
 {
     transition i < m.graph_machines_len {
         true -> {
@@ -497,7 +493,7 @@ machine ps_resolve_callee_machine(
 ) -> u32
     requires m.plan_machines_len <= PS_MAX_ITEMS && m.plan_symbols_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
     reaches none
-    terminates?
+    terminates by m.plan_machines_len - i
 {
     transition i < m.plan_machines_len {
         true -> {
@@ -525,7 +521,7 @@ machine ps_mark_rec_members(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -565,7 +561,7 @@ machine ps_check_rec_calls(
         && i <= end
         && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -627,7 +623,7 @@ machine ps_check_rec_components(
         && m.graph_calls_len <= PS_MAX_ITEMS
         && i <= m.rec_components_len
     reaches none
-    terminates?
+    terminates by m.rec_components_len - i
 {
     transition i < m.rec_components_len {
         true -> {
@@ -722,7 +718,7 @@ machine ps_check_callables(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.callables_len <= PS_MAX_ITEMS && i <= m.callables_len
     reaches none
-    terminates?
+    terminates by m.callables_len - i
 {
     transition i < m.callables_len {
         true -> {
@@ -789,7 +785,7 @@ machine ps_check_decl_list(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && n <= arr.length && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -809,7 +805,7 @@ machine ps_seed_machine_owners(
 )
     requires m.decls_len <= PS_MAX_ITEMS && m.plan_machines_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
     reaches none
-    terminates?
+    terminates by m.plan_machines_len - i
 {
     transition i < m.plan_machines_len {
         true -> {
@@ -839,7 +835,7 @@ machine ps_claim_machine_states(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && i <= end && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -870,7 +866,7 @@ machine ps_check_plan_machines(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.plan_machines_len <= PS_MAX_ITEMS && m.plan_symbols_len <= PS_MAX_ITEMS && i <= m.plan_machines_len
     reaches none
-    terminates?
+    terminates by m.plan_machines_len - i
 {
     transition i < m.plan_machines_len {
         true -> {
@@ -923,7 +919,7 @@ machine ps_check_providers(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.plan_providers_len <= PS_MAX_ITEMS && i <= m.plan_providers_len
     reaches none
-    terminates?
+    terminates by m.plan_providers_len - i
 {
     transition i < m.plan_providers_len {
         true -> {
@@ -944,7 +940,7 @@ machine ps_check_summaries(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.graph_machines_len <= PS_MAX_ITEMS && i <= m.graph_machines_len
     reaches none
-    terminates?
+    terminates by m.graph_machines_len - i
 {
     transition i < m.graph_machines_len {
         true -> {
@@ -977,7 +973,7 @@ machine ps_binding_params_distinct_inner(
 ) -> bool
     requires i < end && j <= end && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - j
 {
     transition j < end {
         true -> {
@@ -997,7 +993,7 @@ machine ps_binding_params_distinct(
 ) -> bool
     requires i <= end && end <= PS_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -1016,7 +1012,7 @@ machine ps_check_graph_calls(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.graph_calls_len <= PS_MAX_ITEMS && m.graph_bindings_len <= PS_MAX_ITEMS && i <= m.graph_calls_len
     reaches none
-    terminates?
+    terminates by m.graph_calls_len - i
 {
     transition i < m.graph_calls_len {
         true -> {
@@ -1052,7 +1048,7 @@ machine ps_check_graph_bindings(
 ) -> u8
     requires m.decls_len <= PS_MAX_ITEMS && m.graph_bindings_len <= PS_MAX_ITEMS && i <= m.graph_bindings_len
     reaches none
-    terminates?
+    terminates by m.graph_bindings_len - i
 {
     transition i < m.graph_bindings_len {
         true -> {
@@ -1083,7 +1079,6 @@ public machine ps_validate_scope(
     scratch: @mutable ProofScopeScratch
 ) -> u8
     reaches none
-    terminates?
 {
     transition m.identity_len > PS_MAX_ITEMS || m.decls_len > PS_MAX_ITEMS || m.headers_len > PS_MAX_ITEMS || m.sync_targets_len > PS_MAX_ITEMS
             || m.pending_eval_len > PS_MAX_ITEMS || m.rec_components_len > 16u64 || m.rec_members_len > PS_MAX_ITEMS || m.rec_calls_len > PS_MAX_ITEMS
