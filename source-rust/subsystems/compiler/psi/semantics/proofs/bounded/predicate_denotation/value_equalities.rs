@@ -769,74 +769,92 @@ fn mathematical_cow<'a>(
         }
         IntegerMathTerm::IntegerLiteral(_) => Cow::Borrowed(original),
         IntegerMathTerm::Add(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_left = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let rewritten_right = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_left, &rewritten_right),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::Add(
-                    Box::new(l.into_owned()),
-                    Box::new(r.into_owned()),
+                    Box::new(rewritten_left.into_owned()),
+                    Box::new(rewritten_right.into_owned()),
                 ))
             }
         }
         IntegerMathTerm::Subtract(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_left = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let rewritten_right = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_left, &rewritten_right),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::Subtract(
-                    Box::new(l.into_owned()),
-                    Box::new(r.into_owned()),
+                    Box::new(rewritten_left.into_owned()),
+                    Box::new(rewritten_right.into_owned()),
                 ))
             }
         }
         IntegerMathTerm::Multiply(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_left = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let rewritten_right = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_left, &rewritten_right),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::Multiply(
-                    Box::new(l.into_owned()),
-                    Box::new(r.into_owned()),
+                    Box::new(rewritten_left.into_owned()),
+                    Box::new(rewritten_right.into_owned()),
                 ))
             }
         }
         IntegerMathTerm::ShiftLeft { value, count } => {
-            let v = mathematical_cow(equalities, value, budget, depth + 1, active)?;
-            let c = mathematical_cow(equalities, count, budget, depth + 1, active)?;
-            if matches!((&v, &c), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_value = mathematical_cow(equalities, value, budget, depth + 1, active)?;
+            let rewritten_count = mathematical_cow(equalities, count, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_value, &rewritten_count),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::ShiftLeft {
-                    value: Box::new(v.into_owned()),
-                    count: Box::new(c.into_owned()),
+                    value: Box::new(rewritten_value.into_owned()),
+                    count: Box::new(rewritten_count.into_owned()),
                 })
             }
         }
         IntegerMathTerm::Quotient(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_left = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let rewritten_right = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_left, &rewritten_right),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::Quotient(
-                    Box::new(l.into_owned()),
-                    Box::new(r.into_owned()),
+                    Box::new(rewritten_left.into_owned()),
+                    Box::new(rewritten_right.into_owned()),
                 ))
             }
         }
         IntegerMathTerm::Remainder(left, right) => {
-            let l = mathematical_cow(equalities, left, budget, depth + 1, active)?;
-            let r = mathematical_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let rewritten_left = mathematical_cow(equalities, left, budget, depth + 1, active)?;
+            let rewritten_right = mathematical_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&rewritten_left, &rewritten_right),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Cow::Borrowed(original)
             } else {
                 Cow::Owned(IntegerMathTerm::Remainder(
-                    Box::new(l.into_owned()),
-                    Box::new(r.into_owned()),
+                    Box::new(rewritten_left.into_owned()),
+                    Box::new(rewritten_right.into_owned()),
                 ))
             }
         }

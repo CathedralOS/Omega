@@ -520,27 +520,32 @@ fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
 fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() {
     use semantic_vocabulary::IntegerMathTerm;
     let (context, _, _) = fixture();
-    let embedded = |identity| IntegerMathTerm::MathValue {
+    let integer_math_value = |identity| IntegerMathTerm::MathValue {
         source_type: integer_type(),
         value: ValueId::new(identity).unwrap(),
     };
-    let original = Proposition::IntegerMathEqual(embedded(1), embedded(4));
-    let expected = Proposition::IntegerMathEqual(
-        embedded(4),
-        IntegerMathTerm::Add(Box::new(embedded(2)), Box::new(embedded(3))),
+    let original_equality =
+        Proposition::IntegerMathEqual(integer_math_value(1), integer_math_value(4));
+    let expected_equality = Proposition::IntegerMathEqual(
+        integer_math_value(4),
+        IntegerMathTerm::Add(
+            Box::new(integer_math_value(2)),
+            Box::new(integer_math_value(3)),
+        ),
     );
-    let exact = Proposition::Equal(
+    let exact_scalar_equation = Proposition::Equal(
         value(1),
         ScalarTerm::exact_integer_add(integer_type(), value(2), value(3)).unwrap(),
     );
     assert_eq!(
-        check_value_equality_denotation(&context, &original, [&exact]).unwrap(),
-        expected,
+        check_value_equality_denotation(&context, &original_equality, [&exact_scalar_equation])
+            .unwrap(),
+        expected_equality,
     );
     let transport = |equation: &Proposition| ProofNode {
-        conclusion: expected.clone(),
+        conclusion: expected_equality.clone(),
         rule: ProofRule::ValueEqualityTransport {
-            premise: std::sync::Arc::new(assumption_proof(original.clone(), 0)),
+            premise: std::sync::Arc::new(assumption_proof(original_equality.clone(), 0)),
             equalities: vec![std::sync::Arc::new(semantic_axiom_proof(
                 equation.clone(),
                 0,
@@ -549,10 +554,10 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
     };
     crate::accept_proof_evidence(
         &context,
-        &expected,
-        std::slice::from_ref(&original),
-        std::slice::from_ref(&exact),
-        &transport(&exact),
+        &expected_equality,
+        std::slice::from_ref(&original_equality),
+        std::slice::from_ref(&exact_scalar_equation),
+        &transport(&exact_scalar_equation),
     )
     .expect("canonical equality transport retains its exact input equation");
     for changed in [
@@ -565,8 +570,8 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
         assert!(
             crate::accept_proof_evidence(
                 &context,
-                &expected,
-                std::slice::from_ref(&original),
+                &expected_equality,
+                std::slice::from_ref(&original_equality),
                 std::slice::from_ref(&changed),
                 &transport(&changed)
             )
@@ -576,11 +581,11 @@ fn mathematical_equality_keeps_canonical_order_after_exact_value_substitution() 
     assert_ne!(
         check_value_equality_denotation(
             &context,
-            &original,
+            &original_equality,
             [&Proposition::Equal(value(2), literal(0))]
         )
         .unwrap(),
-        expected
+        expected_equality
     );
 }
 
