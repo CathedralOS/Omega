@@ -540,4 +540,47 @@ public machine test_program_execution_supplies_preparation_and_readiness()
 
     let dup_layouts: [|pexec|::IssuedLayoutArgumentEntry; 2] = [valid_layouts[0u64], valid_layouts[0u64]];
     require_true(|pexec|::validate_issued_layout_target_arguments(true, true, @dup_layouts[..], 2u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+
+    // 5. O(depth * log T) ProgramDeclarations::scalar_array_leaf_shape over base + replacement overlays.
+    let base_types: [|dai|::StructuralArrayTypeEntry; 4] = [
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 1u64,
+            shape_kind: |dai|::TYPE_SHAPE_PRIMITIVE_SCALAR,
+            element_type_id: 0u64,
+            literal_length: 0u64,
+            scalar_type_id: 8u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 2u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 1u64,
+            literal_length: 4u64,
+            scalar_type_id: 0u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 3u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 2u64,
+            literal_length: 3u64,
+            scalar_type_id: 0u32
+        },
+        |dai|::StructuralArrayTypeEntry {
+            type_id: 4u64,
+            shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_id: 3u64,
+            literal_length: 0u64,
+            scalar_type_id: 0u32
+        }
+    ];
+    let replacement_types: [|dai|::StructuralArrayTypeEntry; 1] = [|dai|::StructuralArrayTypeEntry { type_id: 2u64, shape_kind: |dai|::TYPE_SHAPE_FIXED_ARRAY_LITERAL, element_type_id: 1u64, literal_length: 5u64, scalar_type_id: 0u32 }];
+    let shape_base: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 3u64);
+    require_true(shape_base.found && shape_base.scalar_type_id == 8u32 && shape_base.total_leaf_count == 12u64);
+
+    let shape_replaced: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 1u64, 3u64);
+    require_true(shape_replaced.found && shape_replaced.scalar_type_id == 8u32 && shape_replaced.total_leaf_count == 15u64);
+
+    let shape_empty: |dai|::ScalarArrayLeafShapeResult = |dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 4u64);
+    require_true(shape_empty.found && shape_empty.scalar_type_id == 8u32 && shape_empty.total_leaf_count == 0u64);
+
+    require_true(!|dai|::resolve_scalar_array_leaf_shape(@base_types[..], 4u64, @replacement_types[..], 0u64, 1u64).found);
 }

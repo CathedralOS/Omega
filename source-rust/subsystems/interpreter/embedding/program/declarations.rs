@@ -131,6 +131,46 @@ impl<'storage, Declaration: ProgramDeclaration> ProgramDeclarations<'storage, De
     }
 }
 
+impl<'storage> ProgramDeclarations<'storage, StructuralTypeDeclaration> {
+    /// Indexed O(depth * log T) equivalent of
+    /// `terminal_semantics::scalar_array_leaf_shape(self.values(), root)`.
+    pub(crate) fn scalar_array_leaf_shape(
+        &self,
+        root: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<(semantic_vocabulary::ScalarType, u64)> {
+        let first = self.get(&root)?;
+        let terminal_psi::StructuralTypeShape::FixedArray {
+            element,
+            length: terminal_psi::ArrayExtent::Literal(first_length),
+        } = first.shape
+        else {
+            return None;
+        };
+        let limit = self.declarations.len();
+        let mut current = element;
+        let mut leaf_count = Some(first_length);
+        let mut empty = first_length == 0;
+        for _ in 1..limit {
+            let declaration = self.get(&current)?;
+            match declaration.shape {
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    element,
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                } => {
+                    empty |= length == 0;
+                    leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
+                    current = element;
+                }
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar) => {
+                    return Some((scalar, if empty { 0 } else { leaf_count? }));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+}
+
 impl<'storage> terminal_semantics::StructuralDeclarations<'storage>
     for &ProgramDeclarations<'storage, StructuralTypeDeclaration>
 {
@@ -182,5 +222,93 @@ impl ProgramDeclaration for BoundaryMachineDeclaration {
     type Identity = semantic_vocabulary::BoundaryMachineId;
     fn identity(&self) -> &Self::Identity {
         &self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, StructuralMultiplicity, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    fn make_type(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        }
+    }
+
+    #[test]
+    fn indexed_scalar_array_leaf_shape_matches_semantic_scan_and_overlays() {
+        let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let base = vec![
+            make_type(1, StructuralTypeShape::PrimitiveScalar(byte_scalar)),
+            make_type(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(1).unwrap(),
+                    length: ArrayExtent::Literal(4),
+                },
+            ),
+            make_type(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(2).unwrap(),
+                    length: ArrayExtent::Literal(3),
+                },
+            ),
+            make_type(
+                4,
+                StructuralTypeShape::FixedArray {
+                    element: StructuralTypeId::new(3).unwrap(),
+                    length: ArrayExtent::Literal(0),
+                },
+            ),
+            make_type(5, StructuralTypeShape::Opaque),
+        ];
+        let replacements = vec![make_type(
+            2,
+            StructuralTypeShape::FixedArray {
+                element: StructuralTypeId::new(1).unwrap(),
+                length: ArrayExtent::Literal(5),
+            },
+        )];
+        let plain = ProgramDeclarations::new(&base);
+        let overlaid = ProgramDeclarations::with_replacements(&base, &replacements);
+        for table in [plain, overlaid] {
+            for raw_id in 1..=6 {
+                let id = StructuralTypeId::new(raw_id).unwrap();
+                assert_eq!(
+                    table.scalar_array_leaf_shape(id),
+                    terminal_semantics::scalar_array_leaf_shape(table.values(), id),
+                    "mismatch for id {raw_id}"
+                );
+            }
+        }
+        assert_eq!(
+            plain.scalar_array_leaf_shape(StructuralTypeId::new(3).unwrap()),
+            Some((byte_scalar, 12))
+        );
+        assert_eq!(
+            overlaid.scalar_array_leaf_shape(StructuralTypeId::new(3).unwrap()),
+            Some((byte_scalar, 15))
+        );
+        assert_eq!(
+            plain.scalar_array_leaf_shape(StructuralTypeId::new(4).unwrap()),
+            Some((byte_scalar, 0))
+        );
     }
 }

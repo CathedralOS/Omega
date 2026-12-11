@@ -49,8 +49,8 @@ impl TerminalExecution<'_> {
             self.structural_values.insert(result.place, copied)?;
             return Ok(OperationFlow::Advance);
         }
-        let shared_descriptor =
-            is_copyable_carrier(self.structural_types().values(), result.structural_type);
+        let types = self.structural_types();
+        let shared_descriptor = is_copyable_carrier(types, result.structural_type);
         if matches!(operation.kind, OperationKind::StructuralCaseLeafCopy { .. })
             && result.multiplicity != StructuralMultiplicity::Unrestricted
             && !shared_descriptor
@@ -68,11 +68,10 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let scalar_array_result =
-            scalar_array_leaf_shape(self.structural_types().values(), result.structural_type)
-                .is_some();
-        let primitive_result = self
-            .structural_types()
+        let scalar_array_result = types
+            .scalar_array_leaf_shape(result.structural_type)
+            .is_some();
+        let primitive_result = types
             .get(&result.structural_type)
             .is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(_))
@@ -214,7 +213,7 @@ impl TerminalExecution<'_> {
             && opened.is_none()
             && !quotient_adaptation
             && !terminal_semantics::shared_descriptor_copy_matches(
-                self.structural_types().values(),
+                self.structural_types(),
                 leaf.structural_type,
                 occurrence_access,
                 result.structural_type,
@@ -223,10 +222,7 @@ impl TerminalExecution<'_> {
         {
             return self.byte_carrier_leaf_copy(&leaf, result);
         }
-        if result.is_unrestricted_plain()
-            && scalar_array_leaf_shape(self.structural_types().values(), result.structural_type)
-                .is_some()
-        {
+        if result.is_unrestricted_plain() && scalar_array_result {
             return self.copy_scalar_array_payload(
                 &StructuralArgument {
                     place: source,

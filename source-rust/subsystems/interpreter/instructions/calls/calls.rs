@@ -439,11 +439,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .enumerate()
             {
                 if parameter.access == StructuralAccess::Owned
-                    && terminal_semantics::scalar_array_leaf_shape(
-                        types.values(),
-                        parameter.structural_type,
-                    )
-                    .is_some()
+                    && types
+                        .scalar_array_leaf_shape(parameter.structural_type)
+                        .is_some()
                 {
                     owned_arrays.push(position);
                 } else {

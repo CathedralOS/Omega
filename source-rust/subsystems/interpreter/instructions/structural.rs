@@ -38,7 +38,6 @@ use terminal_psi::{
 };
 use terminal_semantics::{
     ZeroedStructuralLeaf, is_copyable_carrier, observed_field_declaration, record_field_carrier,
-    scalar_array_leaf_shape,
 };
 
 mod byte_record;

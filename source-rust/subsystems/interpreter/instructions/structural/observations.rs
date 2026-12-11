@@ -76,9 +76,8 @@ impl TerminalExecution<'_> {
             if let Some(&stored) = self.package_owner_storage.get(&ancestor) {
                 let types = self.structural_types();
                 let suffix = &parent.path[ancestor.path.len()..];
-                let actual =
-                    terminal_semantics::runtime_structural_path_tip(types.values(), stored, suffix)
-                        .ok_or_else(malformed)?;
+                let actual = terminal_semantics::runtime_structural_path_tip(types, stored, suffix)
+                    .ok_or_else(malformed)?;
                 if actual.id == public {
                     return Ok(field);
                 }

@@ -368,3 +368,203 @@ public machine validate_instance_import_binding(
             }
     }
 }
+
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public const TYPE_SHAPE_OTHER: u32 = 0u32;
+public const TYPE_SHAPE_PRIMITIVE_SCALAR: u32 = 1u32;
+public const TYPE_SHAPE_FIXED_ARRAY_LITERAL: u32 = 2u32;
+
+public data StructuralArrayTypeEntry [copy] {
+    type_id: u64;
+    shape_kind: u32;
+    element_type_id: u64;
+    literal_length: u64;
+    scalar_type_id: u32;
+}
+
+public data ScalarArrayLeafShapeResult [copy] {
+    found: bool;
+    scalar_type_id: u32;
+    total_leaf_count: u64;
+}
+
+data StructuralArrayTypeLookup [copy] {
+    found: bool;
+    entry: StructuralArrayTypeEntry;
+}
+
+machine find_structural_array_type_lower_bound(
+    entries: @[StructuralArrayTypeEntry],
+    low_index: u64,
+    remaining_span: u64,
+    target_type_id: u64
+) -> u64
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= U64_MAXIMUM - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < entries.length {
+                        false -> low_index,
+                        true ->
+                            match entries[middle_index].type_id < target_type_id {
+                                true -> {
+                                    let right_span: u64 = remaining_span - half_span;
+                                    match right_span >= 1u64 && middle_index < U64_MAXIMUM {
+                                        true -> find_structural_array_type_lower_bound(entries, middle_index + 1u64, right_span - 1u64, target_type_id),
+                                        false -> low_index
+                                    }
+                                },
+                                false -> find_structural_array_type_lower_bound(entries, low_index, half_span, target_type_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_structural_array_type(
+    base_entries: @[StructuralArrayTypeEntry],
+    base_count: u64,
+    replacement_entries: @[StructuralArrayTypeEntry],
+    replacement_count: u64,
+    target_type_id: u64
+) -> StructuralArrayTypeLookup {
+    let empty_entry: StructuralArrayTypeEntry = StructuralArrayTypeEntry {
+        type_id: 0u64,
+        shape_kind: TYPE_SHAPE_OTHER,
+        element_type_id: 0u64,
+        literal_length: 0u64,
+        scalar_type_id: 0u32
+    };
+    let repl_pos: u64 = match replacement_count > 0u64 && replacement_count <= replacement_entries.length {
+        true -> find_structural_array_type_lower_bound(replacement_entries, 0u64, replacement_count, target_type_id),
+        false -> replacement_count
+    };
+    match repl_pos < replacement_count && repl_pos < replacement_entries.length && replacement_entries[repl_pos].type_id == target_type_id {
+        true -> StructuralArrayTypeLookup { found: true, entry: replacement_entries[repl_pos] },
+        false ->
+            match base_count <= base_entries.length {
+                false -> StructuralArrayTypeLookup { found: false, entry: empty_entry },
+                true -> {
+                    let base_pos: u64 = find_structural_array_type_lower_bound(base_entries, 0u64, base_count, target_type_id);
+                    match base_pos < base_count && base_pos < base_entries.length && base_entries[base_pos].type_id == target_type_id {
+                        true -> StructuralArrayTypeLookup { found: true, entry: base_entries[base_pos] },
+                        false -> StructuralArrayTypeLookup { found: false, entry: empty_entry }
+                    }
+                }
+            }
+    }
+}
+
+machine walk_scalar_array_leaf_shape(
+    base_entries: @[StructuralArrayTypeEntry],
+    base_count: u64,
+    replacement_entries: @[StructuralArrayTypeEntry],
+    replacement_count: u64,
+    current_type_id: u64,
+    accumulated_count: u64,
+    saw_empty_dimension: bool,
+    remaining_steps: u64
+) -> ScalarArrayLeafShapeResult
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+        false -> {
+            let found_type: StructuralArrayTypeLookup = lookup_structural_array_type(
+                base_entries,
+                base_count,
+                replacement_entries,
+                replacement_count,
+                current_type_id
+            );
+            match found_type.found {
+                false -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+                true ->
+                    match found_type.entry.shape_kind == TYPE_SHAPE_FIXED_ARRAY_LITERAL {
+                        true -> {
+                            let next_empty: bool = saw_empty_dimension || found_type.entry.literal_length == 0u64;
+                            let product: u128 = (accumulated_count as u128) * (found_type.entry.literal_length as u128);
+                            match !next_empty && product >(U64_MAXIMUM as u128) {
+                                true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+                                false -> {
+                                    let next_count: u64 = match next_empty {
+                                        true -> 0u64,
+                                        false -> product as u64
+                                    };
+                                    walk_scalar_array_leaf_shape(
+                                        base_entries,
+                                        base_count,
+                                        replacement_entries,
+                                        replacement_count,
+                                        found_type.entry.element_type_id,
+                                        next_count,
+                                        next_empty,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false ->
+                            match found_type.entry.shape_kind == TYPE_SHAPE_PRIMITIVE_SCALAR {
+                                true ->
+                                    ScalarArrayLeafShapeResult {
+                                        found: true,
+                                        scalar_type_id: found_type.entry.scalar_type_id,
+                                        total_leaf_count: match saw_empty_dimension {
+                                            true -> 0u64,
+                                            false -> accumulated_count
+                                        }
+                                    },
+                                false -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `ProgramDeclarations::scalar_array_leaf_shape` with O(depth * log T)
+// binary-search lookups over base and replacement declaration overlays.
+public machine resolve_scalar_array_leaf_shape(
+    base_entries: @[StructuralArrayTypeEntry],
+    base_count: u64,
+    replacement_entries: @[StructuralArrayTypeEntry],
+    replacement_count: u64,
+    root_type_id: u64
+) -> ScalarArrayLeafShapeResult {
+    match base_count == 0u64 || base_count > base_entries.length || replacement_count > replacement_entries.length {
+        true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+        false -> {
+            let root_lookup: StructuralArrayTypeLookup = lookup_structural_array_type(
+                base_entries,
+                base_count,
+                replacement_entries,
+                replacement_count,
+                root_type_id
+            );
+            match root_lookup.found && root_lookup.entry.shape_kind == TYPE_SHAPE_FIXED_ARRAY_LITERAL {
+                false -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
+                true ->
+                    walk_scalar_array_leaf_shape(
+                        base_entries,
+                        base_count,
+                        replacement_entries,
+                        replacement_count,
+                        root_lookup.entry.element_type_id,
+                        root_lookup.entry.literal_length,
+                        root_lookup.entry.literal_length == 0u64,
+                        base_count - 1u64
+                    )
+            }
+        }
+    }
+}

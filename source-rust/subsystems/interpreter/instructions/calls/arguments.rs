@@ -5,55 +5,8 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::runtime_rows::RuntimeRows;
 use crate::storage::scalar_array::ScalarArrayBindings;
-use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
-use terminal_psi::{
-    ArrayExtent, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
-    StructuralTypeDeclaration, StructuralTypeShape,
-};
-
-fn is_literal_scalar_array(
-    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-    root: StructuralTypeId,
-) -> bool {
-    let Some(first) = types.get(&root) else {
-        return false;
-    };
-    if !matches!(
-        first.shape,
-        StructuralTypeShape::FixedArray {
-            length: ArrayExtent::Literal(_),
-            ..
-        }
-    ) {
-        return false;
-    }
-    let limit = types.values().len();
-    let mut current = root;
-    let mut leaf_count = Some(1_u64);
-    let mut empty = false;
-    let mut saw_array = false;
-    for _ in 0..limit {
-        let Some(declaration) = types.get(&current) else {
-            return false;
-        };
-        match declaration.shape {
-            StructuralTypeShape::FixedArray {
-                element,
-                length: ArrayExtent::Literal(length),
-            } => {
-                saw_array = true;
-                empty |= length == 0;
-                leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
-                current = element;
-            }
-            StructuralTypeShape::PrimitiveScalar(_) if saw_array => {
-                return empty || leaf_count.is_some();
-            }
-            _ => return false,
-        }
-    }
-    false
-}
+use semantic_vocabulary::{MachineId, PlaceId};
+use terminal_psi::{StructuralAccess, StructuralArgument, StructuralParameterDeclaration};
 
 pub(crate) struct StructuralCallArguments {
     pub(crate) local_identity_cursor: Option<u64>,
@@ -144,7 +97,9 @@ impl TerminalExecution<'_> {
             .enumerate()
         {
             if parameter.access == StructuralAccess::Owned
-                && is_literal_scalar_array(&types, parameter.structural_type)
+                && types
+                    .scalar_array_leaf_shape(parameter.structural_type)
+                    .is_some()
             {
                 let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
                 scalar_arrays.publish(parameter.place, value)?;

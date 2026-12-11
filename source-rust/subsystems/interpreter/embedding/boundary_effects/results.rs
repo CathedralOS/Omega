@@ -356,38 +356,6 @@ impl TerminalExecution<'_> {
     }
 }
 
-fn is_literal_scalar_array(
-    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
-    root: StructuralTypeId,
-) -> bool {
-    let limit = types.values().len();
-    let mut current = root;
-    let mut leaf_count = Some(1_u64);
-    let mut empty = false;
-    let mut saw_array = false;
-    for _ in 0..limit {
-        let Some(declaration) = types.get(&current) else {
-            return false;
-        };
-        match declaration.shape {
-            StructuralTypeShape::FixedArray {
-                element,
-                length: terminal_psi::ArrayExtent::Literal(length),
-            } => {
-                saw_array = true;
-                empty |= length == 0;
-                leaf_count = leaf_count.and_then(|count| count.checked_mul(length));
-                current = element;
-            }
-            StructuralTypeShape::PrimitiveScalar(_) if saw_array => {
-                return empty || leaf_count.is_some();
-            }
-            _ => return false,
-        }
-    }
-    false
-}
-
 fn inspect_custody_declaration(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     type_id: StructuralTypeId,
@@ -410,7 +378,7 @@ fn inspect_custody_declaration(
             element,
             length: terminal_psi::ArrayExtent::Literal(_),
         } => {
-            if is_literal_scalar_array(types, type_id) {
+            if types.scalar_array_leaf_shape(type_id).is_some() {
                 return true;
             }
             pending.push(*element);

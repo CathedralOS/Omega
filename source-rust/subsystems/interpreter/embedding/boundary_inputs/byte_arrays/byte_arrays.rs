@@ -292,16 +292,13 @@ impl TerminalExecution<'_> {
         place: semantic_vocabulary::PlaceId,
     ) -> Option<ArrayStorageHome> {
         let loan = self.element_view_values.get(&place)?;
-        let (depth, frame_place, structural_type) =
-            loan.complete_scalar_array_frame(&self.structural_types())?;
+        let types = self.structural_types();
+        let (depth, frame_place, structural_type) = loan.complete_scalar_array_frame(&types)?;
         let array = self.frame_array(depth, frame_place)?;
         if array.structural_type != structural_type
             || !loan.matches_descriptor_home(self.structural_values.get(&place)?)
-            || terminal_semantics::scalar_array_leaf_shape(
-                self.structural_types().values(),
-                structural_type,
-            )?
-            .1 != u64::try_from(array.len()).ok()?
+            || types.scalar_array_leaf_shape(structural_type)?.1
+                != u64::try_from(array.len()).ok()?
         {
             return None;
         }
