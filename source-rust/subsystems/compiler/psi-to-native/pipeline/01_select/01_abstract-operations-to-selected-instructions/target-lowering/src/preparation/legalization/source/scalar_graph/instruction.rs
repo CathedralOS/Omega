@@ -50,9 +50,14 @@ pub(crate) fn project_reference(
     let shape = home.layout.shape();
     // Formation already owns its result contract and selector geometry.
     Ok(match targeted {
-        Target::BorrowAt { address, .. } => LegalizedScalarInstructionKind::BorrowAt {
+        Target::BorrowAt {
+            address,
+            element_count,
+            ..
+        } => LegalizedScalarInstructionKind::BorrowAt {
             result: result.clone(),
             address: *address,
+            element_count: *element_count,
             shape,
         },
         Target::UpgradeMutability { source, .. } => {

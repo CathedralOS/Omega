@@ -1,4 +1,7 @@
 use cpu_topology.omg;
+use {omega}/language/core/hardware/cache_memory.omg as hints;
+use {omega}/language/core/memory/layout.omg as atomic_layout;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use thread.omg;
 use wait_wake.omg as sys_wait;
 use worker_pool_state.omg as pool_state;
@@ -92,6 +95,17 @@ public machine initialize(
 )
     reaches none
 {
+    pool.dispatch_lock.store(0u64, NoOrdering);
+    pool.dispatch_epoch.store(0u64, NoOrdering);
+    pool.slice_worker_count.store(0u64, NoOrdering);
+    pool.weights_addr.store(0u64, NoOrdering);
+    pool.weights_len.store(0u64, NoOrdering);
+    pool.activations_addr.store(0u64, NoOrdering);
+    pool.activations_len.store(0u64, NoOrdering);
+    pool.output_addr.store(0u64, NoOrdering);
+    pool.output_len.store(0u64, NoOrdering);
+    pool.shard_count.store(0u64, NoOrdering);
+    pool.completed_shards.store(0u64, NoOrdering);
     pool.next_worker_id.store(0u64, Publish);
     pool.epoch.store(0u64, Publish);
     pool.ticket_limit.store(0u64, Publish);
@@ -392,45 +406,94 @@ public machine start_tasks(
     crashes? Trap
     crashes? Abort
 {
+    blocks? start_worker_group::<spawn_task_resident>(pool, requested_workers)
+}
+
+// Create the resident slice workers once. Reuse the handles for every dispatch.
+public machine start_float_slice_workers(
+    pool: @|pool_state|::WorkerPoolState,
+    requested_workers: u64
+) -> |pool_state|::WorkerPoolHandles
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let handles: |pool_state|::WorkerPoolHandles = blocks? start_worker_group::<spawn_slice_resident>(pool, requested_workers);
+    pool.slice_worker_count.store(handles.worker_count, Publish);
+    move handles
+}
+
+machine spawn_task_resident(
+    pool: @|pool_state|::WorkerPoolState
+) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
+    reaches |core_wait|::WaitWake
+    crashes? Trap
+    crashes? Abort
+{
+    |thread|::TaskThreadHost::spawn_task_worker(pool)
+}
+
+machine spawn_slice_resident(
+    pool: @|pool_state|::WorkerPoolState
+) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
+    reaches |core_wait|::WaitWake
+    crashes? Trap
+    crashes? Abort
+{
+    |thread|::FloatSliceThreadHost::spawn_slice_worker(pool)
+}
+
+machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worker>(
+    pool: @|pool_state|::WorkerPoolState,
+    requested_workers: u64
+) -> |pool_state|::WorkerPoolHandles
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     let target_count: u64 = clamp_workers(requested_workers);
-    mutable out: |pool_state|::WorkerPoolHandles;
-    zero_handles(@mutable out, 0u64, 64u64);
-    out.worker_count = 0u64;
-    let started: u64 = spawn_first(pool, @mutable out, target_count);
-    out.worker_count = started;
+    mutable handles: |pool_state|::WorkerPoolHandles;
+    zero_handles(@mutable handles, 0u64, 64u64);
+    handles.worker_count = 0u64;
+    let started: u64 = spawn_first(pool, @mutable handles, target_count);
+    handles.worker_count = started;
     blocks? wait_started(pool, started);
-    out
+    handles
 
     machine clamp_workers(
-        n: u64
+        requested_count: u64
     ) -> u64
         ensures result >= 1u64 && result <= 64u64
         reaches none
         terminates?
     {
-        transition n == 0u64 {
+        transition requested_count == 0u64 {
             true -> 1u64,
-            false -> clamp_upper(n)
+            false -> clamp_upper(requested_count)
         }
     }
 
     machine clamp_upper(
-        n: u64
+        requested_count: u64
     ) -> u64
-        requires n >= 1u64
+        requires requested_count >= 1u64
         ensures result >= 1u64 && result <= 64u64
         reaches none
         terminates?
     {
-        transition n > 64u64 {
+        transition requested_count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> requested_count
         }
     }
 
     machine spawn_first(
         pool: @|pool_state|::WorkerPoolState,
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         target_count: u64
     ) -> u64
         requires target_count >= 1u64, target_count <= 64u64
@@ -438,16 +501,16 @@ public machine start_tasks(
         crashes? Trap
         crashes? Abort
     {
-        let handle: u64 = |thread|::TaskThreadHost::spawn_task_worker(pool);
+        let handle: u64 = Spawn(pool);
         transition handle == 0u64 {
             true -> 0u64,
-            false -> store_first_and_loop(pool, out, target_count, handle)
+            false -> store_first_and_loop(pool, handles, target_count, handle)
         }
     }
 
     machine store_first_and_loop(
         pool: @|pool_state|::WorkerPoolState,
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         target_count: u64,
         handle: u64
     ) -> u64
@@ -456,12 +519,12 @@ public machine start_tasks(
         crashes? Trap
         crashes? Abort
     {
-        out.handles[0u64] = handle;
-        spawn_loop(pool, out, 1u64, target_count - 1u64)
+        handles.handles[0u64] = handle;
+        spawn_loop(pool, handles, 1u64, target_count - 1u64)
     }
 
     machine zero_handles(
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         index: u64,
         remaining: u64
     )
@@ -470,13 +533,13 @@ public machine start_tasks(
         reaches none
     {
         transition remaining > 0u64 {
-            true -> zero_one(out, index, remaining),
+            true -> zero_one(handles, index, remaining),
             false -> done()
         }
     }
 
     machine zero_one(
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         index: u64,
         remaining: u64
     )
@@ -484,13 +547,13 @@ public machine start_tasks(
         terminates by remaining
         reaches none
     {
-        out.handles[index] = 0u64;
-        zero_handles(out, index + 1u64, remaining - 1u64)
+        handles.handles[index] = 0u64;
+        zero_handles(handles, index + 1u64, remaining - 1u64)
     }
 
     machine spawn_loop(
         pool: @|pool_state|::WorkerPoolState,
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         index: u64,
         remaining: u64
     ) -> u64
@@ -501,14 +564,14 @@ public machine start_tasks(
         crashes? Abort
     {
         transition remaining > 0u64 && index < 64u64 {
-            true -> spawn_one(pool, out, index, remaining),
+            true -> spawn_one(pool, handles, index, remaining),
             false -> index
         }
     }
 
     machine spawn_one(
         pool: @|pool_state|::WorkerPoolState,
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         index: u64,
         remaining: u64
     ) -> u64
@@ -518,16 +581,16 @@ public machine start_tasks(
         crashes? Trap
         crashes? Abort
     {
-        let handle: u64 = |thread|::TaskThreadHost::spawn_task_worker(pool);
+        let handle: u64 = Spawn(pool);
         transition handle == 0u64 {
             true -> index,
-            false -> store_and_next(pool, out, index, remaining, handle)
+            false -> store_and_next(pool, handles, index, remaining, handle)
         }
     }
 
     machine store_and_next(
         pool: @|pool_state|::WorkerPoolState,
-        out: @mutable |pool_state|::WorkerPoolHandles,
+        handles: @mutable |pool_state|::WorkerPoolHandles,
         index: u64,
         remaining: u64,
         handle: u64
@@ -538,8 +601,8 @@ public machine start_tasks(
         crashes? Trap
         crashes? Abort
     {
-        out.handles[index] = handle;
-        spawn_loop(pool, out, index + 1u64, remaining - 1u64)
+        handles.handles[index] = handle;
+        spawn_loop(pool, handles, index + 1u64, remaining - 1u64)
     }
 
     machine wait_started(
@@ -783,18 +846,30 @@ public machine shutdown_and_join(
     pool.shutdown.store(1u64, Publish);
     let _prev_epoch: u64 = pool.epoch.fetch_add(1u64, ReceivePublish);
     let _woke: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.epoch, handles.worker_count);
+    blocks? join_worker_handles(move handles);
+}
+
+machine join_worker_handles(
+    handles: |pool_state|::WorkerPoolHandles
+)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     let count: u64 = clamp_count(handles.worker_count);
     blocks? join_loop(@handles, 0u64, count);
 
     machine clamp_count(
-        n: u64
+        requested_count: u64
     ) -> u64
         ensures result <= 64u64
         reaches none
     {
-        transition n > 64u64 {
+        transition requested_count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> requested_count
         }
     }
 
@@ -1039,6 +1114,442 @@ public boundary trait FloatSliceShardTask {
     )
         reaches none
         terminates?;
+}
+
+// Dispatch on a pool started with start_float_slice_workers. Shard zero belongs
+// to the coordinator. Each resident owns the shard immediately after its
+// worker index. Every resident acknowledges the epoch even for an empty shard.
+// Pass the actual resident count returned by start_float_slice_workers.
+public machine dispatch_float_slice_shards(
+    pool: @|pool_state|::WorkerPoolState,
+    worker_count: u64,
+    weights: @[f32],
+    activations: @[f32],
+    output: @mutable [f32]
+)
+    requires worker_count <= 64u64
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition worker_count < 2u64 || output.length == 0u64 {
+        true -> dispatch_float_slice_shards_inline(weights, activations, output, 18446744073709551615u64),
+        false -> dispatch_resident_slices(pool, worker_count, weights, activations, output)
+    }
+}
+
+machine dispatch_resident_slices(
+    pool: @|pool_state|::WorkerPoolState,
+    worker_count: u64,
+    weights: @[f32],
+    activations: @[f32],
+    output: @mutable [f32]
+)
+    requires worker_count <= 64u64, output.length > 0u64
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let shard_count: u64 = worker_count + 1u64;
+    let output_length: u64 = output.length;
+    let first_width: u64 = first_shard_width(output_length, shard_count);
+    transition first_width > 0u64 && first_width <= output.length {
+        true -> publish_and_compute(pool, worker_count, shard_count, weights, activations, output, first_width),
+        false -> invalid_shard_geometry()
+    }
+
+    machine first_shard_width(
+        element_count: u64,
+        shard_count: u64
+    ) -> u64
+        requires shard_count > 0u64
+        reaches none
+    {
+        let base_width: u64 = element_count / shard_count;
+        transition element_count % shard_count == 0u64 {
+            true -> base_width,
+            false -> (base_width +% 1u64)
+        }
+    }
+
+    machine invalid_shard_geometry()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine publish_and_compute(
+    pool: @|pool_state|::WorkerPoolState,
+    worker_count: u64,
+    shard_count: u64,
+    weights: @[f32],
+    activations: @[f32],
+    output: @mutable [f32],
+    first_width: u64
+)
+    requires first_width > 0u64, first_width <= output.length
+    reaches |core_wait|::WaitWake
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    acquire_slice_dispatch(pool);
+    let resident_count: u64 = pool.slice_worker_count.load(Receive);
+    transition resident_count == worker_count {
+        true -> compute_locked_slice_dispatch(pool, worker_count, shard_count, weights, activations, output, first_width),
+        false -> reject_slice_worker_count(pool)
+    }
+}
+
+machine reject_slice_worker_count(
+    pool: @|pool_state|::WorkerPoolState
+)
+    reaches none
+    crashes? Trap
+{
+    pool.dispatch_lock.store(0u64, Publish);
+    crash Trap;
+}
+
+machine compute_locked_slice_dispatch(
+    pool: @|pool_state|::WorkerPoolState,
+    worker_count: u64,
+    shard_count: u64,
+    weights: @[f32],
+    activations: @[f32],
+    output: @mutable [f32],
+    first_width: u64
+)
+    requires first_width > 0u64, first_width <= output.length
+    reaches |core_wait|::WaitWake
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let weights_address: u64 = slice_base_address(weights);
+    let activations_address: u64 = slice_base_address(activations);
+    let output_address: u64 = address_of(@output[0u64]) as u64;
+    pool.weights_addr.store(weights_address, NoOrdering);
+    pool.weights_len.store(weights.length, NoOrdering);
+    pool.activations_addr.store(activations_address, NoOrdering);
+    pool.activations_len.store(activations.length, NoOrdering);
+    pool.output_addr.store(output_address, NoOrdering);
+    pool.output_len.store(output.length, NoOrdering);
+    pool.shard_count.store(shard_count, NoOrdering);
+    pool.completed_shards.store(0u64, NoOrdering);
+    let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
+    let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, worker_count);
+    FloatSliceShardTask::run(weights, activations, @mutable output[0u64..first_width], 0u64);
+    let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
+    wait_slice_dispatch(pool, shard_count);
+    pool.weights_addr.store(0u64, NoOrdering);
+    pool.weights_len.store(0u64, NoOrdering);
+    pool.activations_addr.store(0u64, NoOrdering);
+    pool.activations_len.store(0u64, NoOrdering);
+    pool.output_addr.store(0u64, NoOrdering);
+    pool.output_len.store(0u64, NoOrdering);
+    pool.shard_count.store(0u64, NoOrdering);
+    pool.completed_shards.store(0u64, NoOrdering);
+    pool.dispatch_lock.store(0u64, Publish);
+}
+
+machine slice_base_address(
+    weights: @[f32]
+) -> u64
+    reaches none
+{
+    transition weights.length > 0u64 {
+        true -> nonempty(weights),
+        false -> 0u64
+    }
+
+    machine nonempty(
+        weights: @[f32]
+    ) -> u64
+        requires weights.length > 0u64
+        reaches none
+    {
+        address_of(@weights[0u64]) as u64
+    }
+}
+
+machine acquire_slice_dispatch(
+    pool: @|pool_state|::WorkerPoolState
+)
+    reaches none
+    terminates?
+{
+    let outcome: |atomic_layout|::AtomicCompareExchangeOutcome<u64> = pool.dispatch_lock
+        .compare_exchange(0u64, 1u64, Receive, NoOrdering);
+    transition outcome {
+        |atomic_layout|::AtomicCompareExchangeOutcome::Exchanged -> {
+        },
+        |atomic_layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> retry(pool)
+    }
+
+    machine retry(
+        pool: @|pool_state|::WorkerPoolState
+    )
+        reaches none
+        terminates?
+    {
+        |hints|::cpu_pause();
+        acquire_slice_dispatch(pool)
+    }
+}
+
+machine wait_slice_dispatch(
+    pool: @|pool_state|::WorkerPoolState,
+    shard_count: u64
+)
+    reaches none
+    terminates?
+{
+    let completed: u64 = pool.completed_shards.load(Receive);
+    transition completed == shard_count {
+        true -> {
+        },
+        false -> wait_again(pool, shard_count)
+    }
+
+    machine wait_again(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_count: u64
+    )
+        reaches none
+        terminates?
+    {
+        |hints|::cpu_pause();
+        wait_slice_dispatch(pool, shard_count)
+    }
+}
+
+machine run_dispatched_slice_shard(
+    pool: @|pool_state|::WorkerPoolState,
+    shard_index: u64
+)
+    reaches |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    terminates?
+{
+    let shard_count: u64 = pool.shard_count.load(NoOrdering);
+    transition shard_index < shard_count && shard_count > 0u64 {
+        true -> execute_shard(pool, shard_index, shard_count),
+        false -> {
+        }
+    }
+
+    machine execute_shard(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        shard_count: u64
+    )
+        requires shard_count > 0u64, shard_index < shard_count
+        reaches |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        terminates?
+    {
+        let output_length: u64 = pool.output_len.load(NoOrdering);
+        let base_width: u64 = output_length / shard_count;
+        let extra_elements: u64 = output_length % shard_count;
+        // The first extra_elements shards have one extra element. Taking the
+        // prefix of these widths partitions [0, output_length) exactly.
+        let extra_before: u64 = minimum(shard_index, extra_elements);
+        let output_offset: u64 = base_width *% shard_index +% extra_before;
+        let shard_length: u64 = base_width +% minimum(1u64, extra_elements - extra_before);
+        transition shard_length > 0u64 {
+            true -> invoke_shard(pool, output_offset, shard_length),
+            false -> {
+            }
+        }
+    }
+
+    machine minimum(
+        left: u64,
+        right: u64
+    ) -> u64
+        ensures result <= right
+        reaches none
+    {
+        transition left < right {
+            true -> left,
+            false -> right
+        }
+    }
+
+    machine invoke_shard(
+        pool: @|pool_state|::WorkerPoolState,
+        output_offset: u64,
+        shard_length: u64
+    )
+        reaches |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        terminates?
+    {
+        let weights_address: u64 = pool.weights_addr.load(NoOrdering);
+        let weights_length: u64 = pool.weights_len.load(NoOrdering);
+        let activations_address: u64 = pool.activations_addr.load(NoOrdering);
+        let activations_length: u64 = pool.activations_len.load(NoOrdering);
+        let output_address: u64 = pool.output_addr.load(NoOrdering);
+        let shard_address: u64 = output_address +% (output_offset *% size_of::<f32>());
+        let weights: @[f32] = |native_borrow|::borrow_slice_at::<f32>(weights_address, weights_length);
+        let activations: @[f32] = |native_borrow|::borrow_slice_at::<f32>(activations_address, activations_length);
+        let output_shard: @mutable [f32] = |native_borrow|::borrow_slice_mut_at::<f32>(shard_address, shard_length);
+        FloatSliceShardTask::run(weights, activations, output_shard, output_offset);
+    }
+}
+
+public machine worker_pool_run_float_slice_loop(
+    pool: @|pool_state|::WorkerPoolState
+)
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let worker_index: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
+    let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
+    let _woken_coordinator: u64 = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
+    blocks? await_dispatch(pool, worker_index +% 1u64, 0u64);
+
+    machine await_dispatch(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        seen_epoch: u64
+    )
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let current_epoch: u64 = pool.dispatch_epoch.load(Receive);
+        let stopping: u64 = pool.shutdown.load(Receive);
+        transition stopping != 0u64 {
+            true -> {
+            },
+            false -> blocks? check_epoch(pool, shard_index, seen_epoch, current_epoch)
+        }
+    }
+
+    machine check_epoch(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        seen_epoch: u64,
+        current_epoch: u64
+    )
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        transition current_epoch == seen_epoch {
+            true -> blocks? park(pool, shard_index, seen_epoch),
+            false -> blocks? run_dispatch(pool, shard_index, current_epoch)
+        }
+    }
+
+    machine park(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        seen_epoch: u64
+    )
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.dispatch_epoch, seen_epoch);
+        blocks? await_dispatch(pool, shard_index, seen_epoch)
+    }
+
+    machine run_dispatch(
+        pool: @|pool_state|::WorkerPoolState,
+        shard_index: u64,
+        current_epoch: u64
+    )
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        run_dispatched_slice_shard(pool, shard_index);
+        record_slice_completion(pool, shard_index);
+        let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
+        blocks? await_dispatch(pool, shard_index, current_epoch)
+    }
+}
+
+machine record_slice_completion(
+    pool: @|pool_state|::WorkerPoolState,
+    shard_index: u64
+)
+    reaches none
+{
+    transition shard_index > 0u64 && shard_index <= 64u64 {
+        true -> record_slot(pool, shard_index - 1u64),
+        false -> {
+        }
+    }
+
+    machine record_slot(
+        pool: @|pool_state|::WorkerPoolState,
+        worker_index: u64
+    )
+        requires worker_index < 64u64
+        reaches none
+    {
+        let slot: @|pool_state|::WorkerSlot = @pool.slots[worker_index];
+        let _completed: u64 = slot.completed.fetch_add(1u64, NoOrdering);
+    }
+}
+
+public machine shutdown_float_slice_workers(
+    pool: @|pool_state|::WorkerPoolState,
+    handles: |pool_state|::WorkerPoolHandles
+)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |atomic_layout|::AtomicCompareExchangeOutcome<u64> = pool.dispatch_lock
+        .compare_exchange(0u64, 1u64, Receive, NoOrdering);
+    transition outcome {
+        |atomic_layout|::AtomicCompareExchangeOutcome::Exchanged -> blocks? finish_slice_shutdown(pool, move handles),
+        |atomic_layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> reject_active_slice_shutdown()
+    }
+}
+
+machine finish_slice_shutdown(
+    pool: @|pool_state|::WorkerPoolState,
+    handles: |pool_state|::WorkerPoolHandles
+)
+    reaches |core_wait|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    pool.slice_worker_count.store(0u64, NoOrdering);
+    pool.shutdown.store(1u64, Publish);
+    let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
+    let _woken_workers: u64 = |sys_wait|::AtomicWaitWake::wake_many(@pool.dispatch_epoch, handles.worker_count);
+    pool.dispatch_lock.store(0u64, Publish);
+    blocks? join_worker_handles(move handles);
+}
+
+machine reject_active_slice_shutdown()
+    reaches none
+    crashes? Trap
+{
+    crash Trap;
 }
 
 // Execute contiguous output shards inline in index order. The mutable

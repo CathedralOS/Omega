@@ -163,7 +163,19 @@ pub enum ScalarBitPrimitive {
 pub enum NativeBorrow {
     SharedAt,
     MutableAt,
+    SharedSliceAt,
+    MutableSliceAt,
     Upgrade,
+}
+
+impl NativeBorrow {
+    pub const fn is_slice(self) -> bool {
+        matches!(self, Self::SharedSliceAt | Self::MutableSliceAt)
+    }
+
+    pub const fn is_shared(self) -> bool {
+        matches!(self, Self::SharedAt | Self::SharedSliceAt)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -419,6 +431,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreUnsafe,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
             NativeBorrow::MutableAt,
+        )),
+    ),
+    row(
+        "memory/unsafe.omg",
+        "borrow_slice_at",
+        BundledFile::CoreUnsafe,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
+            NativeBorrow::SharedSliceAt,
+        )),
+    ),
+    row(
+        "memory/unsafe.omg",
+        "borrow_slice_mut_at",
+        BundledFile::CoreUnsafe,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(
+            NativeBorrow::MutableSliceAt,
         )),
     ),
     row(

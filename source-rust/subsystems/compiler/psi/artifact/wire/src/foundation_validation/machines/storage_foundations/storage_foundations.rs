@@ -250,7 +250,30 @@ pub(crate) fn validate_native_borrow(
         return malformed("native borrow requires an affine unqualified descriptor without claims");
     }
     match &operation.kind {
-        OperationKind::BorrowAt { address } => {
+        OperationKind::BorrowAt {
+            address,
+            element_count: Some(element_count),
+        } => {
+            let unsigned_count = semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is a supported integer type");
+            if destination.native_slice_access().is_none()
+                || declared_scalar_type(machine, *address)
+                    != Some(ScalarType::Integer(unsigned_count))
+                || declared_scalar_type(machine, *element_count)
+                    != Some(ScalarType::Integer(unsigned_count))
+            {
+                return malformed(
+                    "native slice borrow requires a base address and element count of type u64 and a borrowed slice result",
+                );
+            }
+        }
+        OperationKind::BorrowAt {
+            address,
+            element_count: None,
+        } => {
             if !matches!(
                 destination,
                 StructuralTypeShape::Reference {

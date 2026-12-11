@@ -1,6 +1,6 @@
 # Native borrows and mutability upgrades
 
-Omega provides three generic operations in `{omega}/language/core/memory/unsafe.omg`
+Omega provides five generic operations in `{omega}/language/core/memory/unsafe.omg`
 for forming a borrow from a native address or upgrading an existing borrow. The
 trust decision happens at the call that creates the borrow; ordinary Omega
 rules check every use of the returned reference.
@@ -9,6 +9,8 @@ rules check every use of the returned reference.
 | --- | --- | --- |
 | `\|unsafe\|::borrow_at::<Value>(address: address)` | `@Value` | `RawMemoryRead` |
 | `\|unsafe\|::borrow_mutable_at::<Value>(address: address)` | `@mutable Value` | `RawMemoryRead + RawMemoryWrite` |
+| `\|unsafe\|::borrow_slice_at::<Element>(base_address: u64, element_count: u64)` | `@[Element]` | `RawMemoryRead` |
+| `\|unsafe\|::borrow_slice_mut_at::<Element>(base_address: u64, element_count: u64)` | `@mutable [Element]` | `RawMemoryRead + RawMemoryWrite` |
 | `\|unsafe\|::upgrade_mutability::<Value>(value: @Value)` | `@mutable Value` | `BorrowMutabilityUpgrade` |
 
 Each reach atom has the memberless boundary parent `Unsafe`. A mutable
@@ -32,7 +34,7 @@ machine clear_byte(address: address) {
 ```
 
 A machine may return the reference directly. Because `address` carries no loan,
-both address operations follow the
+all four address operations follow the
 [caller-chosen result lifetime](../language/lifetimes.md#caller-chosen-result-lifetimes)
 rule. The caller vouches that the addressed range has the size and alignment
 required by `Value`, holds a valid `Value`, and stays live and readable for the
@@ -40,6 +42,11 @@ required by `Value`, holds a valid `Value`, and stays live and readable for the
 compatible access throughout; a mutable borrow also requires writable backing
 and exclusive access. Choosing a larger `Value` widens the range the caller must
 justify, because an address carries no source type or lifetime to guarantee it.
+
+For a slice borrow, the count is in elements. It becomes the slice's length
+and bounds ordinary indexing. The caller vouches for the base, alignment, and
+entire initialized backing range, including the absence of address wraparound.
+An empty slice grants no element access.
 
 [Address exposure](../language/counts_and_addresses.md#address-exposure) and
 permitted address arithmetic produce address values. The same rules govern
@@ -50,8 +57,8 @@ addresses. For instance, an address into a dead stack frame produces a dangling
 reference. A false assertion can break checked proofs and optimizer assumptions
 elsewhere with no guaranteed diagnostic or trap.
 
-The Psi interpreter rejects any execution path that calls either
-address-to-borrow operation, including through helpers or selected providers.
+The Psi interpreter rejects any execution path that forms a native
+address borrow, including through helpers or selected providers.
 Product admission cannot make native address dereferencing runnable during an
 interpreted Build, generator, or test. A native byte write alone guarantees
 neither executable placement nor instruction-fetch visibility.

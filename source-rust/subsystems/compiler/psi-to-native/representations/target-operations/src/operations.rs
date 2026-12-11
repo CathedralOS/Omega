@@ -486,6 +486,7 @@ pub enum TargetUnitOperation {
         psi_operation: OperationId,
         result_home: crate::TargetStructuralHomeRequirement,
         address: ValueId,
+        element_count: Option<ValueId>,
     },
     UpgradeMutability {
         psi_operation: OperationId,

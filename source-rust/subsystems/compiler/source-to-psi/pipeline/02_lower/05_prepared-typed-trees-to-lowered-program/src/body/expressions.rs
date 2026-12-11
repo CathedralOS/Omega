@@ -551,6 +551,7 @@ pub enum ExpressionKind {
     NativeBorrow {
         operation: language_core::sealed_intrinsics::NativeBorrow,
         operand: Box<Expression>,
+        element_count: Option<Box<Expression>>,
         services: Vec<semantic_vocabulary::ServiceReachId>,
     },
     /// `Activation::try_claim::<Bound>(committed)`: claims `committed`

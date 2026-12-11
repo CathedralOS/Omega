@@ -112,7 +112,28 @@ pub(crate) fn establish_trusted(
                 indices,
             }
         }
-        AbstractOperation::BorrowAt { address, .. } => {
+        AbstractOperation::BorrowAt {
+            address,
+            element_count: Some(element_count),
+            ..
+        } => {
+            if result_shape.native_slice_access().is_none() {
+                return Err(invalid());
+            }
+            live.views
+                .insert(result.place, (psi_operation, result.structural_type));
+            TargetUnitOperation::BorrowAt {
+                psi_operation,
+                result_home: result_home.clone(),
+                address: *address,
+                element_count: Some(*element_count),
+            }
+        }
+        AbstractOperation::BorrowAt {
+            address,
+            element_count: None,
+            ..
+        } => {
             let StructuralTypeShape::Reference { access, referent } = *result_shape else {
                 return Err(invalid());
             };
@@ -146,6 +167,7 @@ pub(crate) fn establish_trusted(
                 psi_operation,
                 result_home: result_home.clone(),
                 address: *address,
+                element_count: None,
             }
         }
         AbstractOperation::UpgradeMutability { source, .. } => {

@@ -68,7 +68,20 @@ fn native_borrow_wire_preserves_address_or_projected_shared_descriptor() {
         access: StructuralAccess::SharedBorrow,
     };
     for (tag, operation) in [
-        (145, OperationKind::BorrowAt { address }),
+        (
+            145,
+            OperationKind::BorrowAt {
+                address,
+                element_count: None,
+            },
+        ),
+        (
+            158,
+            OperationKind::BorrowAt {
+                address,
+                element_count: Some(semantic_vocabulary::ValueId::new(4).unwrap()),
+            },
+        ),
         (146, OperationKind::UpgradeMutability { source: descriptor }),
     ] {
         let mut writer = Writer::default();

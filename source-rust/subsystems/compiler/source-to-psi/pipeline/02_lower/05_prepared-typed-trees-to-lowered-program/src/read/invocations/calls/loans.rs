@@ -1009,9 +1009,20 @@ impl Touches<'_> {
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Zero
             | ExpressionKind::Boolean(_) => Ok(false),
+            ExpressionKind::NativeBorrow {
+                operand,
+                element_count,
+                ..
+            } => {
+                let address_captures = self.expression(operand, changes, captures)?;
+                let count_captures = match element_count {
+                    Some(count) => self.expression(count, false, captures)?,
+                    None => false,
+                };
+                Ok(address_captures || count_captures)
+            }
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
-            | ExpressionKind::NativeBorrow { operand, .. }
             | ExpressionKind::EstablishActivationClaim {
                 committed: operand, ..
             }

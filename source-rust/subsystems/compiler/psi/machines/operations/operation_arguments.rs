@@ -73,7 +73,13 @@ impl OperationKind {
                 committed_at: committed,
                 ..
             } => *committed = map(*committed),
-            Self::BorrowAt { address } => *address = map(*address),
+            Self::BorrowAt {
+                address,
+                element_count,
+            } => {
+                *address = map(*address);
+                *element_count = element_count.map(map);
+            }
             Self::EstablishReference { storage, .. } => {
                 if let Some(storage) = storage {
                     storage.byte_offset = map(storage.byte_offset);

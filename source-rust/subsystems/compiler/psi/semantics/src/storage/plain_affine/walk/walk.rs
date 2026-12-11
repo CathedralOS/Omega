@@ -292,6 +292,13 @@ pub(super) fn walk(
                     StructuralPlaceKind::OperationResult { producer, structural_type }
                         if producer == operation.id && structural_type == result.structural_type))
                     || !declaration.is_some_and(|declaration| match &operation.kind {
+                        terminal_psi::OperationKind::BorrowAt { element_count: Some(_), .. } => {
+                            match declaration.shape.native_slice_access() {
+                                Some(StructuralAccess::SharedBorrow) => true,
+                                Some(StructuralAccess::MutableBorrow) => !declaration.is_copyable(),
+                                _ => false,
+                            }
+                        }
                         terminal_psi::OperationKind::UpgradeMutability { source } => {
                             crate::mutability_upgrade_source(machine, types, source, &declaration.shape).is_some()
                                 && !declaration.is_copyable()

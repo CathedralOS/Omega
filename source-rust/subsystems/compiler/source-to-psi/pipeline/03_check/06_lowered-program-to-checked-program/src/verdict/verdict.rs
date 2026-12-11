@@ -173,7 +173,7 @@ pub(super) fn judge_owing_with_activity(
         Ok(examined) => examination::conclude(
             examined,
             applied,
-            examination::JudgmentSubject::SelectedClosure(RootPurpose::Execution),
+            examination::JudgmentSubject::SelectedClosure(RootPurpose::Execution, &[]),
             &mut further,
         ),
         Err(decided) => decided,

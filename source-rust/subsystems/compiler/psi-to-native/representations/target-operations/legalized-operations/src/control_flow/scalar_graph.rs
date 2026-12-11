@@ -374,7 +374,16 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
             | LegalizedScalarInstructionKind::BoundarySettlement(_) => {}
-            LegalizedScalarInstructionKind::BorrowAt { address, .. } => visit(*address),
+            LegalizedScalarInstructionKind::BorrowAt {
+                address,
+                element_count,
+                ..
+            } => {
+                visit(*address);
+                if let Some(count) = element_count {
+                    visit(*count);
+                }
+            }
             LegalizedScalarInstructionKind::EstablishAccessReference { indices, .. }
             | LegalizedScalarInstructionKind::UpgradeMutability { indices, .. } => {
                 indices.iter().for_each(|index| visit(index.operand.value));
@@ -841,6 +850,7 @@ pub enum LegalizedScalarInstructionKind {
     BorrowAt {
         result: terminal_psi::StructuralOperationResult,
         address: ValueId,
+        element_count: Option<ValueId>,
         shape: calling_conventions::ValueShape,
     },
     UpgradeMutability {

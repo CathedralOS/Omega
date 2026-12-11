@@ -279,6 +279,21 @@ impl StructuralTypeShape {
         self.is_borrowed_byte_carrier() || matches!(self, Self::ElementView { .. })
     }
 
+    /// Access of an unsized slice descriptor formed from a base and element count.
+    pub fn native_slice_access(&self) -> Option<crate::StructuralAccess> {
+        use crate::StructuralAccess::{MutableBorrow, SharedBorrow};
+        match self {
+            Self::ElementView {
+                access: Some(access),
+                ..
+            }
+            | Self::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(access),
+            }) if matches!(access, SharedBorrow | MutableBorrow) => Some(*access),
+            _ => None,
+        }
+    }
+
     /// Contents of this value move with it but have no visible field through
     /// which their addresses can be recovered.
     pub const fn carries_hidden_contents(&self) -> bool {

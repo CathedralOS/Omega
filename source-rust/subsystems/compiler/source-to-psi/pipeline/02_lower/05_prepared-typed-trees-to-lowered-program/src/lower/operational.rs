@@ -227,11 +227,20 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, operand)?;
             }
         }
+        ExpressionKind::NativeBorrow {
+            operand,
+            element_count,
+            ..
+        } => {
+            expression(machine, operand)?;
+            if let Some(count) = element_count {
+                expression(machine, count)?;
+            }
+        }
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
         | ExpressionKind::IntegerBitOp { operand, .. }
-        | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..
         }

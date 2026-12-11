@@ -72,22 +72,52 @@ impl Program<'_> {
                 "native borrow operands belong to another application",
             ));
         }
-        let [argument] = call.arguments else {
-            return Err(crate::reject(
-                id,
-                source,
-                "native borrow needs one argument",
-            ));
+        let (argument, element_count_argument) = match (operation.is_slice(), call.arguments) {
+            (true, [address, element_count]) => (address, Some(element_count)),
+            (false, [operand]) => (operand, None),
+            _ => {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "native borrow has the wrong argument count",
+                ));
+            }
         };
-        let Some([formal]) = typed.state_signature_parameters(header).as_array() else {
-            return Err(foreign("native borrow lost its applied formal"));
+        let parameters = typed.state_signature_parameters(header);
+        let (formal, element_count_type) = if operation.is_slice() {
+            let Some([formal, element_count]) = parameters.as_array() else {
+                return Err(foreign("native slice borrow lost its applied formals"));
+            };
+            (
+                formal,
+                Some(self.local_type(id, element_count.type_reference)?),
+            )
+        } else {
+            let Some([formal]) = parameters.as_array() else {
+                return Err(foreign("native borrow lost its applied formal"));
+            };
+            (formal, None)
         };
+        let element_count =
+            if let Some((argument, expected)) = element_count_argument.zip(element_count_type) {
+                let count = self.expression(id, slots, *argument, Some(expected))?;
+                if !self.same_type(count.result, expected) {
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "native slice borrow needs a u64 element count",
+                    ));
+                }
+                Some(Box::new(count))
+            } else {
+                None
+            };
         let formal_type = self.local_type(id, formal.type_reference)?;
         let declared = self.local_type(id, header.return_type)?;
         let Some((destination, access)) = self.native_borrow_storage(id, declared)? else {
             return Err(foreign("native borrow result has no reference carrier"));
         };
-        let expected_access = if operation == NativeBorrow::SharedAt {
+        let expected_access = if operation.is_shared() {
             StructuralAccess::SharedBorrow
         } else {
             StructuralAccess::MutableBorrow
@@ -96,20 +126,26 @@ impl Program<'_> {
             return Err(foreign("native borrow changed its result access"));
         }
         let (operand, mut regions) = match operation {
-            NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
-                if !matches!(destination, BorrowedStorage::Value(_)) {
+            NativeBorrow::SharedAt
+            | NativeBorrow::MutableAt
+            | NativeBorrow::SharedSliceAt
+            | NativeBorrow::MutableSliceAt => {
+                if !operation.is_slice() && !matches!(destination, BorrowedStorage::Value(_)) {
                     return Err(crate::reject(
                         id,
                         source,
                         "a raw address supplies no slice length",
                     ));
                 }
+                if operation.is_slice() && !matches!(destination, BorrowedStorage::Window(_, _)) {
+                    return Err(crate::reject(
+                        id,
+                        source,
+                        "native borrow result does not match its supplied geometry",
+                    ));
+                }
                 let operand = self.expression(id, slots, *argument, Some(formal_type))?;
-                if !formal_type
-                    .scalar()
-                    .is_some_and(|ty| ty.as_integer().is_some_and(|i| i.is_address()))
-                    || !self.same_type(operand.result, formal_type)
-                {
+                if !self.same_type(operand.result, formal_type) {
                     return Err(crate::reject(
                         id,
                         source,
@@ -168,6 +204,7 @@ impl Program<'_> {
             kind: ExpressionKind::NativeBorrow {
                 operation,
                 operand: Box::new(operand),
+                element_count,
                 services,
             },
             call_context: None,

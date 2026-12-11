@@ -286,14 +286,24 @@ fn bind<K: Ord, V: Eq>(bindings: &mut Facts<K, V>, key: K, value: V) -> Option<(
     Some(())
 }
 
-/// Scalar arguments are already evaluated. Lending an argument to a checked
-/// empty body leaves the observed cell unchanged when the call returns.
-fn inert_unit_call(module: &TerminalModule, operation: &Operation) -> bool {
+/// A processor pause and checked empty calls leave the observed cell unchanged.
+fn inert_unit_operation(module: &TerminalModule, operation: &Operation) -> bool {
+    if !matches!(operation.result, OperationResult::Unit) {
+        return false;
+    }
+    if matches!(
+        operation.kind,
+        OperationKind::RegisterAccess {
+            event: terminal_psi::RegisterAccessEvent::CpuPause,
+            ..
+        }
+    ) {
+        return true;
+    }
     let Some(call) = operation.declared_invocation() else {
         return false;
     };
-    if !matches!(operation.result, OperationResult::Unit)
-        || !call.claim_transfers.is_empty()
+    if !call.claim_transfers.is_empty()
         || !call.completion_receipts.is_empty()
         || !call.crash_continuations.is_empty()
     {
@@ -367,6 +377,9 @@ impl Trace {
         operation: &Operation,
         outcome: Attempt,
     ) -> Option<bool> {
+        if inert_unit_operation(module, operation) {
+            return Some(false);
+        }
         if let Some(call) = operation.declared_invocation() {
             if !call.claim_transfers.is_empty()
                 || !call.completion_receipts.is_empty()
@@ -389,9 +402,6 @@ impl Trace {
             }
             if !matches!(operation.result, OperationResult::Unit) {
                 return None;
-            }
-            if inert_unit_call(module, operation) {
-                return Some(false);
             }
             if self.forwarded.is_some() {
                 return None;

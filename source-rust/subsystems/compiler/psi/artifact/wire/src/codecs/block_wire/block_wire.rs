@@ -352,7 +352,6 @@ operation_wire! {
         142 => PackedIntegerBinary { operation: PackedIntegerBinary, left: Argument, right: Argument },
         143 => PackedIntegerUnary { operation: PackedIntegerUnary, source: Argument },
         144 => ElementViewFixedArray { source: Argument, length: Id, extent: U64, obligation: Id },
-        145 => BorrowAt { address: Id },
         146 => UpgradeMutability { source: Argument },
         147 => FixedArrayLength { source: Argument },
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
@@ -375,6 +374,13 @@ operation_wire! {
         101 | 102 => ScalarRepresentationView { operand: Id; landing_obligation },
     }
     encode(writer) {
+        OperationKind::BorrowAt { address, element_count } => {
+            writer.u8(if element_count.is_some() { 158 } else { 145 });
+            writer.id(*address);
+            if let Some(count) = element_count {
+                writer.id(*count);
+            }
+        },
         OperationKind::EstablishReference { source, storage } => {
             storage_operations::encode_establish_reference(writer, source, *storage)?
         },
@@ -422,6 +428,11 @@ operation_wire! {
         },
     }
     decode(reader) {
+        145 => OperationKind::BorrowAt { address: reader.id("ValueId")?, element_count: None },
+        158 => OperationKind::BorrowAt {
+            address: reader.id("ValueId")?,
+            element_count: Some(reader.id("ValueId")?),
+        },
         69 => storage_operations::decode_establish_reference(reader, false)?,
         111 => storage_operations::decode_establish_reference(reader, true)?,
         70 => OperationKind::ReleaseReference { source: reader.id("PlaceId")?, path: Vec::new() },

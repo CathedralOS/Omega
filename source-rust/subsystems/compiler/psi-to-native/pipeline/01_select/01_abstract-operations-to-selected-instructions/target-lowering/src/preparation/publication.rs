@@ -1227,6 +1227,23 @@ fn scalar_array_is_read_only(
                     }
                 }
                 Operation::StoreStructuralField {
+                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                    destination,
+                    path,
+                    field: None,
+                    value,
+                    ..
+                } if path.is_empty()
+                    && value.path.is_empty()
+                    && value.access == StructuralAccess::Owned
+                    && aliases.contains(&value.place) =>
+                {
+                    // A whole owned initializer can transfer its home to the
+                    // destination. Follow the new name before publishing the
+                    // home as read-only.
+                    changed |= aliases.insert(destination.place());
+                }
+                Operation::StoreStructuralField {
                     destination, value, ..
                 } => {
                     if aliases.contains(&destination.place())

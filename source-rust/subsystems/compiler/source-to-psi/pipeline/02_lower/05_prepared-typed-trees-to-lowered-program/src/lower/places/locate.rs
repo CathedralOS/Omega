@@ -1313,15 +1313,27 @@ impl<'a> Lowering<'a> {
             ExpressionKind::NativeBorrow {
                 operation: form,
                 operand,
+                element_count,
                 ..
             } => {
                 use language_core::sealed_intrinsics::NativeBorrow;
                 let (operation, kind, backing) = match form {
-                    NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
+                    NativeBorrow::SharedAt
+                    | NativeBorrow::MutableAt
+                    | NativeBorrow::SharedSliceAt
+                    | NativeBorrow::MutableSliceAt => {
                         let address = continuing!(self.scalar(operand));
+                        let element_count = if let Some(count) = element_count {
+                            Some(continuing!(self.scalar(count)))
+                        } else {
+                            None
+                        };
                         (
                             self.operation_identity(expression.source),
-                            OperationKind::BorrowAt { address },
+                            OperationKind::BorrowAt {
+                                address,
+                                element_count,
+                            },
                             None,
                         )
                     }
@@ -1367,7 +1379,7 @@ impl<'a> Lowering<'a> {
                 let before = self.here()?;
                 let (root, place) = self.produce(operation, value_type, kind)?;
                 let (captured, lender) = backing.unwrap_or((place, Lender::NativeAddress));
-                let access = if *form == NativeBorrow::SharedAt {
+                let access = if form.is_shared() {
                     language_core::ReferenceAccess::Shared
                 } else {
                     language_core::ReferenceAccess::Mutable

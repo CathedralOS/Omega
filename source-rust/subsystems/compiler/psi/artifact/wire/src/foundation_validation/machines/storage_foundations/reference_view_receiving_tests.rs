@@ -125,7 +125,10 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
         kind,
     };
     let affine = StructuralMultiplicity::Affine;
-    let at = OperationKind::BorrowAt { address };
+    let at = OperationKind::BorrowAt {
+        address,
+        element_count: None,
+    };
     for result in [ty(2), ty(3)] {
         validate_native_borrow(&module, &machine, &operation(at.clone(), result, affine)).unwrap();
     }
@@ -137,6 +140,31 @@ fn native_borrows_require_address_or_exact_shared_reference_and_affine_result() 
     );
     machine.parameters[0].scalar_type = byte;
     assert!(validate_native_borrow(&module, &machine, &operation(at, ty(3), affine)).is_err());
+
+    let element_count = ValueId::new(2).unwrap();
+    let unsigned_count = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    machine.parameters[0].scalar_type = unsigned_count;
+    machine.parameters.push(ValueDeclaration {
+        id: element_count,
+        scalar_type: unsigned_count,
+        qualifications: Default::default(),
+    });
+    let slice = OperationKind::BorrowAt {
+        address,
+        element_count: Some(element_count),
+    };
+    for result in [ty(5), ty(6), ty(10), ty(11)] {
+        validate_native_borrow(&module, &machine, &operation(slice.clone(), result, affine))
+            .unwrap();
+    }
+    for result in [ty(3), ty(7), ty(13), ty(14)] {
+        assert!(
+            validate_native_borrow(&module, &machine, &operation(slice.clone(), result, affine))
+                .is_err()
+        );
+    }
+    machine.parameters[1].scalar_type = byte;
+    assert!(validate_native_borrow(&module, &machine, &operation(slice, ty(10), affine)).is_err());
 
     let upgrade = OperationKind::UpgradeMutability {
         source: StructuralArgument::whole(argument, SharedBorrow),

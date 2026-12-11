@@ -1,4 +1,6 @@
 use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use main.omg as application;
 use {system}/worker_pool.omg;
 
@@ -7,9 +9,16 @@ machine build(
 ) {
     builder.product = BuildProduct::Application { name: "scoped_slice_dispatch" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 0] = [];
+    Build::enable_unsafe::<|native_borrow|::RawMemoryRead>(builder);
+    Build::enable_unsafe::<|native_borrow|::RawMemoryWrite>(builder);
+    let allowed: [BoundaryServiceReference; 3] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|native_borrow|::RawMemoryRead>(builder),
+        Build::service::<|native_borrow|::RawMemoryWrite>(builder)
+    ];
     _ = |dependency|::add(builder, system, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    Build::select_provider::<|worker_pool|::FloatSliceShardTask, |application|::MatrixVectorShard>(builder, linux_x86_64);
     let comparison: TestGroup = builder.tests.group::<|application|::Checks::matrix_vector_product>();
     Build::select_provider::<|worker_pool|::FloatSliceShardTask, |application|::MatrixVectorShard>(builder, linux_x86_64, comparison);
 }

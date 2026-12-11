@@ -39,13 +39,21 @@ pub(crate) fn native_address_borrow_error(
     let Ok(declaration) = program.structural_declaration(result.structural_type) else {
         return malformed();
     };
-    let terminal_psi::StructuralTypeShape::Reference { access, .. } = declaration.shape else {
-        return malformed();
-    };
-    let name = match access {
-        terminal_psi::StructuralAccess::SharedBorrow => "borrow_at",
-        terminal_psi::StructuralAccess::MutableBorrow => "borrow_mutable_at",
-        _ => return malformed(),
+    use terminal_psi::{StructuralAccess, StructuralTypeShape};
+    let name = match &declaration.shape {
+        StructuralTypeShape::Reference {
+            access: StructuralAccess::SharedBorrow,
+            ..
+        } => "borrow_at",
+        StructuralTypeShape::Reference {
+            access: StructuralAccess::MutableBorrow,
+            ..
+        } => "borrow_mutable_at",
+        shape => match shape.native_slice_access() {
+            Some(StructuralAccess::SharedBorrow) => "borrow_slice_at",
+            Some(StructuralAccess::MutableBorrow) => "borrow_slice_mut_at",
+            _ => return malformed(),
+        },
     };
     TerminalInterpretError::UnsupportedCapability(
         TerminalUnsupportedCapability::NativeAddressBorrow {

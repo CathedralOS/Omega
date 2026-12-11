@@ -858,12 +858,21 @@ fn spans(
             spans(left, binder, out);
             spans(right, binder, out);
         }
+        ExpressionKind::NativeBorrow {
+            operand,
+            element_count,
+            ..
+        } => {
+            spans(operand, binder, out);
+            if let Some(count) = element_count {
+                spans(count, binder, out);
+            }
+        }
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
-        | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..
         }

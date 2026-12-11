@@ -47,7 +47,9 @@ public const OP_REGISTER_ACCESS_PLAIN: u8 = 126u8;
 public const OP_ATOMIC_ACCESS_RESTRICTED: u8 = 131u8;
 public const OP_STORE_STRUCTURAL_FIELD_STREAMING: u8 = 157u8;
 
-public const MAX_ASSIGNED_OP_TAG: u8 = 157u8;
+public const OP_BORROW_AT_BOUNDED_SLICE: u8 = 158u8;
+
+public const MAX_ASSIGNED_OP_TAG: u8 = OP_BORROW_AT_BOUNDED_SLICE;
 
 public data WireCursor [copy] {
     code: u32;
@@ -211,7 +213,7 @@ public machine read_u64_le(
 
 // Exact assigned OperationKind opcode check matching `operation_wire!` in
 // `block_wire.rs` (unassigned tags including 0, 48..=49, 51..=57, 61, 63, 67,
-// 71..=74, 76, 80, 82, 87..=88, 109..=110, >157 are rejected).
+// 71..=74, 76, 80, 82, 87..=88, 109..=110, >158 are rejected).
 public machine is_assigned_operation_tag(
     tag: u8
 ) -> bool {

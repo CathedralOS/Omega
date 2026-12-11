@@ -620,7 +620,7 @@ fn collect_calls(
                     collect_calls(geometry, &rebased(source, &coordinate.path), visited, calls)?;
                 }
                 I::BorrowAt { .. } => {
-                    let (result, _, codec) =
+                    let (result, _, _, codec) =
                         super::super::reference_input::native_address(function, row)
                             .ok_or_else(SelectedInstructionError::custody)?;
                     if result.place != place || result.structural_type != structural_type {

@@ -338,6 +338,28 @@ impl Backing {
         })
     }
 
+    pub(in crate::storage::places) fn covers_native_address_bound(
+        &self,
+        bound: &DescriptorCallOrigin,
+    ) -> bool {
+        let DescriptorCallOrigin::Argument { source, projection } = bound else {
+            return false;
+        };
+        self.native_operand.is_some()
+            && projection.is_native_enclosing_storage()
+            && self.regions.iter().any(|region| {
+                matches!(
+                    &region.origin,
+                    Some(DescriptorCallOrigin::Argument {
+                        source: captured_source,
+                        projection: captured_projection,
+                    }) if captured_source == source
+                        && captured_projection.captured_address_is_prefix_of(projection)
+                        && projection.captured_address_is_prefix_of(captured_projection)
+                )
+            })
+    }
+
     /// Combines the possible storage backings of one joined view or reference.
     /// Every alternative stays in the resulting region family for overlap and
     /// conflict checks, without claiming that one address is always chosen.
@@ -1578,6 +1600,40 @@ impl<'a> Storage<'a> {
                     )
                 }) =>
             {
+                if !place.segments.contains(&Segment::Referent) {
+                    let mut native_slices = Vec::new();
+                    let mut ordinary_addresses = Vec::new();
+                    for origin in addresses {
+                        if let Some(backing) =
+                            self.local_native_slice_backing(references, &origin, concerns)?
+                        {
+                            // A native slice's element access can affect its backing
+                            // allocation without establishing the whole allocation.
+                            native_slices.push(backing.enclosing_allocation());
+                        } else {
+                            ordinary_addresses.push(origin);
+                        }
+                    }
+                    if !native_slices.is_empty() {
+                        ordinary_addresses.retain(|origin| {
+                            !native_slices
+                                .iter()
+                                .any(|backing| backing.covers_native_address_bound(origin))
+                        });
+                        if !ordinary_addresses.is_empty() {
+                            native_slices.push(self.captured_backing(
+                                place,
+                                suffix,
+                                ordinary_addresses,
+                                None,
+                                concerns,
+                            )?);
+                        }
+                        return Backing::union(place, native_slices)
+                            .map(Some)
+                            .map_err(|detail| self.foreign(concerns, detail));
+                    }
+                }
                 return self
                     .native_referent_backing(references, place, at, concerns)?
                     .map(Some)

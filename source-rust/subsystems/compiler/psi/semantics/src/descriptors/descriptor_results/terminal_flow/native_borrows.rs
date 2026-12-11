@@ -218,7 +218,7 @@ pub(crate) fn residence_rules(
                         rules.captures.insert((position, source, destination));
                     }
                 }
-                OperationKind::BorrowAt { address } => {
+                OperationKind::BorrowAt { address, .. } => {
                     let destination =
                         DescriptorLocation::whole(operation.result.structural()?.place);
                     for (at, source) in
@@ -386,10 +386,10 @@ impl DescriptorMachine {
         opaque: bool,
     ) -> Option<()> {
         let destination = DescriptorLocation::whole(result.place);
-        let StructuralTypeShape::Reference { referent, .. } =
-            lookup.find_type(result.structural_type)?.shape
-        else {
-            return None;
+        let referent = match &lookup.find_type(result.structural_type)?.shape {
+            StructuralTypeShape::Reference { referent, .. } => Some(*referent),
+            shape if shape.native_slice_access().is_some() => None,
+            _ => return None,
         };
         let mut known = false;
         let mut needs_native_formation = false;
@@ -397,7 +397,7 @@ impl DescriptorMachine {
         for (at, source) in sources {
             known = true;
             let mut observed = self.native_observation_with(lookup, at, source)?;
-            let enclosing = !exact || observed.pointee != Some(referent);
+            let enclosing = !exact || referent.is_none() || observed.pointee != referent;
             needs_native_formation |= enclosing;
             if enclosing {
                 observed.projection = Some(

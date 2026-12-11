@@ -1,4 +1,7 @@
 use {system}/worker_pool.omg;
+use {system}/worker_pool_state.omg as pool_state;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
 
 public MatrixVectorShard satisfies |worker_pool|::FloatSliceShardTask {
     machine run(
@@ -22,7 +25,7 @@ public MatrixVectorShard satisfies |worker_pool|::FloatSliceShardTask {
             reaches none
             terminates?
         {
-            transition shard_index < output_shard.length && row_index < 4u64 && weights.length >= 8u64 && activations.length >= 2u64 {
+            transition shard_index < output_shard.length && row_index < 8u64 && weights.length >= 16u64 && activations.length >= 2u64 {
                 true -> write_row(weights, activations, output_shard, shard_index, row_index),
                 false -> done()
             }
@@ -35,7 +38,7 @@ public MatrixVectorShard satisfies |worker_pool|::FloatSliceShardTask {
             shard_index: u64,
             row_index: u64
         )
-            requires shard_index < output_shard.length, row_index < 4u64, weights.length >= 8u64, activations.length >= 2u64
+            requires shard_index < output_shard.length, row_index < 8u64, weights.length >= 16u64, activations.length >= 2u64
             reaches none
             terminates?
         {
@@ -63,7 +66,7 @@ machine one_shard()
     terminates?
     crashes? Trap
 {
-    check_shards(4u64);
+    check_shards(8u64);
 }
 
 machine two_shards()
@@ -71,7 +74,7 @@ machine two_shards()
     terminates?
     crashes? Trap
 {
-    check_shards(2u64);
+    check_shards(4u64);
 }
 
 machine four_shards()
@@ -79,7 +82,7 @@ machine four_shards()
     terminates?
     crashes? Trap
 {
-    check_shards(1u64);
+    check_shards(2u64);
 }
 
 machine check_shards(
@@ -102,20 +105,13 @@ machine check_shards(
         terminates?
         crashes? Trap
     {
-        let weights: [f32; 8] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32];
+        let weights: [f32; 16] = fixture_weights();
         let activations: [f32; 2] = [2.0f32, 3.0f32];
-        mutable output: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32];
+        mutable output: [f32; 8] = zero_output();
         |worker_pool|::dispatch_float_slice_shards_inline(@weights[..], @activations[..], @mutable output[..], shard_width);
-        transition output[0] == 8.0f32 && output[1] == 18.0f32 && output[2] == 28.0f32 && output[3] == 38.0f32 {
-            true -> passed(),
-            false -> fail()
-        }
+        expect_product(@output);
     }
 
-    machine passed()
-        reaches none
-    {
-    }
     machine fail()
         reaches none
         crashes? Trap
@@ -124,5 +120,149 @@ machine check_shards(
     }
 }
 
-public machine main() {
+machine fixture_weights(
+) -> [f32; 16] {
+    [
+        1.0f32,
+        2.0f32,
+        3.0f32,
+        4.0f32,
+        5.0f32,
+        6.0f32,
+        7.0f32,
+        8.0f32,
+        9.0f32,
+        10.0f32,
+        11.0f32,
+        12.0f32,
+        13.0f32,
+        14.0f32,
+        15.0f32,
+        16.0f32
+    ]
+}
+
+machine zero_output(
+) -> [f32; 8] {
+    [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+}
+
+machine expect_product(
+    output: @[f32; 8]
+)
+    reaches none
+    crashes? Trap
+{
+    // These positive, exactly representable floats have one bit pattern each.
+    transition output[0] == 8.0f32 && output[1] == 18.0f32 && output[2] == 28.0f32 && output[3] == 38.0f32 && output[4] == 48.0f32 && output[5] == 58.0f32
+            && output[6] == 68.0f32 && output[7] == 78.0f32 {
+        true -> {
+        },
+        false -> mismatch()
+    }
+
+    machine mismatch()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_residents(
+    worker_count: u64
+)
+    requires worker_count <= 64u64
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable pool: |pool_state|::WorkerPoolState;
+    |worker_pool|::initialize(@mutable pool);
+    let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start_float_slice_workers(@pool, worker_count);
+    let started_workers: u64 = handles.worker_count;
+    transition started_workers == worker_count {
+        true -> blocks? check_started(@pool, move handles, worker_count),
+        false -> startup_failed()
+    }
+
+    machine check_started(
+        pool: @|pool_state|::WorkerPoolState,
+        handles: |pool_state|::WorkerPoolHandles,
+        worker_count: u64
+    )
+        requires worker_count <= 64u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        let weights: [f32; 16] = fixture_weights();
+        let activations: [f32; 2] = [2.0f32, 3.0f32];
+        mutable first_output: [f32; 8] = zero_output();
+        mutable second_output: [f32; 8] = zero_output();
+        |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable first_output[..]);
+        |worker_pool|::dispatch_float_slice_shards(pool, worker_count, @weights[..], @activations[..], @mutable second_output[..]);
+        blocks? |worker_pool|::shutdown_float_slice_workers(pool, move handles);
+        expect_product(@first_output);
+        expect_product(@second_output);
+        let all_residents_completed: bool = check_resident_slots(pool, worker_count);
+        transition all_residents_completed {
+            true -> {
+            },
+            false -> startup_failed()
+        }
+    }
+
+    machine check_resident_slots(
+        pool: @|pool_state|::WorkerPoolState,
+        remaining_workers: u64
+    ) -> bool
+        requires remaining_workers <= 64u64
+        reaches none
+        terminates by remaining_workers
+    {
+        transition remaining_workers > 0u64 {
+            true -> check_slot(pool, remaining_workers),
+            false -> true
+        }
+    }
+
+    machine check_slot(
+        pool: @|pool_state|::WorkerPoolState,
+        remaining_workers: u64
+    ) -> bool
+        requires remaining_workers <= 64u64, remaining_workers > 0u64
+        reaches none
+        terminates by remaining_workers
+    {
+        let worker_index: u64 = remaining_workers - 1u64;
+        let slot: @|pool_state|::WorkerSlot = @pool.slots[worker_index];
+        let completed: u64 = slot.completed.load(Receive);
+        transition completed == 2u64 {
+            true -> check_resident_slots(pool, worker_index),
+            false -> false
+        }
+    }
+
+    machine startup_failed()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    blocks? check_residents(2u64);
+    blocks? check_residents(4u64);
 }

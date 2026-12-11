@@ -153,6 +153,7 @@ pub enum OperationKind {
     /// result determines the referent and shared or mutable access.
     BorrowAt {
         address: ValueId,
+        element_count: Option<ValueId>,
     },
     /// Reborrow the selected shared reference or typed view with exclusive access while
     /// preserving its referent, bounds and remaining lifetime.

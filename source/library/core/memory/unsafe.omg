@@ -7,11 +7,29 @@ public boundary trait BorrowMutabilityUpgrade: Unsafe {}
 public boundary trait ForeignCodeExecution: Unsafe {}
 
 // The caller vouches for the address throughout the lifetime chosen for the result.
-public machine borrow_at<T>(address: address) -> @T
-reaches RawMemoryRead;
-public machine borrow_mutable_at<T>(address: address) -> @mutable T
-reaches RawMemoryRead + RawMemoryWrite;
+public machine borrow_at<T>(
+    address: address
+) -> @T
+    reaches RawMemoryRead;
+public machine borrow_mutable_at<T>(
+    address: address
+) -> @mutable T
+    reaches RawMemoryRead + RawMemoryWrite;
+
+// The caller vouches for the entire initialized element range.
+public machine borrow_slice_at<Element>(
+    base_address: u64,
+    element_count: u64
+) -> @[Element]
+    reaches RawMemoryRead;
+public machine borrow_slice_mut_at<Element>(
+    base_address: u64,
+    element_count: u64
+) -> @mutable [Element]
+    reaches RawMemoryRead + RawMemoryWrite;
 
 // The exclusive reborrow ends no later than the shared borrow supplied by the caller.
-public machine upgrade_mutability<T>(value: @T) -> @mutable T
-reaches BorrowMutabilityUpgrade;
+public machine upgrade_mutability<T>(
+    value: @T
+) -> @mutable T
+    reaches BorrowMutabilityUpgrade;

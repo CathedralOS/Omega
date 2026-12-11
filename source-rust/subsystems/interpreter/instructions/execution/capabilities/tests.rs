@@ -1302,7 +1302,10 @@ fn native_address_formation_is_refused_only_when_reachable() {
             OperationKind::IntegerConstant {
                 value: semantic_vocabulary::IntegerValue::Unsigned(0),
             },
-            OperationKind::BorrowAt { address: operand },
+            OperationKind::BorrowAt {
+                address: operand,
+                element_count: None,
+            },
             OperationKind::ReleaseReference {
                 source: reference,
                 path: Vec::new(),

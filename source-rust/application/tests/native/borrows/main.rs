@@ -438,6 +438,16 @@ machine main() {
 }
 
 #[test]
+fn native_slice_borrows_preserve_length_and_indexed_storage() {
+    let source = include_str!("../../fixtures/borrows/run/native_slice/main.omg");
+    Program::new(source, &[READ, WRITE]).assert_native_returns();
+
+    let refused = Program::new(source, &[READ]).check();
+    assert!(!refused.status.success(), "{}", report(&refused));
+    assert!(report(&refused).contains(WRITE), "{}", report(&refused));
+}
+
+#[test]
 fn native_borrows_preserve_a_records_layout_and_field_width() {
     let source = r#"
 data Counter { first: u8; count: u32; last: u8; }

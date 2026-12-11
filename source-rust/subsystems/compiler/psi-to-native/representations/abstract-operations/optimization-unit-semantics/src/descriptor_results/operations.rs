@@ -134,8 +134,12 @@ where
                 psi_operation,
                 result,
                 address,
-                ..
-            } if self.slot_kind.tracks_references() => {
+                element_count,
+            } if match element_count {
+                None => self.slot_kind.tracks_references(),
+                Some(_) => self.slot_kind.is_slot(self.types, result.structural_type),
+            } =>
+            {
                 let origin =
                     self.scalar_expressions
                         .native_address(self.functions, self.types, *address);
