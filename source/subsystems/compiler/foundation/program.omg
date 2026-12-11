@@ -23,52 +23,52 @@ public machine index_decl(
     {
         let d: |ptab|::Decl = prog.decls[did];
         let h: u64 = |ptab|::fnv1a_mix_u64(|ptab|::fnv1a_span(src, d.name_start, d.name_len), d.parent_decl);
-        walk(src, prog, did, d, h & |ptab|::DECL_BUCKET_MASK, 0)
+        walk(src, prog, did as u32, d, h & |ptab|::DECL_BUCKET_MASK, 0)
     }
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
-        did: u64,
+        declaration_id: u32,
         d: |ptab|::Decl,
         slot: u64,
         steps: u64
     ) -> bool
-        requires did < |ptab|::MAX_DECLS, slot < |ptab|::DECL_BUCKET_CAP
+        requires slot < |ptab|::DECL_BUCKET_CAP
         terminates?
     {
         transition steps < |ptab|::DECL_BUCKET_CAP {
-            true -> step(src, prog, did, d, slot, steps),
+            true -> step(src, prog, declaration_id, d, slot, steps),
             _ -> |pops|::fail_program(prog, d.name_start)
         }
     }
     machine step(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
-        did: u64,
+        declaration_id: u32,
         d: |ptab|::Decl,
         slot: u64,
         steps: u64
     ) -> bool
-        requires did < |ptab|::MAX_DECLS, slot < |ptab|::DECL_BUCKET_CAP, steps < |ptab|::DECL_BUCKET_CAP
+        requires slot < |ptab|::DECL_BUCKET_CAP, steps < |ptab|::DECL_BUCKET_CAP
         terminates?
     {
         let cur: u64 = prog.decl_buckets[slot] as u64;
         transition {
-            cur == 0 -> write_b(prog, did, slot),
+            cur == 0 -> write_b(prog, declaration_id, slot),
             cur < |ptab|::MAX_DECLS && |pops|::decl_is_dup(src, prog, d, cur) -> |pops|::fail_program(prog, d.name_start),
-            cur < |ptab|::MAX_DECLS -> walk(src, prog, did, d, (slot + 1) & |ptab|::DECL_BUCKET_MASK, steps + 1),
+            cur < |ptab|::MAX_DECLS -> walk(src, prog, declaration_id, d, (slot + 1) & |ptab|::DECL_BUCKET_MASK, steps + 1),
             _ -> |pops|::fail_program(prog, d.name_start)
         }
     }
     machine write_b(
         prog: @mutable |pops|::ProgramArena,
-        did: u64,
+        declaration_id: u32,
         slot: u64
     ) -> bool
-        requires did < |ptab|::MAX_DECLS, slot < |ptab|::DECL_BUCKET_CAP
+        requires slot < |ptab|::DECL_BUCKET_CAP
         terminates?
     {
-        prog.decl_buckets[slot] = did as u32;
+        prog.decl_buckets[slot] = declaration_id;
         let dc: u64 = prog.dirty_bucket_count;
         match dc < |ptab|::MAX_DECLS {
             true -> {

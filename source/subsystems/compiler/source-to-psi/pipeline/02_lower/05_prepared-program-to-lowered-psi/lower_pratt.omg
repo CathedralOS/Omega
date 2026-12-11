@@ -1381,7 +1381,7 @@ public machine lower_qualified_atom(
         terminates?
     {
         let s_uns: [u8; 6] = "unsafe";
-        let imp_id: u64 = prog.unsafe_import_id;
+        let imp_id: u64 = prog.unsafe_import_id as u64;
         transition {
             |lcor|::span_eq(src, a_s, a_l, @s_uns[..]) -> true,
             imp_id > 0 && imp_id < |arena|::MAX_IMPORTS -> chk_imp(src, prog, imp_id, a_s, a_l),

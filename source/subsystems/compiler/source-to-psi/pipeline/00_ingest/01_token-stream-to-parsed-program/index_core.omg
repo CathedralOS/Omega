@@ -485,28 +485,28 @@ public machine scan_use(
         };
         match ok && is_fnd {
             true -> {
-                prog.proof_import_id = prog.import_count;
+                prog.proof_import_id = prog.import_count as u32;
             },
             _ -> {
             }
         };
         match ok && is_uns {
             true -> {
-                prog.unsafe_import_id = prog.import_count;
+                prog.unsafe_import_id = prog.import_count as u32;
             },
             _ -> {
             }
         };
         match ok && is_acc {
             true -> {
-                prog.access_import_id = prog.import_count;
+                prog.access_import_id = prog.import_count as u32;
             },
             _ -> {
             }
         };
         match ok && is_atm {
             true -> {
-                prog.atomic_import_id = prog.import_count;
+                prog.atomic_import_id = prog.import_count as u32;
             },
             _ -> {
             }

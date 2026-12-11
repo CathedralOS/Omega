@@ -34,6 +34,8 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_source_to_psi}/driver/driver.omg as frontend;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
@@ -237,7 +239,7 @@ machine test_program_arena_1000(
     let ty_ok: bool = |psi|::is_data_type(ty961) && !|psi|::is_uint_width(ty961) && |psi|::data_decl_id(ty961) == 961;
 
     let compile_ok: bool = match idx_ok && slen <= 20480 {
-        true -> ty_ok && run_compile_and_psi(@src[0..slen], ts, prog, out),
+        true -> ty_ok && check_large_program(@src[0..slen], ts, prog) && run_compile_and_psi(@src[0..slen], ts, prog, out),
         _ -> false
     };
     let neg_ok: bool = compile_ok && test_arena_cap_negative(prog);
@@ -328,6 +330,21 @@ machine test_program_arena_1000(
         {
             pos + len
         }
+    }
+
+    machine check_large_program(
+        src: @[u8],
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        mutable ir: |psi|::TerminalMachine;
+        mutable cs: |cst|::CheckState;
+        mutable stats: |pir|::PipelineStats = |pir|::pipeline_stats_init();
+        |frontend|::check_loaded_program_with_stats(src, ts, prog, @mutable ir, @mutable cs, true, @mutable stats) && stats.decls_count == 963
+            && stats.bodies_lowered == 2 && stats.bodies_checked == 2 && stats.psi_ops_count > 0 && stats.opt_bypassed && stats.bodies_optimized == 0
+            && ir.decl_id == 963
     }
 
     machine run_compile_and_psi(
