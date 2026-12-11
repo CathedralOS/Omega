@@ -175,18 +175,11 @@ public machine test_published_entry_wire_and_validation(
     require_true(rst0.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..empty_len]).code == |rlim|::REC_OK);
     require_true(bufs.pub_b.exported_data_count == 0u64);
 
-    // Non-canonical empty extension (tag 1 + u64 length 0) must be rejected.
+    // Non-canonical empty extension (tag 1 + sequence length 0) must be rejected.
     bufs.wire_a[empty_len] = |pe|::EXPORTED_DATA_EXTENSION_TAG;
     bufs.wire_a[empty_len + 1u64] = 0u8;
-    bufs.wire_a[empty_len + 2u64] = 0u8;
-    bufs.wire_a[empty_len + 3u64] = 0u8;
-    bufs.wire_a[empty_len + 4u64] = 0u8;
-    bufs.wire_a[empty_len + 5u64] = 0u8;
-    bufs.wire_a[empty_len + 6u64] = 0u8;
-    bufs.wire_a[empty_len + 7u64] = 0u8;
-    bufs.wire_a[empty_len + 8u64] = 0u8;
-    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 9u64, lim).code == |rlim|::REC_OK);
-    let bad_ext: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 9u64], @mutable bufs.pub_b);
+    require_true(|rr|::rr_init(@mutable bufs.reader, empty_len + 2u64, lim).code == |rlim|::REC_OK);
+    let bad_ext: |rlim|::RecordStatus = |pe|::pub_read(@mutable bufs.reader, @bufs.wire_a[0u64..empty_len + 2u64], @mutable bufs.pub_b);
     require_true(bad_ext.code != |rlim|::REC_OK);
 
     // Unknown extension tag (tag 9) must be rejected.
@@ -321,4 +314,65 @@ public machine test_checked_program_entry_receipt_roundtrip(
     require_true(rst.code == |rlim|::REC_OK && |rr|::rr_finish(@bufs.reader, @bufs.wire_a[0u64..wlen]).code == |rlim|::REC_OK);
     require_true(bufs.receipt_b.declaration == 42u32 && bufs.receipt_b.terminal_entry == 7u64 && bufs.receipt_b.source_machine_name_len == 4u64);
     require_true(bufs.receipt_b.source_signature_identity[0] == 3u8 && bufs.receipt_b.program_fingerprint[31] == 9u8);
+}
+
+public machine test_rust_named_machine_declaration(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
+    // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
+    let bytes: [u8; 21] = [
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        116,
+        105,
+        99,
+        107,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ];
+    let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    require_true(|rr|::rr_init(@mutable bufs.reader, bytes.length, limits).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bytes[..], @mutable bufs.pub_b).code == |rlim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bytes[..]).code == |rlim|::REC_OK);
+    require_true(bufs.pub_b.provenance.machine_count == 1 && bufs.pub_b.provenance.machines[0].machine == 1);
+    |rw|::rw_init(@mutable bufs.writer, limits);
+    require_true(|pe|::pub_write(@bufs.pub_b, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
+    require_true(bufs.writer.pos == bytes.length && equal(@bytes[..], @bufs.wire_b[0..21], 0));
+    require_true(|rr|::rr_init(@mutable bufs.reader, 20, limits).code == |rlim|::REC_OK);
+    require_true(|pe|::pub_read(@mutable bufs.reader, @bytes[0..20], @mutable bufs.pub_b).code != |rlim|::REC_OK);
+
+    machine equal(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i < a.length && i < b.length {
+            true ->
+                match a[i] == b[i] {
+                    true -> equal(a, b, i + 1),
+                    _ -> false
+                },
+            _ -> (a.length == b.length)
+        }
+    }
 }

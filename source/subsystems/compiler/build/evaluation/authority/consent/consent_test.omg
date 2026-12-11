@@ -177,50 +177,32 @@ public machine test_network_peer_record_storage_wire_roundtrip(
     |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
     let w4: |req|::PeerCodecStatus = |req|::write_network_peer(@p4.peer, @mutable bufs.writer, @mutable bufs.wire_buf[..]);
     require_true(w4.code == |req|::PEER_CODEC_OK);
-    require_true(w4.bytes_written == 17u64);
-    let expected_v4: [u8; 17] = [
-        0u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        127u8,
-        0u8,
-        0u8,
-        1u8,
-        0x90u8,
-        0x1fu8,
-        0x00u8,
-        0x02u8
-    ];
-    require_true(|tp|::bytes_eq(@bufs.wire_buf[0u64..17u64], @expected_v4[..]));
+    require_true(w4.bytes_written == 10u64);
+    let expected_v4: [u8; 10] = [0u8, 4u8, 127u8, 0u8, 0u8, 1u8, 0x90u8, 0x1fu8, 0u8, 2u8];
+    require_true(|tp|::bytes_eq(@bufs.wire_buf[0u64..10u64], @expected_v4[..]));
 
-    let init4: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
+    let init4: |lim|::RecordStatus = |rr|::rr_init(@mutable bufs.reader, 10u64, |lim|::record_limits_default());
     require_true(init4.code == |lim|::REC_OK);
-    let r4: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    let r4: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..10u64], @mutable bufs.decoded);
     require_true(r4.code == |req|::PEER_CODEC_OK);
-    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..17u64]).code == |lim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..10u64]).code == |lim|::REC_OK);
     require_true(|req|::peer_eq(@p4.peer, @bufs.decoded));
 
     // Reject unknown variant tag 2.
     bufs.wire_buf[0] = 2u8;
-    _ = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
-    let bad_var: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    _ = |rr|::rr_init(@mutable bufs.reader, 10u64, |lim|::record_limits_default());
+    let bad_var: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..10u64], @mutable bufs.decoded);
     require_true(bad_var.code == |req|::PEER_CODEC_ERR_UNKNOWN_VARIANT);
 
     // Reject forged unspecified IPv4 over the wire.
     bufs.wire_buf[0] = 0u8;
-    bufs.wire_buf[9] = 0u8;
-    bufs.wire_buf[12] = 0u8;
-    _ = |rr|::rr_init(@mutable bufs.reader, 17u64, |lim|::record_limits_default());
-    let bad_ip: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..17u64], @mutable bufs.decoded);
+    bufs.wire_buf[2] = 0u8;
+    bufs.wire_buf[5] = 0u8;
+    _ = |rr|::rr_init(@mutable bufs.reader, 10u64, |lim|::record_limits_default());
+    let bad_ip: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..10u64], @mutable bufs.decoded);
     require_true(bad_ip.code == |req|::PEER_CODEC_ERR_INVALID_PEER);
 
-    // IPv6 wire roundtrip: 1 + 8 + 16 + 2 + 4 + 4 + 2 = 37 bytes.
+    // IPv6 wire roundtrip: 1 + 1 + 16 + 2 + 4 + 4 + 2 = 30 bytes.
     let v6_lo: [u8; 16] = [
         0u8,
         0u8,
@@ -244,16 +226,16 @@ public machine test_network_peer_record_storage_wire_roundtrip(
     |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
     let w6: |req|::PeerCodecStatus = |req|::write_network_peer(@p6.peer, @mutable bufs.writer, @mutable bufs.wire_buf[..]);
     require_true(w6.code == |req|::PEER_CODEC_OK);
-    require_true(w6.bytes_written == 37u64);
-    _ = |rr|::rr_init(@mutable bufs.reader, 37u64, |lim|::record_limits_default());
-    let r6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..37u64], @mutable bufs.decoded);
+    require_true(w6.bytes_written == 30u64);
+    _ = |rr|::rr_init(@mutable bufs.reader, 30u64, |lim|::record_limits_default());
+    let r6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..30u64], @mutable bufs.decoded);
     require_true(r6.code == |req|::PEER_CODEC_OK);
-    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..37u64]).code == |lim|::REC_OK);
+    require_true(|rr|::rr_finish(@bufs.reader, @bufs.wire_buf[0u64..30u64]).code == |lim|::REC_OK);
     require_true(|req|::peer_eq(@p6.peer, @bufs.decoded));
 
     // Truncated IPv6 record rejected.
-    _ = |rr|::rr_init(@mutable bufs.reader, 36u64, |lim|::record_limits_default());
-    let trunc6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..36u64], @mutable bufs.decoded);
+    _ = |rr|::rr_init(@mutable bufs.reader, 29u64, |lim|::record_limits_default());
+    let trunc6: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..29u64], @mutable bufs.decoded);
     require_true(trunc6.code == |req|::PEER_CODEC_ERR_RECORD);
 }
 

@@ -754,14 +754,14 @@ public machine prov_write(
                 match st0.code != |rlim|::REC_OK {
                     true -> st0,
                     _ -> {
-                        let st1: |rlim|::RecordStatus = |rw|::rw_write_u64(w, out, span.source_id.index);
+                        let st1: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.source_id.index);
                         match st1.code != |rlim|::REC_OK {
                             true -> st1,
                             _ -> {
-                                let st2: |rlim|::RecordStatus = |rw|::rw_write_u64(w, out, span.span.start);
+                                let st2: |rlim|::RecordStatus = |rw|::rw_write_var_u64(w, out, span.span.start);
                                 match st2.code != |rlim|::REC_OK {
                                     true -> st2,
-                                    _ -> |rw|::rw_write_u64(w, out, span.span.end)
+                                    _ -> |rw|::rw_write_var_u64(w, out, span.span.end)
                                 }
                             }
                         }
@@ -905,15 +905,15 @@ public machine prov_read(
                                                             _ ->
                                                                 match tag.value == 1u8 {
                                                                     true -> {
-                                                                        let sid: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                        let sid: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
                                                                         match sid.status.code != |rlim|::REC_OK {
                                                                             true -> sid.status,
                                                                             _ -> {
-                                                                                let s0: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                                let s0: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
                                                                                 match s0.status.code != |rlim|::REC_OK {
                                                                                     true -> s0.status,
                                                                                     _ -> {
-                                                                                        let s1: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
+                                                                                        let s1: |rr|::ReadU64Res = |rr|::rr_read_var_u64(r, bytes);
                                                                                         match s1.status.code != |rlim|::REC_OK {
                                                                                             true -> s1.status,
                                                                                             _ -> {

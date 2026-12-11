@@ -343,13 +343,67 @@ public machine rr_read_bool(
     }
 }
 
-// Read a counted sequence length and charge element & allocation budgets.
+public machine rr_read_var_u64(
+    r: @mutable RecordReader,
+    bytes: @[u8]
+) -> ReadU64Res {
+    read_group(r, bytes, 0, 0)
+
+    machine read_group(
+        r: @mutable RecordReader,
+        bytes: @[u8],
+        shift: u64,
+        value: u64
+    ) -> ReadU64Res
+        requires shift <= 63
+        terminates by 63u64 - shift
+    {
+        let b: ReadU8Res = rr_read_u8(r, bytes);
+        transition {
+            b.status.code != |lim|::REC_OK -> ReadU64Res { status: b.status, value: 0 },
+            shift == 63 && b.value > 1 -> ReadU64Res {
+                    status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, r.position),
+                    value: 0
+                },
+            _ -> {
+                let combined: u64 = value | ((b.value as u64 & 127u64) <<% shift);
+                transition {
+                    b.value < 128 -> ReadU64Res { status: b.status, value: combined },
+                    shift <= 56 -> read_group(r, bytes, shift + 7, combined),
+                    _ -> ReadU64Res {
+                            status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, r.position),
+                            value: 0
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine rr_sequence(
     r: @mutable RecordReader,
     bytes: @[u8],
     elem_size: u64
 ) -> ReadU64Res {
-    let lr: ReadU64Res = rr_read_u64(r, bytes);
+    let length: ReadU64Res = rr_read_var_u64(r, bytes);
+    charge_sequence(r, length, elem_size)
+}
+
+// External schemas such as OMGINST1 specify fixed little-endian u64 lengths.
+public machine rr_fixed_u64_sequence(
+    r: @mutable RecordReader,
+    bytes: @[u8],
+    elem_size: u64
+) -> ReadU64Res {
+    let length: ReadU64Res = rr_read_u64(r, bytes);
+    charge_sequence(r, length, elem_size)
+}
+
+machine charge_sequence(
+    r: @mutable RecordReader,
+    lr: ReadU64Res,
+    elem_size: u64
+) -> ReadU64Res {
     match lr.status.code == |lim|::REC_OK {
         true -> check_budgets(r, lr.value, elem_size),
         _ -> lr
@@ -410,6 +464,26 @@ public machine rr_read_str(
     terminates?
 {
     let lr: ReadU64Res = rr_sequence(r, bytes, 1u64);
+    read_text(r, bytes, lr)
+}
+
+public machine rr_read_fixed_u64_str(
+    r: @mutable RecordReader,
+    bytes: @[u8]
+) -> TakeResult
+    terminates?
+{
+    let lr: ReadU64Res = rr_fixed_u64_sequence(r, bytes, 1u64);
+    read_text(r, bytes, lr)
+}
+
+machine read_text(
+    r: @mutable RecordReader,
+    bytes: @[u8],
+    lr: ReadU64Res
+) -> TakeResult
+    terminates?
+{
     match lr.status.code == |lim|::REC_OK {
         true -> {
             let tr: TakeResult = rr_take(r, bytes, lr.value);
