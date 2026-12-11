@@ -261,21 +261,36 @@ machine versioned_elf_tail_call(
     crashes? Trap
     terminates?
 {
+    |arena|::reset_program(prog);
+    prog.domain_count = 5;
+    prog.access_policies.has_policy[4] = 1;
+    prog.access_policies.issuance_kind[4] = |arena|::ISSUANCE_ONLY;
+    prog.access_policies.issuance_first[4] = 1;
+    prog.access_policies.issuance_count[4] = 1;
+    prog.access_policies.route_decls[1] = 3;
+    prog.access_policies.route_count = 1;
+    let restricted_membership: u64 = |arena|::bit_u64(4);
+    let neighboring_membership: u64 = |arena|::bit_u64(5);
+    let restricted_result: bool = |emit|::result_needs_checked_issuer(prog, restricted_membership, 2);
+    let inherited_result: bool = |emit|::result_needs_checked_issuer(prog, restricted_membership | neighboring_membership, 2);
+    let unrestricted_neighbor: bool = !|emit|::result_needs_checked_issuer(prog, neighboring_membership, 2);
+    let own_issuer: bool = !|emit|::result_needs_checked_issuer(prog, restricted_membership, 3);
     |obuf|::reset_output(out);
     mutable imports: |elf64|::ElfImportBindings;
     |elf64|::elf_link_spec_init(false, false, @mutable imports.spec);
     let bound: bool = |elf64|::bind_versioned_import(@mutable imports, 2, "libc.so.6", "strlen", "GLIBC_2.2.5");
     let wrong_version: bool = |elf64|::bind_versioned_import(@mutable imports, 3, "libc.so.6", "write", "GLIBC_2.17");
     let wrote_branch: bool = |xops|::push_u8(out, 233) && |xops|::push_u32_le(out, 0) && |xops|::push_fixup(out, |obuf|::FIXUP_CALL, 1, 2);
-    out.decl_needs_result_issuer[2] = true;
-    let refused: bool = !|elf64|::collect_elf_import_patches(out, @mutable imports, 0) && imports.spec.call_patch_count == 0;
-    out.decl_needs_result_issuer[2] = false;
-    let collected: bool = wrote_branch && |elf64|::collect_elf_import_patches(out, @mutable imports, 0) && |xops|::patch_call_fixups(out);
+    out.decl_needs_result_issuer[2] = restricted_result;
+    let refusal: |elf64|::ElfImportPatchResult = |elf64|::collect_elf_import_patches(out, @mutable imports, 0);
+    let refused: bool = !refusal.ok && refusal.refused_issuer_decl == 2 && imports.spec.call_patch_count == 0;
+    out.decl_needs_result_issuer[2] = !unrestricted_neighbor;
+    let collected: bool = wrote_branch && |elf64|::collect_elf_import_patches(out, @mutable imports, 0).ok && |xops|::patch_call_fixups(out);
     mutable bytes: [u8; 16384];
     mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 16384, 0);
     let layout: |elf64|::Elf64LinkedLayout = |elf64|::emit_elf64_linked(@imports.spec, @out.bytes[..], out.len, 0, @mutable view, @mutable bytes[..]);
-    require_true(bound && !wrong_version && refused && collected && !|elf64|::static_code_has_no_external_relocs(out) && layout.ok && layout.user_code_off < 16384
-        && bytes[layout.user_code_off] == 233);
+    require_true(bound && !wrong_version && inherited_result && own_issuer && refused && collected && !|elf64|::static_code_has_no_external_relocs(out)
+        && layout.ok && layout.user_code_off < 16384 && bytes[layout.user_code_off] == 233);
 }
 
 machine linux_entry_scoped_calls(
