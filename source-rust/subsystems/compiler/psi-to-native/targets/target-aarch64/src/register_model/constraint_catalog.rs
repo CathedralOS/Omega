@@ -1847,7 +1847,7 @@ pub fn aarch64_register_constraint_catalog(
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: units(&["q31"]),
+        clobbers: units(&["q28", "q29", "q30", "q31"]),
     });
     for (key, scratch_views) in [
         (
@@ -1894,7 +1894,7 @@ pub fn aarch64_register_constraint_catalog(
         ],
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
-        clobbers: units(&["q31"]),
+        clobbers: units(&["q29", "q30", "q31"]),
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
@@ -1978,7 +1978,7 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: units(&["q28", "q29", "q30", "q31"]),
     });
-    for (key, operands) in [
+    for (key, operands, clobbers) in [
         (
             AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
             vec![
@@ -1986,6 +1986,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(1, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(2, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING_REG,
@@ -1994,6 +1995,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(1, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(2, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG,
@@ -2001,6 +2003,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(1, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
@@ -2008,6 +2011,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(1, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_FMA_F32X4_REG,
@@ -2017,6 +2021,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(2, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(3, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q28", "q29", "q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_FMA_F64X2_REG,
@@ -2026,6 +2031,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(2, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(3, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q28", "q29", "q30", "q31"].as_slice(),
         ),
         (
             AARCH64_PACKED_MUL_ADD_I16X8_REG,
@@ -2035,6 +2041,7 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(2, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(3, RegisterOperandAccess::Def, VECTOR128),
             ],
+            ["q28", "q29", "q30", "q31"].as_slice(),
         ),
     ] {
         constraints.push(RegisterInstructionConstraint {
@@ -2043,7 +2050,7 @@ pub fn aarch64_register_constraint_catalog(
             operands,
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
-            clobbers: units(&["q31"]),
+            clobbers: units(clobbers),
         });
     }
     for key in [
