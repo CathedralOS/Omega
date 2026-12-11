@@ -1,4 +1,5 @@
 use access_views_and_initialization.omg as avi;
+use scalar_fields_and_borrowed_completion.omg as sfbc;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -199,4 +200,107 @@ public machine test_initialization_overlap_and_contents_leaf_partition()
     require_true(partition.byte_array_count == 1u64);
     require_true(partition.deferred_array_count == 2u64);
     require_true(partition.has_opaque_or_byte_field);
+}
+
+public machine test_scalar_fields_borrowed_completion_and_ref_result()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let type_table: [|sfbc|::TypeRequirementEntry; 2] = [
+        |sfbc|::TypeRequirementEntry { structural_type_id: 10u64, requires_contents: false },
+        |sfbc|::TypeRequirementEntry { structural_type_id: 20u64, requires_contents: true }
+    ];
+    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 10u64, 1024u64));
+    require_true(|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 20u64, 4u64));
+    require_true(!|sfbc|::fixed_array_requires_element_walk(@type_table[..], 2u64, 20u64, 0u64));
+
+    let valid_header: |sfbc|::BorrowedCompletionHeader = |sfbc|::BorrowedCompletionHeader {
+        identity_matches: true,
+        buffer_argument_index: 1u64,
+        binding_argument_index: 1u64,
+        buffer_access: |sfbc|::ACCESS_MUTABLE_BORROW,
+        binding_access: |sfbc|::ACCESS_MUTABLE_BORROW,
+        buffer_structural_type_id: 20u64,
+        binding_structural_type_id: 20u64,
+        values_match_original: false,
+        paths_strictly_ascending: true
+    };
+    require_true(|sfbc|::validate_borrowed_completion_header(valid_header) == |sfbc|::COMPLETION_STATUS_OK);
+
+    let mutated_shared: |sfbc|::BorrowedCompletionHeader = |sfbc|::BorrowedCompletionHeader {
+        identity_matches: true,
+        buffer_argument_index: 1u64,
+        binding_argument_index: 1u64,
+        buffer_access: |sfbc|::ACCESS_SHARED_BORROW,
+        binding_access: |sfbc|::ACCESS_SHARED_BORROW,
+        buffer_structural_type_id: 20u64,
+        binding_structural_type_id: 20u64,
+        values_match_original: false,
+        paths_strictly_ascending: true
+    };
+    require_true(|sfbc|::validate_borrowed_completion_header(mutated_shared) == |sfbc|::COMPLETION_STATUS_SHARED_MUTATED);
+
+    let sorted_values: [|sfbc|::SortedLeafByteValue; 5] = [
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 1u64,
+            element_index: 0u64,
+            is_unsigned_scalar: true,
+            scalar_word: 9u64
+        },
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 5u64,
+            element_index: 0u64,
+            is_unsigned_scalar: true,
+            scalar_word: 65u64
+        },
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 5u64,
+            element_index: 1u64,
+            is_unsigned_scalar: true,
+            scalar_word: 66u64
+        },
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 5u64,
+            element_index: 2u64,
+            is_unsigned_scalar: true,
+            scalar_word: 67u64
+        },
+        |sfbc|::SortedLeafByteValue {
+            parent_path_key: 9u64,
+            element_index: 0u64,
+            is_unsigned_scalar: true,
+            scalar_word: 300u64
+        }
+    ];
+    mutable extracted: [u8; 3] = [0u8, 0u8, 0u8];
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 5u64, 3u64, @mutable extracted[..]) == |sfbc|::COMPLETION_STATUS_OK);
+    require_true(extracted[0u64] == 65u8 && extracted[1u64] == 66u8 && extracted[2u64] == 67u8);
+
+    mutable single_byte: [u8; 1] = [0u8];
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 9u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_BYTE_OUT_OF_RANGE);
+    require_true(|sfbc|::extract_contiguous_byte_array_elements(@sorted_values[..], 5u64, 7u64, 1u64, @mutable single_byte[..]) == |sfbc|::COMPLETION_STATUS_MISSING_BYTE_ELEMENT);
+
+    let captures: [|sfbc|::ReferenceCaptureSummary; 2] = [
+        |sfbc|::ReferenceCaptureSummary { argument_index: 0u64, access: |sfbc|::ACCESS_OWNED },
+        |sfbc|::ReferenceCaptureSummary { argument_index: 1u64, access: |sfbc|::ACCESS_MUTABLE_BORROW }
+    ];
+    let regions: [|sfbc|::ReferenceResultRegion; 1] = [|sfbc|::ReferenceResultRegion { origin_is_parameter: true, origin_argument_index: 1u64, region_path_is_empty: true, access: |sfbc|::ACCESS_SHARED_BORROW, source_prefix_matches: true }];
+    require_true(|sfbc|::require_reference_result_captures(@regions[..], 1u64, @captures[..], 2u64) == |sfbc|::REF_RESULT_OK);
+    require_true(|sfbc|::validate_reference_result_selection(
+        @regions[..],
+        1u64,
+        1u64,
+        |sfbc|::ACCESS_MUTABLE_BORROW,
+        |sfbc|::ACCESS_SHARED_BORROW,
+        |sfbc|::ACCESS_SHARED_BORROW
+    ) == |sfbc|::REF_RESULT_OK);
+    require_true(|sfbc|::validate_reference_result_selection(
+        @regions[..],
+        1u64,
+        1u64,
+        |sfbc|::ACCESS_SHARED_BORROW,
+        |sfbc|::ACCESS_MUTABLE_BORROW,
+        |sfbc|::ACCESS_MUTABLE_BORROW
+    ) == |sfbc|::REF_RESULT_ACCESS_MISMATCH);
 }

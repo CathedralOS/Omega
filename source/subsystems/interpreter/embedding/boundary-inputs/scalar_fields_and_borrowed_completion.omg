@@ -1,0 +1,344 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_inputs/scalar_fields.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/borrowed_completion.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/reference_result.rs
+//
+// Indexed type-requirement lookup (avoiding repeated per-element DFS across
+// fixed arrays), contiguous zero-allocation byte-array completion extraction,
+// borrowed-completion header checks, and reference-result region validation.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const COMPLETION_STATUS_OK: u8 = 0u8;
+public const COMPLETION_STATUS_HEADER_MISMATCH: u8 = 1u8;
+public const COMPLETION_STATUS_UNSORTED_OR_DUPLICATE_PATH: u8 = 2u8;
+public const COMPLETION_STATUS_SHARED_MUTATED: u8 = 3u8;
+public const COMPLETION_STATUS_MISSING_BYTE_ELEMENT: u8 = 4u8;
+public const COMPLETION_STATUS_BYTE_OUT_OF_RANGE: u8 = 5u8;
+
+public const REF_RESULT_OK: u8 = 0u8;
+public const REF_RESULT_ACCESS_MISMATCH: u8 = 1u8;
+public const REF_RESULT_OUTSIDE_PUBLIC_REGIONS: u8 = 2u8;
+public const REF_RESULT_MISSING_ADMITTED_CAPTURE: u8 = 3u8;
+
+public data TypeRequirementEntry [copy] {
+    structural_type_id: u64;
+    requires_contents: bool;
+}
+
+public data TypeRequirementLookup [copy] {
+    found: bool;
+    requires_contents: bool;
+}
+
+machine binary_search_type_requirement_loop(
+    sorted_table: @[TypeRequirementEntry],
+    target_type_id: u64,
+    low_index: u64,
+    high_index: u64
+) -> TypeRequirementLookup
+    requires high_index <= sorted_table.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> TypeRequirementLookup { found: false, requires_contents: true },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let entry: TypeRequirementEntry = sorted_table[middle_index];
+            match entry.structural_type_id == target_type_id {
+                true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
+                false ->
+                    match entry.structural_type_id < target_type_id {
+                        true -> binary_search_type_requirement_loop(sorted_table, target_type_id, middle_index + 1u64, high_index),
+                        false -> binary_search_type_requirement_loop(sorted_table, target_type_id, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+public machine fixed_array_requires_element_walk(
+    sorted_table: @[TypeRequirementEntry],
+    table_count: u64,
+    element_type_id: u64,
+    array_length: u64
+) -> bool
+    requires table_count <= sorted_table.length
+    terminates?
+{
+    match array_length == 0u64 {
+        true -> false,
+        false -> {
+            let lookup: TypeRequirementLookup = binary_search_type_requirement_loop(sorted_table, element_type_id, 0u64, table_count);
+            match lookup.found {
+                true -> lookup.requires_contents,
+                false -> true
+            }
+        }
+    }
+}
+
+// Borrowed completion header validation and contiguous byte-array extraction.
+
+public data BorrowedCompletionHeader [copy] {
+    identity_matches: bool;
+    buffer_argument_index: u64;
+    binding_argument_index: u64;
+    buffer_access: u8;
+    binding_access: u8;
+    buffer_structural_type_id: u64;
+    binding_structural_type_id: u64;
+    values_match_original: bool;
+    paths_strictly_ascending: bool;
+}
+
+public machine validate_borrowed_completion_header(
+    header: BorrowedCompletionHeader
+) -> u8 {
+    match !header.identity_matches || header.buffer_argument_index != header.binding_argument_index || header.buffer_access != header.binding_access
+            || header.buffer_structural_type_id != header.binding_structural_type_id {
+        true -> COMPLETION_STATUS_HEADER_MISMATCH,
+        false ->
+            match header.binding_access == ACCESS_SHARED_BORROW && !header.values_match_original {
+                true -> COMPLETION_STATUS_SHARED_MUTATED,
+                false ->
+                    match header.paths_strictly_ascending {
+                        true -> COMPLETION_STATUS_OK,
+                        false -> COMPLETION_STATUS_UNSORTED_OR_DUPLICATE_PATH
+                    }
+            }
+    }
+}
+
+public data SortedLeafByteValue [copy] {
+    parent_path_key: u64;
+    element_index: u64;
+    is_unsigned_scalar: bool;
+    scalar_word: u64;
+}
+
+machine lower_bound_parent_key_loop(
+    sorted_values: @[SortedLeafByteValue],
+    target_parent_key: u64,
+    low_index: u64,
+    high_index: u64
+) -> u64
+    requires high_index <= sorted_values.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> low_index,
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            match sorted_values[middle_index].parent_path_key < target_parent_key {
+                true -> lower_bound_parent_key_loop(sorted_values, target_parent_key, middle_index + 1u64, high_index),
+                false -> lower_bound_parent_key_loop(sorted_values, target_parent_key, low_index, middle_index)
+            }
+        }
+    }
+}
+
+machine extract_contiguous_bytes_loop(
+    sorted_values: @[SortedLeafByteValue],
+    value_count: u64,
+    value_index: u64,
+    target_parent_key: u64,
+    expected_element_index: u64,
+    array_length: u64,
+    output_bytes: @mutable [u8]
+) -> u8
+    requires value_count <= sorted_values.length
+    requires value_index <= value_count
+    requires array_length <= output_bytes.length
+    requires expected_element_index <= array_length
+    terminates?
+{
+    match expected_element_index < array_length {
+        false -> COMPLETION_STATUS_OK,
+        true ->
+            match value_index < value_count {
+                false -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                true -> {
+                    let entry: SortedLeafByteValue = sorted_values[value_index];
+                    match entry.parent_path_key != target_parent_key || entry.element_index != expected_element_index {
+                        true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                        false ->
+                            match !entry.is_unsigned_scalar || entry.scalar_word > 255u64 {
+                                true -> COMPLETION_STATUS_BYTE_OUT_OF_RANGE,
+                                false -> {
+                                    output_bytes[expected_element_index] = entry.scalar_word as u8;
+                                    extract_contiguous_bytes_loop(
+                                        sorted_values,
+                                        value_count,
+                                        value_index + 1u64,
+                                        target_parent_key,
+                                        expected_element_index + 1u64,
+                                        array_length,
+                                        output_bytes
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine extract_contiguous_byte_array_elements(
+    sorted_values: @[SortedLeafByteValue],
+    value_count: u64,
+    target_parent_key: u64,
+    array_length: u64,
+    output_bytes: @mutable [u8]
+) -> u8
+    requires value_count <= sorted_values.length
+    requires array_length <= output_bytes.length
+    terminates?
+{
+    let start_index: u64 = lower_bound_parent_key_loop(sorted_values, target_parent_key, 0u64, value_count);
+    extract_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length, output_bytes)
+}
+
+// Reference-result capture and region admission (mirrors `reference_result.rs`).
+
+public data ReferenceCaptureSummary [copy] {
+    argument_index: u64;
+    access: u8;
+}
+
+public data ReferenceResultRegion [copy] {
+    origin_is_parameter: bool;
+    origin_argument_index: u64;
+    region_path_is_empty: bool;
+    access: u8;
+    source_prefix_matches: bool;
+}
+
+public machine reference_access_covers(
+    source_access: u8,
+    required_access: u8
+) -> bool {
+    match source_access == ACCESS_MUTABLE_BORROW {
+        true -> required_access == ACCESS_SHARED_BORROW || required_access == ACCESS_MUTABLE_BORROW || required_access == ACCESS_WRITE_ONLY_BORROW,
+        false -> source_access == required_access
+    }
+}
+
+machine has_admitted_capture_for_region_loop(
+    captures: @[ReferenceCaptureSummary],
+    capture_count: u64,
+    capture_index: u64,
+    argument_index: u64,
+    required_access: u8
+) -> bool
+    requires capture_count <= captures.length
+    requires capture_index <= capture_count
+    terminates?
+{
+    match capture_index < capture_count {
+        false -> false,
+        true -> {
+            let capture: ReferenceCaptureSummary = captures[capture_index];
+            match capture.argument_index == argument_index && capture.access != ACCESS_OWNED && reference_access_covers(capture.access, required_access) {
+                true -> true,
+                false -> has_admitted_capture_for_region_loop(captures, capture_count, capture_index + 1u64, argument_index, required_access)
+            }
+        }
+    }
+}
+
+machine verify_result_captures_loop(
+    regions: @[ReferenceResultRegion],
+    region_count: u64,
+    region_index: u64,
+    captures: @[ReferenceCaptureSummary],
+    capture_count: u64
+) -> u8
+    requires region_count <= regions.length
+    requires region_index <= region_count
+    requires capture_count <= captures.length
+    terminates?
+{
+    match region_index < region_count {
+        false -> REF_RESULT_OK,
+        true -> {
+            let region: ReferenceResultRegion = regions[region_index];
+            match !region.origin_is_parameter || !region.region_path_is_empty || !has_admitted_capture_for_region_loop(
+                    captures,
+                    capture_count,
+                    0u64,
+                    region.origin_argument_index,
+                    region.access
+                ) {
+                true -> REF_RESULT_MISSING_ADMITTED_CAPTURE,
+                false -> verify_result_captures_loop(regions, region_count, region_index + 1u64, captures, capture_count)
+            }
+        }
+    }
+}
+
+public machine require_reference_result_captures(
+    regions: @[ReferenceResultRegion],
+    region_count: u64,
+    captures: @[ReferenceCaptureSummary],
+    capture_count: u64
+) -> u8
+    requires region_count <= regions.length
+    requires capture_count <= captures.length
+    terminates?
+{
+    verify_result_captures_loop(regions, region_count, 0u64, captures, capture_count)
+}
+
+machine selection_matches_any_region_loop(
+    regions: @[ReferenceResultRegion],
+    region_count: u64,
+    region_index: u64,
+    selected_argument_index: u64,
+    result_access: u8
+) -> bool
+    requires region_count <= regions.length
+    requires region_index <= region_count
+    terminates?
+{
+    match region_index < region_count {
+        false -> false,
+        true -> {
+            let region: ReferenceResultRegion = regions[region_index];
+            match region.origin_is_parameter && region.region_path_is_empty && region.access == result_access && region.origin_argument_index == selected_argument_index
+                    && region.source_prefix_matches {
+                true -> true,
+                false -> selection_matches_any_region_loop(regions, region_count, region_index + 1u64, selected_argument_index, result_access)
+            }
+        }
+    }
+}
+
+public machine validate_reference_result_selection(
+    regions: @[ReferenceResultRegion],
+    region_count: u64,
+    selected_argument_index: u64,
+    selected_capture_access: u8,
+    selection_access: u8,
+    result_access: u8
+) -> u8
+    requires region_count <= regions.length
+    terminates?
+{
+    match selection_access != result_access || !reference_access_covers(selected_capture_access, result_access) {
+        true -> REF_RESULT_ACCESS_MISMATCH,
+        false ->
+            match selection_matches_any_region_loop(regions, region_count, 0u64, selected_argument_index, result_access) {
+                true -> REF_RESULT_OK,
+                false -> REF_RESULT_OUTSIDE_PUBLIC_REGIONS
+            }
+    }
+}
