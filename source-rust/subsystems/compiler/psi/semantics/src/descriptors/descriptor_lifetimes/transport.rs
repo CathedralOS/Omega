@@ -299,6 +299,7 @@ impl CompactLocations {
             .map(|idx| &self.overflow[idx].1)
     }
 
+    #[cfg(test)]
     pub(crate) fn to_btree_map(&self, positions: &[DescriptorPosition]) -> LocationsByPosition {
         let mut out = BTreeMap::new();
         for &(pos_idx, ref set) in &self.by_pos {
