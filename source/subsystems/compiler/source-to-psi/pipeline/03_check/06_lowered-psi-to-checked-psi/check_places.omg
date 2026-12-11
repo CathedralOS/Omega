@@ -666,15 +666,26 @@ public machine check_move_inst(
                     _ -> 0
                 }
         };
-        let plid: u64 = match cs.place_loan_id[pid] > 0 {
-            true -> cs.place_loan_id[pid] as u64,
-            _ -> find_carrier_loan(cs, pid, 1)
+        let member_loan: u64 = match !is_whole && f_idx < 8 && |cown|::type_is_linear(prog, ins.type_id) && |psi|::is_data_type(|psi|::strip_domains(
+                prog,
+                ins.type_id
+            )) {
+            true -> |ccal|::retained_field_loan(cs, pid, f_idx + 1, 1),
+            _ -> 0
+        };
+        let plid: u64 = match member_loan > 0 {
+            true -> member_loan,
+            _ ->
+                match cs.place_loan_id[pid] > 0 {
+                    true -> cs.place_loan_id[pid] as u64,
+                    _ -> find_carrier_loan(cs, pid, 1)
+                }
         };
         // A move out of a single-field wrapper transfers the complete carrier.
         // A partial projection cannot take a sibling's retained loan.
         let moves_carrier: bool = is_whole || (f_idx == 0 && ir.places[pid].field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
             && mask == |cown|::all_fields_mask(ir, pid) && |cown|::type_is_linear(prog, ins.type_id) && plid > 0 && plid < 32 && (cs.loan_carrier[plid] as u64) == pid);
-        match moves_carrier && plid > 0 {
+        match (moves_carrier || member_loan != 0) && plid > 0 {
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {
             }
@@ -736,6 +747,7 @@ public machine check_move_inst(
         terminates?
     {
         cs.loan_carrier[lid] = 0;
+        cs.loan_member[lid] = 0;
         cs.loan_val[lid] = dst as u16;
     }
     machine set_move_val(
@@ -2720,6 +2732,14 @@ public machine check_field_write_inst(
             true -> {
                 let source: u64 = record_source_slot(prog, ir, vid, idx, span);
                 _ = write_record_bounds(slot, source, span, 0, cs);
+                let retained: u64 = cs.val_loan_id[vid] as u64;
+                match retained > 0 && retained < 32 && cs.loan_carrier[retained] == 0 && ins.arg1 < 8 && |cown|::type_is_linear(prog, ins.type_id) {
+                    true -> {
+                        cs.loan_member[retained] = (ins.arg1 + 1) as u8;
+                    },
+                    _ -> {
+                    }
+                };
                 copy_fw_loan_root(pid, vid, cs);
             },
             false -> {
@@ -4373,6 +4393,82 @@ public machine check_reborrow_inst(
             fvalid && !|cown|::check_field_access_rule(prog, ir.decl_id, dom_m, eff_f, true, eff_op, ins.type_id, false, true, need_excl) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             plid > 0 && plid < 32 -> check_matrix(prog, ir, ins, idx, dst, parent_p, plid, f_idx, child_acc, cs),
+            !erased && bound == 0 && f_idx == |psi|::FIELD_WHOLE && idx > 2 && idx < |psi|::MAX_INSTS && ir.places[parent_p].type_id == |psi|::TY_BORROW_MUT ->
+                reborrow_input_field(prog, ir, ins, idx, parent_p, child_acc, cs),
+            _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
+        }
+    }
+    // An exclusive input gives access to its embedded mutable descriptors
+    // only through the outer loan. Suspend it on the projected field.
+    machine reborrow_input_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        descriptor: u64,
+        access: u8,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        requires idx > 2, idx < |psi|::MAX_INSTS, descriptor < |psi|::MAX_PLACES
+        terminates?
+    {
+        let field: |psi|::Inst = ir.insts[idx - 2];
+        let saved: |psi|::Inst = ir.insts[idx - 1];
+        let owner: u64 = field.arg0;
+        let parent: u64 = match owner > 0 && owner < |psi|::MAX_PLACES {
+            true -> cs.place_loan_id[owner] as u64,
+            _ -> 0
+        };
+        transition {
+            field.op == |psi|::OP_DEREF_FIELD_READ && field.type_id == |psi|::TY_BORROW_MUT && field.arg1 < 64 && saved.op == |psi|::OP_STORE && saved.arg0 == field.dst && saved.dst == descriptor && ((ir.inst_flags[idx - 2] | ir.inst_flags[idx - 1]) & |psi|::INST_ERASED) == 0 && ins.dst < |psi|::MAX_VALS && owner > 0 && owner < |psi|::MAX_PLACES && ir.places[owner].kind == |psi|::PLACE_PARAM && ir.places[owner].type_id == |psi|::TY_BORROW_MUT && parent > 0 && parent < 32 && cs.loan_kind[parent] == (|psi|::ACCESS_MUT as u8) && cs.loan_parent[parent] == 0 && cs.loan_origin_param[parent] != 0 && cs.loan_root[parent] as u64 == owner ->
+                check_matrix(prog, ir, ins, idx, ins.dst, owner, parent, field.arg1, access, cs),
+            idx > 4 -> reborrow_moved_input_field(prog, ir, ins, idx, descriptor, cs),
+            _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
+        }
+    }
+    // Moving an input record transfers its embedded exclusive references.
+    // A descriptor projected straight from this move has no separate local
+    // loan. Keep its borrow on the owning field until the last use.
+    machine reborrow_moved_input_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        descriptor: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        requires idx > 4, idx < |psi|::MAX_INSTS, descriptor < |psi|::MAX_PLACES
+        terminates?
+    {
+        let consumed: |psi|::Inst = ir.insts[idx - 4];
+        let moved: |psi|::Inst = ir.insts[idx - 3];
+        let field: |psi|::Inst = ir.insts[idx - 2];
+        let saved: |psi|::Inst = ir.insts[idx - 1];
+        let input: u64 = consumed.arg0;
+        let owner: u64 = field.arg0;
+        let flags: u8 = ir.inst_flags[idx - 4] | ir.inst_flags[idx - 3] | ir.inst_flags[idx - 2] | ir.inst_flags[idx - 1];
+        transition (flags & |psi|::INST_ERASED) == 0 && consumed.op == |psi|::OP_MOVE && consumed.arg1 == |psi|::FIELD_WHOLE && input > 0 && input < |psi|::MAX_PLACES
+                && ir.places[input].kind == |psi|::PLACE_PARAM && cs.place_state[input] == |cst|::PSTATE_MOVED && moved.op == |psi|::OP_STORE
+                && moved.arg0 == consumed.dst && moved.dst == owner && owner > 0 && owner < |psi|::MAX_PLACES && ir.places[owner].type_id == ir.places[input].type_id
+                && cs.place_state[owner] == |cst|::PSTATE_INIT && field.op == |psi|::OP_FIELD_READ && field.type_id == |psi|::TY_BORROW_MUT && field.arg1 < ir.places[owner].field_count
+                && saved.op == |psi|::OP_STORE && saved.arg0 == field.dst && saved.dst == descriptor {
+            true ->
+                check_borrow_field_inst(
+                    prog,
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_BORROW_FIELD,
+                        dst: ins.dst,
+                        type_id: ins.type_id,
+                        arg0: owner,
+                        arg1: field.arg1,
+                        imm: ins.imm,
+                        src_tok: ins.src_tok,
+                        ..
+                    },
+                    idx,
+                    cs
+                ),
             _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
         }
     }

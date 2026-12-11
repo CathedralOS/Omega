@@ -1392,6 +1392,7 @@ public machine alloc_loan(
         cs.loan_field_mask[lid] = mask;
         cs.loan_high_field[lid] = 0;
         cs.loan_carrier[lid] = carrier as u16;
+        cs.loan_member[lid] = 0;
         cs.loan_val[lid] = vid as u16;
         cs.loan_parent[lid] = parent;
         cs.loan_child_cnt[lid] = 0;

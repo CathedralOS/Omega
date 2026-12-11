@@ -330,6 +330,7 @@ public machine store_cfg_state(
         cs.cfg.loan_field_mask[idx] = cs.loan_field_mask[i];
         cs.cfg.loan_high_field[idx] = cs.loan_high_field[i];
         cs.cfg.loan_carrier[idx] = cs.loan_carrier[i];
+        cs.cfg.loan_member[idx] = cs.loan_member[i];
         cs.cfg.loan_val[idx] = cs.loan_val[i];
         cs.cfg.loan_parent[idx] = cs.loan_parent[i];
         cs.cfg.loan_child_cnt[idx] = cs.loan_child_cnt[i];
@@ -782,6 +783,7 @@ public machine load_cfg_state(
         cs.loan_field_mask[i] = cs.cfg.loan_field_mask[idx];
         cs.loan_high_field[i] = cs.cfg.loan_high_field[idx];
         cs.loan_carrier[i] = cs.cfg.loan_carrier[idx];
+        cs.loan_member[i] = cs.cfg.loan_member[idx];
         cs.loan_val[i] = cs.cfg.loan_val[idx];
         cs.loan_parent[i] = cs.cfg.loan_parent[idx];
         cs.loan_child_cnt[i] = cs.cfg.loan_child_cnt[idx];
@@ -2597,6 +2599,12 @@ machine merge_cfg_state(
                     true -> cs.cfg.loan_high_field[idx],
                     _ -> 0
                 }
+        };
+        cs.cfg.loan_member[idx] = match {
+            d_act == |cst|::LOAN_DEAD -> cs.loan_member[i],
+            i_act == |cst|::LOAN_DEAD || (cs.cfg.loan_carrier[idx] == cs.loan_carrier[i] && cs.cfg.loan_member[idx] == cs.loan_member[i]) ->
+                cs.cfg.loan_member[idx],
+            _ -> 0
         };
         cs.cfg.loan_carrier[idx] = match d_act == |cst|::LOAN_DEAD {
             true -> cs.loan_carrier[i],

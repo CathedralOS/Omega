@@ -532,6 +532,67 @@ machine check_call_reqs_loop(
     }
 }
 
+public machine retained_field_loan(
+    cs: @|cst|::CheckState,
+    owner: u64,
+    member: u64,
+    loan: u64
+) -> u64
+    terminates?
+{
+    transition loan <= cs.loan_count && loan < 32 {
+        true ->
+            match cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_carrier[loan] as u64 == owner && cs.loan_member[loan] as u64 == member {
+                true -> loan,
+                _ -> retained_field_loan(cs, owner, member, loan + 1)
+            },
+        _ -> 0
+    }
+}
+
+// Apply a checked permutation to the loans, using each loan's original
+// member exactly once. An unknown mutable call loses the precise member.
+machine restore_members(
+    cs: @mutable |cst|::CheckState,
+    owner: u64,
+    routes: u64,
+    loan: u64
+)
+    terminates?
+{
+    transition loan <= cs.loan_count && loan < 32 {
+        true -> {
+            let member: u64 = cs.loan_member[loan] as u64;
+            match cs.loan_carrier[loan] as u64 == owner && member > 0 && member <= 8 {
+                true -> {
+                    cs.loan_member[loan] = destination(routes, member, 0);
+                },
+                _ -> {
+                }
+            };
+            restore_members(cs, owner, routes, loan + 1)
+        },
+        _ -> {
+        }
+    }
+    machine destination(
+        routes: u64,
+        member: u64,
+        field: u64
+    ) -> u8
+        terminates?
+    {
+        transition field < 8 {
+            true ->
+                match ((routes >>(field * 8)) & 255) == member {
+                    true -> (field + 1) as u8,
+                    _ -> destination(routes, member, field + 1)
+                },
+            _ -> 0
+        }
+    }
+}
+
 // Standalone acyclic helper for one call-argument loan release (keeps release_call_loans 2-state).
 machine release_one_call_loan(
     prog: @|pops|::ProgramArena,
@@ -599,6 +660,23 @@ machine release_one_call_loan(
         };
 
         let is_kept: bool = (ret_lid > 0 && (ret_lid as u64) == lid) || (lid > 0 && lid < 32 && (((ret_alias as u64) >> lid) & 1) != 0);
+        match lid > 0 && lid < 32 && cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8) && call_instruction < |psi|::MAX_INSTS {
+            true -> {
+                let call: |psi|::Inst = ir.insts[call_instruction];
+                let owner: u64 = cs.loan_root[lid] as u64;
+                let routes: u64 = match arg_k == 0 && call.arg0 < |arena|::MAX_DECLS && di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_BORROW
+                        && ir.insts[di].arg0 == owner {
+                    true -> cs.restored_fields[call.arg0],
+                    _ -> 0
+                };
+                match owner > 0 && owner < |psi|::MAX_PLACES && routes == 130 && call.imm == 2 && call.arg1 < 511 && ir.places[owner].field_count == 1 {
+                    true -> replace_retained(prog, ir, call_instruction, owner, ir.call_args[call.arg1 + 1], cs),
+                    _ -> restore_members(cs, owner, routes, 1)
+                };
+            },
+            _ -> {
+            }
+        };
         match di > 0 && di < |psi|::MAX_INSTS && !is_kept {
             true -> try_restore_mut_slice(ir, di, lid, cs),
             _ -> {
@@ -649,6 +727,44 @@ machine release_one_call_loan(
         };
         transition lid > 0 && lid < 32 && !is_kept {
             true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, keep_root_case, cs),
+            _ -> {
+            }
+        }
+    }
+    // The incoming owned argument becomes resident. Only the displaced
+    // loan is eligible for the ordinary last-holder check.
+    machine replace_retained(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        at: u64,
+        owner: u64,
+        value: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires owner < |psi|::MAX_PLACES
+        terminates?
+    {
+        let old: u64 = retained_field_loan(cs, owner, 1, 1);
+        let incoming: u64 = match value > 0 && value < |psi|::MAX_VALS {
+            true -> cs.val_loan_id[value] as u64,
+            _ -> 0
+        };
+        transition incoming > 0 && incoming < 32 && incoming != old && cs.loan_active[incoming] == |cst|::LOAN_ACTIVE && cs.loan_carrier[incoming] == 0
+                && cs.loan_val[incoming] as u64 == value && cs.loan_kind[incoming] == (|psi|::ACCESS_SHARED as u8) {
+            true -> {
+                cs.loan_carrier[incoming] = owner as u16;
+                cs.loan_member[incoming] = 1;
+                cs.place_loan_id[owner] = incoming as u8;
+                match old > 0 && old < 32 && cs.loan_kind[old] == (|psi|::ACCESS_SHARED as u8) {
+                    true -> {
+                        cs.loan_carrier[old] = 0;
+                        cs.loan_member[old] = 0;
+                        release_loan_id_ex(prog, ir, at, old, false, false, cs);
+                    },
+                    _ -> {
+                    }
+                };
+            },
             _ -> {
             }
         }

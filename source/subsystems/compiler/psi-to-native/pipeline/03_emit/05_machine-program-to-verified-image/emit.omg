@@ -4698,7 +4698,7 @@ public machine emit_x64_with_ready_plan(
                 28 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_LOG_AND
                 29 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false), // OP_LOG_OR
                 30 -> emit_log_not_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
-                31 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
+                31 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_READ
                 32 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_WRITE
                 33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |psi|::TY_U32_WRAP), // OP_ADD_WRAP
                 34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |psi|::TY_U32_WRAP), // OP_SUB_WRAP
