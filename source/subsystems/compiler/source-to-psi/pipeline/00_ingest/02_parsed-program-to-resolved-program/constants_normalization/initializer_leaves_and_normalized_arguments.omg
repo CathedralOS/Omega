@@ -1,0 +1,230 @@
+// Stage 02 initializer leaf classification, struct literal field roster validation,
+// and normalized constant argument custody verification.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/constants/{initializer_leaves.rs,normalized_expressions.rs}.
+
+public const LEAF_ATOM_INTEGER: u32 = 0u32;
+public const LEAF_ATOM_BOOL: u32 = 1u32;
+public const LEAF_ATOM_FLOAT: u32 = 2u32;
+public const LEAF_ATOM_OTHER: u32 = 3u32;
+
+public const LEAF_EXPRESSION_INT_OR_BOOL: u32 = 0u32;
+public const LEAF_EXPRESSION_FLOAT_OR_NAN: u32 = 1u32;
+public const LEAF_EXPRESSION_COMPUTED: u32 = 2u32;
+
+public const ROSTER_STATUS_OK: u32 = 0u32;
+public const ROSTER_STATUS_LENGTH_MISMATCH: u32 = 1u32;
+public const ROSTER_STATUS_DUPLICATE_FIELD: u32 = 2u32;
+public const ROSTER_STATUS_UNKNOWN_FIELD: u32 = 3u32;
+
+public const NORMALIZATION_CUSTODY_OK: u32 = 0u32;
+public const NORMALIZATION_CUSTODY_MATERIALIZED_LOST: u32 = 1u32;
+public const NORMALIZATION_CUSTODY_AUTHORED_LOST: u32 = 2u32;
+
+public const DECODED_KIND_INTEGER: u32 = 0u32;
+public const DECODED_KIND_STRUCTURED_OR_BOOL: u32 = 1u32;
+public const DECODED_KIND_UNSUPPORTED: u32 = 2u32;
+
+public data NormalizedCustodyInput [copy] {
+    materialized_valid: bool;
+    materialized_present_in_syntax: bool;
+    materialized_span_matches: bool;
+    authored_valid: bool;
+    authored_present_in_syntax: bool;
+    authored_span_matches: bool;
+    has_selections: bool;
+    canonical_result_is_structured: bool;
+}
+
+// Single-lookup scalar leaf classification: determines whether an initializer leaf
+// at a builtin scalar destination is already materialized or needs evaluation.
+public machine scalar_leaf_requires_evaluation(
+    builtin_atom: u32,
+    expression_kind: u32
+) -> bool {
+    match builtin_atom {
+        0u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
+        1u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
+        2u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL && expression_kind != LEAF_EXPRESSION_FLOAT_OR_NAN,
+        _ -> false
+    }
+}
+
+machine find_declared_field_index(
+    sorted_declared_hashes: @[u64],
+    target_hash: u64,
+    low: u64,
+    high: u64
+) -> u64
+    terminates?
+{
+    transition low >= high {
+        true -> sorted_declared_hashes.length,
+        false -> {
+            let middle: u64 = low +% ((high - low) >> 1u64);
+            transition middle >= sorted_declared_hashes.length {
+                true -> sorted_declared_hashes.length,
+                false -> {
+                    let current: u64 = sorted_declared_hashes[middle];
+                    match current == target_hash {
+                        true -> middle,
+                        false ->
+                            match current < target_hash {
+                                true -> find_declared_field_index(sorted_declared_hashes, target_hash, middle +% 1u64, high),
+                                false -> find_declared_field_index(sorted_declared_hashes, target_hash, low, middle)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_counts(
+    counts: @mutable [u32],
+    slot_index: u64
+)
+    terminates?
+{
+    transition slot_index >= counts.length {
+        true -> {
+        },
+        false -> {
+            counts[slot_index] = 0u32;
+            clear_counts(counts, slot_index +% 1u64)
+        }
+    }
+}
+
+machine count_hash_occurrences(
+    hashes: @[u64],
+    target_hash: u64,
+    scan_index: u64,
+    matched_count: u32
+) -> u32
+    terminates?
+{
+    transition scan_index >= hashes.length {
+        true -> matched_count,
+        false -> {
+            let next_count: u32 = match hashes[scan_index] == target_hash {
+                true -> matched_count +% 1u32,
+                false -> matched_count
+            };
+            count_hash_occurrences(hashes, target_hash, scan_index +% 1u64, next_count)
+        }
+    }
+}
+
+// Validate a struct literal's authored field roster against sorted declared field
+// name hashes in O(F log F), preserving exact duplicate-before-unknown precedence.
+public machine validate_struct_literal_field_roster(
+    sorted_declared_hashes: @[u64],
+    authored_field_hashes: @[u64],
+    declared_hit_counts: @mutable [u32]
+) -> u32
+    terminates?
+{
+    transition authored_field_hashes.length != sorted_declared_hashes.length || declared_hit_counts.length < sorted_declared_hashes.length {
+        true -> ROSTER_STATUS_LENGTH_MISMATCH,
+        false -> {
+            clear_counts(declared_hit_counts, 0u64);
+            tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64);
+            verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64)
+        }
+    }
+
+    machine tally_declared_hits(
+        sorted_declared_hashes: @[u64],
+        authored_field_hashes: @[u64],
+        declared_hit_counts: @mutable [u32],
+        authored_index: u64
+    )
+        terminates?
+    {
+        transition authored_index >= authored_field_hashes.length {
+            true -> {
+            },
+            false -> {
+                let target_hash: u64 = authored_field_hashes[authored_index];
+                let declared_index: u64 = find_declared_field_index(sorted_declared_hashes, target_hash, 0u64, sorted_declared_hashes.length);
+                match declared_index < declared_hit_counts.length {
+                    true -> {
+                        declared_hit_counts[declared_index] = declared_hit_counts[declared_index] +% 1u32;
+                    },
+                    false -> {
+                    }
+                };
+                tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index +% 1u64)
+            }
+        }
+    }
+
+    machine verify_authored_fields(
+        sorted_declared_hashes: @[u64],
+        authored_field_hashes: @[u64],
+        declared_hit_counts: @mutable [u32],
+        authored_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition authored_index >= authored_field_hashes.length {
+            true -> ROSTER_STATUS_OK,
+            false -> {
+                let target_hash: u64 = authored_field_hashes[authored_index];
+                let declared_index: u64 = find_declared_field_index(sorted_declared_hashes, target_hash, 0u64, sorted_declared_hashes.length);
+                match declared_index < declared_hit_counts.length {
+                    true ->
+                        match declared_hit_counts[declared_index] != 1u32 {
+                            true -> ROSTER_STATUS_DUPLICATE_FIELD,
+                            false -> verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index +% 1u64)
+                        },
+                    false ->
+                        match count_hash_occurrences(authored_field_hashes, target_hash, 0u64, 0u32) != 1u32 {
+                            true -> ROSTER_STATUS_DUPLICATE_FIELD,
+                            false -> ROSTER_STATUS_UNKNOWN_FIELD
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Validate materialized and authored expression custody for a normalized const argument.
+public machine validate_normalized_argument_custody(
+    input: NormalizedCustodyInput
+) -> u32 {
+    let materialized_invalid: bool = input.materialized_valid && ((input.authored_valid == false) || (input.materialized_present_in_syntax == false)
+        || (input.materialized_span_matches == false));
+    match materialized_invalid {
+        true -> NORMALIZATION_CUSTODY_MATERIALIZED_LOST,
+        false -> {
+            let requires_authored_expression: bool = input.authored_valid || ((input.has_selections == false) && input.canonical_result_is_structured);
+            let authored_invalid: bool = requires_authored_expression && ((input.authored_present_in_syntax == false) || (input.authored_span_matches == false));
+            match authored_invalid {
+                true -> NORMALIZATION_CUSTODY_AUTHORED_LOST,
+                false -> NORMALIZATION_CUSTODY_OK
+            }
+        }
+    }
+}
+
+// Match a rewritten const argument payload against its retained canonical result
+// without redundantly re-decoding an already verified canonical encoding string.
+public machine normalized_argument_matches_canonical_result(
+    argument_is_named: bool,
+    decoded_kind: u32,
+    argument_text_matches_integer: bool,
+    atom_parsed: bool,
+    atom_encoding_matches_canonical: bool,
+    atom_carrier_matches_decoded: bool
+) -> bool {
+    match argument_is_named {
+        false -> false,
+        true ->
+            match decoded_kind {
+                0u32 -> argument_text_matches_integer,
+                1u32 -> atom_parsed && atom_encoding_matches_canonical && atom_carrier_matches_decoded,
+                _ -> false
+            }
+    }
+}

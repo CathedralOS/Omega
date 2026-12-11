@@ -61,8 +61,12 @@ fn effective_member_type(
     substitution: &GenericApplicationSubstitution,
 ) -> Result<TypeReferenceHandle, String> {
     match syntax.type_references.type_reference(member_type) {
-        TypeReferenceNode::Named(name) if substitution.contains_key(name.as_str(syntax)) => {
-            Ok(substitution[name.as_str(syntax)])
+        TypeReferenceNode::Named(name) => {
+            if let Some(&substituted) = substitution.get(name.as_str(syntax)) {
+                Ok(substituted)
+            } else {
+                Ok(member_type)
+            }
         }
         TypeReferenceNode::Generic { .. } | TypeReferenceNode::FixedArray { .. } => Ok(member_type),
         _ if type_mentions_parameters(syntax, member_type, substitution) => {
@@ -136,41 +140,36 @@ pub(crate) fn pending_const_initializer_leaves(
                 }
                 _ => Err("computed array constant requires an array literal".to_owned()),
             },
-            TypeReferenceNode::Named(name)
-                if matches!(
-                    selection.builtin_type(syntax, name),
-                    Some(
-                        symbols::BuiltinTypeAtom::Integer(_)
-                            | symbols::BuiltinTypeAtom::Bool
-                            | symbols::BuiltinTypeAtom::F32
-                            | symbols::BuiltinTypeAtom::F64
-                    )
-                ) =>
-            {
-                let materialized = match syntax.expressions.expression(expression) {
-                    ExpressionNode::Integer(_) | ExpressionNode::Boolean(_) => true,
-                    ExpressionNode::Float(_) | ExpressionNode::UndeterminedNaN(_) => matches!(
-                        selection.builtin_type(syntax, name),
-                        Some(symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64)
-                    ),
-                    _ => false,
-                };
-                if !materialized {
-                    leaves.push(PendingConstInitializerLeaf {
-                        expression,
-                        destination: type_reference,
-                        structured: false,
-                    });
-                }
-                Ok(())
-            }
             TypeReferenceNode::Named(name) => {
+                let builtin = selection.builtin_type(syntax, name);
+                if let Some(
+                    atom @ (symbols::BuiltinTypeAtom::Integer(_)
+                    | symbols::BuiltinTypeAtom::Bool
+                    | symbols::BuiltinTypeAtom::F32
+                    | symbols::BuiltinTypeAtom::F64),
+                ) = builtin
+                {
+                    let materialized = match syntax.expressions.expression(expression) {
+                        ExpressionNode::Integer(_) | ExpressionNode::Boolean(_) => true,
+                        ExpressionNode::Float(_) | ExpressionNode::UndeterminedNaN(_) => matches!(
+                            atom,
+                            symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64
+                        ),
+                        _ => false,
+                    };
+                    if !materialized {
+                        leaves.push(PendingConstInitializerLeaf {
+                            expression,
+                            destination: type_reference,
+                            structured: false,
+                        });
+                    }
+                    return Ok(());
+                }
                 let ExpressionNode::StructLiteral(literal) =
                     syntax.expressions.expression(expression)
                 else {
-                    if selection.builtin_type(syntax, name).is_none()
-                        && structured_leaf(syntax, selection, expression)
-                    {
+                    if builtin.is_none() && structured_leaf(syntax, selection, expression) {
                         selection.require_closed_data_leaf(syntax, name)?;
                         push_structured_leaf(leaves, expression, type_reference);
                         return Ok(());
@@ -240,12 +239,6 @@ pub(crate) fn pending_const_initializer_leaves(
                         &next_substitution,
                         leaves,
                     ),
-                    _ if closed_leaf_carrier(syntax, type_reference, substitution)
-                        && structured_leaf(syntax, selection, expression) =>
-                    {
-                        push_structured_leaf(leaves, expression, type_reference);
-                        Ok(())
-                    }
                     ExpressionNode::Call(_) | ExpressionNode::Match(_) => Err(
                         "constant call target type must be a fully instantiated generic type"
                             .to_owned(),
@@ -419,27 +412,42 @@ pub(crate) fn pending_const_initializer_leaves(
         if authored.len() != literal.fields.len() || authored.len() != fields.len() {
             return Err("computed constant field roster differs from its declaration".to_owned());
         }
+        let mut sorted_fields = fields
+            .iter()
+            .enumerate()
+            .map(|(ordinal, field)| (field.name.as_str(syntax), ordinal))
+            .collect::<Vec<_>>();
+        sorted_fields.sort_unstable_by_key(|&(name, _)| name);
+        let mut declared_hit_counts = vec![0u32; fields.len()];
+        let mut resolved_ordinals = Vec::with_capacity(authored.len());
         for field in authored {
-            if authored
-                .iter()
-                .filter(|candidate| candidate.name.as_str(syntax) == field.name.as_str(syntax))
-                .count()
-                != 1
-            {
-                return Err(format!(
-                    "duplicate computed constant field `{}`",
-                    field.name.as_str(syntax)
-                ));
+            let field_name = field.name.as_str(syntax);
+            let declared_ordinal = sorted_fields
+                .binary_search_by_key(&field_name, |&(name, _)| name)
+                .ok()
+                .map(|position| sorted_fields[position].1);
+            if let Some(ordinal) = declared_ordinal {
+                declared_hit_counts[ordinal] += 1;
             }
-            let declaration = fields
-                .iter()
-                .find(|candidate| candidate.name.as_str(syntax) == field.name.as_str(syntax))
-                .ok_or_else(|| {
-                    format!(
-                        "unknown computed constant field `{}`",
-                        field.name.as_str(syntax)
-                    )
-                })?;
+            resolved_ordinals.push(declared_ordinal);
+        }
+        for (field, declared_ordinal) in authored.iter().zip(resolved_ordinals) {
+            let field_name = field.name.as_str(syntax);
+            let Some(ordinal) = declared_ordinal else {
+                if authored
+                    .iter()
+                    .filter(|candidate| candidate.name.as_str(syntax) == field_name)
+                    .count()
+                    != 1
+                {
+                    return Err(format!("duplicate computed constant field `{field_name}`"));
+                }
+                return Err(format!("unknown computed constant field `{field_name}`"));
+            };
+            if declared_hit_counts[ordinal] != 1 {
+                return Err(format!("duplicate computed constant field `{field_name}`"));
+            }
+            let declaration = fields[ordinal];
             let member_type =
                 effective_member_type(syntax, declaration.type_reference, substitution)?;
             collect(

@@ -1,0 +1,282 @@
+use initializer_destination_and_literals.omg;
+use initializer_leaves_and_normalized_arguments.omg;
+
+public trait Stage02ConstantsNormalizationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Iterative literal initializer validation admits scalars, payloadless cases, and nested aggregates.
+public machine test_iterative_literal_initializer_validation()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|initializer_destination_and_literals|::LiteralInitializerNode; 4];
+    nodes[0u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
+        node_kind: |initializer_destination_and_literals|::LITERAL_NODE_STRUCT,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    nodes[1u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
+        node_kind: |initializer_destination_and_literals|::LITERAL_NODE_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    nodes[2u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
+        node_kind: |initializer_destination_and_literals|::LITERAL_NODE_PAYLOADLESS_CASE,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    nodes[3u64] = |initializer_destination_and_literals|::LiteralInitializerNode {
+        node_kind: |initializer_destination_and_literals|::LITERAL_NODE_UNSUPPORTED,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    mutable work_stack: [u32; 8];
+
+    assert_equal_bool(
+        |initializer_destination_and_literals|::validate_literal_initializer_tree(@nodes[..], @child_indices[..], 0u32, @mutable work_stack[..]),
+        true
+    );
+
+    child_indices[1u64] = 3u32;
+    assert_equal_bool(
+        |initializer_destination_and_literals|::validate_literal_initializer_tree(@nodes[..], @child_indices[..], 0u32, @mutable work_stack[..]),
+        false
+    );
+}
+
+// 2. Destination propagation checks nominal identity and collects landed numeric leaves through fields.
+public machine test_destination_propagation_and_name_path_eligibility()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 0: Constrained -> Type 1: Nominal(42) with field 7 -> Type 2: BuiltinNumeric
+    mutable type_nodes: [|initializer_destination_and_literals|::DestinationTypeNode; 3];
+    type_nodes[0u64] = |initializer_destination_and_literals|::DestinationTypeNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_TYPE_CONSTRAINED,
+        type_symbol: |initializer_destination_and_literals|::DESTINATION_ABSENT,
+        inner_type_node: 1u32,
+        field_start: 0u32,
+        field_count: 0u32
+    };
+    type_nodes[1u64] = |initializer_destination_and_literals|::DestinationTypeNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_TYPE_NOMINAL,
+        type_symbol: 42u32,
+        inner_type_node: |initializer_destination_and_literals|::DESTINATION_ABSENT,
+        field_start: 0u32,
+        field_count: 1u32
+    };
+    type_nodes[2u64] = |initializer_destination_and_literals|::DestinationTypeNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_TYPE_BUILTIN_NUMERIC,
+        type_symbol: |initializer_destination_and_literals|::DESTINATION_ABSENT,
+        inner_type_node: |initializer_destination_and_literals|::DESTINATION_ABSENT,
+        field_start: 0u32,
+        field_count: 0u32
+    };
+    mutable declared_fields: [|initializer_destination_and_literals|::DeclaredFieldTypeRow; 1];
+    declared_fields[0u64] = |initializer_destination_and_literals|::DeclaredFieldTypeRow { field_symbol: 7u32, field_type_node: 2u32 };
+
+    mutable expressions: [|initializer_destination_and_literals|::DestinationExpressionNode; 2];
+    expressions[0u64] = |initializer_destination_and_literals|::DestinationExpressionNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_EXPRESSION_STRUCT,
+        actual_type_symbol: 42u32,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    expressions[1u64] = |initializer_destination_and_literals|::DestinationExpressionNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_EXPRESSION_NUMERIC,
+        actual_type_symbol: |initializer_destination_and_literals|::DESTINATION_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable array_indices: [u32; 1];
+    array_indices[0u64] = 0u32;
+    mutable authored_fields: [|initializer_destination_and_literals|::AuthoredFieldValueRow; 1];
+    authored_fields[0u64] = |initializer_destination_and_literals|::AuthoredFieldValueRow { field_symbol: 7u32, value_expression: 1u32 };
+    mutable work_stack: [|initializer_destination_and_literals|::DestinationWorkItem; 8];
+
+    let matched: |initializer_destination_and_literals|::DestinationWalkResult = |initializer_destination_and_literals|::propagate_initializer_destinations(
+        @type_nodes[..],
+        @declared_fields[..],
+        @expressions[..],
+        @array_indices[..],
+        @authored_fields[..],
+        0u32,
+        0u32,
+        @mutable work_stack[..]
+    );
+    assert_equal_bool(matched.carrier_matched, true);
+    assert_equal_u32(matched.collected_numeric_leaf_count, 1u32);
+
+    // Mismatched nominal constructor symbol rejects cleanly.
+    expressions[0u64] = |initializer_destination_and_literals|::DestinationExpressionNode {
+        node_kind: |initializer_destination_and_literals|::DESTINATION_EXPRESSION_STRUCT,
+        actual_type_symbol: 99u32,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    let mismatched: |initializer_destination_and_literals|::DestinationWalkResult = |initializer_destination_and_literals|::propagate_initializer_destinations(
+        @type_nodes[..],
+        @declared_fields[..],
+        @expressions[..],
+        @array_indices[..],
+        @authored_fields[..],
+        0u32,
+        0u32,
+        @mutable work_stack[..]
+    );
+    assert_equal_bool(mismatched.carrier_matched, false);
+
+    assert_equal_bool(
+        |initializer_destination_and_literals|::is_selected_constant_name_path(
+            false,
+            |initializer_destination_and_literals|::SYMBOL_KIND_OTHER,
+            1u32,
+            true,
+            |initializer_destination_and_literals|::SYMBOL_KIND_TYPE_NAMESPACE
+        ),
+        false
+    );
+    assert_equal_bool(
+        |initializer_destination_and_literals|::is_selected_constant_name_path(
+            false,
+            |initializer_destination_and_literals|::SYMBOL_KIND_OTHER,
+            2u32,
+            true,
+            |initializer_destination_and_literals|::SYMBOL_KIND_OTHER
+        ),
+        true
+    );
+}
+
+// 3. Sorted struct literal field roster validation preserves duplicate-before-unknown precedence.
+public machine test_struct_literal_field_roster_validation()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable declared_hashes: [u64; 3];
+    declared_hashes[0u64] = 10u64;
+    declared_hashes[1u64] = 20u64;
+    declared_hashes[2u64] = 30u64;
+    mutable hit_counts: [u32; 3];
+
+    mutable valid_authored: [u64; 3];
+    valid_authored[0u64] = 30u64;
+    valid_authored[1u64] = 10u64;
+    valid_authored[2u64] = 20u64;
+    assert_equal_u32(
+        |initializer_leaves_and_normalized_arguments|::validate_struct_literal_field_roster(@declared_hashes[..], @valid_authored[..], @mutable hit_counts[..]),
+        |initializer_leaves_and_normalized_arguments|::ROSTER_STATUS_OK
+    );
+
+    // Field 0 is duplicated (10), field 1 is unknown (99): duplicate at index 0 must win over unknown at index 1!
+    mutable dup_before_unknown: [u64; 3];
+    dup_before_unknown[0u64] = 10u64;
+    dup_before_unknown[1u64] = 99u64;
+    dup_before_unknown[2u64] = 10u64;
+    assert_equal_u32(
+        |initializer_leaves_and_normalized_arguments|::validate_struct_literal_field_roster(
+            @declared_hashes[..],
+            @dup_before_unknown[..],
+            @mutable hit_counts[..]
+        ),
+        |initializer_leaves_and_normalized_arguments|::ROSTER_STATUS_DUPLICATE_FIELD
+    );
+
+    // Distinct unknown field reports unknown.
+    mutable single_unknown: [u64; 3];
+    single_unknown[0u64] = 10u64;
+    single_unknown[1u64] = 99u64;
+    single_unknown[2u64] = 30u64;
+    assert_equal_u32(
+        |initializer_leaves_and_normalized_arguments|::validate_struct_literal_field_roster(@declared_hashes[..], @single_unknown[..], @mutable hit_counts[..]),
+        |initializer_leaves_and_normalized_arguments|::ROSTER_STATUS_UNKNOWN_FIELD
+    );
+}
+
+// 4. Scalar leaf classification and normalized constant argument custody verification.
+public machine test_scalar_leaf_and_normalized_argument_custody()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(
+        |initializer_leaves_and_normalized_arguments|::scalar_leaf_requires_evaluation(
+            |initializer_leaves_and_normalized_arguments|::LEAF_ATOM_INTEGER,
+            |initializer_leaves_and_normalized_arguments|::LEAF_EXPRESSION_FLOAT_OR_NAN
+        ),
+        true
+    );
+    assert_equal_bool(
+        |initializer_leaves_and_normalized_arguments|::scalar_leaf_requires_evaluation(
+            |initializer_leaves_and_normalized_arguments|::LEAF_ATOM_FLOAT,
+            |initializer_leaves_and_normalized_arguments|::LEAF_EXPRESSION_FLOAT_OR_NAN
+        ),
+        false
+    );
+
+    let direct_structured_missing: |initializer_leaves_and_normalized_arguments|::NormalizedCustodyInput = |initializer_leaves_and_normalized_arguments|::NormalizedCustodyInput {
+        materialized_valid: false,
+        materialized_present_in_syntax: false,
+        materialized_span_matches: false,
+        authored_valid: false,
+        authored_present_in_syntax: false,
+        authored_span_matches: false,
+        has_selections: false,
+        canonical_result_is_structured: true
+    };
+    assert_equal_u32(
+        |initializer_leaves_and_normalized_arguments|::validate_normalized_argument_custody(direct_structured_missing),
+        |initializer_leaves_and_normalized_arguments|::NORMALIZATION_CUSTODY_AUTHORED_LOST
+    );
+
+    assert_equal_bool(
+        |initializer_leaves_and_normalized_arguments|::normalized_argument_matches_canonical_result(
+            true,
+            |initializer_leaves_and_normalized_arguments|::DECODED_KIND_STRUCTURED_OR_BOOL,
+            false,
+            true,
+            true,
+            true
+        ),
+        true
+    );
+}

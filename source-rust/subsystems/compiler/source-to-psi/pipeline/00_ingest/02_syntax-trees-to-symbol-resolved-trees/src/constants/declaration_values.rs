@@ -110,24 +110,34 @@ pub(super) fn prepare_initializer_destinations(
         let Some(definition) = program.data_definition_by_symbol(expected) else {
             continue;
         };
-        for field in table.struct_fields(literal.fields) {
-            let declared = program
-                .data_members(definition.members)
-                .iter()
-                .find_map(|member| match member {
+        let members = program.data_members(definition.members);
+        if let Some(case_symbol) = literal.case_symbol {
+            let Some(variant_payload) = members.iter().find_map(|member| match member {
+                DataMember::Variant(variant) if variant.symbol == case_symbol => {
+                    Some(program.data_payload_fields(variant.payload))
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            for field in table.struct_fields(literal.fields) {
+                if let Some(declared) = variant_payload
+                    .iter()
+                    .find(|declared| declared.symbol == field.field_symbol)
+                {
+                    pending.push((&declared.type_reference, field.value));
+                }
+            }
+        } else {
+            for field in table.struct_fields(literal.fields) {
+                if let Some(declared) = members.iter().find_map(|member| match member {
                     DataMember::Field(declared) if declared.symbol == field.field_symbol => {
                         Some(declared)
                     }
-                    DataMember::Variant(variant) if literal.case_symbol == Some(variant.symbol) => {
-                        program
-                            .data_payload_fields(variant.payload)
-                            .iter()
-                            .find(|declared| declared.symbol == field.field_symbol)
-                    }
                     _ => None,
-                });
-            if let Some(declared) = declared {
-                pending.push((&declared.type_reference, field.value));
+                }) {
+                    pending.push((&declared.type_reference, field.value));
+                }
             }
         }
     }
@@ -444,39 +454,49 @@ pub(crate) fn selected_expression_constant(
 fn validate_literal_initializer(
     syntax_trees: &SyntaxTrees,
     definition: &ConstDefinition,
-    value: syntax_trees::expression::ExpressionHandle,
+    root_value: syntax_trees::expression::ExpressionHandle,
 ) -> Result<(), Diagnostic> {
     use syntax_trees::expression::ExpressionNode;
-    match syntax_trees.expressions.expression(value) {
-        ExpressionNode::Boolean(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::String(_) => Ok(()),
-        ExpressionNode::ArrayLiteral(values) => {
-            for element in syntax_trees.expressions.expression_handles(*values) {
-                validate_literal_initializer(syntax_trees, definition, *element)?;
+    let mut pending = vec![root_value];
+    while let Some(value) = pending.pop() {
+        match syntax_trees.expressions.expression(value) {
+            ExpressionNode::Boolean(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::String(_) => {}
+            ExpressionNode::ArrayLiteral(values) => {
+                pending.extend(
+                    syntax_trees
+                        .expressions
+                        .expression_handles(*values)
+                        .iter()
+                        .copied()
+                        .rev(),
+                );
             }
-            Ok(())
-        }
-        ExpressionNode::StructLiteral(literal) => {
-            for field in syntax_trees.expressions.struct_fields(literal.fields) {
-                validate_literal_initializer(syntax_trees, definition, field.value)?;
+            ExpressionNode::StructLiteral(literal) => {
+                pending.extend(
+                    syntax_trees
+                        .expressions
+                        .struct_fields(literal.fields)
+                        .iter()
+                        .rev()
+                        .map(|field| field.value),
+                );
             }
-            Ok(())
-        }
-        ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } if path_application.is_none() => {
-            if super::is_payloadless_case_literal(syntax_trees, path.to_owned()) {
-                Ok(())
-            } else {
-                invalid_literal_initializer(syntax_trees, definition, value)
+            ExpressionNode::Name {
+                members: path,
+                application: path_application,
+            } if path_application.is_none() => {
+                if !super::is_payloadless_case_literal(syntax_trees, path.to_owned()) {
+                    return invalid_literal_initializer(syntax_trees, definition, value);
+                }
             }
+            _ => return invalid_literal_initializer(syntax_trees, definition, value),
         }
-        _ => invalid_literal_initializer(syntax_trees, definition, value),
     }
+    Ok(())
 }
 
 fn invalid_literal_initializer(
