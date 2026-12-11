@@ -1,0 +1,8 @@
+use settlement_and_installation_test.omg as sitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_settlement_and_installation" };
+    _ = builder.tests.group::<|sitest|::SettlementAndInstallationTests::run>();
+}

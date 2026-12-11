@@ -116,11 +116,11 @@ fn select_provider_candidates(
     ),
     ProviderInstallationError,
 > {
-    let mut selections = Vec::new();
-    let mut installed_candidates = Vec::new();
+    let mut selections = Vec::with_capacity(selected.len().min(candidates.len()));
+    let mut installed_candidates = Vec::with_capacity(selected.len().min(candidates.len()));
     let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
         candidates.iter().collect();
-    sorted_candidates.sort_by_key(|candidate| candidate.boundary);
+    sorted_candidates.sort_unstable_by_key(|candidate| candidate.boundary);
     let mut selected_rows: Vec<(&str, (&str, &str, &str))> = selected
         .iter()
         .map(|row| {
@@ -152,25 +152,23 @@ fn select_provider_candidates(
             return Err(ProviderInstallationError::MissingSelectedProvider { boundary });
         }
         let matching_selected = &selected_rows[start..end];
-        let exact = candidates
-            .iter()
-            .filter(|candidate| {
-                matching_selected
-                    .iter()
-                    .any(|(_, (declaration, provider, machine))| {
-                        identities.text(candidate.provider_declaration.identity())
-                            == Some(*declaration)
-                            && identities.text(candidate.provider_identity) == Some(*provider)
-                            && identities.text(candidate.candidate_identity) == Some(*machine)
-                    })
-            })
-            .collect::<Vec<_>>();
-        let [candidate] = exact.as_slice() else {
-            return Err(if exact.is_empty() {
-                ProviderInstallationError::SelectedProviderMismatch { boundary }
-            } else {
-                ProviderInstallationError::AmbiguousSelectedProvider { boundary }
-            });
+        let mut exact = candidates.iter().filter(|candidate| {
+            matching_selected
+                .iter()
+                .any(|(_, (declaration, provider, machine))| {
+                    identities.text(candidate.provider_declaration.identity()) == Some(*declaration)
+                        && identities.text(candidate.provider_identity) == Some(*provider)
+                        && identities.text(candidate.candidate_identity) == Some(*machine)
+                })
+        });
+        let candidate = match (exact.next(), exact.next()) {
+            (Some(candidate), None) => candidate,
+            (None, _) => {
+                return Err(ProviderInstallationError::SelectedProviderMismatch { boundary });
+            }
+            (Some(_), Some(_)) => {
+                return Err(ProviderInstallationError::AmbiguousSelectedProvider { boundary });
+            }
         };
         selections.push(psi_provider_selections::ProviderInstallationSelection {
             boundary,

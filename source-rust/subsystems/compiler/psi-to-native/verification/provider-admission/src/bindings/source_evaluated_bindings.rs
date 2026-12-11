@@ -116,25 +116,17 @@ pub fn prepare_source_evaluated_bindings<'input>(
 
 impl PreparedSourceEvaluatedBindings<'_> {
     pub fn settlements(&self) -> Cow<'_, [NativeProviderSettlement<'_>]> {
-        let mut settlements: Cow<'_, [NativeProviderSettlement<'_>]> = match &self.evidence {
-            SourceImportEvidence::Derived(imports) => Cow::Owned(
-                imports
-                    .iter()
-                    .map(|import| NativeProviderSettlement {
-                        provider_execution: &import.execution,
-                        provider_plan: import.plan,
-                        realization: NativeBoundaryRealization::NormalizedForeignCall(
-                            &import.same_stack,
-                        ),
-                    })
-                    .collect(),
-            ),
-            SourceImportEvidence::Supplied(settlements) => Cow::Borrowed(settlements),
-        };
-        if !self.syscalls.is_empty() {
-            settlements
-                .to_mut()
-                .extend(
+        match &self.evidence {
+            SourceImportEvidence::Derived(imports) => {
+                let mut settlements = Vec::with_capacity(imports.len() + self.syscalls.len());
+                settlements.extend(imports.iter().map(|import| NativeProviderSettlement {
+                    provider_execution: &import.execution,
+                    provider_plan: import.plan,
+                    realization: NativeBoundaryRealization::NormalizedForeignCall(
+                        &import.same_stack,
+                    ),
+                }));
+                settlements.extend(
                     self.syscalls
                         .iter()
                         .map(|syscall| NativeProviderSettlement {
@@ -143,8 +135,26 @@ impl PreparedSourceEvaluatedBindings<'_> {
                             realization: NativeBoundaryRealization::SystemCall,
                         }),
                 );
+                Cow::Owned(settlements)
+            }
+            SourceImportEvidence::Supplied(settlements) if self.syscalls.is_empty() => {
+                Cow::Borrowed(settlements)
+            }
+            SourceImportEvidence::Supplied(supplied) => {
+                let mut settlements = Vec::with_capacity(supplied.len() + self.syscalls.len());
+                settlements.extend_from_slice(supplied);
+                settlements.extend(
+                    self.syscalls
+                        .iter()
+                        .map(|syscall| NativeProviderSettlement {
+                            provider_execution: &syscall.execution,
+                            provider_plan: syscall.plan,
+                            realization: NativeBoundaryRealization::SystemCall,
+                        }),
+                );
+                Cow::Owned(settlements)
+            }
         }
-        settlements
     }
 }
 
@@ -411,28 +421,26 @@ fn rejoin_external_import_settlements<'proposal, 'evidence>(
 where
     'evidence: 'proposal,
 {
-    let mut seen: Vec<&str> = Vec::with_capacity(imports.len());
+    let mut seen = vec![false; exact_plans.len()];
     let mut settlements = Vec::with_capacity(imports.len());
     for import in imports {
         let requirement = import.provider_execution.requirement_identity();
-        match seen.binary_search(&requirement) {
-            Ok(_) => {
-                return Err(diagnostics::error_in_context(
-                    "source-evaluated import settlement",
-                    format!("requirement `{requirement}` was supplied more than once"),
-                ));
-            }
-            Err(pos) => seen.insert(pos, requirement),
-        }
-        let provider_plan = exact_plans
+        let index = exact_plans
             .binary_search_by_key(&requirement, |(name, _)| *name)
-            .map(|index| exact_plans[index].1)
             .map_err(|_| {
                 diagnostics::error_in_context(
                     "source-evaluated import settlement",
                     format!("requirement `{requirement}` is not a demanded selected import"),
                 )
             })?;
+        if seen[index] {
+            return Err(diagnostics::error_in_context(
+                "source-evaluated import settlement",
+                format!("requirement `{requirement}` was supplied more than once"),
+            ));
+        }
+        seen[index] = true;
+        let provider_plan = exact_plans[index].1;
         if provider_plan.report_fingerprint()
             != import.provider_execution.provider_plan_report_identity()
         {
@@ -449,10 +457,11 @@ where
             realization: NativeBoundaryRealization::NormalizedForeignCall(import.same_stack),
         });
     }
-    if let Some(missing) = exact_plans
+    if let Some((missing, _)) = exact_plans
         .iter()
-        .map(|(name, _)| *name)
-        .find(|requirement| !seen.contains(requirement))
+        .zip(&seen)
+        .find(|(_, present)| !**present)
+        .map(|(plan, _)| *plan)
     {
         return Err(diagnostics::error_in_context(
             "source-evaluated import settlement",
