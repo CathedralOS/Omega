@@ -1,0 +1,93 @@
+use bounds_correlated_rem.omg as rem;
+
+public trait BoundedBoundsCorrelatedRemTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_correlated_add_sub_and_mul_routes()
+    satisfies BoundedBoundsCorrelatedRemTests::run
+    crashes? Trap
+{
+    assert_true(|rem|::correlated_add_sub_route(true, true, true, true, true, 3i64, 7i64, false) == |rem|::ADD_SUB_CLOSED_STRICT_ORDER);
+    assert_true(|rem|::correlated_add_sub_route(false, true, false, true, true, 5i64, 5i64, false) == |rem|::ADD_SUB_CLOSED_REFLEXIVE);
+    assert_true(|rem|::correlated_add_sub_route(true, true, true, true, true, 9i64, 4i64, false) == |rem|::ADD_SUB_CLOSED_CONTRADICTION);
+    assert_true(|rem|::correlated_add_sub_route(false, true, true, false, true, 0i64, 4i64, true) == |rem|::ADD_SUB_REJECTED);
+    assert_true(|rem|::correlated_add_sub_route(true, true, true, false, false, 0i64, 0i64, true) == |rem|::ADD_SUB_ADD_MONOTONE_CANCEL_SUB);
+    assert_true(|rem|::correlated_add_sub_route(false, true, true, false, false, 0i64, 0i64, true) == |rem|::ADD_SUB_SUB_CANCEL_ADD_LEFT);
+    assert_true(|rem|::correlated_add_sub_route(false, true, false, false, false, 0i64, 0i64, true) == |rem|::ADD_SUB_SUB_CANCEL_ADD_RIGHT);
+
+    assert_true(|rem|::correlated_mul_plan(true, true, true, true, true, false, true, true) == |rem|::MUL_PLAN_POSITIVE_LOWER);
+    assert_true(|rem|::correlated_mul_plan(true, true, true, true, false, true, false, true) == |rem|::MUL_PLAN_NEGATIVE_LOWER);
+    assert_true(|rem|::correlated_mul_plan(true, false, true, true, false, true, false, true) == |rem|::MUL_PLAN_REJECTED);
+    assert_true(|rem|::correlated_mul_plan(true, true, false, true, false, true, false, true) == |rem|::MUL_PLAN_REJECTED);
+}
+
+public machine test_dividend_and_direct_remainder_subcases()
+    satisfies BoundedBoundsCorrelatedRemTests::run
+    crashes? Trap
+{
+    assert_true(|rem|::quotient_at_most_dividend_route(true, false, false, 0i64) == |rem|::DIVIDEND_QUOT_LE);
+    assert_true(|rem|::quotient_at_most_dividend_route(true, false, false, -1i64) == |rem|::DIVIDEND_REJECTED);
+    assert_true(|rem|::quotient_at_most_dividend_route(true, true, false, -5i64) == |rem|::DIVIDEND_QUOT_LT);
+
+    assert_true(|rem|::remainder_within_dividend_route(true, false, 7i64, 10i64) == |rem|::DIVIDEND_REM_LE_UPPER);
+    assert_true(|rem|::remainder_within_dividend_route(true, false, 7i64, -1i64) == |rem|::DIVIDEND_REJECTED);
+    assert_true(|rem|::remainder_within_dividend_route(false, false, -3i64, -5i64) == |rem|::DIVIDEND_REM_GE_LOWER);
+    assert_true(|rem|::correlated_remainder_divisor_valid(true, 0i64));
+    assert_true(!|rem|::correlated_remainder_divisor_valid(false, 0i64));
+    assert_true(|rem|::correlated_remainder_divisor_valid(false, 1i64));
+
+    assert_true(|rem|::direct_remainder_subcase(true, 0i64, 10i64, 1i64, 5i64, 0i64) == |rem|::DIRECT_REM_L1_NONNEG_ZERO);
+    assert_true(|rem|::direct_remainder_subcase(true, -3i64, 10i64, 5i64, 9i64, -3i64) == |rem|::DIRECT_REM_L2_DIVIDEND_BOUND);
+    assert_true(|rem|::direct_remainder_subcase(true, -20i64, 10i64, 1i64, 5i64, -4i64) == |rem|::DIRECT_REM_L3_DIVISOR_CAP_POS);
+    assert_true(|rem|::direct_remainder_subcase(true, -20i64, 10i64, -7i64, -2i64, -6i64) == |rem|::DIRECT_REM_L3_DIVISOR_CAP_NEG);
+    assert_true(|rem|::direct_remainder_subcase(false, -10i64, 0i64, 1i64, 5i64, 0i64) == |rem|::DIRECT_REM_U1_NONPOS_ZERO);
+    assert_true(|rem|::direct_remainder_subcase(false, -10i64, 3i64, 5i64, 9i64, 3i64) == |rem|::DIRECT_REM_U2_DIVIDEND_BOUND);
+    assert_true(|rem|::direct_remainder_subcase(false, -10i64, 20i64, -7i64, -2i64, 6i64) == |rem|::DIRECT_REM_U3_DIVISOR_CAP_NEG);
+    assert_true(|rem|::direct_remainder_subcase(false, -10i64, 20i64, -2i64, 2i64, 1i64) == |rem|::DIRECT_REM_REJECTED);
+    assert_true(|rem|::direct_remainder_subcase(false, -10i64, 20i64, 1i64, 5i64, -1i64) == |rem|::DIRECT_REM_REJECTED);
+}
+
+public machine test_naf_weight_and_binary_applied_fast_paths()
+    satisfies BoundedBoundsCorrelatedRemTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|rem|::bit_length_u64(0u64) == 0u64);
+    assert_true(|rem|::bit_length_u64(1u64) == 1u64);
+    assert_true(|rem|::bit_length_u64(2147483647u64) == 31u64);
+    assert_true(|rem|::trailing_ones_u64(2147483647u64) == 31u64);
+    assert_true(|rem|::naf_weight_u64(0u64) == 0u64);
+    assert_true(|rem|::naf_weight_u64(16u64) == 1u64);
+    assert_true(|rem|::naf_weight_u64(7u64) == 2u64);
+    assert_true(|rem|::naf_weight_u64(2147483647u64) == 2u64);
+
+    assert_true(|rem|::mul_step_plan(2147483647u64, 16u64, true) == |rem|::MUL_STEP_SWAP);
+    assert_true(|rem|::mul_step_plan(2147483647u64, 16u64, false) == |rem|::MUL_STEP_NAF_COLLAPSE);
+    assert_true(|rem|::mul_naf_add_count(2147483647u64) == 1u64);
+    assert_true(|rem|::mul_step_plan(5u64, 9u64, false) == |rem|::MUL_STEP_ODD);
+    assert_true(|rem|::mul_step_plan(6u64, 9u64, false) == |rem|::MUL_STEP_DOUBLE);
+
+    assert_true(|rem|::succ_applied_steps(0u64) == 1u64);
+    assert_true(|rem|::succ_applied_steps(6u64) == 1u64);
+    assert_true(|rem|::succ_applied_steps(7u64) == 4u64);
+    assert_true(|rem|::add_applied_steps(0u64, 9u64) == 1u64);
+    assert_true(|rem|::add_applied_steps(10u64, 5u64) == 4u64);
+    assert_true(|rem|::add_applied_steps(7u64, 1u64) > 4u64);
+}
