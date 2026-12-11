@@ -1943,8 +1943,17 @@ public machine load_project_from_disk_for_target(
                 _ -> false
             };
             |lex|::reset_tokens(ts);
+            match dep_ok && depth > 0 {
+                true -> discard_root_package_edges(prog, 1, 1),
+                _ -> {
+                }
+            };
+            let first_new_pkg: u64 = match depth > 0 {
+                true -> pool.pkg_count,
+                _ -> 1
+            };
             let reg1: bool = dep_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog);
-            let _reg2: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, 1, ts, prog);
+            let reg2: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
             mutable next_f: [u8; 256];
             let is0: u64 = info.interp_s;
             let il0: u64 = info.interp_l;
@@ -1952,7 +1961,7 @@ public machine load_project_from_disk_for_target(
                 true -> |pl_pool|::pathbuf_append(@mutable next_f[..], 0, @pool.buf[is0..is0 + il0]),
                 _ -> 0
             };
-            transition nlen > 0 && nlen <= 256 {
+            transition reg2 && nlen > 0 && nlen <= 256 {
                 true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, @next_f[0..nlen], depth + 1, pool, ts, prog),
                 _ -> {
                 }
@@ -2139,14 +2148,21 @@ public machine load_project_from_disk_for_target(
             true -> deps.err_code,
             _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE
         };
-        let reg1: bool = match dep_ok {
-            true -> blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog),
-            _ -> false
+        // Successors read their Build imports through the incoming graph.
+        // Once those imports are resolved, root edges belong to the next product.
+        let incoming_ok: bool = chain_depth == 0 || !dep_ok || resolve_build_uses(pool, @mutable uses, prog);
+        match dep_ok && incoming_ok && chain_depth > 0 {
+            true -> discard_root_package_edges(prog, 1, 1),
+            _ -> {
+            }
         };
-        let reg_ok: bool = match reg1 {
-            true -> blocks? |pl_stm|::register_transitive_pkg_deps(pool, 1, ts, prog),
-            _ -> false
+        let first_new_pkg: u64 = match chain_depth > 0 {
+            true -> pool.pkg_count,
+            _ -> 1
         };
+        let reg1: bool = dep_ok && incoming_ok && blocks? |pl_stm|::register_build_deps(pool, |arena|::PKG_ROOT, dir_s, dir_l, @deps, 0, ts, prog);
+        let reg_ok: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
+        let uses_ok: bool = !reg_ok || chain_depth > 0 || resolve_build_uses(pool, @mutable uses, prog);
         transition {
             !dep_ok -> {
                 pool.err_is_sum_case_call = deps.is_sum_case_call;
@@ -2168,6 +2184,7 @@ public machine load_project_from_disk_for_target(
                 };
                 |pl_pool|::pool_fail(pool, final_err)
             },
+            !incoming_ok || !uses_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_UNDECLARED_DEP),
             !reg_ok -> false,
             _ -> blocks? follow_plan(dir_s, dir_l, @uses, @info, pool, ts, prog, sidx, chain_depth)
         }
@@ -2223,9 +2240,37 @@ public machine load_project_from_disk_for_target(
         }
     }
 
-    machine validate_build_dep_uses(
+    machine discard_root_package_edges(
+        prog: @mutable |pops|::ProgramArena,
+        read: u64,
+        write: u64
+    )
+        requires write > 0, write <= read
+        terminates?
+    {
+        transition read <= prog.mods.dep_count && read < 32 {
+            true -> {
+                transition prog.mods.dep_from_pkg[read] != |arena|::PKG_ROOT {
+                    true -> {
+                        prog.mods.dep_from_pkg[write] = prog.mods.dep_from_pkg[read];
+                        prog.mods.dep_to_pkg[write] = prog.mods.dep_to_pkg[read];
+                        prog.mods.dep_name_start[write] = prog.mods.dep_name_start[read];
+                        prog.mods.dep_name_len[write] = prog.mods.dep_name_len[read];
+                        discard_root_package_edges(prog, read + 1, write + 1)
+                    },
+                    _ -> discard_root_package_edges(prog, read + 1, write)
+                }
+            },
+            _ -> {
+                prog.mods.dep_count = write - 1;
+                prog.mods.dirty = 1;
+            }
+        }
+    }
+
+    machine resolve_build_uses(
         pool: @mutable |pl_pool|::ProjectPool,
-        uses: @|pl_pool|::BuildUseMap,
+        uses: @mutable |pl_pool|::BuildUseMap,
         prog: @|pops|::ProgramArena
     ) -> bool
         terminates?
@@ -2233,7 +2278,7 @@ public machine load_project_from_disk_for_target(
         walk(pool, uses, prog, 0)
         machine walk(
             pool: @mutable |pl_pool|::ProjectPool,
-            uses: @|pl_pool|::BuildUseMap,
+            uses: @mutable |pl_pool|::BuildUseMap,
             prog: @|pops|::ProgramArena,
             i: u64
         ) -> bool
@@ -2246,18 +2291,19 @@ public machine load_project_from_disk_for_target(
         }
         machine step_v(
             pool: @mutable |pl_pool|::ProjectPool,
-            uses: @|pl_pool|::BuildUseMap,
+            uses: @mutable |pl_pool|::BuildUseMap,
             prog: @|pops|::ProgramArena,
             i: u64
         ) -> bool
             requires i < 16
             terminates?
         {
-            let dep_ok: bool = match uses.pkg_l[i] > 0 {
-                true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[i], uses.pkg_l[i]) != |arena|::PKG_INVALID,
-                _ -> true
+            let pkg: u16 = match uses.pkg_l[i] > 0 {
+                true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[i], uses.pkg_l[i]),
+                _ -> |arena|::PKG_ROOT
             };
-            transition dep_ok {
+            uses.resolved_pkg[i] = pkg;
+            transition pkg != |arena|::PKG_INVALID {
                 true -> walk(pool, uses, prog, i + 1),
                 _ -> {
                     pool.err_dep_pkg_s = |pl_stm|::pool_copy_span_to_meta(pool, uses.pkg_s[i], uses.pkg_l[i]);
@@ -2267,21 +2313,6 @@ public machine load_project_from_disk_for_target(
                     false
                 }
             }
-        }
-    }
-
-    machine resolve_build_use_pkg(
-        pool: @|pl_pool|::ProjectPool,
-        uses: @|pl_pool|::BuildUseMap,
-        idx: u64,
-        prog: @|pops|::ProgramArena
-    ) -> u16
-        requires idx < 16
-        terminates?
-    {
-        match uses.pkg_l[idx] > 0 {
-            true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[idx], uses.pkg_l[idx]),
-            _ -> |arena|::PKG_ROOT
         }
     }
 
@@ -2318,12 +2349,10 @@ public machine load_project_from_disk_for_target(
             true -> info.tgt_fn_l[req_t],
             _ -> info.bind_fn_l
         };
-        let dep_uses_ok: bool = validate_build_dep_uses(pool, uses, prog);
         let bad_build: bool = (info.is_artifact_only && info.has_prod_only_op) || (info.is_artifact_only && (info.is_package || info.is_non_app_product))
             || ((info.is_package || info.is_non_app_product) && info.has_bind) || (chain_depth == 0 && info.has_bad_build_pkg_use) || info.has_await_provider
             || req_missing;
         transition {
-            !dep_uses_ok -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_UNDECLARED_DEP),
             bad_build -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE),
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, sidx, chain_depth),
             info.has_bind && sel_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog, sidx),
@@ -2838,7 +2867,7 @@ public machine load_project_from_disk_for_target(
         terminates?
     {
         let entry_fn_s: u64 = |pl_stm|::pool_copy_span_to_meta(pool, sel_fn_s, sel_fn_l);
-        let entry_pkg: u16 = resolve_build_use_pkg(pool, uses, uidx, prog);
+        let entry_pkg: u16 = uses.resolved_pkg[uidx];
         let fidx1: u64 = match entry_pkg != |arena|::PKG_INVALID {
             true -> |pl_stm|::enqueue_file(pool, entry_pkg, uses.rel_s[uidx], uses.rel_l[uidx]),
             _ -> {
@@ -2846,8 +2875,8 @@ public machine load_project_from_disk_for_target(
                 0
             }
         };
-        let dep_uses_enq: bool = fidx1 > 0 && enqueue_dep_buse(uses, uidx, 0, pool, prog);
-        pre_populate_tgt_entries(uses, info, pool, prog, 1);
+        let dep_uses_enq: bool = fidx1 > 0 && enqueue_dep_buse(uses, uidx, 0, pool);
+        pre_populate_tgt_entries(uses, info, pool, 1);
         let load_ok: bool = dep_uses_enq && fidx1 <= |pl_pool|::MAX_LOADED_FILES && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
         transition load_ok && fidx1 > 0 && fidx1 <= |pl_pool|::MAX_LOADED_FILES {
             true -> {
@@ -2866,15 +2895,14 @@ public machine load_project_from_disk_for_target(
             uses: @|pl_pool|::BuildUseMap,
             info: @|pl_pool|::BuildParseInfo,
             pool: @mutable |pl_pool|::ProjectPool,
-            prog: @|pops|::ProgramArena,
             t: u64
         )
             terminates?
         {
             transition t <= 6 {
                 true -> {
-                    pre_one(uses, info, pool, prog, t);
-                    pre_populate_tgt_entries(uses, info, pool, prog, t + 1)
+                    pre_one(uses, info, pool, t);
+                    pre_populate_tgt_entries(uses, info, pool, t + 1)
                 },
                 _ -> {
                 }
@@ -2883,14 +2911,13 @@ public machine load_project_from_disk_for_target(
                 uses: @|pl_pool|::BuildUseMap,
                 info: @|pl_pool|::BuildParseInfo,
                 pool: @mutable |pl_pool|::ProjectPool,
-                prog: @|pops|::ProgramArena,
                 t: u64
             )
                 requires t <= 6
                 terminates?
             {
                 transition info.tgt_bound[t] && info.tgt_alias_l[t] > 0 && info.tgt_fn_l[t] > 0 {
-                    true -> pre_use(uses, info, pool, prog, t),
+                    true -> pre_use(uses, info, pool, t),
                     _ -> {
                     }
                 }
@@ -2899,7 +2926,6 @@ public machine load_project_from_disk_for_target(
                 uses: @|pl_pool|::BuildUseMap,
                 info: @|pl_pool|::BuildParseInfo,
                 pool: @mutable |pl_pool|::ProjectPool,
-                prog: @|pops|::ProgramArena,
                 t: u64
             )
                 requires t <= 6
@@ -2907,7 +2933,7 @@ public machine load_project_from_disk_for_target(
             {
                 let tu: u64 = |pl_pool|::lookup_build_use(@pool.buf[..], uses, info.tgt_alias_s[t], info.tgt_alias_l[t]);
                 transition tu < uses.count && tu < 16 {
-                    true -> pre_file(uses, info, pool, prog, t, tu),
+                    true -> pre_file(uses, info, pool, t, tu),
                     _ -> {
                     }
                 }
@@ -2916,14 +2942,13 @@ public machine load_project_from_disk_for_target(
                 uses: @|pl_pool|::BuildUseMap,
                 info: @|pl_pool|::BuildParseInfo,
                 pool: @mutable |pl_pool|::ProjectPool,
-                prog: @|pops|::ProgramArena,
                 t: u64,
                 tu: u64
             )
                 requires t <= 6, tu < 16
                 terminates?
             {
-                let tpkg: u16 = resolve_build_use_pkg(pool, uses, tu, prog);
+                let tpkg: u16 = uses.resolved_pkg[tu];
                 let tf_slot: u64 = match tpkg != |arena|::PKG_INVALID {
                     true -> |pl_stm|::enqueue_file(pool, tpkg, uses.rel_s[tu], uses.rel_l[tu]),
                     _ -> 0
@@ -2973,13 +2998,12 @@ public machine load_project_from_disk_for_target(
             uses: @|pl_pool|::BuildUseMap,
             skip_i: u64,
             i: u64,
-            pool: @mutable |pl_pool|::ProjectPool,
-            prog: @|pops|::ProgramArena
+            pool: @mutable |pl_pool|::ProjectPool
         ) -> bool
             terminates?
         {
             transition i < uses.count && i < 16 {
-                true -> step_edb(uses, skip_i, i, pool, prog),
+                true -> step_edb(uses, skip_i, i, pool),
                 _ -> true
             }
         }
@@ -2987,15 +3011,14 @@ public machine load_project_from_disk_for_target(
             uses: @|pl_pool|::BuildUseMap,
             skip_i: u64,
             i: u64,
-            pool: @mutable |pl_pool|::ProjectPool,
-            prog: @|pops|::ProgramArena
+            pool: @mutable |pl_pool|::ProjectPool
         ) -> bool
             requires i < 16
             terminates?
         {
             let ok: bool = match i != skip_i && uses.pkg_l[i] > 0 {
                 true -> {
-                    let dp: u16 = resolve_build_use_pkg(pool, uses, i, prog);
+                    let dp: u16 = uses.resolved_pkg[i];
                     match dp != |arena|::PKG_INVALID {
                         true -> |pl_stm|::enqueue_file(pool, dp, uses.rel_s[i], uses.rel_l[i]) > 0,
                         _ -> {
@@ -3007,7 +3030,7 @@ public machine load_project_from_disk_for_target(
                 _ -> true
             };
             transition ok {
-                true -> enqueue_dep_buse(uses, skip_i, i + 1, pool, prog),
+                true -> enqueue_dep_buse(uses, skip_i, i + 1, pool),
                 _ -> false
             }
         }
@@ -3025,7 +3048,7 @@ public machine load_project_from_disk_for_target(
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let enq_ok: bool = enqueue_all_bu(uses, 0, pool, prog);
+        let enq_ok: bool = enqueue_all_bu(uses, 0, pool);
         let load_ok: bool = enq_ok && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
         transition load_ok {
             true -> {
@@ -3047,13 +3070,12 @@ public machine load_project_from_disk_for_target(
     machine enqueue_all_bu(
         uses: @|pl_pool|::BuildUseMap,
         i: u64,
-        pool: @mutable |pl_pool|::ProjectPool,
-        prog: @|pops|::ProgramArena
+        pool: @mutable |pl_pool|::ProjectPool
     ) -> bool
         terminates?
     {
         transition i < uses.count && i < 16 {
-            true -> step_ebu(uses, i, pool, prog),
+            true -> step_ebu(uses, i, pool),
             _ -> true
         }
     }
@@ -3061,13 +3083,12 @@ public machine load_project_from_disk_for_target(
     machine step_ebu(
         uses: @|pl_pool|::BuildUseMap,
         i: u64,
-        pool: @mutable |pl_pool|::ProjectPool,
-        prog: @|pops|::ProgramArena
+        pool: @mutable |pl_pool|::ProjectPool
     ) -> bool
         requires i < 16
         terminates?
     {
-        let p: u16 = resolve_build_use_pkg(pool, uses, i, prog);
+        let p: u16 = uses.resolved_pkg[i];
         let fidx1: u64 = match p != |arena|::PKG_INVALID {
             true -> |pl_stm|::enqueue_file(pool, p, uses.rel_s[i], uses.rel_l[i]),
             _ -> {
@@ -3076,7 +3097,7 @@ public machine load_project_from_disk_for_target(
             }
         };
         transition fidx1 > 0 {
-            true -> enqueue_all_bu(uses, i + 1, pool, prog),
+            true -> enqueue_all_bu(uses, i + 1, pool),
             _ -> false
         }
     }
