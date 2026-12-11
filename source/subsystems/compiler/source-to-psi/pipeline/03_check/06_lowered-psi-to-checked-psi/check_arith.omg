@@ -4858,7 +4858,9 @@ public machine check_divmod_inst(
                                     ok: true,
                                     val: |cint|::SmInt { neg: 0, mag: instruction.imm % modulus }
                                 },
-                            instruction.op == |psi|::OP_CAST && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS && |psi|::int_bit_width(ir.vals[instruction.arg0].type_id) <= |psi|::int_bit_width(carrier) ->
+                            // Narrowing preserves a residue when the divisor
+                            // divides the entire destination bit range.
+                            instruction.op == |psi|::OP_CAST && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS && (|psi|::int_bit_width(ir.vals[instruction.arg0].type_id) <= |psi|::int_bit_width(carrier) || (|psi|::is_uint_width(carrier) && |cint|::carrier_max_sm(carrier).mag % modulus == modulus - 1)) ->
                                 operand(ir, instruction.arg0, first, index, residues),
                             arithmetic && instruction.imm == |psi|::ARITH_EXACT ->
                                 cmr_combine(

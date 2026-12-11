@@ -4602,6 +4602,14 @@ public machine check_assert_inst(
         transition {
             skip_recast_uninit -> true,
             proved -> {
+                // The compact call signature also checks scalar bounds. A
+                // nonlinear proof can establish a bound that interval
+                // arithmetic alone did not find. Keep it on that SSA value.
+                match is_req && ins.imm == |psi|::ASSERT_REQ_FATAL && pid == 0 {
+                    true -> retain_proved_bound(ir, cv, idx, cs),
+                    _ -> {
+                    }
+                };
                 match is_req && pid > 0 && pid < 128 && (ins.imm == |psi|::ASSERT_REQ_FATAL || ins.imm == |psi|::ASSERT_DATA_INV_CONDITIONAL) {
                     true -> {
                         cs.place_inv_open[pid] = 0;
@@ -4625,6 +4633,33 @@ public machine check_assert_inst(
             is_req && ins.imm == |psi|::ASSERT_SELECTED_CASE -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
         }
+    }
+    machine retain_proved_bound(
+        body: @|psi|::TerminalMachine,
+        predicate: u64,
+        assertion: u64,
+        state: @mutable |cst|::CheckState
+    )
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(body, predicate, assertion);
+        match definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_CMP_LE {
+            true -> {
+                let left: u64 = body.insts[definition].arg0;
+                let right: u64 = body.insts[definition].arg1;
+                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_uint_width(body.vals[left].type_id)
+                        && body.vals[left].type_id == body.vals[right].type_id && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0
+                        && state.val_hi_neg[left] == 0 && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
+                    true -> {
+                        state.val_hi[left] = state.val_hi[right];
+                    },
+                    _ -> {
+                    }
+                };
+            },
+            _ -> {
+            }
+        };
     }
     // A requirement can issue a nominal qualification on its returned value.
     // This discharges only the bare membership at the crossing. No fact is

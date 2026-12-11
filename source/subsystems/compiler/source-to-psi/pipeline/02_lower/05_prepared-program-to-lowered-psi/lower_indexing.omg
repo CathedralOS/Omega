@@ -3186,7 +3186,7 @@ machine try_qual_call(
         transition {
             is_q -> chk_fl(src, prog, ts, cur, exp_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             cur < 4093 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN && !|lcor|::span_eq(src, name, |lcor|::ctok_len(ts, cur), "old") && (exp_ty == |psi|::TY_NAT || exp_ty == |psi|::TY_INT) ->
-                try_unqual_call(src, prog, ts, cur, exp_ty, name, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+                try_unqual_call(src, prog, ts, cur, exp_ty, name, base, subst_did, subst_ca, res_vid, rval_sub, 0, ir),
             _ -> lower_contract_plain_leaf(src, prog, ts, cur, base, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
         }
         machine chk_fl(
@@ -3653,6 +3653,7 @@ machine try_unqual_call(
     subst_ca: u64,
     res_vid: u64,
     rval_sub: @|mcor|::TypeSubst,
+    selected: u64,
     ir: @mutable |psi|::TerminalMachine
 ) -> |lcor|::ExprResult
     requires i < 4093
@@ -3663,7 +3664,10 @@ machine try_unqual_call(
         true -> subst_did,
         _ -> ir.decl_id
     };
-    let cid: u64 = |lcor|::lookup_machine_decl(src, prog, owner_did, pos, n_l);
+    let cid: u64 = match selected > 0 {
+        true -> selected,
+        _ -> |lcor|::lookup_machine_decl(src, prog, owner_did, pos, n_l)
+    };
     mutable args: [u64; 8];
     let res_a: |lcor|::ExprResult = match cid > 0 && cid < |arena|::MAX_DECLS {
         true -> collect_uargs(src, prog, ts, i + 2, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir, @mutable args, 0),
@@ -3672,13 +3676,14 @@ machine try_unqual_call(
     let k_tb: [u8; 7] = "to_bits";
     let k_fb: [u8; 9] = "from_bits";
     let av0: u64 = args[0];
-    let is_tb: bool = |lcor|::span_eq(src, pos, n_l, @k_tb[..]) && res_a.val_id == 1 && av0 > 0;
-    let is_fb: bool = |lcor|::span_eq(src, pos, n_l, @k_fb[..]) && res_a.val_id == 1 && av0 > 0;
+    let is_tb: bool = selected == 0 && |lcor|::span_eq(src, pos, n_l, @k_tb[..]) && res_a.val_id == 1 && av0 > 0;
+    let is_fb: bool = selected == 0 && |lcor|::span_eq(src, pos, n_l, @k_fb[..]) && res_a.val_id == 1 && av0 > 0;
     transition {
         cid > 0 && cid < |arena|::MAX_DECLS && res_a.next_tok > 0 && is_tb && av0 < 1024 -> emit_utb(prog, res_a.next_tok, av0, exp_ty, pos, ir),
         cid > 0 && cid < |arena|::MAX_DECLS && res_a.next_tok > 0 && is_fb && av0 < 1024 -> emit_ufb(prog, res_a.next_tok, av0, exp_ty, pos, ir),
         cid > 0 && cid < |arena|::MAX_DECLS && res_a.next_tok > 0 && res_a.val_id <= 8 ->
             emit_ucall(src, prog, cid, res_a.next_tok, res_a.val_id, @args, exp_ty, pos, ir),
+        selected != 0 -> |lcor|::err_expr_d(ir, 112, pos),
         _ -> lower_contract_plain_leaf(src, prog, ts, i, base, exp_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
     }
     machine emit_utb(
@@ -3997,8 +4002,57 @@ public machine lower_contract_leaf_sub(
     transition {
         qc_lp > 0 && qc_lp < 4094 && i < 4088 ->
             try_qual_call(src, prog, ts, i, qc_lp + 1, expected_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
-        is_uc -> try_unqual_call(src, prog, ts, i, expected_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
+        is_uc -> try_unqual_call(src, prog, ts, i, expected_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, 0, ir),
+        !domain_owner && k == |lex|::TOK_IDENT && i < 4090 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_LPAREN -> {
+            let member: u64 = |lcor|::ctok_abs_start(ts, i + 2, base);
+            let selected: u64 = selected_predicate(src, prog, rval_sub, pos, len, member, |lcor|::ctok_len(ts, i + 2));
+            match selected > 0 {
+                true -> try_unqual_call(src, prog, ts, i + 2, expected_ty, member, base, subst_did, subst_ca, res_vid, rval_sub, selected, ir),
+                _ -> lower_contract_plain_leaf(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
+            }
+        },
         _ -> lower_contract_plain_leaf(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
+    }
+}
+
+// Resolve a closed evidence member through the same satisfies row as a
+// runtime call. The returned Boolean remains an obligation at the call site.
+machine selected_predicate(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    substitution: @|mcor|::TypeSubst,
+    receiver: u64,
+    receiver_length: u64,
+    member: u64,
+    member_length: u64
+) -> u64
+    terminates?
+{
+    let index: u64 = |mcor|::find_non_lt_gparam(source, program, substitution.template_decl, |arena|::GPARAM_TRAIT_IMPL, receiver, receiver_length);
+    let witness: u64 = match index > 0 && index <= 16 && index <= substitution.arg_count as u64 && substitution.arg_kinds[index - 1] == |arena|::GPARAM_TRAIT_IMPL {
+        true -> substitution.arg_consts[index - 1],
+        _ -> 0
+    };
+    let row: u64 = match witness > 0 && witness < |arena|::MAX_DECLS && program.decls[witness].kind == |arena|::DECL_SATISFIES && program.decls[witness].gparam_count == 0 {
+        true -> |lcor|::find_sat_row_for_op(source, program, witness, member, member_length),
+        _ -> 0
+    };
+    let implementation: u64 = match row > 0 && row < |arena|::MAX_SAT_ROWS && program.sat_rows[row].row_kind != |arena|::SAT_ROW_DEFAULT {
+        true -> program.sat_rows[row].impl_decl,
+        _ -> 0
+    };
+    match implementation > 0 && implementation < |arena|::MAX_DECLS {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[implementation];
+            match declaration.kind == |arena|::DECL_MACHINE && declaration.gparam_count == 0 && declaration.req_count == 0 && declaration.contract_count == 0
+                    && program.effects.decl_reaches[implementation] == 0 && program.effects.decl_crashes[implementation] == 0 && program.effects.decl_invokes[implementation] == 0
+                    && (program.effects.decl_op_flags[implementation] & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0 && (program.term.has_terminates[implementation] & |arena|::TERM_OPT_OUT) == 0
+                    && |lcor|::resolve_builtin_type(source, declaration.ret_type_start, declaration.ret_type_len) == |psi|::TY_BOOL {
+                true -> implementation,
+                _ -> 0
+            }
+        },
+        _ -> 0
     }
 }
 
