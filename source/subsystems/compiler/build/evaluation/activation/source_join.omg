@@ -1,0 +1,536 @@
+// Build activation dependency source-join validation.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/activation/source_join.rs` 1:1.
+
+public const DEPENDENCY_PURPOSE_PRODUCT: u8 = 0u8;
+public const DEPENDENCY_PURPOSE_BUILD: u8 = 1u8;
+
+public const BUILD_DECLARATION_NONE: u8 = 0u8;
+public const BUILD_DECLARATION_PACKAGE: u8 = 1u8;
+public const BUILD_DECLARATION_APPLICATION: u8 = 2u8;
+public const BUILD_DECLARATION_SHARED_LIBRARY: u8 = 3u8;
+public const BUILD_DECLARATION_WORKSPACE: u8 = 4u8;
+
+public const SOURCE_JOIN_OK: u8 = 0u8;
+public const SOURCE_JOIN_DEFAULT_BUILD_CANNOT_ACQUIRE: u8 = 1u8;
+public const SOURCE_JOIN_WORKSPACE_HAS_NO_JOIN: u8 = 2u8;
+public const SOURCE_JOIN_ROOT_MISMATCH: u8 = 3u8;
+public const SOURCE_JOIN_MISSING_SELECTION: u8 = 4u8;
+public const SOURCE_JOIN_SELECTION_ORDER_MISMATCH: u8 = 5u8;
+public const SOURCE_JOIN_ABSENT_SELECTED_PACKAGE: u8 = 6u8;
+public const SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH: u8 = 7u8;
+public const SOURCE_JOIN_MAX_REACH_MISMATCH: u8 = 8u8;
+public const SOURCE_JOIN_MISSING_ACQUISITION: u8 = 9u8;
+public const SOURCE_JOIN_ACQUISITION_MISMATCH: u8 = 10u8;
+public const SOURCE_JOIN_EXTRA_SELECTIONS_OR_DEPENDENCIES: u8 = 11u8;
+public const SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH: u8 = 12u8;
+public const SOURCE_JOIN_MISSING_COMPLETION_INPUTS: u8 = 13u8;
+public const SOURCE_JOIN_COMPLETION_GRAPH_MISMATCH: u8 = 14u8;
+public const SOURCE_JOIN_UNBOUND_DEFAULT_CANNOT_ADOPT: u8 = 15u8;
+public const SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT: u8 = 16u8;
+public const SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN: u8 = 17u8;
+
+public data DependencyRequestSummary [copy] {
+    is_dependency_request: bool;
+    purpose: u8;
+    alias_hash: u64;
+    has_explicit_alias: bool;
+    max_reach_mask: u64;
+    request_digest: u64;
+}
+
+public data BuildDependencySelection [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+    package_identity: u64;
+}
+
+public data AcquiredDependencyRecord [copy] {
+    purpose: u8;
+    request_ordinal: u64;
+    package_identity: u64;
+    request_digest: u64;
+}
+
+public data DirectDependencyEdge [copy] {
+    purpose: u8;
+    alias_hash: u64;
+    target_package_identity: u64;
+    max_reach_mask: u64;
+}
+
+public data PackageEntry [copy] {
+    package_identity: u64;
+    name_hash: u64;
+}
+
+public data SourceJoinGraphSummary [copy] {
+    root_role: u8;
+    root_name_hash: u64;
+    direct_product_dependency_count: u64;
+    direct_build_dependency_count: u64;
+}
+
+machine find_package_name_hash(
+    packages: @[PackageEntry],
+    package_count: u64,
+    target_package_identity: u64,
+    package_index: u64
+) -> u64
+    requires package_count <= packages.length
+    requires package_index <= package_count
+    terminates by package_count - package_index
+{
+    match package_index < package_count {
+        true -> {
+            let entry: PackageEntry = packages[package_index];
+            match entry.package_identity == target_package_identity {
+                true -> entry.name_hash,
+                false -> find_package_name_hash(packages, package_count, target_package_identity, package_index + 1u64)
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine find_direct_edge_index(
+    direct_edges: @[DirectDependencyEdge],
+    edge_count: u64,
+    purpose: u8,
+    alias_hash: u64,
+    edge_index: u64
+) -> u64
+    requires edge_count <= direct_edges.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    match edge_index < edge_count {
+        true -> {
+            let edge: DirectDependencyEdge = direct_edges[edge_index];
+            match edge.purpose == purpose && edge.alias_hash == alias_hash {
+                true -> edge_index,
+                false -> find_direct_edge_index(direct_edges, edge_count, purpose, alias_hash, edge_index + 1u64)
+            }
+        },
+        false -> edge_count
+    }
+}
+
+machine find_next_selection_for_purpose(
+    selections: @[BuildDependencySelection],
+    selection_count: u64,
+    purpose: u8,
+    selection_index: u64
+) -> u64
+    requires selection_count <= selections.length
+    requires selection_index <= selection_count
+    ensures result <= selection_count
+    terminates by selection_count - selection_index
+{
+    match selection_index < selection_count {
+        true -> {
+            let selection: BuildDependencySelection = selections[selection_index];
+            match selection.purpose == purpose {
+                true -> selection_index,
+                false -> find_next_selection_for_purpose(selections, selection_count, purpose, selection_index + 1u64)
+            }
+        },
+        false -> selection_count
+    }
+}
+
+machine find_next_acquisition_for_purpose(
+    acquisitions: @[AcquiredDependencyRecord],
+    acquisition_count: u64,
+    purpose: u8,
+    acquisition_index: u64
+) -> u64
+    requires acquisition_count <= acquisitions.length
+    requires acquisition_index <= acquisition_count
+    ensures result <= acquisition_count
+    terminates by acquisition_count - acquisition_index
+{
+    match acquisition_index < acquisition_count {
+        true -> {
+            let acquisition: AcquiredDependencyRecord = acquisitions[acquisition_index];
+            match acquisition.purpose == purpose {
+                true -> acquisition_index,
+                false -> find_next_acquisition_for_purpose(acquisitions, acquisition_count, purpose, acquisition_index + 1u64)
+            }
+        },
+        false -> acquisition_count
+    }
+}
+
+machine verify_demanded_sources(
+    demanded_sources: @[BuildDependencySelection],
+    demanded_count: u64,
+    product_packages: @[u64],
+    product_count: u64,
+    build_packages: @[u64],
+    build_count: u64,
+    demanded_index: u64
+) -> u8
+    requires demanded_count <= demanded_sources.length
+    requires demanded_index <= demanded_count
+    requires product_count <= product_packages.length
+    requires build_count <= build_packages.length
+    terminates by demanded_count - demanded_index
+{
+    match demanded_index < demanded_count {
+        true -> {
+            let demanded: BuildDependencySelection = demanded_sources[demanded_index];
+            let matched: bool = match demanded.purpose == DEPENDENCY_PURPOSE_PRODUCT {
+                true ->
+                    match demanded.request_ordinal < product_count {
+                        true -> {
+                            product_packages[demanded.request_ordinal] == demanded.package_identity
+                        },
+                        false -> false
+                    },
+                false ->
+                    match demanded.request_ordinal < build_count {
+                        true -> {
+                            build_packages[demanded.request_ordinal] == demanded.package_identity
+                        },
+                        false -> false
+                    }
+            };
+            match matched {
+                true ->
+                    verify_demanded_sources(
+                        demanded_sources,
+                        demanded_count,
+                        product_packages,
+                        product_count,
+                        build_packages,
+                        build_count,
+                        demanded_index + 1u64
+                    ),
+                false -> SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH
+            }
+        },
+        false -> SOURCE_JOIN_OK
+    }
+}
+
+machine validate_requests_step(
+    requests: @[DependencyRequestSummary],
+    request_count: u64,
+    request_index: u64,
+    selections: @[BuildDependencySelection],
+    selection_count: u64,
+    acquisitions: @[AcquiredDependencyRecord],
+    acquisition_count: u64,
+    packages: @[PackageEntry],
+    package_count: u64,
+    direct_edges: @[DirectDependencyEdge],
+    edge_count: u64,
+    demanded_sources: @[BuildDependencySelection],
+    demanded_count: u64,
+    graph: SourceJoinGraphSummary,
+    product_packages: @mutable [u64],
+    build_packages: @mutable [u64],
+    product_count: u64,
+    build_count: u64,
+    product_selection_cursor: u64,
+    build_selection_cursor: u64,
+    product_acquisition_cursor: u64,
+    build_acquisition_cursor: u64
+) -> u8
+    requires request_count <= requests.length
+    requires request_index <= request_count
+    requires selection_count <= selections.length
+    requires acquisition_count <= acquisitions.length
+    requires package_count <= packages.length
+    requires edge_count <= direct_edges.length
+    requires demanded_count <= demanded_sources.length
+    requires product_selection_cursor <= selection_count
+    requires build_selection_cursor <= selection_count
+    requires product_acquisition_cursor <= acquisition_count
+    requires build_acquisition_cursor <= acquisition_count
+    requires product_count <= product_packages.length
+    requires build_count <= build_packages.length
+    requires request_count <= product_packages.length
+    requires request_count <= build_packages.length
+    requires product_count <= request_index
+    requires build_count <= request_index
+    terminates by request_count - request_index
+{
+    match request_index < request_count {
+        true -> {
+            let request: DependencyRequestSummary = requests[request_index];
+            match request.is_dependency_request {
+                false ->
+                    validate_requests_step(
+                        requests,
+                        request_count,
+                        request_index + 1u64,
+                        selections,
+                        selection_count,
+                        acquisitions,
+                        acquisition_count,
+                        packages,
+                        package_count,
+                        direct_edges,
+                        edge_count,
+                        demanded_sources,
+                        demanded_count,
+                        graph,
+                        product_packages,
+                        build_packages,
+                        product_count,
+                        build_count,
+                        product_selection_cursor,
+                        build_selection_cursor,
+                        product_acquisition_cursor,
+                        build_acquisition_cursor
+                    ),
+                true -> {
+                    let is_product: bool = request.purpose == DEPENDENCY_PURPOSE_PRODUCT;
+                    let ordinal: u64 = match is_product {
+                        true -> product_count,
+                        false -> build_count
+                    };
+                    let found_selection_index: u64 = match is_product {
+                        true -> find_next_selection_for_purpose(selections, selection_count, request.purpose, product_selection_cursor),
+                        false -> find_next_selection_for_purpose(selections, selection_count, request.purpose, build_selection_cursor)
+                    };
+                    match found_selection_index < selection_count {
+                        false -> SOURCE_JOIN_MISSING_SELECTION,
+                        true -> {
+                            let selected: BuildDependencySelection = selections[found_selection_index];
+                            match selected.request_ordinal == ordinal {
+                                false -> SOURCE_JOIN_SELECTION_ORDER_MISMATCH,
+                                true -> {
+                                    let declared_name_hash: u64 = find_package_name_hash(packages, package_count, selected.package_identity, 0u64);
+                                    match declared_name_hash != 0u64 {
+                                        false -> SOURCE_JOIN_ABSENT_SELECTED_PACKAGE,
+                                        true -> {
+                                            let resolved_alias_hash: u64 = match request.has_explicit_alias {
+                                                true -> request.alias_hash,
+                                                false -> declared_name_hash
+                                            };
+                                            let edge_index: u64 = find_direct_edge_index(direct_edges, edge_count, request.purpose, resolved_alias_hash, 0u64);
+                                            match edge_index < edge_count {
+                                                false -> SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH,
+                                                true -> {
+                                                    let edge: DirectDependencyEdge = direct_edges[edge_index];
+                                                    match edge.target_package_identity == selected.package_identity {
+                                                        false -> SOURCE_JOIN_ALIAS_OR_PURPOSE_MISMATCH,
+                                                        true ->
+                                                            match edge.max_reach_mask == request.max_reach_mask {
+                                                                false -> SOURCE_JOIN_MAX_REACH_MISMATCH,
+                                                                true -> {
+                                                                    let found_acquisition_index: u64 = match is_product {
+                                                                        true ->
+                                                                            find_next_acquisition_for_purpose(
+                                                                                acquisitions,
+                                                                                acquisition_count,
+                                                                                request.purpose,
+                                                                                product_acquisition_cursor
+                                                                            ),
+                                                                        false ->
+                                                                            find_next_acquisition_for_purpose(
+                                                                                acquisitions,
+                                                                                acquisition_count,
+                                                                                request.purpose,
+                                                                                build_acquisition_cursor
+                                                                            )
+                                                                    };
+                                                                    match found_acquisition_index < acquisition_count {
+                                                                        false -> SOURCE_JOIN_MISSING_ACQUISITION,
+                                                                        true -> {
+                                                                            let acquired: AcquiredDependencyRecord = acquisitions[found_acquisition_index];
+                                                                            let acquisition_matches: bool = acquired.request_ordinal == ordinal
+                                                                                && acquired.request_digest == request.request_digest && acquired.package_identity == selected.package_identity;
+                                                                            match acquisition_matches {
+                                                                                false -> SOURCE_JOIN_ACQUISITION_MISMATCH,
+                                                                                true ->
+                                                                                    match is_product {
+                                                                                        true -> {
+                                                                                            product_packages[product_count] = selected.package_identity;
+                                                                                            validate_requests_step(
+                                                                                                requests,
+                                                                                                request_count,
+                                                                                                request_index + 1u64,
+                                                                                                selections,
+                                                                                                selection_count,
+                                                                                                acquisitions,
+                                                                                                acquisition_count,
+                                                                                                packages,
+                                                                                                package_count,
+                                                                                                direct_edges,
+                                                                                                edge_count,
+                                                                                                demanded_sources,
+                                                                                                demanded_count,
+                                                                                                graph,
+                                                                                                product_packages,
+                                                                                                build_packages,
+                                                                                                product_count + 1u64,
+                                                                                                build_count,
+                                                                                                found_selection_index + 1u64,
+                                                                                                build_selection_cursor,
+                                                                                                found_acquisition_index + 1u64,
+                                                                                                build_acquisition_cursor
+                                                                                            )
+                                                                                        },
+                                                                                        false -> {
+                                                                                            build_packages[build_count] = selected.package_identity;
+                                                                                            validate_requests_step(
+                                                                                                requests,
+                                                                                                request_count,
+                                                                                                request_index + 1u64,
+                                                                                                selections,
+                                                                                                selection_count,
+                                                                                                acquisitions,
+                                                                                                acquisition_count,
+                                                                                                packages,
+                                                                                                package_count,
+                                                                                                direct_edges,
+                                                                                                edge_count,
+                                                                                                demanded_sources,
+                                                                                                demanded_count,
+                                                                                                graph,
+                                                                                                product_packages,
+                                                                                                build_packages,
+                                                                                                product_count,
+                                                                                                build_count + 1u64,
+                                                                                                product_selection_cursor,
+                                                                                                found_selection_index + 1u64,
+                                                                                                product_acquisition_cursor,
+                                                                                                found_acquisition_index + 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let counts_match: bool = selection_count >= product_count && selection_count - product_count == build_count && acquisition_count >= product_count
+                && acquisition_count - product_count == build_count && graph.direct_product_dependency_count == product_count && graph.direct_build_dependency_count == build_count;
+            match counts_match {
+                false -> SOURCE_JOIN_EXTRA_SELECTIONS_OR_DEPENDENCIES,
+                true -> verify_demanded_sources(demanded_sources, demanded_count, product_packages, product_count, build_packages, build_count, 0u64)
+            }
+        }
+    }
+}
+
+public machine validate_dependency_sources(
+    declaration_kind: u8,
+    declaration_name_hash: u64,
+    requests: @[DependencyRequestSummary],
+    request_count: u64,
+    demanded_sources: @[BuildDependencySelection],
+    demanded_count: u64,
+    graph: SourceJoinGraphSummary,
+    packages: @[PackageEntry],
+    package_count: u64,
+    direct_edges: @[DirectDependencyEdge],
+    edge_count: u64,
+    selections: @[BuildDependencySelection],
+    selection_count: u64,
+    acquisitions: @[AcquiredDependencyRecord],
+    acquisition_count: u64,
+    product_packages: @mutable [u64],
+    build_packages: @mutable [u64]
+) -> u8
+    requires request_count <= requests.length
+    requires demanded_count <= demanded_sources.length
+    requires package_count <= packages.length
+    requires edge_count <= direct_edges.length
+    requires selection_count <= selections.length
+    requires acquisition_count <= acquisitions.length
+    requires request_count <= product_packages.length
+    requires request_count <= build_packages.length
+{
+    match declaration_kind == BUILD_DECLARATION_NONE {
+        true -> SOURCE_JOIN_DEFAULT_BUILD_CANNOT_ACQUIRE,
+        false ->
+            match declaration_kind == BUILD_DECLARATION_WORKSPACE {
+                true -> SOURCE_JOIN_WORKSPACE_HAS_NO_JOIN,
+                false ->
+                    match graph.root_name_hash == declaration_name_hash && graph.root_role == declaration_kind {
+                        false -> SOURCE_JOIN_ROOT_MISMATCH,
+                        true ->
+                            validate_requests_step(
+                                requests,
+                                request_count,
+                                0u64,
+                                selections,
+                                selection_count,
+                                acquisitions,
+                                acquisition_count,
+                                packages,
+                                package_count,
+                                direct_edges,
+                                edge_count,
+                                demanded_sources,
+                                demanded_count,
+                                graph,
+                                product_packages,
+                                build_packages,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                    }
+            }
+    }
+}
+
+public machine validate_source_join_completion(
+    declaration_kind: u8,
+    has_dependency_requests: bool,
+    supplied_library_count: u64,
+    has_source_join: bool,
+    joined_source_inputs_digest: u64,
+    has_completion_inputs: bool,
+    completion_source_inputs_digest: u64,
+    completion_package_count: u64,
+    completion_has_direct_dependencies: bool,
+    initially_unbound: bool
+) -> u8 {
+    let workspace_roster: bool = declaration_kind == BUILD_DECLARATION_WORKSPACE && !has_completion_inputs && !has_dependency_requests;
+    match !workspace_roster && supplied_library_count > 0u64 && !has_source_join {
+        true -> SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN,
+        false ->
+            match has_source_join {
+                true ->
+                    match has_completion_inputs {
+                        false -> SOURCE_JOIN_MISSING_COMPLETION_INPUTS,
+                        true ->
+                            match joined_source_inputs_digest == completion_source_inputs_digest {
+                                true -> SOURCE_JOIN_OK,
+                                false -> SOURCE_JOIN_COMPLETION_GRAPH_MISMATCH
+                            }
+                    },
+                false ->
+                    match declaration_kind == BUILD_DECLARATION_NONE && has_completion_inputs {
+                        true -> SOURCE_JOIN_UNBOUND_DEFAULT_CANNOT_ADOPT,
+                        false ->
+                            match initially_unbound && has_completion_inputs && (completion_package_count != 1u64 || completion_has_direct_dependencies) {
+                                true -> SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT,
+                                false -> SOURCE_JOIN_OK
+                            }
+                    }
+            }
+    }
+}
