@@ -401,3 +401,73 @@ public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
         && exp_ldp.some && |lp|::read_u32_le(@out.bytes[..], 4u64) == exp_ldp.word && |lp|::read_u32_le(@out.bytes[..], 8u64) == add_reg(3u32, 0u32, 2u32)
         && |lp|::read_u32_le(@out.bytes[..], 12u64) == add_reg(4u32, 5u32, 6u32) && |lp|::read_u32_le(@out.bytes[..], 16u64) == 335544320u32);
 }
+
+public machine test_a64_post_index_vector_streams()
+    satisfies PostAllocOptTests::run
+    crashes? Trap
+    terminates?
+{
+    // Two Q loads with separate pointer updates become one LDP with #32 writeback.
+    mutable loads: [u32; 4] = [1035993088u32, 2432712704u32, 1035993089u32, 2432712704u32];
+    mutable live: [u8; 4] = [1u8, 1u8, 1u8, 1u8];
+    require_true(|lp|::optimize_aarch64_region(@mutable loads[..], @mutable live[..], 4u64));
+    require_true(loads[0u64] == 2898330624u32 && live[0u64] == 1u8 && live[1u64] == 0u8 && live[2u64] == 0u8 && live[3u64] == 0u8);
+
+    // Duplicate store sources are legal. Check negative, positive, and zero writeback.
+    require_vector_stream_store(1016071266u32, 2897774690u32);
+    require_vector_stream_store(1016005730u32, 2894596194u32);
+    require_vector_stream_store(1017054306u32, 2894071906u32);
+
+    // Duplicate loads, mixed access directions, different bases, SP, overlapping
+    // accesses, unscaled writeback, and pre-index addressing must stay separate.
+    require_separate_vector_stream(1019282432u32, 1019282432u32);
+    require_separate_vector_stream(1019282432u32, 1015088129u32);
+    require_separate_vector_stream(1019282432u32, 1019282465u32);
+    require_separate_vector_stream(1019283424u32, 1019283425u32);
+    require_separate_vector_stream(1019249664u32, 1019282433u32);
+    require_separate_vector_stream(1019282432u32, 1020261377u32);
+    require_separate_vector_stream(1019282432u32, 1019284481u32);
+    require_interrupted_vector_stream(1031798786u32);
+    require_interrupted_vector_stream(2432697344u32);
+    require_interrupted_vector_stream(3573758911u32);
+}
+
+machine require_vector_stream_store(
+    second: u32,
+    expected: u32
+)
+    crashes? Trap
+    terminates?
+{
+    mutable words: [u32; 2] = [1015088226u32, second];
+    mutable live: [u8; 2] = [1u8, 1u8];
+    require_true(|lp|::optimize_aarch64_region(@mutable words[..], @mutable live[..], 2u64));
+    require_true(words[0u64] == expected && live[0u64] == 1u8 && live[1u64] == 0u8);
+}
+
+machine require_separate_vector_stream(
+    first: u32,
+    second: u32
+)
+    crashes? Trap
+    terminates?
+{
+    mutable words: [u32; 2] = [first, second];
+    mutable live: [u8; 2] = [1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable words[..], @mutable live[..], 2u64));
+    require_true(words[0u64] == first && words[1u64] == second && live[0u64] == 1u8 && live[1u64] == 1u8);
+}
+
+machine require_interrupted_vector_stream(
+    middle: u32
+)
+    crashes? Trap
+    terminates?
+{
+    let first: u32 = 1019282432u32;
+    let last: u32 = 1019282433u32;
+    mutable words: [u32; 3] = [first, middle, last];
+    mutable live: [u8; 3] = [1u8, 1u8, 1u8];
+    require_true(!|lp|::optimize_aarch64_region(@mutable words[..], @mutable live[..], 3u64));
+    require_true(words[0u64] == first && words[1u64] == middle && words[2u64] == last && live[0u64] == 1u8 && live[1u64] == 1u8 && live[2u64] == 1u8);
+}
