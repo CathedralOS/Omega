@@ -1,0 +1,163 @@
+use operator_applications.omg as oa;
+
+public trait OperatorApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_relocation(
+) -> |oa|::RelocationRecord {
+    |oa|::RelocationRecord {
+        origin_kind: |oa|::ORIGIN_SEMANTIC_OPERATION,
+        origin_function_symbol: 1u64,
+        origin_operation_id: 3u64,
+        section: |oa|::SECTION_TEXT,
+        offset: 12u64,
+        byte_width: 4u64,
+        symbol_handle: 2u64,
+        addend: 0i64,
+        kind: |oa|::RELOC_X86_64_REL32
+    }
+}
+
+machine make_row(
+    offset: u64,
+    length: u64
+) -> |oa|::ObjectCodeAttribution
+    requires offset <= 1000u64
+{
+    |oa|::ObjectCodeAttribution {
+        machine_id: 1u64,
+        site_kind: |oa|::SITE_OPERATION,
+        site_id: 2u64,
+        operation_ordinal: 3u64,
+        code_offset: offset,
+        byte_count: length,
+        text_offset: 100u64 + offset
+    }
+}
+
+public machine test_checked_call_relocation_and_resolved_destinations()
+    satisfies OperatorApplicationsTests::run
+    crashes? Trap
+{
+    let valid_reloc: |oa|::RelocationRecord = sample_relocation();
+    assert_true(|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_X86_64, 1u64, 2u64, 3u64, 10u64, 16u64, valid_reloc));
+
+    let bad_addend: |oa|::RelocationRecord = |oa|::RelocationRecord {
+        origin_kind: valid_reloc.origin_kind,
+        origin_function_symbol: valid_reloc.origin_function_symbol,
+        origin_operation_id: valid_reloc.origin_operation_id,
+        section: valid_reloc.section,
+        offset: valid_reloc.offset,
+        byte_width: valid_reloc.byte_width,
+        symbol_handle: valid_reloc.symbol_handle,
+        addend: 1i64,
+        kind: valid_reloc.kind
+    };
+    assert_true(!|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_X86_64, 1u64, 2u64, 3u64, 10u64, 16u64, bad_addend));
+
+    let bad_owner: |oa|::RelocationRecord = |oa|::RelocationRecord {
+        origin_kind: valid_reloc.origin_kind,
+        origin_function_symbol: 1u64,
+        origin_operation_id: 4u64,
+        section: valid_reloc.section,
+        offset: valid_reloc.offset,
+        byte_width: valid_reloc.byte_width,
+        symbol_handle: valid_reloc.symbol_handle,
+        addend: 0i64,
+        kind: valid_reloc.kind
+    };
+    assert_true(!|oa|::validate_checked_call_relocation(2u64, 2u64, 6u64, |oa|::ARCH_X86_64, 1u64, 2u64, 3u64, 10u64, 16u64, bad_owner));
+
+    let x86_call: [u8; 5] = [0xe8u8, 3u8, 0u8, 0u8, 0u8];
+    assert_true(|oa|::validate_resolved_call_destination(|oa|::ARCH_X86_64, 8u64, @x86_call[..], 16u64));
+    assert_true(!|oa|::validate_resolved_call_destination(|oa|::ARCH_X86_64, 8u64, @x86_call[..], 17u64));
+
+    let x86_back: [u8; 5] = [0xe8u8, 0xf3u8, 0xffu8, 0xffu8, 0xffu8];
+    assert_true(|oa|::validate_resolved_call_destination(|oa|::ARCH_X86_64, 16u64, @x86_back[..], 8u64));
+
+    let arm_fwd: [u8; 4] = [0x02u8, 0x00u8, 0x00u8, 0x94u8];
+    assert_true(|oa|::validate_resolved_call_destination(|oa|::ARCH_AARCH64, 8u64, @arm_fwd[..], 16u64));
+    assert_true(!|oa|::validate_resolved_call_destination(|oa|::ARCH_AARCH64, 8u64, @arm_fwd[..], 20u64));
+
+    let arm_back: [u8; 4] = [0xfeu8, 0xffu8, 0xffu8, 0x97u8];
+    assert_true(|oa|::validate_resolved_call_destination(|oa|::ARCH_AARCH64, 16u64, @arm_back[..], 8u64));
+
+    let arm_b: [u8; 4] = [0x02u8, 0x00u8, 0x00u8, 0x14u8];
+    assert_true(!|oa|::validate_resolved_call_destination(|oa|::ARCH_AARCH64, 8u64, @arm_b[..], 16u64));
+}
+
+public machine test_comparison_interval_and_span_bytes()
+    satisfies OperatorApplicationsTests::run
+    crashes? Trap
+{
+    let one_row: [|oa|::ObjectCodeAttribution; 1] = [make_row(8u64, 12u64)];
+    let empty_res: |oa|::IntervalResult = |oa|::comparison_interval(1u64, 2u64, 3u64, 100u64, 64u64, @one_row[0u64..0u64]);
+    assert_true(!empty_res.ok);
+
+    let one_res: |oa|::IntervalResult = |oa|::comparison_interval(1u64, 2u64, 3u64, 100u64, 64u64, @one_row[..]);
+    assert_true(one_res.ok && one_res.offset == 8u64 && one_res.length == 12u64);
+
+    let gap_rows: [|oa|::ObjectCodeAttribution; 2] = [make_row(8u64, 12u64), make_row(24u64, 16u64)];
+    let gap_res: |oa|::IntervalResult = |oa|::comparison_interval(1u64, 2u64, 3u64, 100u64, 64u64, @gap_rows[..]);
+    assert_true(gap_res.ok && gap_res.offset == 8u64 && gap_res.length == 32u64);
+
+    let foreign_op_rows: [|oa|::ObjectCodeAttribution; 3] = [
+        make_row(8u64, 12u64),
+        make_row(24u64, 16u64),
+        |oa|::ObjectCodeAttribution {
+            machine_id: 1u64,
+            site_kind: |oa|::SITE_OPERATION,
+            site_id: 7u64,
+            operation_ordinal: 3u64,
+            code_offset: 21u64,
+            byte_count: 4u64,
+            text_offset: 121u64
+        }
+    ];
+    let foreign_op_res: |oa|::IntervalResult = |oa|::comparison_interval(1u64, 2u64, 3u64, 100u64, 64u64, @foreign_op_rows[..]);
+    assert_true(!foreign_op_res.ok);
+
+    let foreign_edge_rows: [|oa|::ObjectCodeAttribution; 3] = [
+        make_row(8u64, 12u64),
+        make_row(24u64, 16u64),
+        |oa|::ObjectCodeAttribution {
+            machine_id: 1u64,
+            site_kind: |oa|::SITE_EDGE,
+            site_id: 7u64,
+            operation_ordinal: 3u64,
+            code_offset: 21u64,
+            byte_count: 0u64,
+            text_offset: 121u64
+        }
+    ];
+    let foreign_edge_res: |oa|::IntervalResult = |oa|::comparison_interval(1u64, 2u64, 3u64, 100u64, 64u64, @foreign_edge_rows[..]);
+    assert_true(!foreign_edge_res.ok);
+
+    let orig: [u8; 5] = [0xe8u8, 0u8, 0u8, 0u8, 0u8];
+    let patched: [u8; 5] = [0xe8u8, 3u8, 0u8, 0u8, 0u8];
+    let corrupted: [u8; 5] = [0xe9u8, 3u8, 0u8, 0u8, 0u8];
+    let call_win: [|oa|::RelocationWindow; 1] = [|oa|::RelocationWindow { offset: 11u64, width: 4u64 }];
+    let oob_win: [|oa|::RelocationWindow; 1] = [|oa|::RelocationWindow { offset: 12u64, width: 4u64 }];
+
+    assert_true(|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @orig[..], @call_win[0u64..0u64]));
+    assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @patched[..], @call_win[0u64..0u64]));
+    assert_true(|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @patched[..], @call_win[..]));
+    assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @corrupted[..], @call_win[..]));
+    assert_true(!|oa|::verify_span_bytes(10u64, 5u64, @orig[..], @orig[..], @patched[..], @oob_win[..]));
+}

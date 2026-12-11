@@ -1,0 +1,415 @@
+// Physical operator-application span validation.
+// 1:1 port of native-artifact/src/physical/operator_applications/{operator_applications,fragment_call,fragment_comparison}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const SECTION_TEXT: u64 = 0u64;
+public const SECTION_DATA: u64 = 1u64;
+
+public const RELOC_AARCH64_BRANCH26: u64 = 0u64;
+public const RELOC_X86_64_REL32: u64 = 1u64;
+public const RELOC_OTHER: u64 = 2u64;
+
+public const ORIGIN_SEMANTIC_OPERATION: u64 = 0u64;
+public const ORIGIN_OTHER: u64 = 1u64;
+
+public const SITE_OPERATION: u64 = 0u64;
+public const SITE_EDGE: u64 = 1u64;
+
+public data RelocationRecord [copy] {
+    origin_kind: u64;
+    origin_function_symbol: u64;
+    origin_operation_id: u64;
+    section: u64;
+    offset: u64;
+    byte_width: u64;
+    symbol_handle: u64;
+    addend: i64;
+    kind: u64;
+}
+
+public data ObjectCodeAttribution [copy] {
+    machine_id: u64;
+    site_kind: u64;
+    site_id: u64;
+    operation_ordinal: u64;
+    code_offset: u64;
+    byte_count: u64;
+    text_offset: u64;
+}
+
+public data RelocationWindow [copy] {
+    offset: u64;
+    width: u64;
+}
+
+public data IntervalResult [copy] {
+    ok: bool;
+    offset: u64;
+    length: u64;
+}
+
+machine spans_intersect(
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    left_start < right_end && right_start < left_end
+}
+
+public machine validate_checked_call_relocation(
+    expected_callee: u64,
+    emitted_callee: u64,
+    byte_count: u64,
+    architecture: u64,
+    caller_symbol: u64,
+    callee_symbol: u64,
+    operation_id: u64,
+    object_offset: u64,
+    object_end: u64,
+    relocation: RelocationRecord
+) -> bool {
+    let kind_ok: bool = match architecture == ARCH_AARCH64 {
+        true -> relocation.kind == RELOC_AARCH64_BRANCH26,
+        false ->
+            match architecture == ARCH_X86_64 {
+                true -> relocation.kind == RELOC_X86_64_REL32,
+                false -> false
+            }
+    };
+    kind_ok && emitted_callee == expected_callee && byte_count > 0u64 && relocation.origin_kind == ORIGIN_SEMANTIC_OPERATION && relocation.origin_function_symbol == caller_symbol
+        && relocation.origin_operation_id == operation_id && relocation.section == SECTION_TEXT && relocation.symbol_handle == callee_symbol && relocation.addend == 0i64
+        && relocation.byte_width == 4u64 && relocation.offset >= object_offset && relocation.offset <= object_end && relocation.byte_width <= object_end - relocation.offset
+}
+
+machine read_u32_le(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 {
+    (b0 as u32) | ((b1 as u32) << 8u32) | ((b2 as u32) << 16u32) | ((b3 as u32) << 24u32)
+}
+
+public machine validate_resolved_call_destination(
+    architecture: u64,
+    opcode: u64,
+    bytes: @[u8],
+    callee: u64
+) -> bool {
+    match architecture == ARCH_X86_64 {
+        true ->
+            match bytes.length == 5u64 {
+                false -> false,
+                true ->
+                    match bytes[0u64] == 0xe8u8 && opcode <= MAX_U64 - 5u64 {
+                        false -> false,
+                        true -> {
+                            let raw: u64 = read_u32_le(bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64]) as u64;
+                            let next_ip: u64 = opcode + 5u64;
+                            match raw < 0x80000000u64 {
+                                true -> callee >= next_ip && callee - next_ip == raw,
+                                false -> {
+                                    let neg: u64 = 0x100000000u64 - raw;
+                                    next_ip >= neg && next_ip - neg == callee
+                                }
+                            }
+                        }
+                    }
+            },
+        false ->
+            match architecture == ARCH_AARCH64 {
+                true ->
+                    match bytes.length == 4u64 && opcode % 4u64 == 0u64 {
+                        false -> false,
+                        true -> {
+                            let word: u32 = read_u32_le(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+                            match (word & 0xfc000000u32) == 0x94000000u32 {
+                                false -> false,
+                                true -> {
+                                    let imm26: u64 = (word & 0x03ffffffu32) as u64;
+                                    match imm26 < 0x02000000u64 {
+                                        true -> {
+                                            let disp: u64 = imm26 * 4u64;
+                                            callee >= opcode && callee - opcode == disp
+                                        },
+                                        false -> {
+                                            let neg: u64 = (0x04000000u64 - imm26) * 4u64;
+                                            opcode >= neg && opcode - neg == callee
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false -> false
+            }
+    }
+}
+
+machine check_foreign_attributions_loop(
+    machine_id: u64,
+    operation_id: u64,
+    start: u64,
+    limit: u64,
+    rows: @[ObjectCodeAttribution],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> true,
+        false -> {
+            let row: ObjectCodeAttribution = rows[index];
+            match row.machine_id == machine_id && row.site_kind == SITE_OPERATION && row.site_id == operation_id {
+                true -> check_foreign_attributions_loop(machine_id, operation_id, start, limit, rows, index + 1u64),
+                false ->
+                    match row.text_offset <= MAX_U64 - row.byte_count {
+                        false -> false,
+                        true -> {
+                            let row_end: u64 = row.text_offset + row.byte_count;
+                            let absorbed: bool = spans_intersect(start, limit, row.text_offset, row_end) || (row.byte_count == 0u64 && start < row.text_offset
+                                && row.text_offset < limit);
+                            match absorbed {
+                                true -> false,
+                                false -> check_foreign_attributions_loop(machine_id, operation_id, start, limit, rows, index + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_comparison_interval_loop(
+    machine_id: u64,
+    operation_id: u64,
+    ordinal: u64,
+    function_offset: u64,
+    function_length: u64,
+    rows: @[ObjectCodeAttribution],
+    index: u64,
+    has_first: bool,
+    first: u64,
+    end: u64
+) -> IntervalResult
+    requires index <= rows.length && (!has_first || first <= end)
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true ->
+            match has_first {
+                false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 },
+                true ->
+                    match function_offset <= MAX_U64 - first && function_offset <= MAX_U64 - end {
+                        false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 },
+                        true -> {
+                            let start: u64 = function_offset + first;
+                            let limit: u64 = function_offset + end;
+                            match check_foreign_attributions_loop(machine_id, operation_id, start, limit, rows, 0u64) {
+                                true -> IntervalResult { ok: true, offset: first, length: end - first },
+                                false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 }
+                            }
+                        }
+                    }
+            },
+        false -> {
+            let row: ObjectCodeAttribution = rows[index];
+            match row.machine_id == machine_id && row.site_kind == SITE_OPERATION && row.site_id == operation_id {
+                false ->
+                    collect_comparison_interval_loop(
+                        machine_id,
+                        operation_id,
+                        ordinal,
+                        function_offset,
+                        function_length,
+                        rows,
+                        index + 1u64,
+                        has_first,
+                        first,
+                        end
+                    ),
+                true -> {
+                    let valid_row: bool = row.operation_ordinal == ordinal && row.byte_count > 0u64 && row.code_offset <= function_length && row.byte_count <= function_length - row.code_offset
+                        && function_offset <= MAX_U64 - row.code_offset && function_offset + row.code_offset == row.text_offset && (!has_first
+                        || row.code_offset >= end);
+                    match valid_row {
+                        false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 },
+                        true -> {
+                            let row_end: u64 = row.code_offset + row.byte_count;
+                            match has_first {
+                                true ->
+                                    collect_comparison_interval_loop(
+                                        machine_id,
+                                        operation_id,
+                                        ordinal,
+                                        function_offset,
+                                        function_length,
+                                        rows,
+                                        index + 1u64,
+                                        true,
+                                        first,
+                                        row_end
+                                    ),
+                                false ->
+                                    collect_comparison_interval_loop(
+                                        machine_id,
+                                        operation_id,
+                                        ordinal,
+                                        function_offset,
+                                        function_length,
+                                        rows,
+                                        index + 1u64,
+                                        true,
+                                        row.code_offset,
+                                        row_end
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine comparison_interval(
+    machine_id: u64,
+    operation_id: u64,
+    ordinal: u64,
+    function_offset: u64,
+    function_length: u64,
+    rows: @[ObjectCodeAttribution]
+) -> IntervalResult {
+    collect_comparison_interval_loop(machine_id, operation_id, ordinal, function_offset, function_length, rows, 0u64, false, 0u64, 0u64)
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index
+{
+    match index >= left.length {
+        true -> true,
+        false ->
+            match left[index] == right[index] {
+                false -> false,
+                true -> bytes_equal_loop(left, right, index + 1u64)
+            }
+    }
+}
+
+machine validate_windows_loop(
+    object_offset: u64,
+    byte_count: u64,
+    windows: @[RelocationWindow],
+    index: u64
+) -> bool
+    requires index <= windows.length
+    terminates by windows.length - index
+{
+    match index >= windows.length {
+        true -> true,
+        false -> {
+            let win: RelocationWindow = windows[index];
+            match win.offset >= object_offset {
+                false -> false,
+                true -> {
+                    let rel_start: u64 = win.offset - object_offset;
+                    match rel_start <= byte_count && win.width <= byte_count - rel_start {
+                        false -> false,
+                        true -> validate_windows_loop(object_offset, byte_count, windows, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_in_any_window_loop(
+    object_offset: u64,
+    byte_index: u64,
+    windows: @[RelocationWindow],
+    index: u64
+) -> bool
+    requires index <= windows.length
+    terminates by windows.length - index
+{
+    match index >= windows.length {
+        true -> false,
+        false -> {
+            let win: RelocationWindow = windows[index];
+            match win.offset >= object_offset {
+                false -> index_in_any_window_loop(object_offset, byte_index, windows, index + 1u64),
+                true -> {
+                    let rel_start: u64 = win.offset - object_offset;
+                    let covered: bool = byte_index >= rel_start && byte_index - rel_start < win.width;
+                    match covered {
+                        true -> true,
+                        false -> index_in_any_window_loop(object_offset, byte_index, windows, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_relocated_bytes_loop(
+    object_offset: u64,
+    object_bytes: @[u8],
+    final_image_bytes: @[u8],
+    windows: @[RelocationWindow],
+    index: u64
+) -> bool
+    requires object_bytes.length == final_image_bytes.length && index <= object_bytes.length
+    terminates by object_bytes.length - index
+{
+    match index >= object_bytes.length {
+        true -> true,
+        false ->
+            match object_bytes[index] == final_image_bytes[index] {
+                true -> verify_relocated_bytes_loop(object_offset, object_bytes, final_image_bytes, windows, index + 1u64),
+                false ->
+                    match index_in_any_window_loop(object_offset, index, windows, 0u64) {
+                        false -> false,
+                        true -> verify_relocated_bytes_loop(object_offset, object_bytes, final_image_bytes, windows, index + 1u64)
+                    }
+            }
+    }
+}
+
+public machine verify_span_bytes(
+    object_offset: u64,
+    byte_count: u64,
+    machine_bytes: @[u8],
+    object_bytes: @[u8],
+    final_image_bytes: @[u8],
+    windows: @[RelocationWindow]
+) -> bool {
+    match machine_bytes.length == byte_count && object_bytes.length == byte_count && final_image_bytes.length == byte_count {
+        false -> false,
+        true ->
+            match bytes_equal_loop(machine_bytes, object_bytes, 0u64) {
+                false -> false,
+                true ->
+                    match validate_windows_loop(object_offset, byte_count, windows, 0u64) {
+                        false -> false,
+                        true ->
+                            match windows.length == 0u64 {
+                                true -> bytes_equal_loop(object_bytes, final_image_bytes, 0u64),
+                                false -> verify_relocated_bytes_loop(object_offset, object_bytes, final_image_bytes, windows, 0u64)
+                            }
+                    }
+            }
+    }
+}
