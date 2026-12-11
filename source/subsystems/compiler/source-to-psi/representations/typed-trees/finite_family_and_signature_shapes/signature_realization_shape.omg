@@ -1,0 +1,189 @@
+// Signature realization shape comparison with cheap-first arity, return-presence,
+// parameter-mode, and static-parameter-kind gates before generic binder construction.
+
+public const SHAPE_MATCH: u64 = 0u64;
+public const SHAPE_ERR_ARITY: u64 = 1u64;
+public const SHAPE_ERR_RETURN_PRESENCE: u64 = 2u64;
+public const SHAPE_ERR_PARAM_MODE: u64 = 3u64;
+public const SHAPE_ERR_STATIC_COMPAT: u64 = 4u64;
+public const SHAPE_ERR_TYPE_MISMATCH: u64 = 5u64;
+
+public const STATIC_KIND_TYPE: u64 = 0u64;
+public const STATIC_KIND_CONST: u64 = 1u64;
+public const STATIC_KIND_VALUE: u64 = 2u64;
+
+public data RuntimeParamShape [copy] {
+    is_const: bool;
+    is_mutable: bool;
+    normalized_type_id: u64;
+}
+
+public data StaticParamShape [copy] {
+    kind: u64;
+    bounds_id: u64;
+    demands_stronger_than_required: bool;
+    carrier_type_id: u64;
+}
+
+public data RealizationResult [copy] {
+    status: u64;
+    built_binders: bool;
+}
+
+machine param_modes_match_loop(
+    actual: @[RuntimeParamShape],
+    required: @[RuntimeParamShape],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= actual.length
+    requires count <= required.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let a: RuntimeParamShape = actual[idx];
+            let r: RuntimeParamShape = required[idx];
+            match a.is_const == r.is_const && a.is_mutable == r.is_mutable {
+                true -> param_modes_match_loop(actual, required, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine static_heads_compatible_loop(
+    actual: @[StaticParamShape],
+    required: @[StaticParamShape],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= actual.length
+    requires count <= required.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let a: StaticParamShape = actual[idx];
+            let r: StaticParamShape = required[idx];
+            let ok: bool = match a.kind == r.kind {
+                false -> false,
+                true ->
+                    match a.kind == STATIC_KIND_TYPE {
+                        true -> !a.demands_stronger_than_required,
+                        false -> a.bounds_id == r.bounds_id
+                    }
+            };
+            match ok {
+                true -> static_heads_compatible_loop(actual, required, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine static_carriers_match_loop(
+    actual: @[StaticParamShape],
+    required: @[StaticParamShape],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= actual.length
+    requires count <= required.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let a: StaticParamShape = actual[idx];
+            let r: StaticParamShape = required[idx];
+            let ok: bool = match a.kind == STATIC_KIND_TYPE {
+                true -> true,
+                false -> a.carrier_type_id == r.carrier_type_id
+            };
+            match ok {
+                true -> static_carriers_match_loop(actual, required, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine param_types_match_loop(
+    actual: @[RuntimeParamShape],
+    required: @[RuntimeParamShape],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= actual.length
+    requires count <= required.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match actual[idx].normalized_type_id == required[idx].normalized_type_id {
+                true -> param_types_match_loop(actual, required, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine check_realizes_signature(
+    actual_statics: @[StaticParamShape],
+    actual_static_count: u64,
+    required_statics: @[StaticParamShape],
+    required_static_count: u64,
+    actual_params: @[RuntimeParamShape],
+    actual_param_count: u64,
+    required_params: @[RuntimeParamShape],
+    required_param_count: u64,
+    actual_has_return: bool,
+    actual_return_id: u64,
+    required_has_return: bool,
+    required_return_id: u64
+) -> RealizationResult
+    requires actual_static_count <= actual_statics.length
+    requires required_static_count <= required_statics.length
+    requires actual_param_count <= actual_params.length
+    requires required_param_count <= required_params.length
+{
+    // Cheap gates: runtime arity, return presence, static arity, parameter modes, static kinds.
+    match actual_param_count != required_param_count {
+        true -> RealizationResult { status: SHAPE_ERR_ARITY, built_binders: false },
+        false ->
+            match actual_has_return != required_has_return {
+                true -> RealizationResult { status: SHAPE_ERR_RETURN_PRESENCE, built_binders: false },
+                false ->
+                    match !param_modes_match_loop(actual_params, required_params, actual_param_count, 0u64) {
+                        true -> RealizationResult { status: SHAPE_ERR_PARAM_MODE, built_binders: false },
+                        false ->
+                            match actual_static_count != required_static_count {
+                                true -> RealizationResult { status: SHAPE_ERR_STATIC_COMPAT, built_binders: false },
+                                false ->
+                                    match !static_heads_compatible_loop(actual_statics, required_statics, actual_static_count, 0u64) {
+                                        true -> RealizationResult { status: SHAPE_ERR_STATIC_COMPAT, built_binders: false },
+                                        false -> {
+                                            let built: bool = actual_static_count > 0u64;
+                                            match !static_carriers_match_loop(actual_statics, required_statics, actual_static_count, 0u64) {
+                                                true -> RealizationResult { status: SHAPE_ERR_STATIC_COMPAT, built_binders: built },
+                                                false ->
+                                                    match !param_types_match_loop(actual_params, required_params, actual_param_count, 0u64) || (required_has_return
+                                                            && actual_return_id != required_return_id) {
+                                                        true -> RealizationResult { status: SHAPE_ERR_TYPE_MISMATCH, built_binders: built },
+                                                        false -> RealizationResult { status: SHAPE_MATCH, built_binders: built }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
