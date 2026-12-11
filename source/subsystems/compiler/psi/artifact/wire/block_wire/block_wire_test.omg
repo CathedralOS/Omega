@@ -1,0 +1,96 @@
+use block_wire.omg as bw;
+
+public trait BlockWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_operation_prefix_and_opcode_catalog()
+    satisfies BlockWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Assigned vs unassigned opcodes (tags 71 and 72 explicitly rejected).
+    assert_true(|bw|::is_assigned_operation_tag(1u8));
+    assert_true(|bw|::is_assigned_operation_tag(125u8));
+    assert_true(|bw|::is_assigned_operation_tag(157u8));
+    assert_true(!|bw|::is_assigned_operation_tag(0u8));
+    assert_true(!|bw|::is_assigned_operation_tag(71u8));
+    assert_true(!|bw|::is_assigned_operation_tag(72u8));
+    assert_true(!|bw|::is_assigned_operation_tag(158u8));
+
+    // OperationRow prefix with static reach binding and required contract round-trips.
+    let pref: |bw|::OperationPrefix = |bw|::OperationPrefix {
+        operation_id: 9u64,
+        has_static_reach_binding: true,
+        static_reach_binding: 3u32,
+        has_required_contract: true,
+        required_contract: 77u64,
+        result_tag: |bw|::TAG_OP_RESULT_STRUCTURAL
+    };
+    let w0: |bw|::WireCursor = |bw|::encode_operation_prefix(@mutable buf[..], 0u64, pref);
+    assert_true(w0.code == |bw|::OK && w0.offset == 23u64);
+    let d0: |bw|::DecodeOperationPrefix = |bw|::decode_operation_prefix(@buf[..], 0u64);
+    assert_true(d0.code == |bw|::OK && d0.offset == 23u64 && d0.value.operation_id == 9u64 && d0.value.has_static_reach_binding && d0.value.static_reach_binding == 3u32
+        && d0.value.has_required_contract && d0.value.required_contract == 77u64 && d0.value.result_tag == |bw|::TAG_OP_RESULT_STRUCTURAL);
+
+    // Invalid result tag (3) rejected upfront.
+    let bad_pref: |bw|::OperationPrefix = |bw|::OperationPrefix {
+        operation_id: 9u64,
+        has_static_reach_binding: false,
+        static_reach_binding: 0u32,
+        has_required_contract: false,
+        required_contract: 0u64,
+        result_tag: 3u8
+    };
+    assert_true(|bw|::encode_operation_prefix(@mutable buf[..], 24u64, bad_pref).code == |bw|::ERR_INVALID_TAG);
+}
+
+public machine test_paired_opcodes_transform_payload_and_block_header()
+    satisfies BlockWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Paired optional-obligation opcodes.
+    assert_true(|bw|::select_paired_opcode(|bw|::OP_SCALAR_FIELD_STORE_PLAIN, |bw|::OP_SCALAR_FIELD_STORE_RANGED, false) == 46u8);
+    assert_true(|bw|::select_paired_opcode(|bw|::OP_SCALAR_FIELD_STORE_PLAIN, |bw|::OP_SCALAR_FIELD_STORE_RANGED, true) == 75u8);
+    _ = |bw|::write_u64_le(@mutable buf[..], 0u64, 55u64);
+    let p_ok: |bw|::PairedObligationResult = |bw|::decode_paired_tail_obligation(@buf[..], 0u64, true);
+    assert_true(p_ok.code == |bw|::OK && p_ok.has_obligation && p_ok.obligation_id == 55u64 && p_ok.offset == 8u64);
+
+    // TransformContent single-payload count check rejects count != 1 directly.
+    _ = |bw|::write_u32_le(@mutable buf[..], 8u64, 1u32);
+    _ = |bw|::write_u32_le(@mutable buf[..], 12u64, 2u32);
+    assert_true(|bw|::decode_transform_content_payload_count(@buf[..], 8u64).code == |bw|::OK);
+    assert_true(|bw|::decode_transform_content_payload_count(@buf[..], 12u64).code == |bw|::ERR_NEEDS_ONE_PAYLOAD);
+
+    // BlockHeader round-trip.
+    let hdr: |bw|::BlockHeader = |bw|::BlockHeader {
+        block_id: 4u64,
+        param_count: 1u32,
+        erased_scalar_count: 2u32,
+        erased_proof_count: 0u32,
+        structural_param_count: 3u32,
+        operation_count: 12u32
+    };
+    let wb: |bw|::WireCursor = |bw|::encode_block_header(@mutable buf[..], 16u64, hdr);
+    assert_true(wb.code == |bw|::OK && wb.offset == 44u64);
+    let db: |bw|::DecodeBlockHeader = |bw|::decode_block_header(@buf[..], 16u64);
+    assert_true(db.code == |bw|::OK && db.offset == 44u64 && db.value.block_id == 4u64 && db.value.structural_param_count == 3u32 && db.value.operation_count == 12u32);
+}

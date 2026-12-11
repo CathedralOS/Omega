@@ -61,11 +61,16 @@ delegated_fields! {
 struct OperationKindField;
 impl Field<OperationKind> for OperationKindField {
     fn write(writer: &mut Writer, kind: &OperationKind) -> Result<(), CodecError> {
-        encode_operation_kind(writer, kind.clone())
+        encode_operation_kind_ref(writer, kind)
     }
     fn read(reader: &mut Reader<'_>) -> Result<OperationKind, CodecError> {
         decode_operation_kind(reader)
     }
+}
+
+#[cfg(test)]
+fn encode_operation_kind(writer: &mut Writer, kind: OperationKind) -> Result<(), CodecError> {
+    encode_operation_kind_ref(writer, &kind)
 }
 
 wire_enum! {
@@ -126,20 +131,20 @@ macro_rules! operation_wire {
         encode($writer:ident) { $($encode_pattern:pat => $encode_body:expr),* $(,)? }
         decode($reader:ident) { $($decode_tag:pat => $decode_body:expr),* $(,)? }
     ) => {
-        fn encode_operation_kind(
+        fn encode_operation_kind_ref(
             $writer: &mut Writer,
-            kind: OperationKind,
+            kind: &OperationKind,
         ) -> Result<(), CodecError> {
             use wire_fields::*;
             match kind {
                 $(OperationKind::$variant { $($field),* } => {
                     $writer.u8($tag);
-                    $(<$kind as Field<_>>::write($writer, &$field)?;)*
+                    $(<$kind as Field<_>>::write($writer, $field)?;)*
                 })*
                 $(OperationKind::$paired { $($paired_field,)* $optional } => {
                     $writer.u8(if $optional.is_some() { $present } else { $absent });
-                    $(<$paired_kind as Field<_>>::write($writer, &$paired_field)?;)*
-                    if let Some(obligation) = $optional {
+                    $(<$paired_kind as Field<_>>::write($writer, $paired_field)?;)*
+                    if let Some(obligation) = *$optional {
                         $writer.id(obligation);
                     }
                 })*
@@ -371,46 +376,49 @@ operation_wire! {
     }
     encode(writer) {
         OperationKind::EstablishReference { source, storage } => {
-            storage_operations::encode_establish_reference(writer, source, storage)?
+            storage_operations::encode_establish_reference(writer, source, *storage)?
         },
         OperationKind::ReleaseReference { source, path } => {
-            storage_operations::encode_optional_path_op(writer, 70, 108, source, &path)?
+            storage_operations::encode_optional_path_op(writer, 70, 108, *source, path)?
         },
         OperationKind::PrimitiveScalarRead { source, path } => {
-            storage_operations::encode_optional_path_op(writer, 62, 89, source, &path)?
+            storage_operations::encode_optional_path_op(writer, 62, 89, *source, path)?
         },
         OperationKind::TransformContent { source, parents, derivations } => {
             writer.u8(125);
-            super::super::structural_place_wire::encode_structural_arguments(writer, &[source])?;
-            super::super::structural_place_wire::encode_structural_arguments(writer, &parents)?;
-            super::super::content_wire::encode_content_transformations(writer, &derivations)?;
+            super::super::structural_place_wire::encode_structural_arguments(
+                writer,
+                std::slice::from_ref(source),
+            )?;
+            super::super::structural_place_wire::encode_structural_arguments(writer, parents)?;
+            super::super::content_wire::encode_content_transformations(writer, derivations)?;
         },
         OperationKind::StructuralCaseLeafCopy { source, path } => {
             writer.u8(85);
             super::super::structural_field_wire::encode_canonical_structural_field(
-                writer, source, &path, "case leaf copy path",
+                writer, *source, path, "case leaf copy path",
             )?;
         },
         OperationKind::WriteOnlyPrimitiveStore { destination, value, path, range_obligation } => {
             storage_operations::encode_write_only_primitive_store(
-                writer, destination, value, path, range_obligation,
+                writer, *destination, *value, path, *range_obligation,
             )?
         },
         OperationKind::StoreStructuralField { streaming, disposition, destination, path, field, value } => {
             storage_operations::encode_store_structural_field(
-                writer, destination, disposition, streaming, path, field, value,
+                writer, *destination, *disposition, *streaming, path, *field, value,
             )?
         },
         OperationKind::ElementViewRead { source, index, length, obligation, path } => {
             storage_operations::encode_element_view_read(
-                writer, source, index, length, obligation, path,
+                writer, source, *index, *length, *obligation, path,
             )?
         },
         OperationKind::RegisterAccess { service, event } => {
-            call_operations::encode_register_access(writer, service, event)?
+            call_operations::encode_register_access(writer, *service, *event)?
         },
         OperationKind::AtomicAccess { place, path, event, resident_obligation } => {
-            atomic_operations::encode_atomic_access(writer, place, &path, event, resident_obligation)?
+            atomic_operations::encode_atomic_access(writer, *place, path, *event, *resident_obligation)?
         },
     }
     decode(reader) {
@@ -427,12 +435,12 @@ operation_wire! {
             path: storage_operations::decode_nonempty_path(reader, "empty projected primitive path")?,
         },
         125 => {
-            let [source]: [terminal_psi::StructuralArgument; 1] =
-                super::super::structural_place_wire::decode_structural_arguments(reader)?
-                    .try_into()
-                    .map_err(|_| CodecError::MalformedStructuralFoundation(
-                        "content transformation requires one payload",
-                    ))?;
+            if reader.count()? != 1 {
+                return crate::codec_error::malformed(
+                    "content transformation requires one payload",
+                );
+            }
+            let source = Argument::read(reader)?;
             OperationKind::TransformContent {
                 source,
                 parents: super::super::structural_place_wire::decode_structural_arguments(reader)?,
