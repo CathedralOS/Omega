@@ -406,9 +406,9 @@ pub(crate) fn plan_dynamic_layout(
 
     let read_only_base = checked_align_u64(header_end, max_ro_align)?;
     let mut ro_cursor = read_only_base;
-    for &idx in &PHYSICAL_ORDER {
-        if sections[idx].region == Some(SectionRegion::ReadOnly) {
-            ro_cursor = place_section(&mut sections[idx], ro_cursor, true)?;
+    for &section_index in &PHYSICAL_ORDER {
+        if sections[section_index].region == Some(SectionRegion::ReadOnly) {
+            ro_cursor = place_section(&mut sections[section_index], ro_cursor, true)?;
         }
     }
     let read_only_end = ro_cursor;
@@ -418,18 +418,18 @@ pub(crate) fn plan_dynamic_layout(
     let text_size = checked_u64(image.memory.text.len(), "source text size")?;
     let text_end = checked_sum_u64(read_execute_base, text_size, "source text end")?;
     let mut rx_cursor = checked_align_u64(text_end, max_rx_align)?;
-    for &idx in &PHYSICAL_ORDER {
-        if sections[idx].region == Some(SectionRegion::ReadExecute) {
-            rx_cursor = place_section(&mut sections[idx], rx_cursor, true)?;
+    for &section_index in &PHYSICAL_ORDER {
+        if sections[section_index].region == Some(SectionRegion::ReadExecute) {
+            rx_cursor = place_section(&mut sections[section_index], rx_cursor, true)?;
         }
     }
     let read_execute_end = rx_cursor;
 
     let read_write_base = checked_align_u64(read_execute_end, page_size)?;
     let mut rw_cursor = read_write_base;
-    for &idx in &PHYSICAL_ORDER {
-        if sections[idx].region == Some(SectionRegion::ReadWrite) {
-            rw_cursor = place_section(&mut sections[idx], rw_cursor, true)?;
+    for &section_index in &PHYSICAL_ORDER {
+        if sections[section_index].region == Some(SectionRegion::ReadWrite) {
+            rw_cursor = place_section(&mut sections[section_index], rw_cursor, true)?;
         }
     }
     let data_file_offset = checked_align_u64(rw_cursor, image.target.pointer_alignment as u64)?;
@@ -440,9 +440,10 @@ pub(crate) fn plan_dynamic_layout(
     let read_write_memory_end = checked_sum_u64(bss_file_cursor, bss_size, "source BSS end")?;
 
     let mut file_only_cursor = checked_align_u64(data_end, max_file_only_align)?;
-    for &idx in &PHYSICAL_ORDER {
-        if sections[idx].region == Some(SectionRegion::FileOnly) {
-            file_only_cursor = place_section(&mut sections[idx], file_only_cursor, false)?;
+    for &section_index in &PHYSICAL_ORDER {
+        if sections[section_index].region == Some(SectionRegion::FileOnly) {
+            file_only_cursor =
+                place_section(&mut sections[section_index], file_only_cursor, false)?;
         }
     }
     let section_header_table_file_offset = checked_align_u64(file_only_cursor, 8)?;
