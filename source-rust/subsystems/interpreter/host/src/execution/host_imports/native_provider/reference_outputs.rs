@@ -156,6 +156,23 @@ impl ReferenceOutputs {
         output: &BoundaryReferenceOutput,
         capture: &Capture,
     ) -> Result<bool, TerminalEffectRejection> {
+        let has_matching_dependency = output.dependencies.iter().any(|dependency| {
+            let (argument_index, access) = match dependency {
+                BoundaryLifetimeDependency::Referent {
+                    argument_index,
+                    access,
+                }
+                | BoundaryLifetimeDependency::Stored {
+                    argument_index,
+                    access,
+                    ..
+                } => (*argument_index, *access),
+            };
+            argument_index as usize == capture.argument && output.access.admits_referent(access)
+        });
+        if !has_matching_dependency {
+            return Ok(false);
+        }
         let path = self.path(capture)?;
         Ok(output
             .dependencies
@@ -199,14 +216,21 @@ impl ReferenceOutputs {
             if capture.view != referent || !access.admits_referent(capture.access) {
                 continue;
             }
+            let expected_origin = terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
+                argument_index: capture.argument as u32,
+            };
+            if !self.result_regions.iter().any(|region| {
+                region.path.is_empty()
+                    && region.access == access
+                    && region.origin == expected_origin
+            }) {
+                continue;
+            }
             let path = self.path(capture)?;
             let allowed = self.result_regions.iter().any(|region| {
                 region.path.is_empty()
                     && region.access == access
-                    && region.origin
-                        == (terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
-                            argument_index: capture.argument as u32,
-                        })
+                    && region.origin == expected_origin
                     && path.starts_with(terminal_semantics::reference_source_storage_path(
                         self.types.iter(),
                         self.parameters[capture.argument],

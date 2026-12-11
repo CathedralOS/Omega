@@ -1,0 +1,752 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/record_shape.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/provider_results.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/reference_outputs.rs
+//
+// Native provider record-shape validation, provider result lease custody,
+// original-home repetition offsets, and reference output anchor checks.
+
+public const RECORD_INTERVAL_OK: u8 = 0u8;
+public const RECORD_INTERVAL_EXCEEDS_EXTENT: u8 = 1u8;
+public const RECORD_INTERVAL_OVERLAPS_OR_UNSORTED: u8 = 2u8;
+
+public const SCHEMA_NODE_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const CONTRACT_KIND_SCALAR: u8 = 0u8;
+public const CONTRACT_KIND_FIXED_ARRAY: u8 = 1u8;
+public const CONTRACT_KIND_REFERENCE: u8 = 2u8;
+
+public const INTEGER_RECORD_MATCH_OK: u8 = 0u8;
+public const INTEGER_RECORD_MATCH_INVALID_CONTRACT: u8 = 1u8;
+public const INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT: u8 = 2u8;
+public const INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH: u8 = 3u8;
+
+public const LEASE_STATUS_OK: u8 = 0u8;
+public const LEASE_STATUS_OVERFLOW: u8 = 1u8;
+public const LEASE_STATUS_UNDERFLOW: u8 = 2u8;
+public const LEASE_STATUS_LIVE_REFERENCES_REMAIN: u8 = 3u8;
+
+public const ACCESS_SHARED: u8 = 0u8;
+public const ACCESS_MUTABLE: u8 = 1u8;
+
+public const SCALAR_OFFSET_OK: u8 = 0u8;
+public const SCALAR_OFFSET_MISMATCH: u8 = 1u8;
+public const SCALAR_OFFSET_OVERFLOW_OR_BOUNDS: u8 = 2u8;
+
+public data PublicChildInterval [copy] {
+    start_offset: u64;
+    byte_size: u64;
+}
+
+public data CompletedSchemaEntry [copy] {
+    structural_type_id: u64;
+    public_shape_id: u16;
+    node_index: u64;
+}
+
+public data IntegerRecordContract [copy] {
+    contract_kind: u8;
+    bit_width: u16;
+    element_count: u64;
+}
+
+public data OffsetFieldEntry [copy] {
+    byte_offset: u64;
+    field_id: u64;
+    has_element_index: bool;
+    element_index: u64;
+    bit_width: u16;
+}
+
+public data OffsetReferenceEntry [copy] {
+    byte_offset: u64;
+    field_id: u64;
+}
+
+public data ProviderLeaseLedger [copy] {
+    active_lease_count: u64;
+    released_queue_count: u64;
+    has_sponsor_failure: bool;
+    has_live_process: bool;
+}
+
+public data RepetitionDimension [copy] {
+    path_position: u64;
+    element_length: u64;
+    byte_stride: u64;
+}
+
+public data ScalarOffsetResult [copy] {
+    status: u8;
+    byte_offset: u64;
+}
+
+public data ReferenceDependency [copy] {
+    is_stored: bool;
+    argument_index: u64;
+    dependency_access: u8;
+    anchor_prefix_length: u64;
+}
+
+machine verify_public_intervals_loop(
+    intervals: @[PublicChildInterval],
+    interval_index: u64,
+    interval_count: u64,
+    record_byte_size: u64,
+    has_prior_non_empty: bool,
+    prior_end_offset: u64
+) -> u8
+    requires interval_count <= intervals.length
+    requires interval_index <= interval_count
+    terminates?
+{
+    match interval_index == interval_count {
+        true -> RECORD_INTERVAL_OK,
+        false -> {
+            let current: PublicChildInterval = intervals[interval_index];
+            match current.start_offset > record_byte_size {
+                true -> RECORD_INTERVAL_EXCEEDS_EXTENT,
+                false -> {
+                    let remaining: u64 = record_byte_size - current.start_offset;
+                    match current.byte_size > remaining {
+                        true -> RECORD_INTERVAL_EXCEEDS_EXTENT,
+                        false -> {
+                            let end_offset: u64 = current.start_offset + current.byte_size;
+                            match current.byte_size == 0u64 {
+                                true ->
+                                    verify_public_intervals_loop(
+                                        intervals,
+                                        interval_index + 1u64,
+                                        interval_count,
+                                        record_byte_size,
+                                        has_prior_non_empty,
+                                        prior_end_offset
+                                    ),
+                                false ->
+                                    match has_prior_non_empty && current.start_offset < prior_end_offset {
+                                        true -> RECORD_INTERVAL_OVERLAPS_OR_UNSORTED,
+                                        false ->
+                                            verify_public_intervals_loop(intervals, interval_index + 1u64, interval_count, record_byte_size, true, end_offset)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_public_record_child_intervals(
+    intervals: @[PublicChildInterval],
+    interval_count: u64,
+    record_byte_size: u64
+) -> u8
+    terminates?
+{
+    match interval_count > intervals.length {
+        true -> RECORD_INTERVAL_EXCEEDS_EXTENT,
+        false -> verify_public_intervals_loop(intervals, 0u64, interval_count, record_byte_size, false, 0u64)
+    }
+}
+
+machine find_completed_schema_loop(
+    entries: @[CompletedSchemaEntry],
+    low_index: u64,
+    high_index: u64,
+    structural_type_id: u64,
+    public_shape_id: u16
+) -> u64
+    requires high_index <= entries.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let mid_index: u64 = low_index + (span / 2u64);
+            let entry: CompletedSchemaEntry = entries[mid_index];
+            match entry.structural_type_id == structural_type_id && entry.public_shape_id == public_shape_id {
+                true -> entry.node_index,
+                false -> {
+                    let is_less: bool = (entry.structural_type_id < structural_type_id) || (entry.structural_type_id == structural_type_id && entry.public_shape_id < public_shape_id);
+                    match is_less {
+                        true -> find_completed_schema_loop(entries, mid_index + 1u64, high_index, structural_type_id, public_shape_id),
+                        false -> find_completed_schema_loop(entries, low_index, mid_index, structural_type_id, public_shape_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_completed_schema_node(
+    entries: @[CompletedSchemaEntry],
+    entry_count: u64,
+    structural_type_id: u64,
+    public_shape_id: u16
+) -> u64
+    terminates?
+{
+    match entry_count > entries.length {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false -> find_completed_schema_loop(entries, 0u64, entry_count, structural_type_id, public_shape_id)
+    }
+}
+
+machine find_field_index_by_offset_loop(
+    fields_by_offset: @[OffsetFieldEntry],
+    low_index: u64,
+    high_index: u64,
+    target_offset: u64
+) -> u64
+    requires high_index <= fields_by_offset.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let mid_index: u64 = low_index + (span / 2u64);
+            let entry: OffsetFieldEntry = fields_by_offset[mid_index];
+            match entry.byte_offset == target_offset {
+                true -> mid_index,
+                false ->
+                    match entry.byte_offset < target_offset {
+                        true -> find_field_index_by_offset_loop(fields_by_offset, mid_index + 1u64, high_index, target_offset),
+                        false -> find_field_index_by_offset_loop(fields_by_offset, low_index, mid_index, target_offset)
+                    }
+            }
+        }
+    }
+}
+
+machine find_reference_index_by_offset_loop(
+    references_by_offset: @[OffsetReferenceEntry],
+    low_index: u64,
+    high_index: u64,
+    target_offset: u64
+) -> u64
+    requires high_index <= references_by_offset.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let mid_index: u64 = low_index + (span / 2u64);
+            let entry: OffsetReferenceEntry = references_by_offset[mid_index];
+            match entry.byte_offset == target_offset {
+                true -> mid_index,
+                false ->
+                    match entry.byte_offset < target_offset {
+                        true -> find_reference_index_by_offset_loop(references_by_offset, mid_index + 1u64, high_index, target_offset),
+                        false -> find_reference_index_by_offset_loop(references_by_offset, low_index, mid_index, target_offset)
+                    }
+            }
+        }
+    }
+}
+
+machine match_array_elements_loop(
+    fields_by_offset: @[OffsetFieldEntry],
+    field_count: u64,
+    start_field_index: u64,
+    expected_field_id: u64,
+    is_array: bool,
+    element_index: u64,
+    element_count: u64,
+    current_offset: u64,
+    element_bytes: u64,
+    bit_width: u16
+) -> bool
+    requires field_count <= fields_by_offset.length
+    requires element_index <= element_count
+    requires start_field_index <= field_count
+    terminates?
+{
+    match element_index == element_count {
+        true -> true,
+        false -> {
+            let slot_index: u64 = find_field_index_by_offset_loop(fields_by_offset, start_field_index, field_count, current_offset);
+            match slot_index == SCHEMA_NODE_NOT_FOUND || slot_index >= field_count {
+                true -> false,
+                false -> {
+                    let entry: OffsetFieldEntry = fields_by_offset[slot_index];
+                    let path_matches: bool = (entry.field_id == expected_field_id) && (entry.has_element_index == is_array) && (!is_array || entry.element_index == element_index)
+                        && (entry.bit_width == bit_width);
+                    match path_matches {
+                        false -> false,
+                        true ->
+                            match current_offset >(18446744073709551615u64 - element_bytes) {
+                                true -> false,
+                                false ->
+                                    match_array_elements_loop(
+                                        fields_by_offset,
+                                        field_count,
+                                        slot_index + 1u64,
+                                        expected_field_id,
+                                        is_array,
+                                        element_index + 1u64,
+                                        element_count,
+                                        current_offset + element_bytes,
+                                        element_bytes,
+                                        bit_width
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_align_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    terminates?
+{
+    match alignment == 0u64 {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false -> {
+            let remainder: u64 = value % alignment;
+            match remainder == 0u64 {
+                true -> value,
+                false -> {
+                    let padding: u64 = alignment - remainder;
+                    match value >(18446744073709551615u64 - padding) {
+                        true -> SCHEMA_NODE_NOT_FOUND,
+                        false -> value + padding
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64_loop(
+    left: u64,
+    right: u64,
+    accumulator: u64
+) -> u64
+    terminates?
+{
+    match right == 0u64 {
+        true -> accumulator,
+        false -> {
+            let is_odd: bool = (right % 2u64) == 1u64;
+            let remaining_after_acc: u64 = 18446744073709551615u64 - accumulator;
+            match is_odd && left > remaining_after_acc {
+                true -> SCHEMA_NODE_NOT_FOUND,
+                false -> {
+                    let next_acc: u64 = match is_odd {
+                        true -> accumulator + left,
+                        false -> accumulator
+                    };
+                    let next_right: u64 = right / 2u64;
+                    match next_right == 0u64 {
+                        true -> next_acc,
+                        false ->
+                            match left >(18446744073709551615u64 - left) {
+                                true -> SCHEMA_NODE_NOT_FOUND,
+                                false -> checked_mul_u64_loop(left + left, next_right, next_acc)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_integer_record_loop(
+    contracts: @[IntegerRecordContract],
+    contract_index: u64,
+    contract_count: u64,
+    fields_by_offset: @[OffsetFieldEntry],
+    field_count: u64,
+    references_by_offset: @[OffsetReferenceEntry],
+    reference_count: u64,
+    current_offset: u64,
+    matched_leaves: u64,
+    matched_references: u64,
+    required_alignment: u64,
+    codec_extent: u64,
+    codec_alignment: u64
+) -> u8
+    requires contract_count <= contracts.length
+    requires contract_index <= contract_count
+    requires field_count <= fields_by_offset.length
+    requires reference_count <= references_by_offset.length
+    terminates?
+{
+    match contract_index == contract_count {
+        true -> {
+            let aligned_extent: u64 = checked_align_up(current_offset, required_alignment);
+            match aligned_extent == codec_extent && matched_leaves == field_count && matched_references == reference_count {
+                true -> INTEGER_RECORD_MATCH_OK,
+                false -> INTEGER_RECORD_MATCH_EXTENT_OR_COUNT_MISMATCH
+            }
+        },
+        false -> {
+            let contract: IntegerRecordContract = contracts[contract_index];
+            match contract.contract_kind == CONTRACT_KIND_REFERENCE {
+                true -> {
+                    let ref_slot: u64 = find_reference_index_by_offset_loop(references_by_offset, 0u64, reference_count, current_offset);
+                    let valid_ref: bool = (ref_slot != SCHEMA_NODE_NOT_FOUND) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64)
+                        && (current_offset <= (18446744073709551615u64 - 8u64)) && (matched_references < 18446744073709551615u64);
+                    match valid_ref {
+                        false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
+                        true -> {
+                            let next_alignment: u64 = match required_alignment < 8u64 {
+                                true -> 8u64,
+                                false -> required_alignment
+                            };
+                            match_integer_record_loop(
+                                contracts,
+                                contract_index + 1u64,
+                                contract_count,
+                                fields_by_offset,
+                                field_count,
+                                references_by_offset,
+                                reference_count,
+                                current_offset + 8u64,
+                                matched_leaves,
+                                matched_references + 1u64,
+                                next_alignment,
+                                codec_extent,
+                                codec_alignment
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    let is_array: bool = contract.contract_kind == CONTRACT_KIND_FIXED_ARRAY;
+                    let is_scalar: bool = contract.contract_kind == CONTRACT_KIND_SCALAR;
+                    let element_count: u64 = match is_scalar {
+                        true -> 1u64,
+                        false -> contract.element_count
+                    };
+                    let valid_contract: bool = (is_scalar || is_array) && (contract.bit_width > 0u16) && ((contract.bit_width % 8u16) == 0u16)
+                        && (element_count > 0u64);
+                    match valid_contract {
+                        false -> INTEGER_RECORD_MATCH_INVALID_CONTRACT,
+                        true -> {
+                            let element_bytes: u64 = (contract.bit_width / 8u16) as u64;
+                            match codec_alignment < element_bytes {
+                                true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
+                                false -> {
+                                    let first_slot: u64 = find_field_index_by_offset_loop(fields_by_offset, 0u64, field_count, current_offset);
+                                    match first_slot == SCHEMA_NODE_NOT_FOUND || first_slot >= field_count {
+                                        true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
+                                        false -> {
+                                            let first_entry: OffsetFieldEntry = fields_by_offset[first_slot];
+                                            let elements_ok: bool = match_array_elements_loop(
+                                                fields_by_offset,
+                                                field_count,
+                                                first_slot,
+                                                first_entry.field_id,
+                                                is_array,
+                                                0u64,
+                                                element_count,
+                                                current_offset,
+                                                element_bytes,
+                                                contract.bit_width
+                                            );
+                                            let span_bytes: u64 = checked_mul_u64_loop(element_bytes, element_count, 0u64);
+                                            let can_advance: bool = elements_ok && (span_bytes != SCHEMA_NODE_NOT_FOUND) && (current_offset <= (18446744073709551615u64 - span_bytes))
+                                                && (matched_leaves <= (18446744073709551615u64 - element_count));
+                                            match can_advance {
+                                                false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
+                                                true -> {
+                                                    let next_alignment: u64 = match required_alignment < element_bytes {
+                                                        true -> element_bytes,
+                                                        false -> required_alignment
+                                                    };
+                                                    match_integer_record_loop(
+                                                        contracts,
+                                                        contract_index + 1u64,
+                                                        contract_count,
+                                                        fields_by_offset,
+                                                        field_count,
+                                                        references_by_offset,
+                                                        reference_count,
+                                                        current_offset + span_bytes,
+                                                        matched_leaves + element_count,
+                                                        matched_references,
+                                                        next_alignment,
+                                                        codec_extent,
+                                                        codec_alignment
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_integer_record_layout(
+    contracts: @[IntegerRecordContract],
+    contract_count: u64,
+    fields_by_offset: @[OffsetFieldEntry],
+    field_count: u64,
+    references_by_offset: @[OffsetReferenceEntry],
+    reference_count: u64,
+    codec_extent: u64,
+    codec_alignment: u64
+) -> u8
+    terminates?
+{
+    match contract_count > contracts.length || field_count > fields_by_offset.length || reference_count > references_by_offset.length {
+        true -> INTEGER_RECORD_MATCH_INVALID_CONTRACT,
+        false ->
+            match_integer_record_loop(
+                contracts,
+                0u64,
+                contract_count,
+                fields_by_offset,
+                field_count,
+                references_by_offset,
+                reference_count,
+                0u64,
+                0u64,
+                0u64,
+                1u64,
+                codec_extent,
+                codec_alignment
+            )
+    }
+}
+
+public machine retain_provider_lease(
+    ledger: @mutable ProviderLeaseLedger
+) -> u8
+    terminates?
+{
+    match ledger.active_lease_count == 18446744073709551615u64 {
+        true -> LEASE_STATUS_OVERFLOW,
+        false -> {
+            ledger.active_lease_count = ledger.active_lease_count + 1u64;
+            LEASE_STATUS_OK
+        }
+    }
+}
+
+public machine drop_provider_lease(
+    ledger: @mutable ProviderLeaseLedger
+) -> u8
+    terminates?
+{
+    match ledger.active_lease_count == 0u64 {
+        true -> LEASE_STATUS_UNDERFLOW,
+        false -> {
+            ledger.active_lease_count = ledger.active_lease_count - 1u64;
+            match ledger.released_queue_count < 18446744073709551615u64 {
+                true -> {
+                    ledger.released_queue_count = ledger.released_queue_count + 1u64;
+                    LEASE_STATUS_OK
+                },
+                false -> LEASE_STATUS_OK
+            }
+        }
+    }
+}
+
+public machine finish_provider_sponsor(
+    ledger: @mutable ProviderLeaseLedger
+) -> u8
+    terminates?
+{
+    match ledger.active_lease_count != 0u64 {
+        true -> LEASE_STATUS_LIVE_REFERENCES_REMAIN,
+        false -> {
+            ledger.released_queue_count = 0u64;
+            ledger.has_live_process = false;
+            ledger.has_sponsor_failure = true;
+            LEASE_STATUS_OK
+        }
+    }
+}
+
+machine find_dimension_for_position(
+    dimensions: @[RepetitionDimension],
+    dimension_index: u64,
+    dimension_count: u64,
+    target_position: u64
+) -> u64
+    requires dimension_count <= dimensions.length
+    requires dimension_index <= dimension_count
+    terminates?
+{
+    match dimension_index == dimension_count {
+        true -> SCHEMA_NODE_NOT_FOUND,
+        false ->
+            match dimensions[dimension_index].path_position == target_position {
+                true -> dimension_index,
+                false -> find_dimension_for_position(dimensions, dimension_index + 1u64, dimension_count, target_position)
+            }
+    }
+}
+
+machine resolve_scalar_repetition_loop(
+    expected_segments: @[u64],
+    actual_segments: @[u64],
+    segment_index: u64,
+    segment_count: u64,
+    dimensions: @[RepetitionDimension],
+    dimension_count: u64,
+    current_offset: u64,
+    scalar_byte_extent: u64,
+    allocation_byte_size: u64
+) -> ScalarOffsetResult
+    requires segment_count <= expected_segments.length
+    requires segment_count <= actual_segments.length
+    requires segment_index <= segment_count
+    requires dimension_count <= dimensions.length
+    terminates?
+{
+    match segment_index == segment_count {
+        true -> {
+            let fits: bool = (current_offset <= allocation_byte_size) && (scalar_byte_extent <= (allocation_byte_size - current_offset));
+            match fits {
+                true -> ScalarOffsetResult { status: SCALAR_OFFSET_OK, byte_offset: current_offset },
+                false -> ScalarOffsetResult { status: SCALAR_OFFSET_OVERFLOW_OR_BOUNDS, byte_offset: 0u64 }
+            }
+        },
+        false -> {
+            let expected_segment: u64 = expected_segments[segment_index];
+            let actual_segment: u64 = actual_segments[segment_index];
+            let dimension_index: u64 = find_dimension_for_position(dimensions, 0u64, dimension_count, segment_index);
+            match dimension_index == SCHEMA_NODE_NOT_FOUND || dimension_index >= dimension_count {
+                true ->
+                    match expected_segment == actual_segment {
+                        true ->
+                            resolve_scalar_repetition_loop(
+                                expected_segments,
+                                actual_segments,
+                                segment_index + 1u64,
+                                segment_count,
+                                dimensions,
+                                dimension_count,
+                                current_offset,
+                                scalar_byte_extent,
+                                allocation_byte_size
+                            ),
+                        false -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 }
+                    },
+                false -> {
+                    let dimension: RepetitionDimension = dimensions[dimension_index];
+                    match expected_segment != 0u64 || actual_segment >= dimension.element_length {
+                        true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
+                        false -> {
+                            let displacement: u64 = checked_mul_u64_loop(actual_segment, dimension.byte_stride, 0u64);
+                            match displacement == SCHEMA_NODE_NOT_FOUND || current_offset >(18446744073709551615u64 - displacement) {
+                                true -> ScalarOffsetResult { status: SCALAR_OFFSET_OVERFLOW_OR_BOUNDS, byte_offset: 0u64 },
+                                false ->
+                                    resolve_scalar_repetition_loop(
+                                        expected_segments,
+                                        actual_segments,
+                                        segment_index + 1u64,
+                                        segment_count,
+                                        dimensions,
+                                        dimension_count,
+                                        current_offset + displacement,
+                                        scalar_byte_extent,
+                                        allocation_byte_size
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_scalar_repetition_offset(
+    base_byte_offset: u64,
+    scalar_byte_extent: u64,
+    allocation_byte_size: u64,
+    expected_segments: @[u64],
+    actual_segments: @[u64],
+    segment_count: u64,
+    dimensions: @[RepetitionDimension],
+    dimension_count: u64
+) -> ScalarOffsetResult
+    terminates?
+{
+    match segment_count > expected_segments.length || segment_count > actual_segments.length || dimension_count > dimensions.length {
+        true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
+        false ->
+            resolve_scalar_repetition_loop(
+                expected_segments,
+                actual_segments,
+                0u64,
+                segment_count,
+                dimensions,
+                dimension_count,
+                base_byte_offset,
+                scalar_byte_extent,
+                allocation_byte_size
+            )
+    }
+}
+
+public machine verify_original_loan_geometry(
+    base_offset: u64,
+    view_extent: u64,
+    view_alignment: u64,
+    home_extent: u64,
+    home_alignment: u64
+) -> bool
+    terminates?
+{
+    match view_alignment == 0u64 {
+        true -> false,
+        false ->
+            ((base_offset % view_alignment) == 0u64) && (home_alignment >= view_alignment) && (base_offset <= home_extent) && (view_extent <= (home_extent - base_offset))
+    }
+}
+
+public machine access_admits_referent(
+    required_access: u8,
+    available_access: u8
+) -> bool
+    terminates?
+{
+    match required_access == ACCESS_SHARED {
+        true -> (available_access == ACCESS_SHARED) || (available_access == ACCESS_MUTABLE),
+        false -> (required_access == ACCESS_MUTABLE) && (available_access == ACCESS_MUTABLE)
+    }
+}
+
+public machine capture_satisfies_reference_dependency(
+    dependency: ReferenceDependency,
+    output_access: u8,
+    capture_argument_index: u64,
+    has_referent_segment: bool,
+    last_referent_position: u64
+) -> bool
+    terminates?
+{
+    let header_matches: bool = (dependency.argument_index == capture_argument_index) && access_admits_referent(output_access, dependency.dependency_access);
+    match header_matches {
+        false -> false,
+        true ->
+            match dependency.is_stored {
+                false -> !has_referent_segment,
+                true -> has_referent_segment && (last_referent_position == dependency.anchor_prefix_length)
+            }
+    }
+}
