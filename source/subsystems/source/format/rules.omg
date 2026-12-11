@@ -25,9 +25,7 @@ public data FormatRules [copy] {
 }
 
 public machine default_rules(
-) -> FormatRules
-    terminates?
-{
+) -> FormatRules {
     FormatRules {
         indent_width: 4,
         max_width: 160,

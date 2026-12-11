@@ -9,11 +9,12 @@ use super::stream::{CodeToken, Comment, FormatterTokenStream};
 use source_syntax::tokens::{CommentKind, KeywordKind, PunctuationKind, TokenKind};
 
 pub(crate) fn print(formatter_tokens: &FormatterTokenStream<'_>, rules: &FormatRules) -> String {
-    let matching_delimiter_indexes =
+    let (matching_delimiter_indexes, candidate_generic_less_indexes) =
         compute_matching_delimiter_indexes(&formatter_tokens.code_tokens);
     let matching_generic_bracket_indexes = compute_matching_generic_bracket_indexes(
         &formatter_tokens.code_tokens,
         &matching_delimiter_indexes,
+        &candidate_generic_less_indexes,
     );
     let mut printer = Printer {
         formatter_tokens,
@@ -66,6 +67,14 @@ struct Printer<'a> {
 }
 
 impl<'a> Printer<'a> {
+    #[inline]
+    fn generic_bracket_partner(&self, token_index: usize) -> u32 {
+        self.matching_generic_bracket_indexes
+            .get(token_index)
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn output_byte_column(&self) -> usize {
         self.output.len() - self.output_line_start_byte_offset
     }
@@ -2067,7 +2076,7 @@ impl<'a> Printer<'a> {
                         | PunctuationKind::Exclamation
                 )
             )
-            && self.matching_generic_bracket_indexes[previous_token_index] == 0
+            && self.generic_bracket_partner(previous_token_index) == 0
         {
             return false;
         }
@@ -2092,12 +2101,12 @@ impl<'a> Printer<'a> {
         }
 
         // Generic `<` and `>` glue tightly to their owner and contents.
-        if self.matching_generic_bracket_indexes[previous_token_index] != 0
+        if self.generic_bracket_partner(previous_token_index) != 0
             && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Less)
         {
             return false;
         }
-        if self.matching_generic_bracket_indexes[current_token_index] != 0 {
+        if self.generic_bracket_partner(current_token_index) != 0 {
             if current_token.kind == TokenKind::Punctuation(PunctuationKind::Less) {
                 return false;
             }
@@ -2105,7 +2114,7 @@ impl<'a> Printer<'a> {
                 return false;
             }
         }
-        if self.matching_generic_bracket_indexes[previous_token_index] != 0
+        if self.generic_bracket_partner(previous_token_index) != 0
             && previous_token.kind == TokenKind::Punctuation(PunctuationKind::Greater)
             && matches!(
                 current_token.kind,
@@ -2473,7 +2482,7 @@ impl<'a> Printer<'a> {
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
                     let one_based_generic_close_token_index =
-                        self.matching_generic_bracket_indexes[scan_token_index];
+                        self.generic_bracket_partner(scan_token_index);
                     if one_based_generic_close_token_index != 0 {
                         scan_token_index = one_based_generic_close_token_index as usize;
                         continue;
@@ -2523,12 +2532,12 @@ impl<'a> Printer<'a> {
                     bracket_depth = bracket_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
@@ -2591,12 +2600,12 @@ impl<'a> Printer<'a> {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
@@ -2640,12 +2649,12 @@ impl<'a> Printer<'a> {
                     bracket_depth = bracket_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.generic_bracket_partner(token_index) != 0 =>
                 {
                     generic_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[token_index] != 0 =>
+                    if self.generic_bracket_partner(token_index) != 0 =>
                 {
                     generic_depth = generic_depth.saturating_sub(1)
                 }
@@ -2692,12 +2701,12 @@ impl<'a> Printer<'a> {
                     bracket_depth = bracket_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_bracket_depth = generic_bracket_depth.saturating_sub(1)
                 }
@@ -2778,12 +2787,12 @@ impl<'a> Printer<'a> {
                     brace_depth = brace_depth.saturating_sub(1)
                 }
                 TokenKind::Punctuation(PunctuationKind::Less)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_depth += 1
                 }
                 TokenKind::Punctuation(PunctuationKind::Greater)
-                    if self.matching_generic_bracket_indexes[scan_token_index] != 0 =>
+                    if self.generic_bracket_partner(scan_token_index) != 0 =>
                 {
                     generic_depth = generic_depth.saturating_sub(1)
                 }
@@ -2902,17 +2911,16 @@ impl<'a> Printer<'a> {
         range_start_token_index: usize,
         range_limit_token_index: usize,
     ) -> bool {
-        for (token_index, token) in self
-            .tokens
+        let clamped_limit = range_limit_token_index.min(self.tokens.len());
+        if range_start_token_index >= clamped_limit {
+            return false;
+        }
+        for (offset, token) in self.tokens[range_start_token_index..clamped_limit]
             .iter()
             .enumerate()
-            .take(range_limit_token_index)
-            .skip(range_start_token_index)
         {
-            if token_index > range_start_token_index && token.has_leading_comments() {
-                return true;
-            }
-            if token_index > range_start_token_index && token.has_inline_comments() {
+            let token_index = range_start_token_index + offset;
+            if offset > 0 && (token.has_leading_comments() || token.has_inline_comments()) {
                 return true;
             }
             if token_index + 1 < range_limit_token_index && token.has_trailing_comment() {
@@ -2927,20 +2935,22 @@ impl<'a> Printer<'a> {
         expression_start_token_index: usize,
         expression_limit_token_index: usize,
     ) -> bool {
-        for (token_index, token) in self
-            .tokens
+        let clamped_limit = expression_limit_token_index.min(self.tokens.len());
+        if expression_start_token_index >= clamped_limit {
+            return false;
+        }
+        for (offset, token) in self.tokens[expression_start_token_index..clamped_limit]
             .iter()
             .enumerate()
-            .take(expression_limit_token_index)
-            .skip(expression_start_token_index)
         {
+            let token_index = expression_start_token_index + offset;
             if matches!(
                 token.kind,
                 TokenKind::Keyword(KeywordKind::Transition | KeywordKind::Match)
             ) {
                 return true;
             }
-            if token_index > expression_start_token_index && token.has_leading_comments() {
+            if offset > 0 && token.has_leading_comments() {
                 return true;
             }
             if let Some(comment) = self.formatter_tokens.trailing_comment(token_index)
@@ -3048,10 +3058,12 @@ fn is_keyword_like_space_before_bracket(text: &str) -> bool {
     )
 }
 
-/// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N).
-fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> Vec<u32> {
+/// Precompute 1-based matching delimiter indices for `( )`, `[ ]`, `{ }` in O(N),
+/// and record candidate generic-list opening `<` indices in the same pass.
+fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Vec<usize>) {
     let mut delimiter_partner_indexes = vec![0u32; tokens.len()];
     let mut unmatched_opening_delimiters: Vec<(usize, PunctuationKind)> = Vec::with_capacity(64);
+    let mut candidate_generic_less_indexes = Vec::new();
     for (token_index, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::Punctuation(PunctuationKind::LeftParen) => {
@@ -3077,32 +3089,39 @@ fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> Vec<u32> {
                     delimiter_partner_indexes[token_index] = (opening_delimiter_index + 1) as u32;
                 }
             }
+            TokenKind::Punctuation(PunctuationKind::Less)
+                if can_start_generic_list(tokens, token_index) =>
+            {
+                candidate_generic_less_indexes.push(token_index);
+            }
             _ => {}
         }
     }
-    delimiter_partner_indexes
+    (delimiter_partner_indexes, candidate_generic_less_indexes)
 }
 
 /// Precompute matching `<` / `>` pairs that represent generic parameter or
 /// argument lists (as opposed to comparison operators `<` / `>` or shifts `>>`).
-/// Stored as dense 1-based `u32` indices (`0` = none).
+/// Stored as dense 1-based `u32` indices (`0` = none), or empty when no generic
+/// bracket pairs are present.
 fn compute_matching_generic_bracket_indexes(
     tokens: &[CodeToken<'_>],
     matching_delimiter_indexes: &[u32],
+    candidate_generic_less_indexes: &[usize],
 ) -> Vec<u32> {
-    let mut generic_bracket_partner_indexes = vec![0u32; tokens.len()];
-    for opening_angle_index in 0..tokens.len() {
-        if tokens[opening_angle_index].kind != TokenKind::Punctuation(PunctuationKind::Less) {
-            continue;
-        }
-        if !can_start_generic_list(tokens, opening_angle_index) {
-            continue;
-        }
+    if candidate_generic_less_indexes.is_empty() {
+        return Vec::new();
+    }
+    let mut generic_bracket_partner_indexes = Vec::new();
+    for &opening_angle_index in candidate_generic_less_indexes {
         if let Some(closing_angle_index) = find_generic_closing_angle_bracket(
             tokens,
             matching_delimiter_indexes,
             opening_angle_index,
         ) {
+            if generic_bracket_partner_indexes.is_empty() {
+                generic_bracket_partner_indexes.resize(tokens.len(), 0);
+            }
             generic_bracket_partner_indexes[opening_angle_index] = (closing_angle_index + 1) as u32;
             generic_bracket_partner_indexes[closing_angle_index] = (opening_angle_index + 1) as u32;
         }
