@@ -16,25 +16,52 @@ use semantic_vocabulary::ValueId;
 /// `let b: u8 = buf[pos]; let cls = TABLE[b as u64]; if b == ...`, or
 /// reading multiple fields from a register-backed record into stores and ALU
 /// expressions).
+const DENSE_ALIAS_LIMIT: usize = 65_536;
+const ALIAS_SAME_TYPE_BIT: u8 = 1;
+const ALIAS_CROSS_TYPE_BIT: u8 = 2;
+const ALIAS_BOTH_BITS: u8 = ALIAS_SAME_TYPE_BIT | ALIAS_CROSS_TYPE_BIT;
+
 #[derive(Default)]
 pub(crate) struct ConversionAliasPlan {
-    /// Values that may alias a source virtual register even when its
-    /// `VirtualRegister::scalar_type` differs from the result's scalar type.
-    aliasable: Vec<ValueId>,
-    /// Values that may alias a source virtual register when it has the exact
-    /// same `VirtualRegister::scalar_type` and GPR class (admitting stores,
-    /// record initializers, and direct call arguments that do not require a
-    /// distinct `VirtualRegisterOrigin` identity).
-    same_type_aliasable: Vec<ValueId>,
+    /// Dense 2-bit state per `ValueId` (`bit 0 = same_type_aliasable`,
+    /// `bit 1 = cross_type_aliasable`) for O(1) rejection and lookup.
+    states: Vec<u8>,
+    /// Rare fallback for sparse `ValueId >= DENSE_ALIAS_LIMIT`.
+    overflow: Vec<(ValueId, u8)>,
 }
 
 impl ConversionAliasPlan {
+    #[inline]
+    fn reject_cross_type(&mut self, value: ValueId) {
+        let idx = value.get() as usize;
+        if idx < self.states.len() {
+            self.states[idx] &= !ALIAS_CROSS_TYPE_BIT;
+        } else if idx >= DENSE_ALIAS_LIMIT
+            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
+        {
+            self.overflow[slot].1 &= !ALIAS_CROSS_TYPE_BIT;
+        }
+    }
+
+    #[inline]
+    fn reject_both(&mut self, value: ValueId) {
+        let idx = value.get() as usize;
+        if idx < self.states.len() {
+            self.states[idx] = 0;
+        } else if idx >= DENSE_ALIAS_LIMIT
+            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
+        {
+            self.overflow[slot].1 = 0;
+        }
+    }
+
     pub(crate) fn analyze(
         source: &legalized_operations::LegalizedScalarFunction,
         pinned_values: &[ValueId],
         required_values: &crate::instruction_selection::selection::value_transport::RequiredValues,
     ) -> Self {
-        let mut candidates = Vec::new();
+        let mut plan = Self::default();
+        let mut any_candidate = false;
         for block in &source.blocks {
             for row in &block.instructions {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
@@ -80,31 +107,28 @@ impl ConversionAliasPlan {
                         continue;
                     }
                 }
-                candidates.push(result.value);
+                any_candidate = true;
+                let idx = result.value.get() as usize;
+                if idx < DENSE_ALIAS_LIMIT {
+                    if idx >= plan.states.len() {
+                        plan.states.resize(idx + 1, 0);
+                    }
+                    plan.states[idx] = ALIAS_BOTH_BITS;
+                } else {
+                    plan.overflow.push((result.value, ALIAS_BOTH_BITS));
+                }
             }
         }
-        if candidates.is_empty() {
-            return Self::default();
+        if !any_candidate {
+            return plan;
         }
-        candidates.sort_unstable();
-        candidates.dedup();
-
-        let mut eligible = vec![true; candidates.len()];
-        let mut same_type_eligible = vec![true; candidates.len()];
-        let reject_cross_type = |value: ValueId, eligible: &mut [bool]| {
-            if let Ok(slot) = candidates.binary_search(&value) {
-                eligible[slot] = false;
-            }
-        };
-        let reject_both = |value: ValueId, eligible: &mut [bool], same_type: &mut [bool]| {
-            if let Ok(slot) = candidates.binary_search(&value) {
-                eligible[slot] = false;
-                same_type[slot] = false;
-            }
-        };
+        if !plan.overflow.is_empty() {
+            plan.overflow.sort_unstable_by_key(|(id, _)| *id);
+            plan.overflow.dedup_by_key(|(id, _)| *id);
+        }
 
         for &value in pinned_values {
-            reject_both(value, &mut eligible, &mut same_type_eligible);
+            plan.reject_both(value);
         }
         for block in &source.blocks {
             for instruction in &block.instructions {
@@ -151,7 +175,7 @@ impl ConversionAliasPlan {
                         value, ..
                     }
                     | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { value, .. } => {
-                        reject_cross_type(value.value, &mut eligible);
+                        plan.reject_cross_type(value.value);
                     }
                     // Scalar stores, aggregate initializers, and direct calls
                     // copy or store the 64-bit GPR carrier without checking
@@ -165,7 +189,7 @@ impl ConversionAliasPlan {
                     | LegalizedScalarInstructionKind::ElementViewWrite { .. }
                     | LegalizedScalarInstructionKind::ByteSequenceWrite { .. } => {
                         instruction.visit_scalar_operands(&mut |v| {
-                            reject_cross_type(v, &mut eligible);
+                            plan.reject_cross_type(v);
                         });
                     }
                     // Every other instruction (normalized foreign calls,
@@ -173,39 +197,40 @@ impl ConversionAliasPlan {
                     // interrupt ops, etc.) rejects all aliased scalar operands.
                     _ => {
                         instruction.visit_scalar_operands(&mut |v| {
-                            reject_both(v, &mut eligible, &mut same_type_eligible);
+                            plan.reject_both(v);
                         });
                     }
                 }
             }
             super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut |v| {
-                reject_both(v, &mut eligible, &mut same_type_eligible);
+                plan.reject_both(v);
             });
         }
+        plan
+    }
 
-        let aliasable = candidates
-            .iter()
-            .copied()
-            .zip(eligible)
-            .filter_map(|(value, ok)| ok.then_some(value))
-            .collect();
-        let same_type_aliasable = candidates
-            .into_iter()
-            .zip(same_type_eligible)
-            .filter_map(|(value, ok)| ok.then_some(value))
-            .collect();
-        Self {
-            aliasable,
-            same_type_aliasable,
+    #[inline]
+    fn state(&self, value: ValueId) -> u8 {
+        let idx = value.get() as usize;
+        if idx < self.states.len() {
+            self.states[idx]
+        } else if idx >= DENSE_ALIAS_LIMIT
+            && let Ok(slot) = self.overflow.binary_search_by_key(&value, |(id, _)| *id)
+        {
+            self.overflow[slot].1
+        } else {
+            0
         }
     }
 
+    #[inline]
     pub(crate) fn can_alias(&self, value: ValueId) -> bool {
-        self.aliasable.binary_search(&value).is_ok()
+        (self.state(value) & ALIAS_CROSS_TYPE_BIT) != 0
     }
 
+    #[inline]
     pub(crate) fn can_alias_same_type(&self, value: ValueId) -> bool {
-        self.same_type_aliasable.binary_search(&value).is_ok()
+        (self.state(value) & ALIAS_SAME_TYPE_BIT) != 0
     }
 }
 

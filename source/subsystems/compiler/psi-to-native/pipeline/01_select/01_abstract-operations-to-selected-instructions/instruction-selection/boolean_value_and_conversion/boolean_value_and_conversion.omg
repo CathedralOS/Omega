@@ -1,0 +1,361 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/`:
+//   - `boolean_value.rs`: comparison signedness, materialize-boolean selection,
+//     immediate LE->LT rewrite, and branchless mixed-signedness 64-bit integer
+//     comparison (`mixed_integer`).
+//   - `integer_conversion.rs`: `ConversionAliasPlan` 2-bit dense state analysis
+//     (`same_type_aliasable` bit 0, `cross_type_aliasable` bit 1) for O(1)
+//     operand rejection and O(1) aliasability queries.
+
+public const SCALAR_BOOL: u64 = 0u64;
+public const SCALAR_INT: u64 = 1u64;
+public const SCALAR_OTHER: u64 = 2u64;
+
+public const PRED_EQUAL: u64 = 0u64;
+public const PRED_LESS_THAN: u64 = 1u64;
+public const PRED_LESS_OR_EQUAL: u64 = 2u64;
+
+public const MAT_EQ: u64 = 0u64;
+public const MAT_I64_LT: u64 = 1u64;
+public const MAT_U64_LT: u64 = 2u64;
+public const MAT_I64_LE: u64 = 3u64;
+public const MAT_U64_LE: u64 = 4u64;
+
+public const CMP_ZERO: u64 = 0u64;
+public const CMP_IMM: u64 = 1u64;
+
+public const SIGN_BIT: u64 = 9223372036854775808u64;
+
+public const ALIAS_STATE_NONE: u64 = 0u64;
+public const ALIAS_STATE_SAME_TYPE: u64 = 1u64;
+public const ALIAS_STATE_CROSS_TYPE: u64 = 2u64;
+public const ALIAS_STATE_BOTH: u64 = 3u64;
+
+public const CONSUMER_PURE_SCALAR: u64 = 0u64;
+public const CONSUMER_STORE_OR_CALL: u64 = 1u64;
+public const CONSUMER_BOUNDARY_OR_OTHER: u64 = 2u64;
+
+// ============================================================================
+// Part 1: boolean_value.rs
+// ============================================================================
+
+public data SignednessResult [copy] {
+    ok: bool;
+    signed: bool;
+}
+
+public machine comparison_signedness(
+    scalar_tag: u64,
+    is_signed: bool,
+    has_internal_shape: bool,
+    predicate: u64
+) -> SignednessResult {
+    match scalar_tag == SCALAR_BOOL && predicate == PRED_EQUAL {
+        true -> SignednessResult { ok: true, signed: false },
+        false ->
+            match scalar_tag == SCALAR_INT && has_internal_shape {
+                true -> SignednessResult { ok: true, signed: is_signed },
+                false -> SignednessResult { ok: false, signed: false }
+            }
+    }
+}
+
+public machine materialize_comparison(
+    predicate: u64,
+    signed: bool
+) -> u64 {
+    match predicate == PRED_EQUAL {
+        true -> MAT_EQ,
+        false ->
+            match predicate == PRED_LESS_THAN {
+                true ->
+                    match signed {
+                        true -> MAT_I64_LT,
+                        false -> MAT_U64_LT
+                    },
+                false ->
+                    match signed {
+                        true -> MAT_I64_LE,
+                        false -> MAT_U64_LE
+                    }
+            }
+    }
+}
+
+public data ImmediateComparePlan [copy] {
+    cmp_kind: u64;
+    effective_imm: u64;
+    materialize_kind: u64;
+}
+
+public machine plan_immediate_compare(
+    predicate: u64,
+    is_integer: bool,
+    signed: bool,
+    operand_is_left: bool,
+    immediate: u64,
+    prefer_less_than_flags: bool,
+    has_compare_imm: bool
+) -> ImmediateComparePlan {
+    let rewrite_le_to_lt: bool = prefer_less_than_flags && predicate == PRED_LESS_OR_EQUAL && operand_is_left && is_integer && immediate < 4095u64
+        && has_compare_imm;
+    let eff_pred: u64 = match rewrite_le_to_lt {
+        true -> PRED_LESS_THAN,
+        false -> predicate
+    };
+    let eff_imm: u64 = match rewrite_le_to_lt {
+        true -> immediate + 1u64,
+        false -> immediate
+    };
+    let cmp_kind: u64 = match eff_imm == 0u64 {
+        true -> CMP_ZERO,
+        false -> CMP_IMM
+    };
+    ImmediateComparePlan {
+        cmp_kind: cmp_kind,
+        effective_imm: eff_imm,
+        materialize_kind: materialize_comparison(eff_pred, signed)
+    }
+}
+
+machine eval_cmp_64(
+    a: u64,
+    b: u64,
+    predicate: u64,
+    signed: bool
+) -> bool {
+    match predicate == PRED_EQUAL {
+        true -> a == b,
+        false ->
+            match signed {
+                true -> {
+                    let sa: u64 = a ^ SIGN_BIT;
+                    let sb: u64 = b ^ SIGN_BIT;
+                    match predicate == PRED_LESS_THAN {
+                        true -> sa < sb,
+                        false -> sa <= sb
+                    }
+                },
+                false ->
+                    match predicate == PRED_LESS_THAN {
+                        true -> a < b,
+                        false -> a <= b
+                    }
+            }
+    }
+}
+
+// Exact 1:1 port of `mixed_integer` branchless signed-vs-unsigned 64-bit comparison.
+public machine eval_mixed_integer_compare(
+    left: u64,
+    left_signed: bool,
+    right: u64,
+    right_signed: bool,
+    predicate: u64
+) -> bool {
+    match left_signed == right_signed {
+        true -> eval_cmp_64(left, right, predicate, left_signed),
+        false -> {
+            let signed_val: u64 = match left_signed {
+                true -> left,
+                false -> right
+            };
+            let signed_left_order: bool = left_signed && predicate != PRED_EQUAL;
+            let sign_cond: u64 = match signed_left_order {
+                true ->
+                    match eval_cmp_64(0u64, signed_val, PRED_LESS_OR_EQUAL, true) {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                false ->
+                    match eval_cmp_64(signed_val, 0u64, PRED_LESS_THAN, true) {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            let raw: u64 = match eval_cmp_64(left, right, predicate, false) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match signed_left_order {
+                true -> sign_cond <= raw,
+                false -> sign_cond < raw
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Part 2: integer_conversion.rs — ConversionAliasPlan (O(1) 2-bit state table)
+// ============================================================================
+
+public data AliasCandidateRow [copy] {
+    value_id: u64;
+    is_dead: bool;
+    has_ownership: bool;
+    is_direct_candidate: bool;
+    is_copy_i64_conv: bool;
+}
+
+public data ConsumerRow [copy] {
+    kind: u64;
+    op0: u64;
+    op1: u64;
+    op_count: u64;
+    is_dead: bool;
+}
+
+machine zero_states_loop(
+    states: @mutable [u64],
+    idx: u64
+)
+    requires idx <= states.length
+    terminates by states.length - idx
+{
+    match idx >= states.length {
+        true -> {
+        },
+        false -> {
+            states[idx] = ALIAS_STATE_NONE;
+            zero_states_loop(states, idx + 1u64)
+        }
+    }
+}
+
+machine seed_candidates_loop(
+    rows: @[AliasCandidateRow],
+    idx: u64,
+    states: @mutable [u64]
+)
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> {
+        },
+        false -> {
+            let r: AliasCandidateRow = rows[idx];
+            match !r.is_dead && !r.has_ownership && (r.is_direct_candidate || r.is_copy_i64_conv) && r.value_id < states.length {
+                true -> {
+                    states[r.value_id] = ALIAS_STATE_BOTH;
+                },
+                false -> {
+                }
+            };
+            seed_candidates_loop(rows, idx + 1u64, states)
+        }
+    }
+}
+
+machine reject_pinned_loop(
+    pinned: @[u64],
+    idx: u64,
+    states: @mutable [u64]
+)
+    requires idx <= pinned.length
+    terminates by pinned.length - idx
+{
+    match idx >= pinned.length {
+        true -> {
+        },
+        false -> {
+            let v: u64 = pinned[idx];
+            match v < states.length {
+                true -> {
+                    states[v] = ALIAS_STATE_NONE;
+                },
+                false -> {
+                }
+            };
+            reject_pinned_loop(pinned, idx + 1u64, states)
+        }
+    }
+}
+
+machine apply_consumer_to_val(
+    states: @mutable [u64],
+    kind: u64,
+    val: u64
+) {
+    match val < states.length {
+        false -> {
+        },
+        true ->
+            match kind == CONSUMER_STORE_OR_CALL {
+                true -> {
+                    states[val] = states[val] & ALIAS_STATE_SAME_TYPE;
+                },
+                false ->
+                    match kind == CONSUMER_BOUNDARY_OR_OTHER {
+                        true -> {
+                            states[val] = ALIAS_STATE_NONE;
+                        },
+                        false -> {
+                        }
+                    }
+            }
+    }
+}
+
+machine process_consumers_loop(
+    consumers: @[ConsumerRow],
+    idx: u64,
+    states: @mutable [u64]
+)
+    requires idx <= consumers.length
+    terminates by consumers.length - idx
+{
+    match idx >= consumers.length {
+        true -> {
+        },
+        false -> {
+            let c: ConsumerRow = consumers[idx];
+            match !c.is_dead && c.kind != CONSUMER_PURE_SCALAR {
+                true -> {
+                    match c.op_count >= 1u64 {
+                        true -> {
+                            apply_consumer_to_val(states, c.kind, c.op0);
+                        },
+                        false -> {
+                        }
+                    };
+                    match c.op_count >= 2u64 {
+                        true -> {
+                            apply_consumer_to_val(states, c.kind, c.op1);
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            process_consumers_loop(consumers, idx + 1u64, states)
+        }
+    }
+}
+
+public machine analyze_conversion_alias_plan(
+    candidates: @[AliasCandidateRow],
+    pinned: @[u64],
+    consumers: @[ConsumerRow],
+    states: @mutable [u64]
+) {
+    zero_states_loop(states, 0u64);
+    seed_candidates_loop(candidates, 0u64, states);
+    reject_pinned_loop(pinned, 0u64, states);
+    process_consumers_loop(consumers, 0u64, states)
+}
+
+public machine can_alias_cross_type(
+    states: @[u64],
+    value_id: u64
+) -> bool {
+    value_id < states.length && (states[value_id] & ALIAS_STATE_CROSS_TYPE) != 0u64
+}
+
+public machine can_alias_same_type(
+    states: @[u64],
+    value_id: u64
+) -> bool {
+    value_id < states.length && (states[value_id] & ALIAS_STATE_SAME_TYPE) != 0u64
+}

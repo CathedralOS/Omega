@@ -39,161 +39,170 @@ pub(crate) fn emit(
     if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean {
         return Err(SelectedInstructionError::custody());
     }
-    let (comparison, comparison_key, operands, provenance, materialize) = match operation.kind {
-        LegalizedScalarInstructionKind::Compare {
-            predicate,
-            operand_type,
-            right_operand_type,
-            left,
-            right,
-        } => {
-            if let Some(folded) = immediate_constants.static_compare(operation) {
-                let left_folded =
-                    folded.folded_constant.is_some() && folded.folded_constant_value == Some(left);
-                let right_folded =
-                    folded.folded_constant.is_some() && folded.folded_constant_value == Some(right);
-                if !left_folded {
-                    let (_, _, _, actual_left_type) = state
+    let (comparison, comparison_key, operands, operand_len, provenance, materialize) =
+        match operation.kind {
+            LegalizedScalarInstructionKind::Compare {
+                predicate,
+                operand_type,
+                right_operand_type,
+                left,
+                right,
+            } => {
+                if let Some(folded) = immediate_constants.static_compare(operation) {
+                    let left_folded = folded.folded_constant.is_some()
+                        && folded.folded_constant_value == Some(left);
+                    let right_folded = folded.folded_constant.is_some()
+                        && folded.folded_constant_value == Some(right);
+                    if !left_folded {
+                        let (_, _, _, actual_left_type) = state
+                            .resolve(left)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if actual_left_type != operand_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                    }
+                    if !right_folded {
+                        let (_, _, _, actual_right_type) = state
+                            .resolve(right)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if actual_right_type != right_operand_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                    }
+                    let output = state.register(
+                        result.value,
+                        result.definition_site,
+                        semantic_vocabulary::ClosedScalarType::Boolean,
+                    )?;
+                    state.emit_materialize_i64(
+                        IntegerValue::Unsigned(u128::from(folded.result)),
+                        output,
+                        merged_operation_provenance(
+                            folded.folded_constant,
+                            operation,
+                            vec![left, right, result.value],
+                            Vec::new(),
+                        ),
+                    )?;
+                    return Ok(output);
+                }
+                let caps = compare_capabilities(state);
+                if let Some(folded) = immediate_constants.compare_immediate(operation, caps, false)
+                {
+                    let (_, register, _, actual_type) = state
+                        .resolve(folded.operand)
+                        .ok_or(SelectedInstructionError::custody())?;
+                    if folded.folded_constant.is_none() {
+                        let (_, _, _, constant_type) = state
+                            .resolve(folded.constant)
+                            .ok_or(SelectedInstructionError::custody())?;
+                        if constant_type != operand_type {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                    }
+                    if actual_type != operand_type || operand_type != right_operand_type {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                    let signed = comparison_signedness(operand_type, predicate)
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                    let rewrite_le_to_lt = prefer_less_than_flags
+                        && predicate == LegalizedScalarComparison::LessOrEqual
+                        && folded.operand == left
+                        && matches!(
+                            operand_type,
+                            semantic_vocabulary::ClosedScalarType::Integer(_)
+                        )
+                        && folded.immediate < 4095
+                        && caps.compare_i64_immediate;
+                    let (effective_predicate, effective_immediate) = if rewrite_le_to_lt {
+                        (LegalizedScalarComparison::LessThan, folded.immediate + 1)
+                    } else {
+                        (predicate, folded.immediate)
+                    };
+                    let (kind, key) = if effective_immediate == 0 {
+                        (
+                            SelectedInstructionKind::CompareI64Zero,
+                            state.constraints.keys.compare_i64_zero,
+                        )
+                    } else {
+                        (
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(u128::from(effective_immediate)),
+                            },
+                            state.constraints.keys.compare_i64_immediate,
+                        )
+                    };
+                    (
+                        kind,
+                        key,
+                        [register, register],
+                        1usize,
+                        merged_operation_provenance(
+                            folded.folded_constant,
+                            operation,
+                            vec![left, right, result.value],
+                            Vec::new(),
+                        ),
+                        materialize_comparison(effective_predicate, signed),
+                    )
+                } else {
+                    let (_, left_register, _, left_type) = state
                         .resolve(left)
                         .ok_or(SelectedInstructionError::custody())?;
-                    if actual_left_type != operand_type {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                }
-                if !right_folded {
-                    let (_, _, _, actual_right_type) = state
+                    let (_, right_register, _, right_type) = state
                         .resolve(right)
                         .ok_or(SelectedInstructionError::custody())?;
-                    if actual_right_type != right_operand_type {
+                    if left_type != operand_type || right_type != right_operand_type {
                         return Err(SelectedInstructionError::custody());
                     }
-                }
-                let output = state.register(
-                    result.value,
-                    result.definition_site,
-                    semantic_vocabulary::ClosedScalarType::Boolean,
-                )?;
-                state.emit_materialize_i64(
-                    IntegerValue::Unsigned(u128::from(folded.result)),
-                    output,
-                    merged_operation_provenance(
-                        folded.folded_constant,
-                        operation,
-                        vec![left, right, result.value],
-                        Vec::new(),
-                    ),
-                )?;
-                return Ok(output);
-            }
-            if let Some(folded) =
-                immediate_constants.compare_immediate(operation, compare_capabilities(state), false)
-            {
-                let (_, register, _, actual_type) = state
-                    .resolve(folded.operand)
-                    .ok_or(SelectedInstructionError::custody())?;
-                if folded.folded_constant.is_none() {
-                    let (_, _, _, constant_type) = state
-                        .resolve(folded.constant)
-                        .ok_or(SelectedInstructionError::custody())?;
-                    if constant_type != operand_type {
-                        return Err(SelectedInstructionError::custody());
+                    if left_type != right_type {
+                        return mixed_integer(
+                            operation,
+                            state,
+                            left_register,
+                            right_register,
+                            left_type,
+                            right_type,
+                            predicate,
+                        );
                     }
+                    let signed = comparison_signedness(operand_type, predicate)
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                    let materialize = materialize_comparison(predicate, signed);
+                    (
+                        SelectedInstructionKind::CompareI64,
+                        state.constraints.keys.compare_i64,
+                        [left_register, right_register],
+                        2usize,
+                        operation_provenance(operation, vec![left, right, result.value]),
+                        materialize,
+                    )
                 }
-                if actual_type != operand_type || operand_type != right_operand_type {
+            }
+            LegalizedScalarInstructionKind::BooleanNot { operand } => {
+                let (_, input, _, carrier) = state
+                    .resolve(operand)
+                    .ok_or(SelectedInstructionError::custody())?;
+                if carrier != semantic_vocabulary::ClosedScalarType::Boolean {
                     return Err(SelectedInstructionError::custody());
                 }
-                let signed = comparison_signedness(operand_type, predicate)
-                    .ok_or_else(SelectedInstructionError::custody)?;
-                let rewrite_le_to_lt = prefer_less_than_flags
-                    && predicate == LegalizedScalarComparison::LessOrEqual
-                    && folded.operand == left
-                    && matches!(
-                        operand_type,
-                        semantic_vocabulary::ClosedScalarType::Integer(_)
-                    )
-                    && folded.immediate < 4095
-                    && compare_capabilities(state).compare_i64_immediate;
-                let (effective_predicate, effective_immediate) = if rewrite_le_to_lt {
-                    (LegalizedScalarComparison::LessThan, folded.immediate + 1)
-                } else {
-                    (predicate, folded.immediate)
-                };
-                let (kind, key) = if effective_immediate == 0 {
-                    (
-                        SelectedInstructionKind::CompareI64Zero,
-                        state.constraints.keys.compare_i64_zero,
-                    )
-                } else {
-                    (
-                        SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(u128::from(effective_immediate)),
-                        },
-                        state.constraints.keys.compare_i64_immediate,
-                    )
-                };
                 (
-                    kind,
-                    key,
-                    vec![register],
-                    merged_operation_provenance(
-                        folded.folded_constant,
-                        operation,
-                        vec![left, right, result.value],
-                        Vec::new(),
-                    ),
-                    materialize_comparison(effective_predicate, signed),
-                )
-            } else {
-                let (_, left_register, _, left_type) = state
-                    .resolve(left)
-                    .ok_or(SelectedInstructionError::custody())?;
-                let (_, right_register, _, right_type) = state
-                    .resolve(right)
-                    .ok_or(SelectedInstructionError::custody())?;
-                if left_type != operand_type || right_type != right_operand_type {
-                    return Err(SelectedInstructionError::custody());
-                }
-                if left_type != right_type {
-                    return mixed_integer(
-                        operation,
-                        state,
-                        left_register,
-                        right_register,
-                        left_type,
-                        right_type,
-                        predicate,
-                    );
-                }
-                let signed = comparison_signedness(operand_type, predicate)
-                    .ok_or_else(SelectedInstructionError::custody)?;
-                let materialize = materialize_comparison(predicate, signed);
-                (
-                    SelectedInstructionKind::CompareI64,
-                    state.constraints.keys.compare_i64,
-                    vec![left_register, right_register],
-                    operation_provenance(operation, vec![left, right, result.value]),
-                    materialize,
+                    SelectedInstructionKind::CompareI64Zero,
+                    state.constraints.keys.compare_i64_zero,
+                    [input, input],
+                    1usize,
+                    operation_provenance(operation, vec![operand, result.value]),
+                    SelectedInstructionKind::MaterializeBooleanEqual,
                 )
             }
-        }
-        LegalizedScalarInstructionKind::BooleanNot { operand } => {
-            let (_, input, _, carrier) = state
-                .resolve(operand)
-                .ok_or(SelectedInstructionError::custody())?;
-            if carrier != semantic_vocabulary::ClosedScalarType::Boolean {
-                return Err(SelectedInstructionError::custody());
-            }
-            (
-                SelectedInstructionKind::CompareI64Zero,
-                state.constraints.keys.compare_i64_zero,
-                vec![input],
-                operation_provenance(operation, vec![operand, result.value]),
-                SelectedInstructionKind::MaterializeBooleanEqual,
-            )
-        }
-        _ => return Err(SelectedInstructionError::custody()),
-    };
-    state.emit(comparison, comparison_key, &operands, provenance)?;
+            _ => return Err(SelectedInstructionError::custody()),
+        };
+    state.emit(
+        comparison,
+        comparison_key,
+        &operands[..operand_len],
+        provenance,
+    )?;
     let output = state.register(
         result.value,
         result.definition_site,
