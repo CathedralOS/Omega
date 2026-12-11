@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+use std::hash::BuildHasher;
 
+use arena::BuildIndexHasher;
 use mathematical_kernel::arithmetic::bin_int_literal;
 use mathematical_kernel::arithmetic::bin_pos_literal;
 use numerics::float_projection::FloatProjectionContractIdentity;
@@ -15,14 +17,14 @@ use semantic_vocabulary::{
 use super::equality::Equation;
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum RawOperand {
     Format(IeeeFloatFormat),
     Meaning(usize),
     Integer(ScalarTerm),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum RawValue {
     Literal(IeeeFloatValue),
     Projection(ScalarTerm, FloatProjectionContractIdentity),
@@ -46,7 +48,7 @@ impl RawValue {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct CanonAppKey {
     contract: FloatSemanticContractIdentity,
     format: IeeeFloatFormat,
@@ -87,13 +89,20 @@ struct ProofEdge {
 struct FloatMeaningEGraph {
     values: Vec<RawValue>,
     terms: Vec<TermHandle>,
-    raw_index: BTreeMap<RawValue, usize>,
+    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
+    /// keyed by `self.values[id]`. Replaces `BTreeMap<RawValue, usize>` with
+    /// zero duplicate key storage.
+    raw_buckets: Vec<u32>,
     parents: Vec<usize>,
     sizes: Vec<usize>,
     users: Vec<Vec<usize>>,
     literals: Vec<Option<(IeeeFloatValue, usize)>>,
     represented: Vec<bool>,
-    keys: BTreeMap<CanonAppKey, usize>,
+    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
+    /// keyed by `self.active_keys[id]`. Replaces `BTreeMap<CanonAppKey, usize>`
+    /// with zero duplicate key storage and backward-shift deletion.
+    key_buckets: Vec<u32>,
+    key_count: usize,
     active_keys: Vec<Option<CanonAppKey>>,
     pending: VecDeque<usize>,
     queued: Vec<bool>,
@@ -119,13 +128,14 @@ impl FloatMeaningEGraph {
         Ok(Self {
             values: Vec::new(),
             terms: Vec::new(),
-            raw_index: BTreeMap::new(),
+            raw_buckets: Vec::new(),
             parents: Vec::new(),
             sizes: Vec::new(),
             users: Vec::new(),
             literals: Vec::new(),
             represented: Vec::new(),
-            keys: BTreeMap::new(),
+            key_buckets: Vec::new(),
+            key_count: 0,
             active_keys: Vec::new(),
             pending: VecDeque::new(),
             queued: Vec::new(),
@@ -221,12 +231,157 @@ impl FloatMeaningEGraph {
         }
     }
 
+    #[inline]
+    fn hash_raw(value: &RawValue) -> usize {
+        BuildIndexHasher.hash_one(value) as usize
+    }
+
+    #[inline]
+    fn hash_key(key: &CanonAppKey) -> usize {
+        BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn find_raw(&self, value: &RawValue) -> Option<usize> {
+        if self.raw_buckets.is_empty() {
+            return None;
+        }
+        let mask = self.raw_buckets.len() - 1;
+        let mut slot = Self::hash_raw(value) & mask;
+        loop {
+            let stored = self.raw_buckets[slot];
+            if stored == 0 {
+                return None;
+            }
+            let id = (stored - 1) as usize;
+            if self.values[id] == *value {
+                return Some(id);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert_raw_index(&mut self, id: usize) {
+        if self.raw_buckets.is_empty() {
+            self.raw_buckets = vec![0u32; 32];
+        } else if self.values.len() * 4 >= self.raw_buckets.len() * 3 {
+            let next_cap = self.raw_buckets.len() * 2;
+            let mut buckets = vec![0u32; next_cap];
+            let mask = next_cap - 1;
+            for (existing_id, val) in self.values.iter().enumerate() {
+                let mut slot = Self::hash_raw(val) & mask;
+                while buckets[slot] != 0 {
+                    slot = (slot + 1) & mask;
+                }
+                buckets[slot] = (existing_id + 1) as u32;
+            }
+            self.raw_buckets = buckets;
+            return;
+        }
+        let mask = self.raw_buckets.len() - 1;
+        let mut slot = Self::hash_raw(&self.values[id]) & mask;
+        while self.raw_buckets[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        self.raw_buckets[slot] = (id + 1) as u32;
+    }
+
+    fn rehash_keys(&mut self, next_cap: usize) {
+        let mut buckets = vec![0u32; next_cap];
+        let mask = next_cap - 1;
+        for &stored in &self.key_buckets {
+            if stored == 0 {
+                continue;
+            }
+            let id = (stored - 1) as usize;
+            let key = self.active_keys[id]
+                .as_ref()
+                .expect("indexed e-graph node has active key");
+            let mut slot = Self::hash_key(key) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = stored;
+        }
+        self.key_buckets = buckets;
+    }
+
+    fn insert_key_or_existing(&mut self, id: usize) -> Option<usize> {
+        if self.key_buckets.is_empty() {
+            self.key_buckets = vec![0u32; 32];
+        } else if (self.key_count + 1) * 4 >= self.key_buckets.len() * 3 {
+            let next_cap = self.key_buckets.len() * 2;
+            self.rehash_keys(next_cap);
+        }
+        let key = self.active_keys[id]
+            .as_ref()
+            .expect("inserted e-graph node has active key");
+        let mask = self.key_buckets.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            let stored = self.key_buckets[slot];
+            if stored == 0 {
+                self.key_buckets[slot] = (id + 1) as u32;
+                self.key_count += 1;
+                return None;
+            }
+            let other = (stored - 1) as usize;
+            if self.active_keys[other].as_ref() == Some(key) {
+                return Some(other);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn remove_key_if_owner(&mut self, id: usize) {
+        if self.key_buckets.is_empty() {
+            return;
+        }
+        let Some(old_key) = self.active_keys[id].as_ref() else {
+            return;
+        };
+        let mask = self.key_buckets.len() - 1;
+        let mut slot = Self::hash_key(old_key) & mask;
+        loop {
+            let stored = self.key_buckets[slot];
+            if stored == 0 {
+                return;
+            }
+            let other = (stored - 1) as usize;
+            if other == id {
+                self.key_count -= 1;
+                let mut empty = slot;
+                let mut cur = (empty + 1) & mask;
+                loop {
+                    let cur_stored = self.key_buckets[cur];
+                    if cur_stored == 0 {
+                        self.key_buckets[empty] = 0;
+                        return;
+                    }
+                    let cur_id = (cur_stored - 1) as usize;
+                    let cur_key = self.active_keys[cur_id]
+                        .as_ref()
+                        .expect("indexed e-graph node has active key");
+                    let home = Self::hash_key(cur_key) & mask;
+                    if empty.wrapping_sub(home) & mask < cur.wrapping_sub(home) & mask {
+                        self.key_buckets[empty] = cur_stored;
+                        empty = cur;
+                    }
+                    cur = (cur + 1) & mask;
+                }
+            }
+            if self.active_keys[other].as_ref() == Some(old_key) {
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
     fn intern(
         &mut self,
         denotation: &mut Denotation,
         value: RawValue,
     ) -> Result<usize, BoundedDenotationError> {
-        if let Some(&existing) = self.raw_index.get(&value) {
+        if let Some(existing) = self.find_raw(&value) {
             return Ok(existing);
         }
         let term = match &value {
@@ -280,8 +435,8 @@ impl FloatMeaningEGraph {
             RawValue::Projection(..) | RawValue::Literal(_)
         ));
         self.terms.push(term);
-        self.raw_index.insert(value.clone(), id);
         self.values.push(value);
+        self.insert_raw_index(id);
 
         match self.values[id].clone() {
             RawValue::Application { operands, .. } => {
@@ -352,17 +507,14 @@ impl FloatMeaningEGraph {
                 continue;
             };
             let key = self.canonical_app_key(contract, format, &operands);
-            if let Some(old) = self.active_keys[id].replace(key.clone())
-                && self.keys.get(&old) == Some(&id)
-            {
-                self.keys.remove(&old);
-            }
-            if let Some(&other) = self.keys.get(&key) {
-                if other != id {
+            if self.active_keys[id].as_ref() != Some(&key) {
+                self.remove_key_if_owner(id);
+                self.active_keys[id] = Some(key);
+                if let Some(other) = self.insert_key_or_existing(id)
+                    && other != id
+                {
                     self.join(id, other, MergeReason::Congruence);
                 }
-            } else {
-                self.keys.insert(key, id);
             }
 
             if contract == self.multiply_then_add

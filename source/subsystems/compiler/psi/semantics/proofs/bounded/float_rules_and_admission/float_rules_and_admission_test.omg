@@ -1,3 +1,4 @@
+use egraph_hashcons.omg as egh;
 use ieee_order_chains.omg as ioc;
 use meaning_union_and_admission.omg as mua;
 
@@ -197,4 +198,176 @@ public machine test_admission_route_and_meaning_union_find()
         _ -> false
     };
     require_true(m03);
+}
+
+machine intern_filler_leaves(
+    eg: @mutable |egh|::EGraphHashcons,
+    idx: u64,
+    limit: u64
+)
+    crashes? Trap
+    requires idx <= limit && limit <= 1000u64
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> {
+        },
+        false -> {
+            let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
+                kind: |egh|::KEY_KIND_LEAF,
+                contract: 0u32,
+                format: 64u8,
+                arg0: 1000u64 + idx,
+                arg1: 0u64
+            };
+            let res: |egh|::InternResult = |egh|::egraph_intern(eg, leaf);
+            require_true(res.ok && !res.was_existing);
+            intern_filler_leaves(eg, idx + 1u64, limit)
+        }
+    }
+}
+
+machine verify_filler_leaves(
+    eg: @|egh|::EGraphHashcons,
+    idx: u64,
+    limit: u64
+)
+    crashes? Trap
+    requires idx <= limit && limit <= 1000u64
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> {
+        },
+        false -> {
+            let leaf: |egh|::EGraphKey = |egh|::EGraphKey {
+                kind: |egh|::KEY_KIND_LEAF,
+                contract: 0u32,
+                format: 64u8,
+                arg0: 1000u64 + idx,
+                arg1: 0u64
+            };
+            require_true(|egh|::egraph_find_key(eg, leaf) != |egh|::EGRAPH_NOT_FOUND);
+            verify_filler_leaves(eg, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine test_egraph_hashcons_congruence_and_backward_shift()
+    satisfies FloatRulesAndAdmissionTests::run
+    crashes? Trap
+{
+    mutable eg: |egh|::EGraphHashcons = |egh|::egraph_hashcons_new();
+
+    // Intern leaves a, b, c, d.
+    let a: |egh|::InternResult = |egh|::egraph_intern(
+        @mutable eg,
+        |egh|::EGraphKey {
+            kind: |egh|::KEY_KIND_LEAF,
+            contract: 0u32,
+            format: 64u8,
+            arg0: 1u64,
+            arg1: 0u64
+        }
+    );
+    let b: |egh|::InternResult = |egh|::egraph_intern(
+        @mutable eg,
+        |egh|::EGraphKey {
+            kind: |egh|::KEY_KIND_LEAF,
+            contract: 0u32,
+            format: 64u8,
+            arg0: 2u64,
+            arg1: 0u64
+        }
+    );
+    let c: |egh|::InternResult = |egh|::egraph_intern(
+        @mutable eg,
+        |egh|::EGraphKey {
+            kind: |egh|::KEY_KIND_LEAF,
+            contract: 0u32,
+            format: 64u8,
+            arg0: 3u64,
+            arg1: 0u64
+        }
+    );
+    let d: |egh|::InternResult = |egh|::egraph_intern(
+        @mutable eg,
+        |egh|::EGraphKey {
+            kind: |egh|::KEY_KIND_LEAF,
+            contract: 0u32,
+            format: 64u8,
+            arg0: 4u64,
+            arg1: 0u64
+        }
+    );
+    require_true(a.ok && b.ok && c.ok && d.ok && !a.was_existing);
+
+    // Re-interning leaf a returns the exact existing ID without allocating a new node.
+    let a_dup: |egh|::InternResult = |egh|::egraph_intern(
+        @mutable eg,
+        |egh|::EGraphKey {
+            kind: |egh|::KEY_KIND_LEAF,
+            contract: 0u32,
+            format: 64u8,
+            arg0: 1u64,
+            arg1: 0u64
+        }
+    );
+    require_true(a_dup.ok && a_dup.was_existing && a_dup.id == a.id);
+
+    // Intern add(a, c), add(b, c), add(a, d).
+    let raw_ac: |egh|::EGraphKey = |egh|::EGraphKey {
+        kind: |egh|::KEY_KIND_BINARY,
+        contract: 7u32,
+        format: 64u8,
+        arg0: a.id,
+        arg1: c.id
+    };
+    let raw_bc: |egh|::EGraphKey = |egh|::EGraphKey {
+        kind: |egh|::KEY_KIND_BINARY,
+        contract: 7u32,
+        format: 64u8,
+        arg0: b.id,
+        arg1: c.id
+    };
+    let raw_ad: |egh|::EGraphKey = |egh|::EGraphKey {
+        kind: |egh|::KEY_KIND_BINARY,
+        contract: 7u32,
+        format: 64u8,
+        arg0: a.id,
+        arg1: d.id
+    };
+    let n_ac: |egh|::InternResult = |egh|::egraph_intern(@mutable eg, raw_ac);
+    let n_bc: |egh|::InternResult = |egh|::egraph_intern(@mutable eg, raw_bc);
+    let n_ad: |egh|::InternResult = |egh|::egraph_intern(@mutable eg, raw_ad);
+    require_true(n_ac.ok && n_bc.ok && n_ad.ok && n_ac.id != n_bc.id && n_ac.id != n_ad.id);
+
+    // Populate 32 more leaves so open-addressed buckets have dense colliding probe chains.
+    intern_filler_leaves(@mutable eg, 0u64, 32u64);
+
+    // Before union(a, b), repairing add(b, c) does NOT merge with add(a, c).
+    match n_bc.id < 64u64 && n_ac.id < 64u64 && n_ad.id < 64u64 && a.id < 64u64 && b.id < 64u64 {
+        true -> {
+            let r_before: |egh|::RepairResult = |egh|::egraph_repair_node(@mutable eg, n_bc.id, raw_bc);
+            require_true(!r_before.merged);
+
+            // Union a == b, then repair add(b, c): removes old key via backward-shift deletion
+            // and discovers congruence with add(a, c)!
+            |egh|::egraph_union(@mutable eg, a.id, b.id);
+            let r_after: |egh|::RepairResult = |egh|::egraph_repair_node(@mutable eg, n_bc.id, raw_bc);
+            require_true(r_after.merged && r_after.other_id == n_ac.id);
+            require_true(|egh|::egraph_root(@eg, n_bc.id) == |egh|::egraph_root(@eg, n_ac.id));
+
+            // Negative twin: add(a, d) remains in a distinct equivalence class!
+            require_true(|egh|::egraph_root(@eg, n_ad.id) != |egh|::egraph_root(@eg, n_ac.id));
+
+            // Backward-shift deletion invariant: old raw_bc key is gone, and ALL 32 filler
+            // leaves remain reachable across the hash table!
+            require_true(|egh|::egraph_find_key(@eg, raw_bc) == |egh|::EGRAPH_NOT_FOUND);
+            verify_filler_leaves(@eg, 0u64, 32u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
