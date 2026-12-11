@@ -2,11 +2,32 @@
 //! rollback recovery for `omega source rewrite`.
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const RECOVERY_DIR_NAME: &str = ".omega-rewrite-recovery";
 const MANIFEST_NAME: &str = "manifest.txt";
+const MAX_STACK_BACKUP_INDEX: usize = 999_999;
+
+fn format_backup_name_stack(backup_index: usize) -> Option<[u8; 18]> {
+    if backup_index > MAX_STACK_BACKUP_INDEX {
+        return None;
+    }
+    let mut name = *b"backup_000000.orig";
+    let mut value = backup_index;
+    for position in (7..13).rev() {
+        name[position] = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+    Some(name)
+}
+
+fn read_file_into(path: &Path, buffer: &mut Vec<u8>) -> std::io::Result<()> {
+    buffer.clear();
+    let mut file = File::open(path)?;
+    file.read_to_end(buffer)?;
+    Ok(())
+}
 
 /// One file participating in a logical rewrite commit.
 #[derive(Debug, Clone)]
@@ -82,6 +103,8 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
         )
     })?;
     let mut restored = 0usize;
+    let mut backup_path = dir.clone();
+    let mut original_bytes = Vec::new();
     for line in manifest.lines() {
         if line.is_empty() {
             continue;
@@ -92,14 +115,16 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
                 manifest_path.display()
             ));
         };
-        let backup = dir.join(backup_name);
-        let original = fs::read(&backup).map_err(|error| {
-            format!(
+        backup_path.push(backup_name);
+        let read_result = read_file_into(&backup_path, &mut original_bytes);
+        if let Err(error) = read_result {
+            return Err(format!(
                 "cannot read rewrite recovery backup {}: {error}",
-                backup.display()
-            )
-        })?;
-        write_and_sync(Path::new(target_path), &original)?;
+                backup_path.display()
+            ));
+        }
+        backup_path.pop();
+        write_and_sync(Path::new(target_path), &original_bytes)?;
         restored += 1;
     }
     fs::remove_dir_all(&dir).map_err(|error| {
@@ -134,15 +159,16 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
     // before creating the recovery journal on disk.
     let mut validated_target_paths = Vec::with_capacity(commits.len());
     let mut manifest_byte_capacity = 0usize;
+    let mut current_bytes = Vec::new();
     for file_edit in commits {
         let target_path_text = validate_manifest_target_path(&file_edit.path)?;
-        let current = fs::read(&file_edit.path).map_err(|error| {
+        read_file_into(&file_edit.path, &mut current_bytes).map_err(|error| {
             format!(
                 "cannot verify current contents of {} before rewrite commit: {error}",
                 file_edit.path.display()
             )
         })?;
-        if current != file_edit.original_bytes {
+        if current_bytes != file_edit.original_bytes {
             return Err(format!(
                 "concurrent edit detected in {}; refusing to overwrite modified file",
                 file_edit.path.display()
@@ -164,23 +190,36 @@ pub fn commit_file_edits(root_dir: &Path, commits: &[FileRewriteCommit]) -> Resu
 
     // Persist backups and manifest durably before modifying any original file.
     let mut manifest = String::with_capacity(manifest_byte_capacity);
+    let mut backup_path = journal_dir.clone();
+    let mut fallback_name = String::new();
     for (backup_index, (file_edit, target_path_text)) in commits
         .iter()
         .zip(validated_target_paths.iter())
         .enumerate()
     {
-        let backup_name = format!("backup_{backup_index:06}.orig");
-        let backup_path = journal_dir.join(&backup_name);
+        let stack_name = format_backup_name_stack(backup_index);
+        let backup_name: &str = match &stack_name {
+            Some(bytes) => std::str::from_utf8(bytes).expect("ASCII backup name"),
+            None => {
+                fallback_name.clear();
+                use std::fmt::Write as _;
+                let _ = write!(&mut fallback_name, "backup_{backup_index:06}.orig");
+                fallback_name.as_str()
+            }
+        };
+        backup_path.push(backup_name);
         if let Err(error) = write_and_sync(&backup_path, &file_edit.original_bytes) {
             let _ = fs::remove_dir_all(&journal_dir);
             return Err(error);
         }
-        manifest.push_str(&backup_name);
+        backup_path.pop();
+        manifest.push_str(backup_name);
         manifest.push('\t');
         manifest.push_str(target_path_text);
         manifest.push('\n');
     }
-    if let Err(error) = write_and_sync(&journal_dir.join(MANIFEST_NAME), manifest.as_bytes()) {
+    backup_path.push(MANIFEST_NAME);
+    if let Err(error) = write_and_sync(&backup_path, manifest.as_bytes()) {
         let _ = fs::remove_dir_all(&journal_dir);
         return Err(error);
     }

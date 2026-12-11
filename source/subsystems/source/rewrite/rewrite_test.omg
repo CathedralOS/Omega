@@ -169,6 +169,25 @@ public machine test_rewrite_rule_name_lookup(
     require_true(|rules|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
     require_true(!|rules|::rewrite_rule_is_valid(|rules|::RULE_UNKNOWN));
     require_true(workspace.edits.edit_count == 0u64);
+
+    // Round-trip rule names and verify descriptions + roster help formatting.
+    let call_name_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_name(|rules|::RULE_REDUNDANT_CALL_MARKERS, @mutable workspace.output[..], 0u64);
+    require_true(call_name_res.ok && call_name_res.written_length == 22u64);
+    require_true(|rules|::rewrite_rule_from_name(@workspace.output[0u64..22u64]) == |rules|::RULE_REDUNDANT_CALL_MARKERS);
+    require_true(!|rules|::write_rewrite_rule_name(|rules|::RULE_UNKNOWN, @mutable workspace.output[..], 0u64).ok);
+
+    let inv_desc_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_description(|rules|::RULE_REDUNDANT_INVOKES, @mutable workspace.output[..], 0u64);
+    require_true(inv_desc_res.ok && inv_desc_res.written_length == 54u64);
+    require_true(!|rules|::write_rewrite_rule_description(|rules|::RULE_UNKNOWN, @mutable workspace.output[..], 0u64).ok);
+
+    let roster_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_roster_help(@mutable workspace.output[..]);
+    require_true(roster_res.ok && roster_res.written_length > 200u64);
+    let expected_prefix: [u8; 42] = "Registered rules:\n  redundant-call-markers";
+    require_true(slice_bytes_equal(@workspace.output[0u64..42u64], @expected_prefix[..]));
+
+    // Too-small buffer refuses roster formatting cleanly.
+    mutable tiny: [u8; 16];
+    require_true(!|rules|::write_rewrite_rule_roster_help(@mutable tiny[..]).ok);
 }
 
 public machine test_rewrite_terminates_multiline_and_inline_with_comments(

@@ -10,10 +10,150 @@ public const RULE_REDUNDANT_EFFECT_CLAUSES: u8 = 2u8;
 public const RULE_REDUNDANT_INVOKES: u8 = 3u8;
 public const RULE_UNKNOWN: u8 = 255u8;
 
+public const RULE_COUNT: u64 = 4u64;
+
 const NAME_REDUNDANT_CALL_MARKERS: [u8; 22] = "redundant-call-markers";
 const NAME_REDUNDANT_TERMINATES: [u8; 20] = "redundant-terminates";
 const NAME_REDUNDANT_EFFECT_CLAUSES: [u8; 24] = "redundant-effect-clauses";
 const NAME_REDUNDANT_INVOKES: [u8; 17] = "redundant-invokes";
+
+const DESC_REDUNDANT_CALL_MARKERS: [u8; 59] = "remove redundant suspends/blocks call-site acknowledgements";
+const DESC_REDUNDANT_TERMINATES: [u8; 70] = "remove unnecessary terminates? clauses on private terminating machines";
+const DESC_REDUNDANT_EFFECT_CLAUSES: [u8; 73] = "remove unnecessary crashes?/blocks?/suspends? clauses on private machines";
+const DESC_REDUNDANT_INVOKES: [u8; 54] = "remove unnecessary invokes clauses on private machines";
+
+const ROSTER_HEADER: [u8; 17] = "Registered rules:";
+const ROSTER_INDENT: [u8; 3] = "\n  ";
+const ROSTER_SEP: [u8; 3] = " - ";
+
+public data RuleWriteResult [copy] {
+    ok: bool;
+    written_length: u64;
+}
+
+machine copy_rule_bytes(
+    source: @[u8],
+    output: @mutable [u8],
+    offset: u64
+) -> RuleWriteResult
+    requires offset <= output.length
+    ensures result.written_length <= output.length
+    reaches none
+{
+    transition source.length <= output.length - offset {
+        false -> RuleWriteResult { ok: false, written_length: offset },
+        true -> copy_at(source, output, offset, 0u64)
+    }
+
+    machine copy_at(
+        source: @[u8],
+        output: @mutable [u8],
+        offset: u64,
+        byte_index: u64
+    ) -> RuleWriteResult
+        requires offset <= output.length && byte_index <= source.length
+        ensures result.written_length <= output.length
+        reaches none
+        terminates by source.length - byte_index
+    {
+        transition byte_index < source.length && offset < output.length {
+            true -> {
+                output[offset] = source[byte_index];
+                copy_at(source, output, offset + 1u64, byte_index + 1u64)
+            },
+            _ -> RuleWriteResult { ok: byte_index == source.length, written_length: offset }
+        }
+    }
+}
+
+public machine write_rewrite_rule_name(
+    rule: u8,
+    output: @mutable [u8],
+    offset: u64
+) -> RuleWriteResult
+    requires offset <= output.length
+    ensures result.written_length <= output.length
+    reaches none
+{
+    match rule {
+        0u8 -> copy_rule_bytes(@NAME_REDUNDANT_CALL_MARKERS[..], output, offset),
+        1u8 -> copy_rule_bytes(@NAME_REDUNDANT_TERMINATES[..], output, offset),
+        2u8 -> copy_rule_bytes(@NAME_REDUNDANT_EFFECT_CLAUSES[..], output, offset),
+        3u8 -> copy_rule_bytes(@NAME_REDUNDANT_INVOKES[..], output, offset),
+        _ -> RuleWriteResult { ok: false, written_length: offset }
+    }
+}
+
+public machine write_rewrite_rule_description(
+    rule: u8,
+    output: @mutable [u8],
+    offset: u64
+) -> RuleWriteResult
+    requires offset <= output.length
+    ensures result.written_length <= output.length
+    reaches none
+{
+    match rule {
+        0u8 -> copy_rule_bytes(@DESC_REDUNDANT_CALL_MARKERS[..], output, offset),
+        1u8 -> copy_rule_bytes(@DESC_REDUNDANT_TERMINATES[..], output, offset),
+        2u8 -> copy_rule_bytes(@DESC_REDUNDANT_EFFECT_CLAUSES[..], output, offset),
+        3u8 -> copy_rule_bytes(@DESC_REDUNDANT_INVOKES[..], output, offset),
+        _ -> RuleWriteResult { ok: false, written_length: offset }
+    }
+}
+
+public machine write_rewrite_rule_roster_help(
+    output: @mutable [u8]
+) -> RuleWriteResult
+    ensures result.written_length <= output.length
+    reaches none
+{
+    let header_res: RuleWriteResult = copy_rule_bytes(@ROSTER_HEADER[..], output, 0u64);
+    transition !header_res.ok {
+        true -> header_res,
+        _ -> append_rule(output, header_res.written_length, 0u8)
+    }
+
+    machine append_rule(
+        output: @mutable [u8],
+        offset: u64,
+        rule_index: u8
+    ) -> RuleWriteResult
+        requires offset <= output.length && rule_index <= 4u8
+        ensures result.written_length <= output.length
+        reaches none
+        terminates by 4u8 - rule_index
+    {
+        transition rule_index < 4u8 {
+            true -> {
+                let indent_res: RuleWriteResult = copy_rule_bytes(@ROSTER_INDENT[..], output, offset);
+                transition !indent_res.ok {
+                    true -> indent_res,
+                    _ -> {
+                        let name_res: RuleWriteResult = write_rewrite_rule_name(rule_index, output, indent_res.written_length);
+                        transition !name_res.ok {
+                            true -> name_res,
+                            _ -> {
+                                let sep_res: RuleWriteResult = copy_rule_bytes(@ROSTER_SEP[..], output, name_res.written_length);
+                                transition !sep_res.ok {
+                                    true -> sep_res,
+                                    _ -> {
+                                        let desc_res: RuleWriteResult = write_rewrite_rule_description(rule_index, output, sep_res.written_length);
+                                        transition !desc_res.ok {
+                                            true -> desc_res,
+                                            _ -> append_rule(output, desc_res.written_length, rule_index + 1u8)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> RuleWriteResult { ok: true, written_length: offset }
+        }
+    }
+}
 
 machine rule_bytes_equal(
     left: @[u8],
