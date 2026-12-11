@@ -112,32 +112,28 @@ machine key_lt(
 // Binary search lower bound matching BTreeMap::range(prefix..).
 machine lower_bound_referent_loop(
     keys: [ReferentKey; 8],
+    count: u64,
     lo: u64,
-    hi: u64,
-    remaining: u64,
+    span: u64,
     target: ReferentKey
 ) -> u64
-    requires hi <= MAX_REFERENTS && lo <= hi
-    terminates by remaining
+    requires count <= MAX_REFERENTS
+    requires lo <= count
+    requires span <= count - lo
+    terminates by span
 {
-    transition (lo == hi) {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition (key_lt(keys[mid], target)) {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lo {
+                false -> lo,
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
-                    let next_rem: u64 = hi - next_lo;
-                    transition (next_rem < remaining) {
-                        true -> lower_bound_referent_loop(keys, next_lo, hi, next_rem, target),
-                        false -> lo
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = mid - lo;
-                    transition (next_rem < remaining) {
-                        true -> lower_bound_referent_loop(keys, lo, mid, next_rem, target),
-                        false -> lo
+                    let mid: u64 = lo + half;
+                    match key_lt(keys[mid], target) {
+                        true -> lower_bound_referent_loop(keys, count, mid + 1u64, span_minus_one - half, target),
+                        false -> lower_bound_referent_loop(keys, count, lo, half, target)
                     }
                 }
             }
@@ -177,7 +173,7 @@ public machine count_resident_referents(
     transition (key_count == 0u64) {
         true -> 0u64,
         false -> {
-            let start: u64 = lower_bound_referent_loop(sorted_keys, 0u64, key_count, key_count, carrier_prefix);
+            let start: u64 = lower_bound_referent_loop(sorted_keys, key_count, 0u64, key_count, carrier_prefix);
             transition (start > key_count) {
                 true -> 0u64,
                 false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)

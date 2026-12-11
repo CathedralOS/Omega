@@ -72,33 +72,29 @@ public machine paths_equal(
 // Binary search for first index where `rows[i].opaque_identity >= target_id`.
 machine lower_bound_identity_loop(
     rows: @[HostAtomRow],
+    count: u64,
     lo: u64,
-    hi: u64,
-    remaining: u64,
+    span: u64,
     target_id: u64
 ) -> u64
-    requires lo <= hi && hi <= rows.length
-    ensures result <= hi
-    terminates by remaining
+    requires count <= rows.length
+    requires lo <= count
+    requires span <= count - lo
+    ensures result <= count
+    terminates by span
 {
-    transition (lo >= hi) {
+    match span == 0u64 {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition (rows[mid].opaque_identity < target_id) {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lo {
+                false -> lo,
                 true -> {
-                    let next_lo: u64 = mid + 1u64;
-                    let next_rem: u64 = hi - next_lo;
-                    transition (next_rem < remaining) {
-                        true -> lower_bound_identity_loop(rows, next_lo, hi, next_rem, target_id),
-                        false -> lo
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = mid - lo;
-                    transition (next_rem < remaining) {
-                        true -> lower_bound_identity_loop(rows, lo, mid, next_rem, target_id),
-                        false -> lo
+                    let mid: u64 = lo + half;
+                    match rows[mid].opaque_identity < target_id {
+                        true -> lower_bound_identity_loop(rows, count, mid + 1u64, span_minus_one - half, target_id),
+                        false -> lower_bound_identity_loop(rows, count, lo, half, target_id)
                     }
                 }
             }
@@ -157,7 +153,7 @@ public machine require_guest_storage_mutation(
     transition (lent_len == 0u64) {
         true -> SS_OK,
         false -> {
-            let start: u64 = lower_bound_identity_loop(lent, 0u64, lent_len, lent_len, changed_id);
+            let start: u64 = lower_bound_identity_loop(lent, lent_len, 0u64, lent_len, changed_id);
             check_lent_overlap_loop(lent, lent_len, start, changed_id, changed_len, changed_seg0, changed_seg1)
         }
     }
@@ -229,7 +225,7 @@ public machine invalidate_host_atoms(
     transition (atom_len == 0u64) {
         true -> 0u64,
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, changed_id);
+            let start: u64 = lower_bound_identity_loop(atoms, atom_len, 0u64, atom_len, changed_id);
             invalidate_atoms_loop(atoms, atom_len, start, changed_id, changed_len, changed_seg0, changed_seg1, 0u64)
         }
     }
@@ -330,7 +326,7 @@ public machine export_host_atom(
                 new_path_len: val_len
             },
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, val_id);
+            let start: u64 = lower_bound_identity_loop(atoms, atom_len, 0u64, atom_len, val_id);
             export_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1, false)
         }
     }
@@ -399,7 +395,7 @@ public machine forward_host_atom(
                 new_path_len: val_len
             },
         false -> {
-            let start: u64 = lower_bound_identity_loop(atoms, 0u64, atom_len, atom_len, val_id);
+            let start: u64 = lower_bound_identity_loop(atoms, atom_len, 0u64, atom_len, val_id);
             forward_atom_scan_loop(atoms, atom_len, start, val_id, val_len, val_seg0, val_seg1)
         }
     }

@@ -137,38 +137,33 @@ public machine is_power_of_two_u64(
 // Binary search in strictly ascending live claim IDs (mirrors our O(log N) Rust optimization).
 machine claim_bsearch_loop(
     live: @[ActivationClaim],
+    count: u64,
     lo: u64,
-    hi: u64,
-    remaining: u64,
+    span: u64,
     target: u64
 ) -> ClaimLookupResult
-    requires lo <= hi && hi <= live.length
-    terminates by remaining
+    requires count <= live.length
+    requires lo <= count
+    requires span <= count - lo
+    terminates by span
 {
-    transition (lo >= hi) {
+    match span == 0u64 {
         true -> ClaimLookupResult { found: false, index: lo },
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let mid_id: u64 = live[mid].id;
-            transition (mid_id == target) {
-                true -> ClaimLookupResult { found: true, index: mid },
-                false -> {
-                    transition (mid_id < target) {
-                        true -> {
-                            let next_lo: u64 = mid + 1u64;
-                            let next_rem: u64 = hi - next_lo;
-                            transition (next_rem < remaining) {
-                                true -> claim_bsearch_loop(live, next_lo, hi, next_rem, target),
-                                false -> ClaimLookupResult { found: false, index: lo }
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lo {
+                false -> ClaimLookupResult { found: false, index: lo },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u64 = live[mid].id;
+                    match mid_id == target {
+                        true -> ClaimLookupResult { found: true, index: mid },
+                        false ->
+                            match mid_id < target {
+                                true -> claim_bsearch_loop(live, count, mid + 1u64, span_minus_one - half, target),
+                                false -> claim_bsearch_loop(live, count, lo, half, target)
                             }
-                        },
-                        false -> {
-                            let next_rem: u64 = mid - lo;
-                            transition (next_rem < remaining) {
-                                true -> claim_bsearch_loop(live, lo, mid, next_rem, target),
-                                false -> ClaimLookupResult { found: false, index: lo }
-                            }
-                        }
                     }
                 }
             }
@@ -183,7 +178,7 @@ public machine ledger_find_claim(
 ) -> ClaimLookupResult
     requires live_len <= live.length
 {
-    claim_bsearch_loop(live, 0u64, live_len, live_len, id)
+    claim_bsearch_loop(live, live_len, 0u64, live_len, id)
 }
 
 // Mirrors `ActivationClaimLedger::establish`.
