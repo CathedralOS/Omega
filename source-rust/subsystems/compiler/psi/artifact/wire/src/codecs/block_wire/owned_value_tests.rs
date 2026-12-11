@@ -147,6 +147,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(MinI16x8),
         binary(CmpGtI16x8),
         binary(BitAndI16x8),
+        binary(BitAndI32x8),
+        binary(PermuteVarI32x8),
         binary(BitAndNotI16x8),
         binary(AbsDiffI16x8),
         binary(WrappingMulI16x8),

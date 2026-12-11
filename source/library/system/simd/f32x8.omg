@@ -425,7 +425,10 @@ public machine gather(
     }
 }
 
-machine gather_lane(source: @[f32], index: u64) -> f32 {
+machine gather_lane(
+    source: @[f32],
+    index: u64
+) -> f32 {
     transition index < source.length {
         true -> (source[index]),
         false -> (0.0f32)
