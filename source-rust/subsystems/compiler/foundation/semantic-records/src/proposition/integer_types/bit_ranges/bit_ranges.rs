@@ -54,18 +54,22 @@ impl IntegerType {
         right: (IntegerValue, IntegerValue),
         transfer: impl FnOnce(KnownBits, KnownBits) -> KnownBits,
     ) -> Option<(IntegerValue, IntegerValue)> {
-        let bits = transfer(
+        let known_bits = transfer(
             self.interval_known_bits(left)?,
             self.interval_known_bits(right)?,
         );
         let sign_bit = 1_u128 << (self.bits()? - 1);
-        let mut low = bits.ones;
-        let mut high = self.bit_range_mask()? & !bits.zeros;
-        if self.sign == IntegerSign::Signed && (bits.ones | bits.zeros) & sign_bit == 0 {
-            low |= sign_bit;
-            high &= !sign_bit;
+        let mut lower_bound_bits = known_bits.ones;
+        let mut upper_bound_bits = self.bit_range_mask()? & !known_bits.zeros;
+        if self.sign == IntegerSign::Signed && (known_bits.ones | known_bits.zeros) & sign_bit == 0
+        {
+            lower_bound_bits |= sign_bit;
+            upper_bound_bits &= !sign_bit;
         }
-        Some((self.bit_range_value(low)?, self.bit_range_value(high)?))
+        Some((
+            self.bit_range_value(lower_bound_bits)?,
+            self.bit_range_value(upper_bound_bits)?,
+        ))
     }
 
     fn interval_known_bits(self, (low, high): (IntegerValue, IntegerValue)) -> Option<KnownBits> {
@@ -82,18 +86,18 @@ impl IntegerType {
             return Some(KnownBits { ones: 0, zeros: 0 });
         }
         let mask = self.bit_range_mask()?;
-        let low = bits(low) & mask;
-        let difference = low ^ (bits(high) & mask);
+        let lower_bound_bits = bits(low) & mask;
+        let difference = lower_bound_bits ^ (bits(high) & mask);
         let variable_width = u128::BITS - difference.leading_zeros();
-        let variable = match variable_width {
+        let variable_mask = match variable_width {
             0 => 0,
             128 => u128::MAX,
             width => (1_u128 << width) - 1,
         };
-        let fixed = mask & !variable;
+        let fixed_mask = mask & !variable_mask;
         Some(KnownBits {
-            ones: low & fixed,
-            zeros: !low & fixed,
+            ones: lower_bound_bits & fixed_mask,
+            zeros: !lower_bound_bits & fixed_mask,
         })
     }
 
