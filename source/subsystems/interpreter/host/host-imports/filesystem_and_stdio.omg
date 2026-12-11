@@ -1,0 +1,443 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/filesystem.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/io/windows_stdio.rs
+//
+// Isolated guest filesystem descriptor table with lowest-slot reuse, uncertain-close
+// tombstones, modeled standard-stream guarding, O_CREAT-without-mode rejection,
+// path-argument bitmask NUL validation, and Windows standard-stream sentinel routing.
+
+public const DESCRIPTOR_SLOT_EMPTY: u8 = 0u8;
+public const DESCRIPTOR_SLOT_OPEN: u8 = 1u8;
+public const DESCRIPTOR_SLOT_UNCERTAIN: u8 = 2u8;
+
+public const FIRST_GUEST_DESCRIPTOR: i64 = 3i64;
+public const DARWIN_AT_FDCWD: i64 = -2i64;
+public const DARWIN_O_CREAT_FLAG: i64 = 512i64;
+public const MAX_SLOT_INDEX: u64 = 2147483644u64;
+
+public const DESCRIPTOR_RESOLVE_OK: u8 = 0u8;
+public const DESCRIPTOR_RESOLVE_STANDARD_STREAM_FORBIDDEN: u8 = 1u8;
+public const DESCRIPTOR_RESOLVE_UNCERTAIN: u8 = 2u8;
+
+public const WINDOWS_STD_INPUT_HANDLE: i64 = -10i64;
+public const WINDOWS_STD_OUTPUT_HANDLE: i64 = -11i64;
+public const WINDOWS_STD_ERROR_HANDLE: i64 = -12i64;
+
+public const SENTINEL_HANDLE_STDIN: i64 = 100i64;
+public const SENTINEL_HANDLE_STDOUT: i64 = 101i64;
+public const SENTINEL_HANDLE_STDERR: i64 = 102i64;
+
+public const WINDOWS_ERROR_NONE: u32 = 0u32;
+public const WINDOWS_ERROR_ACCESS_DENIED: u32 = 5u32;
+public const WINDOWS_ERROR_INVALID_HANDLE: u32 = 6u32;
+public const WINDOWS_ERROR_INVALID_PARAMETER: u32 = 87u32;
+public const WINDOWS_ERROR_BROKEN_PIPE: u32 = 109u32;
+
+public const WINDOWS_IO_ADMIT: u8 = 0u8;
+public const WINDOWS_IO_FAIL_INVALID_HANDLE: u8 = 1u8;
+public const WINDOWS_IO_REJECT_OVERLAPPED: u8 = 2u8;
+public const WINDOWS_IO_REJECT_LENGTH: u8 = 3u8;
+
+public const IO_ERROR_KIND_OTHER: u8 = 0u8;
+public const IO_ERROR_KIND_BROKEN_PIPE: u8 = 1u8;
+
+public const MAX_WINDOWS_TRANSFER_BYTES: u64 = 4294967295u64;
+
+public data GuestDescriptorSlot [copy] {
+    state: u8;
+    native_descriptor: i64;
+}
+
+public data GuestDescriptorTableState [copy] {
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data GuestDescriptorAcquireResult [copy] {
+    succeeded: bool;
+    guest_descriptor: i64;
+    table_state: GuestDescriptorTableState;
+}
+
+public data GuestDescriptorResolveResult [copy] {
+    status: u8;
+    native_descriptor: i64;
+}
+
+public data WindowsStandardHandleResult [copy] {
+    sentinel_handle: i64;
+    last_error: u32;
+}
+
+public data WindowsWriteRequestDecision [copy] {
+    status: u8;
+    stream_descriptor: i64;
+    last_error: u32;
+}
+
+machine acquire_guest_descriptor_scan(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    native_descriptor: i64,
+    scan_index: u64
+) -> GuestDescriptorAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    requires scan_index <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates?
+{
+    match scan_index < table_state.active_length {
+        true ->
+            match slots[scan_index].state == DESCRIPTOR_SLOT_EMPTY {
+                true ->
+                    match scan_index <= MAX_SLOT_INDEX {
+                        true -> {
+                            slots[scan_index] = GuestDescriptorSlot {
+                                state: DESCRIPTOR_SLOT_OPEN,
+                                native_descriptor: native_descriptor
+                            };
+                            GuestDescriptorAcquireResult {
+                                succeeded: true,
+                                guest_descriptor: (scan_index as i64) + FIRST_GUEST_DESCRIPTOR,
+                                table_state: GuestDescriptorTableState {
+                                    active_length: table_state.active_length,
+                                    first_free_slot: scan_index + 1u64
+                                }
+                            }
+                        },
+                        false -> GuestDescriptorAcquireResult {
+                                succeeded: false,
+                                guest_descriptor: -1i64,
+                                table_state: table_state
+                            }
+                    },
+                false -> acquire_guest_descriptor_scan(slots, table_state, native_descriptor, scan_index + 1u64)
+            },
+        false ->
+            match table_state.active_length < slots.length && table_state.active_length <= MAX_SLOT_INDEX {
+                true -> {
+                    let appended_index: u64 = table_state.active_length;
+                    slots[appended_index] = GuestDescriptorSlot {
+                        state: DESCRIPTOR_SLOT_OPEN,
+                        native_descriptor: native_descriptor
+                    };
+                    let next_length: u64 = appended_index + 1u64;
+                    GuestDescriptorAcquireResult {
+                        succeeded: true,
+                        guest_descriptor: (appended_index as i64) + FIRST_GUEST_DESCRIPTOR,
+                        table_state: GuestDescriptorTableState { active_length: next_length, first_free_slot: next_length }
+                    }
+                },
+                false -> GuestDescriptorAcquireResult {
+                        succeeded: false,
+                        guest_descriptor: -1i64,
+                        table_state: table_state
+                    }
+            }
+    }
+}
+
+public machine acquire_guest_descriptor(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    native_descriptor: i64
+) -> GuestDescriptorAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates?
+{
+    acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
+}
+
+public machine close_guest_descriptor_succeeded(
+    slots: @mutable [GuestDescriptorSlot],
+    table_state: GuestDescriptorTableState,
+    guest_descriptor: i64
+) -> GuestDescriptorTableState
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.active_length <= slots.length
+    ensures result.first_free_slot <= result.active_length
+    terminates?
+{
+    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+        true -> {
+            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+            match slot_index < table_state.active_length {
+                true -> {
+                    slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i64 };
+                    match slot_index < table_state.first_free_slot {
+                        true -> GuestDescriptorTableState {
+                                active_length: table_state.active_length,
+                                first_free_slot: slot_index
+                            },
+                        false -> table_state
+                    }
+                },
+                false -> table_state
+            }
+        },
+        false -> table_state
+    }
+}
+
+public machine mark_guest_descriptor_uncertain(
+    slots: @mutable [GuestDescriptorSlot],
+    active_length: u64,
+    guest_descriptor: i64
+)
+    requires active_length <= slots.length
+    terminates?
+{
+    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+        true -> {
+            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+            match slot_index < active_length {
+                true ->
+                    match slots[slot_index].state != DESCRIPTOR_SLOT_EMPTY {
+                        true -> {
+                            slots[slot_index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_UNCERTAIN, native_descriptor: -1i64 };
+                        },
+                        false -> {
+                        }
+                    },
+                false -> {
+                }
+            };
+        },
+        false -> {
+        }
+    };
+}
+
+public machine resolve_guest_descriptor_argument(
+    slots: @[GuestDescriptorSlot],
+    active_length: u64,
+    guest_descriptor: i64,
+    allows_current_directory: bool
+) -> GuestDescriptorResolveResult
+    requires active_length <= slots.length
+    terminates?
+{
+    match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
+        true -> GuestDescriptorResolveResult {
+                status: DESCRIPTOR_RESOLVE_STANDARD_STREAM_FORBIDDEN,
+                native_descriptor: -1i64
+            },
+        false ->
+            match allows_current_directory && guest_descriptor == DARWIN_AT_FDCWD {
+                true -> GuestDescriptorResolveResult {
+                        status: DESCRIPTOR_RESOLVE_OK,
+                        native_descriptor: DARWIN_AT_FDCWD
+                    },
+                false ->
+                    match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
+                        true -> {
+                            let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
+                            match slot_index < active_length {
+                                true -> {
+                                    let slot: GuestDescriptorSlot = slots[slot_index];
+                                    match slot.state == DESCRIPTOR_SLOT_OPEN {
+                                        true -> GuestDescriptorResolveResult {
+                                                status: DESCRIPTOR_RESOLVE_OK,
+                                                native_descriptor: slot.native_descriptor
+                                            },
+                                        false ->
+                                            match slot.state == DESCRIPTOR_SLOT_UNCERTAIN {
+                                                true -> GuestDescriptorResolveResult {
+                                                        status: DESCRIPTOR_RESOLVE_UNCERTAIN,
+                                                        native_descriptor: -1i64
+                                                    },
+                                                false -> GuestDescriptorResolveResult { status: DESCRIPTOR_RESOLVE_OK, native_descriptor: -1i64 }
+                                            }
+                                    }
+                                },
+                                false -> GuestDescriptorResolveResult { status: DESCRIPTOR_RESOLVE_OK, native_descriptor: -1i64 }
+                            }
+                        },
+                        false -> GuestDescriptorResolveResult { status: DESCRIPTOR_RESOLVE_OK, native_descriptor: -1i64 }
+                    }
+            }
+    }
+}
+
+public machine validate_open_without_mode_flags(
+    flags_value: i64
+) -> bool
+    terminates?
+{
+    (flags_value & DARWIN_O_CREAT_FLAG) == 0i64
+}
+
+public machine is_modeled_standard_stream_call(
+    is_descriptor_io: bool,
+    first_argument_descriptor: i64
+) -> bool
+    terminates?
+{
+    is_descriptor_io && first_argument_descriptor >= 0i64 && first_argument_descriptor <= 2i64
+}
+
+public machine is_path_argument_selected(
+    path_argument_mask: u64,
+    argument_index: u64
+) -> bool
+    terminates?
+{
+    match argument_index < 64u64 {
+        true -> ((path_argument_mask >> argument_index) & 1u64) != 0u64,
+        false -> false
+    }
+}
+
+machine scan_for_nul_byte_loop(
+    captured_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= captured_bytes.length
+    terminates?
+{
+    match byte_index < captured_bytes.length {
+        true ->
+            match captured_bytes[byte_index] == 0u8 {
+                true -> true,
+                false -> scan_for_nul_byte_loop(captured_bytes, byte_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+public machine validate_path_argument_terminated(
+    path_argument_mask: u64,
+    argument_index: u64,
+    captured_bytes: @[u8]
+) -> bool
+    terminates?
+{
+    match is_path_argument_selected(path_argument_mask, argument_index) {
+        true -> scan_for_nul_byte_loop(captured_bytes, 0u64),
+        false -> true
+    }
+}
+
+public machine resolve_windows_standard_handle(
+    standard_handle_code: i64
+) -> WindowsStandardHandleResult
+    terminates?
+{
+    match standard_handle_code == WINDOWS_STD_INPUT_HANDLE {
+        true -> WindowsStandardHandleResult {
+                sentinel_handle: SENTINEL_HANDLE_STDIN,
+                last_error: WINDOWS_ERROR_NONE
+            },
+        false ->
+            match standard_handle_code == WINDOWS_STD_OUTPUT_HANDLE {
+                true -> WindowsStandardHandleResult {
+                        sentinel_handle: SENTINEL_HANDLE_STDOUT,
+                        last_error: WINDOWS_ERROR_NONE
+                    },
+                false ->
+                    match standard_handle_code == WINDOWS_STD_ERROR_HANDLE {
+                        true -> WindowsStandardHandleResult {
+                                sentinel_handle: SENTINEL_HANDLE_STDERR,
+                                last_error: WINDOWS_ERROR_NONE
+                            },
+                        false -> WindowsStandardHandleResult {
+                                sentinel_handle: 0i64,
+                                last_error: WINDOWS_ERROR_INVALID_PARAMETER
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_windows_read_file_request(
+    sentinel_handle: i64,
+    overlapped_address: u64,
+    byte_count: u64
+) -> u8
+    terminates?
+{
+    match overlapped_address != 0u64 {
+        true -> WINDOWS_IO_REJECT_OVERLAPPED,
+        false ->
+            match sentinel_handle != SENTINEL_HANDLE_STDIN {
+                true -> WINDOWS_IO_FAIL_INVALID_HANDLE,
+                false ->
+                    match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                        true -> WINDOWS_IO_REJECT_LENGTH,
+                        false -> WINDOWS_IO_ADMIT
+                    }
+            }
+    }
+}
+
+public machine validate_windows_write_file_request(
+    sentinel_handle: i64,
+    overlapped_address: u64,
+    byte_count: u64
+) -> WindowsWriteRequestDecision
+    terminates?
+{
+    match overlapped_address != 0u64 {
+        true -> WindowsWriteRequestDecision {
+                status: WINDOWS_IO_REJECT_OVERLAPPED,
+                stream_descriptor: -1i64,
+                last_error: WINDOWS_ERROR_NONE
+            },
+        false ->
+            match sentinel_handle == SENTINEL_HANDLE_STDOUT {
+                true ->
+                    match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                        true -> WindowsWriteRequestDecision {
+                                status: WINDOWS_IO_REJECT_LENGTH,
+                                stream_descriptor: -1i64,
+                                last_error: WINDOWS_ERROR_NONE
+                            },
+                        false -> WindowsWriteRequestDecision {
+                                status: WINDOWS_IO_ADMIT,
+                                stream_descriptor: 1i64,
+                                last_error: WINDOWS_ERROR_NONE
+                            }
+                    },
+                false ->
+                    match sentinel_handle == SENTINEL_HANDLE_STDERR {
+                        true ->
+                            match byte_count > MAX_WINDOWS_TRANSFER_BYTES {
+                                true ->
+                                    WindowsWriteRequestDecision {
+                                        status: WINDOWS_IO_REJECT_LENGTH,
+                                        stream_descriptor: -1i64,
+                                        last_error: WINDOWS_ERROR_NONE
+                                    },
+                                false -> WindowsWriteRequestDecision {
+                                        status: WINDOWS_IO_ADMIT,
+                                        stream_descriptor: 2i64,
+                                        last_error: WINDOWS_ERROR_NONE
+                                    }
+                            },
+                        false ->
+                            WindowsWriteRequestDecision {
+                                status: WINDOWS_IO_FAIL_INVALID_HANDLE,
+                                stream_descriptor: -1i64,
+                                last_error: WINDOWS_ERROR_INVALID_HANDLE
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_windows_read_io_error(
+    error_kind: u8
+) -> u32
+    terminates?
+{
+    match error_kind == IO_ERROR_KIND_BROKEN_PIPE {
+        true -> WINDOWS_ERROR_BROKEN_PIPE,
+        false -> WINDOWS_ERROR_ACCESS_DENIED
+    }
+}

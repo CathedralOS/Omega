@@ -74,6 +74,7 @@ enum NativeDescriptor {
 #[derive(Default)]
 struct GuestDescriptorTable {
     entries: Vec<Option<NativeDescriptor>>,
+    first_free_slot: usize,
 }
 
 impl GuestDescriptorTable {
@@ -90,26 +91,36 @@ impl GuestDescriptorTable {
     }
 
     fn acquire(&mut self, native: i32) -> Result<i32, TerminalEffectRejection> {
-        if let Some(index) = self.entries.iter().position(Option::is_none) {
-            let guest = i32::try_from(index)
+        if let Some(offset) = self
+            .entries
+            .get(self.first_free_slot..)
+            .and_then(|tail| tail.iter().position(Option::is_none))
+        {
+            let slot_index = self.first_free_slot + offset;
+            let guest = i32::try_from(slot_index)
                 .ok()
-                .and_then(|offset| offset.checked_add(3))
+                .and_then(|slot_offset| slot_offset.checked_add(3))
                 .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
-            self.entries[index] = Some(NativeDescriptor::Open(native));
+            self.entries[slot_index] = Some(NativeDescriptor::Open(native));
+            self.first_free_slot = slot_index + 1;
             return Ok(guest);
         }
-        let index = self.entries.len();
-        let guest = i32::try_from(index)
+        let slot_index = self.entries.len();
+        let guest = i32::try_from(slot_index)
             .ok()
-            .and_then(|offset| offset.checked_add(3))
+            .and_then(|slot_offset| slot_offset.checked_add(3))
             .ok_or_else(|| rejection("guest filesystem descriptor namespace is exhausted"))?;
         self.entries.push(Some(NativeDescriptor::Open(native)));
+        self.first_free_slot = self.entries.len();
         Ok(guest)
     }
 
     fn close_succeeded(&mut self, guest: i32) {
-        if let Some(slot) = Self::slot_index(guest).and_then(|index| self.entries.get_mut(index)) {
+        if let Some(slot_index) = Self::slot_index(guest)
+            && let Some(slot) = self.entries.get_mut(slot_index)
+        {
             *slot = None;
+            self.first_free_slot = self.first_free_slot.min(slot_index);
         }
     }
 
@@ -123,11 +134,15 @@ impl GuestDescriptorTable {
 
     #[cfg(test)]
     fn insert_for_test(&mut self, guest: i32, state: NativeDescriptor) {
-        let index = Self::slot_index(guest).expect("test guest descriptor must be >= 3");
-        if index >= self.entries.len() {
-            self.entries.resize_with(index + 1, || None);
+        let slot_index = Self::slot_index(guest).expect("test guest descriptor must be >= 3");
+        let previous_length = self.entries.len();
+        if slot_index >= previous_length {
+            self.entries.resize_with(slot_index + 1, || None);
+            if slot_index > previous_length {
+                self.first_free_slot = self.first_free_slot.min(previous_length);
+            }
         }
-        self.entries[index] = Some(state);
+        self.entries[slot_index] = Some(state);
     }
 }
 
@@ -149,7 +164,7 @@ pub(super) struct LibcFilesystemCall {
     context: FilesystemContext,
     descriptor: DescriptorEffect,
     namespace_admission: Result<(), &'static str>,
-    paths: Vec<usize>,
+    path_argument_mask: u64,
     flags_without_mode: Option<usize>,
 }
 
@@ -654,14 +669,15 @@ impl FilesystemContext {
             if glibc_realpath(locator)? {
                 selected = Some((Some(realpath), Unsigned(64), NoDescriptor));
             }
-        } else {
-            for &(symbol, parameters, result, descriptor) in candidates {
-                if matches_platform_c_symbol(
-                    binding,
-                    symbol,
-                    &[b"/usr/lib/libSystem.B.dylib"],
-                    None,
-                )? {
+        } else if let target::ForeignLocatorCandidate::MachODylibSymbol {
+            install_name,
+            symbol,
+        } = locator.locator()
+            && install_name.as_slice() == b"/usr/lib/libSystem.B.dylib"
+            && let Some(unprefixed_symbol) = symbol.strip_prefix(b"_")
+        {
+            for &(candidate_symbol, parameters, result, descriptor) in candidates {
+                if unprefixed_symbol == candidate_symbol {
                     selected = Some((Some(parameters), result, descriptor));
                     break;
                 }
@@ -698,13 +714,13 @@ impl FilesystemContext {
             (OpenAt, _) => Some(1),
             _ => None,
         };
-        let mut structural = 0;
-        let mut paths = Vec::new();
+        let mut structural = 0usize;
+        let mut path_argument_mask = 0u64;
         for formal in parameters.into_iter().flatten() {
             match formal {
                 UnsignedArray(count, bits, access) => {
-                    if *count == 4096 && *bits == 8 && *access == SharedBorrow {
-                        paths.push(structural);
+                    if *count == 4096 && *bits == 8 && *access == SharedBorrow && structural < 64 {
+                        path_argument_mask |= 1u64 << structural;
                     }
                     structural += 1;
                 }
@@ -720,7 +736,7 @@ impl FilesystemContext {
             context: self.clone(),
             descriptor,
             namespace_admission,
-            paths,
+            path_argument_mask,
             flags_without_mode,
         })))
     }
@@ -751,22 +767,21 @@ impl FilesystemContext {
 fn glibc_realpath(
     locator: &target::NormalizedForeignLocator,
 ) -> Result<bool, TerminalRuntimeError> {
-    let target = locator.target();
-    let version: &[u8] = match target {
+    let expected_version: &[u8] = match locator.target() {
         target::TargetProfile::LinuxX64 => b"GLIBC_2.3",
         target::TargetProfile::LinuxArm64 => b"GLIBC_2.17",
         _ => return Ok(false),
     };
-    target::normalize_foreign_locator(
+    Ok(matches!(
+        locator.locator(),
         target::ForeignLocatorCandidate::ElfVersioned {
-            object: b"libc.so.6".to_vec(),
-            symbol: b"realpath".to_vec(),
-            version: version.to_vec(),
-        },
-        target,
-    )
-    .map(|offered| offered == *locator)
-    .map_err(|_| TerminalRuntimeError::InvalidProvision("glibc realpath is not a valid locator"))
+            object,
+            symbol,
+            version,
+        } if object.as_slice() == b"libc.so.6"
+            && symbol.as_slice() == b"realpath"
+            && version.as_slice() == expected_version
+    ))
 }
 
 fn matches_signature(
@@ -915,7 +930,7 @@ impl LibcFilesystemCall {
         argument: usize,
         bytes: &[u8],
     ) -> Result<(), TerminalEffectRejection> {
-        if self.paths.contains(&argument) && !bytes.contains(&0) {
+        if self.path_argument(argument) && !bytes.contains(&0) {
             return Err(rejection(
                 "native filesystem path has no terminator inside its captured window",
             ));
@@ -924,7 +939,7 @@ impl LibcFilesystemCall {
     }
 
     pub(super) fn path_argument(&self, argument: usize) -> bool {
-        self.paths.contains(&argument)
+        argument < 64 && (self.path_argument_mask & (1u64 << argument)) != 0
     }
     pub(super) fn descriptor_io(&self) -> bool {
         matches!(self.descriptor, DescriptorEffect::Io)
@@ -960,9 +975,8 @@ impl LibcFilesystemCall {
                 ));
             }
         }
-        let mut actual = arguments.to_vec();
         let (index, current_directory) = match self.descriptor {
-            DescriptorEffect::None | DescriptorEffect::Acquire => return Ok(actual),
+            DescriptorEffect::None | DescriptorEffect::Acquire => return Ok(arguments.to_vec()),
             DescriptorEffect::Use {
                 scalar,
                 current_directory,
@@ -975,7 +989,7 @@ impl LibcFilesystemCall {
         let Some(TerminalScalarValue::Integer {
             value: IntegerValue::Signed(guest),
             ..
-        }) = actual.get_mut(index)
+        }) = arguments.get(index)
         else {
             return Err(rejection("filesystem descriptor is not a signed scalar"));
         };
@@ -986,7 +1000,7 @@ impl LibcFilesystemCall {
                 "filesystem operation has no supplied standard-stream contract",
             ));
         }
-        *guest = i128::from(if current_directory && guest_descriptor == -2 {
+        let native_descriptor = if current_directory && guest_descriptor == -2 {
             -2
         } else {
             match self.context.descriptors.borrow().get(guest_descriptor) {
@@ -998,7 +1012,15 @@ impl LibcFilesystemCall {
                 }
                 None => -1,
             }
-        });
+        };
+        let mut actual = arguments.to_vec();
+        if let Some(TerminalScalarValue::Integer {
+            value: IntegerValue::Signed(slot),
+            ..
+        }) = actual.get_mut(index)
+        {
+            *slot = i128::from(native_descriptor);
+        }
         Ok(actual)
     }
 
@@ -1256,9 +1278,23 @@ mod tests {
             context: FilesystemContext::new(TerminalFilesystemDelegation::HostNamespace).unwrap(),
             descriptor: DescriptorEffect::Io,
             namespace_admission,
-            paths: Vec::new(),
+            path_argument_mask: 0,
             flags_without_mode: None,
         }
+    }
+
+    #[test]
+    fn guest_descriptor_table_reuses_lowest_free_slot_and_skips_uncertain() {
+        let mut table = GuestDescriptorTable::default();
+        assert_eq!(table.acquire(40).unwrap(), 3);
+        assert_eq!(table.acquire(41).unwrap(), 4);
+        assert_eq!(table.acquire(42).unwrap(), 5);
+        table.mark_uncertain(4);
+        table.close_succeeded(3);
+        assert_eq!(table.acquire(55).unwrap(), 3);
+        assert_eq!(table.acquire(56).unwrap(), 6);
+        assert!(matches!(table.get(4), Some(NativeDescriptor::Uncertain)));
+        assert!(matches!(table.get(3), Some(NativeDescriptor::Open(55))));
     }
 
     #[test]
