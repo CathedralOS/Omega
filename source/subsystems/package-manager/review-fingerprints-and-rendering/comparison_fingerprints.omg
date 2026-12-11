@@ -187,22 +187,17 @@ machine hash_row_set_loop(
     state: @mutable HashState,
     rows: [AcceptanceRowInput; 4],
     idx: u64,
-    rem: u64
+    count: u64
 )
-    terminates by rem
+    requires idx <= count, count <= 4u64
+    terminates by count - idx
 {
-    transition (rem == 0u64) {
+    transition (idx < count) {
         true -> {
+            hash_row(state, rows[idx]);
+            hash_row_set_loop(state, rows, idx + 1u64, count)
         },
         false -> {
-            transition (idx < 4u64) {
-                true -> {
-                    hash_row(state, rows[idx]);
-                    hash_row_set_loop(state, rows, idx + 1u64, rem - 1u64)
-                },
-                false -> {
-                }
-            }
         }
     }
 }
@@ -210,7 +205,9 @@ machine hash_row_set_loop(
 machine clamp_u64(
     value: u64,
     max: u64
-) -> u64 {
+) -> u64
+    ensures result <= max
+{
     transition (value <= max) {
         true -> value,
         false -> max
@@ -360,31 +357,26 @@ machine finish_rows_loop(
     rows: [RowDeltaInput; 8],
     out: @mutable [u64; 8],
     idx: u64,
-    rem: u64
+    count: u64
 )
-    terminates by rem
+    requires idx <= count, count <= 8u64
+    terminates by count - idx
 {
-    transition (rem == 0u64) {
+    transition (idx < count) {
         true -> {
+            mutable state: HashState = row_prefix;
+            let delta: RowDeltaInput = rows[idx];
+            hash_checked_context(@mutable state, delta.baseline_ctx);
+            hash_checked_context(@mutable state, delta.candidate_ctx);
+            hash_u64(@mutable state, delta.change_kind);
+            hash_bool(@mutable state, delta.requires_decision);
+            hash_bool(@mutable state, delta.audit_recommended);
+            hash_optional_row(@mutable state, delta.has_baseline, delta.baseline_row);
+            hash_optional_row(@mutable state, delta.has_candidate, delta.candidate_row);
+            out[idx] = state.acc;
+            finish_rows_loop(row_prefix, rows, out, idx + 1u64, count)
         },
         false -> {
-            transition (idx < 8u64) {
-                true -> {
-                    mutable state: HashState = row_prefix;
-                    let delta: RowDeltaInput = rows[idx];
-                    hash_checked_context(@mutable state, delta.baseline_ctx);
-                    hash_checked_context(@mutable state, delta.candidate_ctx);
-                    hash_u64(@mutable state, delta.change_kind);
-                    hash_bool(@mutable state, delta.requires_decision);
-                    hash_bool(@mutable state, delta.audit_recommended);
-                    hash_optional_row(@mutable state, delta.has_baseline, delta.baseline_row);
-                    hash_optional_row(@mutable state, delta.has_candidate, delta.candidate_row);
-                    out[idx] = state.acc;
-                    finish_rows_loop(row_prefix, rows, out, idx + 1u64, rem - 1u64)
-                },
-                false -> {
-                }
-            }
         }
     }
 }

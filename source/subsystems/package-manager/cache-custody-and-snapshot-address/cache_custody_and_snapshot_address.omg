@@ -121,12 +121,12 @@ machine copy_identity_into_80(
     id_len: u64,
     pos: u64,
     dst: @mutable [u8; 80],
-    dst_base: u64,
-    rem: u64
+    dst_base: u64
 )
-    terminates by rem
+    requires pos <= id_len, id_len <= 64u64, dst_base <= 80u64
+    terminates by id_len - pos
 {
-    transition (rem == 0u64 || pos >= id_len || pos >= 64u64 || dst_base >= 80u64) {
+    transition (pos >= id_len) {
         true -> {
         },
         false -> {
@@ -134,7 +134,7 @@ machine copy_identity_into_80(
             transition (out_idx < 80u64) {
                 true -> {
                     dst[out_idx] = id[pos];
-                    copy_identity_into_80(id, id_len, pos + 1u64, dst, dst_base, rem - 1u64)
+                    copy_identity_into_80(id, id_len, pos + 1u64, dst, dst_base)
                 },
                 false -> {
                 }
@@ -168,7 +168,7 @@ public machine snapshot_publication_name(
         true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
         false -> {
             write_source_v2_prefix(@mutable out);
-            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64, id_len);
+            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
             SnapshotNameResult { bytes: out, len: 10u64 + id_len, heap_allocs: 1u64 }
         }
     }
@@ -201,7 +201,7 @@ public machine snapshot_lock_name(
         true -> SnapshotNameResult { bytes: out, len: 0u64, heap_allocs: 0u64 },
         false -> {
             write_source_v2_prefix(@mutable out);
-            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64, id_len);
+            copy_identity_into_80(custody_id, id_len, 0u64, @mutable out, 10u64);
             let suffix_start: u64 = 10u64 + id_len;
             write_dot_lock_suffix(@mutable out, suffix_start);
             SnapshotNameResult { bytes: out, len: suffix_start + 5u64, heap_allocs: 1u64 }
@@ -332,18 +332,18 @@ public machine retain_private_cache_directory_plan(
 machine has_no_slash_loop(
     buf: @[u8; 64],
     pos: u64,
-    len: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires pos <= len, len <= 64u64
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+    transition (pos >= len) {
         true -> true,
         false -> {
             let b: u8 = buf[pos];
             transition (b == 47u8 || b == 92u8 || b == 0u8) {
                 true -> false,
-                false -> has_no_slash_loop(buf, pos + 1u64, len, rem - 1u64)
+                false -> has_no_slash_loop(buf, pos + 1u64, len)
             }
         }
     }
@@ -360,7 +360,7 @@ public machine is_direct_cache_child_name(
             let is_dotdot: bool = len == 2u64 && rel[0u64] == 46u8 && rel[1u64] == 46u8;
             transition (is_dot || is_dotdot) {
                 true -> false,
-                false -> has_no_slash_loop(rel, 0u64, len, len)
+                false -> has_no_slash_loop(rel, 0u64, len)
             }
         }
     }
