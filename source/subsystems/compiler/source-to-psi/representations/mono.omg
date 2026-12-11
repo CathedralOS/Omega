@@ -192,14 +192,9 @@ machine tws_step_app_args(
         requires top < 24, idx < 16
         terminates?
     {
-        let cv: |mcor|::ConstEvalRes = match gp.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(gp.const_ty_id) > 0 {
-            true -> |mcor|::eval_scalar_const(src, prog, a_s, a_l, parent_sub, gp.const_ty_id),
-            _ -> |mcor|::eval_const_garg(src, prog, a_s, a_l, parent_sub)
-        };
-        let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
-        transition {
-            cv.ok -> store_val_arg(stk, top, idx, |arena|::GPARAM_CONST, cv.val),
-            ok_rt -> store_val_arg(stk, top, idx, |arena|::GPARAM_RUNTIME_VAL, |arena|::fnv1a_span(src, a_s, a_l)),
+        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, parent_sub);
+        transition argument.kind != 0 {
+            true -> store_val_arg(stk, top, idx, argument.kind, argument.value),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, a_s)
         }
     }
@@ -4027,14 +4022,9 @@ machine parse_one_explicit_garg(
         requires idx < 16
         terminates?
     {
-        let cv: |mcor|::ConstEvalRes = match gp.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(gp.const_ty_id) > 0 {
-            true -> |mcor|::eval_scalar_const(src, prog, a_s, a_l, cur_subst, gp.const_ty_id),
-            _ -> |mcor|::eval_const_garg(src, prog, a_s, a_l, cur_subst)
-        };
-        let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
-        transition {
-            cv.ok -> write_v(|arena|::GPARAM_CONST, cv.val, idx, out_subst),
-            ok_rt -> write_v(|arena|::GPARAM_RUNTIME_VAL, |arena|::fnv1a_span(src, a_s, a_l), idx, out_subst),
+        let argument: ValueArgument = resolve_value_argument(src, prog, gp, a_s, a_l, cur_subst);
+        transition argument.kind != 0 {
+            true -> write_v(argument.kind, argument.value, idx, out_subst),
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, a_s)
         }
     }
@@ -4586,12 +4576,8 @@ machine check_type_eq_reqs(
             true -> depth + 1,
             _ -> 64
         };
-        let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
         let actual: u16 = subst.arg_types[gp_k];
-        let rt: |mcor|::ResolvedType = match actual == |psi|::TY_ARRAY {
-            true -> resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d),
-            _ -> resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty, next_d)
-        };
+        let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d);
         let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
         let same_shape: bool = rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
         let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
@@ -4621,7 +4607,13 @@ machine clone_machine_params_and_reqs(
         true -> prog.param_count + 1,
         _ -> 0
     };
-    let ok_p: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
+    let cloned: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
+    let before: u64 = prog.param_count;
+    let ok_p: bool = cloned && append_runtime_parameters(prog, template_id, subst, 0);
+    let parameter_count: u64 = match before <= prog.param_count && prog.param_count < |arena|::MAX_PARAMS && td.param_count < |arena|::MAX_PARAMS {
+        true -> td.param_count + (prog.param_count - before),
+        _ -> |arena|::MAX_PARAMS
+    };
     let nfr: u64 = match prog.req_count < |arena|::MAX_REQS - 1 {
         true -> prog.req_count + 1,
         _ -> 0
@@ -4630,9 +4622,50 @@ machine clone_machine_params_and_reqs(
         true -> clone_reqs(prog, td.first_req, td.req_count, 0, 0),
         _ -> 0
     };
-    transition ok_p {
-        true -> write_pr(src, prog, template_id, new_did, nfp, td.param_count, nfr, nrc, subst),
+    transition ok_p && parameter_count < |arena|::MAX_PARAMS {
+        true -> write_pr(src, prog, template_id, new_did, nfp, parameter_count, nfr, nrc, subst),
         _ -> false
+    }
+
+    // Runtime value parameters follow the source parameters in declaration order.
+    // Their names bind the same scalar in the body and in substituted contracts.
+    machine append_runtime_parameters(
+        program: @mutable |pops|::ProgramArena,
+        template: u64,
+        substitution: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot == (substitution.arg_count as u64) -> true,
+            slot < 16 -> {
+                let appended: bool = match substitution.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, template, slot);
+                        let parameter: |ptab|::Param = |ptab|::Param {
+                            name_start: formal.name_start,
+                            name_len: formal.name_len,
+                            type_start: formal.trait_args_start,
+                            type_len: formal.trait_args_len,
+                            type_id: formal.const_ty_id,
+                            lifetime_id: 0
+                        };
+                        formal.trait_args_len > 0 && (formal.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(formal.const_ty_id) > 0) && |arena|::push_param(
+                            program,
+                            parameter,
+                            formal.name_start
+                        )
+                    },
+                    _ -> true
+                };
+                transition appended {
+                    true -> append_runtime_parameters(program, template, substitution, slot + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 
     machine clone_params(
@@ -4865,8 +4898,54 @@ public machine instantiate_decl(
     terminates?
 {
     transition template_id > 0 && template_id <= prog.decl_count && template_id < |arena|::MAX_DECLS {
-        true -> check_cache(src, prog, mono, template_id, subst, depth),
+        true -> {
+            // Calls retain the argument spans. The shared machine depends only
+            // on the runtime binder's carrier and the other static arguments.
+            transition prog.decls[template_id].kind == |arena|::DECL_MACHINE && has_runtime_argument(subst, 0) {
+                true -> {
+                    mutable signature: |mcor|::TypeSubst = $subst;
+                    clear_runtime_arguments(@mutable signature, 0);
+                    check_cache(src, prog, mono, template_id, @signature, depth)
+                },
+                _ -> check_cache(src, prog, mono, template_id, subst, depth)
+            }
+        },
         _ -> 0
+    }
+
+    machine has_runtime_argument(
+        arguments: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot >= 16 || slot >= (arguments.arg_count as u64) -> false,
+            arguments.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL -> true,
+            _ -> has_runtime_argument(arguments, slot + 1)
+        }
+    }
+
+    machine clear_runtime_arguments(
+        arguments: @mutable |mcor|::TypeSubst,
+        slot: u64
+    )
+        terminates?
+    {
+        transition slot < 16 && slot < (arguments.arg_count as u64) {
+            true -> {
+                match arguments.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        arguments.arg_consts[slot] = 0;
+                    },
+                    _ -> {
+                    }
+                };
+                clear_runtime_arguments(arguments, slot + 1)
+            },
+            _ -> {
+            }
+        }
     }
 
     machine check_cache(
@@ -6376,10 +6455,53 @@ machine remember_array_shape(
     }
 }
 
+data ValueArgument [copy] {
+    kind: u8;
+    value: u64;
+}
+
+machine resolve_value_argument(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    parameter: |ptab|::GenericParam,
+    start: u64,
+    length: u64,
+    enclosing: @|mcor|::TypeSubst
+) -> ValueArgument
+    terminates?
+{
+    let carrier: u16 = parameter.const_ty_id;
+    transition |mcor|::record_carrier(prog, carrier) {
+        true -> {
+            let declaration: u64 = |mcor|::record_argument(src, prog, carrier, start, length, enclosing);
+            match declaration > 0 {
+                true -> ValueArgument { kind: |mcor|::ARG_RECORD_CONST, value: declaration },
+                _ -> ValueArgument { kind: 0, value: 0 }
+            }
+        },
+        _ -> {
+            let constant: |mcor|::ConstEvalRes = match carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 {
+                true -> |mcor|::eval_scalar_const(src, prog, start, length, enclosing, carrier),
+                _ -> |mcor|::eval_const_garg(src, prog, start, length, enclosing)
+            };
+            match {
+                constant.ok -> ValueArgument { kind: |arena|::GPARAM_CONST, value: constant.val },
+                start <= 0xFFFF_FFFF && length <= 0xFFFF_FFFF && |mcor|::is_runtime_val_gparam(src, parameter) && |mcor|::is_runtime_val_arg_ident(src, start, length) ->
+                    ValueArgument {
+                        kind: |arena|::GPARAM_RUNTIME_VAL,
+                        value: (start << 32) | length
+                    },
+                _ -> ValueArgument { kind: 0, value: 0 }
+            }
+        }
+    }
+}
+
 // Only a singleton equality supplies an unconditional inference constraint.
 machine infer_type_equations(
     src: @[u8],
     prog: @|pops|::ProgramArena,
+    mono: @|mcor|::MonoTable,
     callee: u64,
     first: u64,
     count: u64,
@@ -6389,13 +6511,14 @@ machine infer_type_equations(
     terminates?
 {
     transition first <= |arena|::MAX_REQS && count <= |arena|::MAX_REQS && first + count <= |arena|::MAX_REQS {
-        true -> visit(src, prog, callee, first, first + count, 0, subst, state),
+        true -> visit(src, prog, mono, callee, first, first + count, 0, subst, state),
         _ -> false
     }
 
     machine visit(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         callee: u64,
         first: u64,
         end: u64,
@@ -6406,7 +6529,7 @@ machine infer_type_equations(
         terminates?
     {
         transition group < 8 && first < end {
-            true -> apply_group(src, prog, callee, first, end, group, subst, state),
+            true -> apply_group(src, prog, mono, callee, first, end, group, subst, state),
             _ -> true
         }
     }
@@ -6456,6 +6579,7 @@ machine infer_type_equations(
     machine apply_group(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         callee: u64,
         first: u64,
         end: u64,
@@ -6468,11 +6592,11 @@ machine infer_type_equations(
     {
         let slot: u64 = sole_clause(prog, first, end, group, 0);
         let ok: bool = match slot > 0 && slot < |arena|::MAX_REQS {
-            true -> apply_equation(src, prog, callee, prog.reqs[slot], subst, state),
+            true -> apply_equation(src, prog, mono, callee, prog.reqs[slot], subst, state),
             _ -> true
         };
         transition ok {
-            true -> visit(src, prog, callee, first, end, group + 1, subst, state),
+            true -> visit(src, prog, mono, callee, first, end, group + 1, subst, state),
             _ -> false
         }
     }
@@ -6480,6 +6604,7 @@ machine infer_type_equations(
     machine apply_equation(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         callee: u64,
         req: |ptab|::ReqClause,
         subst: @mutable |mcor|::TypeSubst,
@@ -6489,7 +6614,7 @@ machine infer_type_equations(
     {
         let index: u64 = req.param_index & 15;
         transition index > 0 && index <= 16 {
-            true -> unify_rhs(src, prog, callee, index - 1, req.imm >> 32, req.imm & 4294967295, subst, state),
+            true -> unify_rhs(src, prog, mono, callee, index - 1, req.imm >> 32, req.imm & 4294967295, subst, state),
             _ -> false
         }
     }
@@ -6497,6 +6622,7 @@ machine infer_type_equations(
     machine unify_rhs(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         callee: u64,
         index: u64,
         start: u64,
@@ -6510,6 +6636,7 @@ machine infer_type_equations(
         let actual: u16 = subst.arg_types[index];
         let shape: u64 = subst.arg_consts[index];
         transition {
+            |psi|::is_data_type(actual) -> |mcor|::unify_type_span(src, prog, mono, callee, start, length, actual, subst, state),
             actual == |psi|::TY_ARRAY && shape != 0 && length > 2 && start < src.length && length <= src.length - start && src[start] == 91 ->
                 unify_extent(src, prog, callee, start + 1, start + length - 1, shape >> 16, subst, state),
             _ -> true
@@ -6827,8 +6954,16 @@ public machine infer_call_generic_args(
             true -> 65535u16,
             _ -> ((1u16 << (want_cnt as u16)) - 1u16)
         };
-        transition ok_r && ((ust.bound_mask & want_mask) == want_mask || infer_type_equations(src, prog, callee_did, d.first_req, d.req_count, out_subst, ust))
-                && (ust.bound_mask & want_mask) == want_mask {
+        transition ok_r && ((ust.bound_mask & want_mask) == want_mask || infer_type_equations(
+                src,
+                prog,
+                mono,
+                callee_did,
+                d.first_req,
+                d.req_count,
+                out_subst,
+                ust
+            )) && (ust.bound_mask & want_mask) == want_mask {
             true -> true,
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_INFER_FAIL, pos)
         }

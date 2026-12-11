@@ -513,6 +513,7 @@ machine reset_program_ex(
 ) {
     prog.has_atomic_types = false;
     prog.private_progress_checked = false;
+    prog.index_expansion_terms = 64;
     let dbc: u64 = prog.dirty_bucket_count;
     let prev_files: u64 = prog.file_count;
     let prev_imps: u64 = prog.import_count;

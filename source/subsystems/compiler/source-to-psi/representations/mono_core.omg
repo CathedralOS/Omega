@@ -16,12 +16,16 @@ public const MONO_NONE: u8 = 0;
 public const MONO_PENDING: u8 = 1;
 public const MONO_DONE: u8 = 2;
 
+// An applied const record retains its initializer declaration, never an integer
+// representation of its fields. This tag is only used in substitutions.
+public const ARG_RECORD_CONST: u8 = 9;
+
 public data TypeSubst [copy] {
     template_decl: u64; // Owning generic template DeclId (0 = non-generic)
     arg_count: u8; // <= MAX_MONO_ARGS (16, non-lifetime args only)
-    arg_kinds: [u8; 16]; // GPARAM_TYPE, GPARAM_CONST, GPARAM_TRAIT_IMPL, GPARAM_BOUNDARY, GPARAM_CALLABLE
+    arg_kinds: [u8; 16]; // GPARAM_* or ARG_RECORD_CONST
     arg_types: [u16; 16]; // Concrete TypeId for GPARAM_TYPE slots
-    arg_consts: [u64; 16]; // Concrete u64 value / DeclId for GPARAM_CONST / GPARAM_TRAIT_IMPL / GPARAM_CALLABLE
+    arg_consts: [u64; 16]; // Literal or declaration ID. GPARAM_RUNTIME_VAL stores source start (high 32 bits) and length.
 }
 
 public data MonoTable {
@@ -2588,8 +2592,9 @@ public machine check_gparam_bounds(
                 },
             _ -> true
         };
-        let kind_ok: bool = gp.kind == sk || (gp.kind == |arena|::GPARAM_TRAIT_IMPL && sk == |arena|::GPARAM_BOUNDARY) || (gp.kind == |arena|::GPARAM_CONST
-            && sk == |arena|::GPARAM_RUNTIME_VAL) || (gp.kind == |arena|::GPARAM_RUNTIME_VAL && sk == |arena|::GPARAM_CONST);
+        let kind_ok: bool = gp.kind == sk || (gp.kind == |arena|::GPARAM_CONST && sk == ARG_RECORD_CONST && record_carrier(prog, gp.const_ty_id))
+            || (gp.kind == |arena|::GPARAM_TRAIT_IMPL && sk == |arena|::GPARAM_BOUNDARY) || (gp.kind == |arena|::GPARAM_CONST && sk == |arena|::GPARAM_RUNTIME_VAL)
+            || (gp.kind == |arena|::GPARAM_RUNTIME_VAL && sk == |arena|::GPARAM_CONST);
         transition {
             !kind_ok -> fail_mono(mono, |arena|::CHK_GENERIC_ARITY, pos),
             !bound_ok -> fail_mono(mono, |arena|::CHK_BOUND_FAILED, pos),
@@ -6051,8 +6056,60 @@ machine bind_type_slot(
     }
 }
 
+public machine record_carrier(
+    prog: @|pops|::ProgramArena,
+    carrier: u16
+) -> bool
+    terminates?
+{
+    let owner: u64 = |psi|::data_decl_id(carrier);
+    match |psi|::is_data_type(carrier) && owner > 0 && owner < |arena|::MAX_DECLS {
+        true -> prog.decls[owner].kind == |arena|::DECL_DATA && (prog.decls[owner].flags & |arena|::FLAG_IS_SUM) == 0,
+        _ -> false
+    }
+}
+
+public machine record_argument(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    carrier: u16,
+    start: u64,
+    length: u64,
+    enclosing: @TypeSubst
+) -> u64
+    terminates?
+{
+    let slot: u64 = find_non_lt_gparam(src, prog, enclosing.template_decl, |arena|::GPARAM_CONST, start, length);
+    let declaration: u64 = match {
+        slot == 0 -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_CONST, false, start, length),
+        slot <= 16 && slot > 0 && slot <= (enclosing.arg_count as u64) && enclosing.arg_kinds[slot - 1] == ARG_RECORD_CONST -> enclosing.arg_consts[slot - 1],
+        _ -> 0
+    };
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+        true -> {
+            let constant: |ptab|::Decl = prog.decls[declaration];
+            let owner: u64 = |arena|::lookup_decl_scoped(
+                src,
+                prog,
+                0,
+                constant.file_id,
+                |arena|::DECL_DATA,
+                false,
+                constant.ret_type_start,
+                constant.ret_type_len
+            );
+            match constant.kind == |arena|::DECL_CONST && constant.alias_type_len > 0 && owner > 0 && owner == |psi|::data_decl_id(carrier) {
+                true -> declaration,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine bind_const_slot(
     k: u64,
+    kind: u8,
     actual_val: u64,
     out_subst: @mutable TypeSubst,
     ust: @mutable UnifyState
@@ -6063,12 +6120,13 @@ machine bind_const_slot(
     let bit: u16 = (1u16 << (k as u16));
     let already: bool = (ust.bound_mask & bit) != 0;
     transition already {
-        true -> (out_subst.arg_kinds[k] == |arena|::GPARAM_CONST && out_subst.arg_consts[k] == actual_val),
-        _ -> write_c(k, bit, actual_val, out_subst, ust)
+        true -> (out_subst.arg_kinds[k] == kind && out_subst.arg_consts[k] == actual_val),
+        _ -> write_c(k, bit, kind, actual_val, out_subst, ust)
     }
     machine write_c(
         k: u64,
         bit: u16,
+        kind: u8,
         actual_val: u64,
         out_subst: @mutable TypeSubst,
         ust: @mutable UnifyState
@@ -6076,7 +6134,7 @@ machine bind_const_slot(
         requires k < 16
         terminates?
     {
-        out_subst.arg_kinds[k] = |arena|::GPARAM_CONST;
+        out_subst.arg_kinds[k] = kind;
         out_subst.arg_consts[k] = actual_val;
         ust.bound_mask = ust.bound_mask | bit;
         true
@@ -6301,7 +6359,7 @@ public machine unify_type_span(
         };
         let w: u64 = |psi|::int_bit_width(actual_ty);
         transition gidx > 0 && gidx <= 16 && w > 0 {
-            true -> bind_const_slot(gidx - 1, w, out_subst, ust),
+            true -> bind_const_slot(gidx - 1, |arena|::GPARAM_CONST, w, out_subst, ust),
             _ -> true
         }
     }
@@ -6393,8 +6451,20 @@ public machine unify_type_span(
             true -> ae - s,
             _ -> 0
         };
-        let ok: bool = match ak == |arena|::GPARAM_CONST {
-            true -> unify_const_arg(src, prog, callee_did, s, al, actual.arg_consts[k], out_subst, ust),
+        let ok: bool = match ak == |arena|::GPARAM_CONST || ak == ARG_RECORD_CONST {
+            true ->
+                unify_const_arg(
+                    src,
+                    prog,
+                    callee_did,
+                    s,
+                    al,
+                    ak,
+                    get_non_lt_gparam(prog, actual.template_decl, k).const_ty_id,
+                    actual.arg_consts[k],
+                    out_subst,
+                    ust
+                ),
             _ -> unify_leaf_type(src, prog, callee_did, s, al, actual.arg_types[k], out_subst, ust)
         };
         transition ok {
@@ -6409,6 +6479,8 @@ public machine unify_type_span(
         callee_did: u64,
         ns: u64,
         nl: u64,
+        kind: u8,
+        carrier: u16,
         actual_val: u64,
         out_subst: @mutable TypeSubst,
         ust: @mutable UnifyState
@@ -6417,7 +6489,7 @@ public machine unify_type_span(
     {
         let gidx: u64 = find_non_lt_gparam(src, prog, callee_did, |arena|::GPARAM_CONST, ns, nl);
         transition gidx > 0 && gidx <= 16 {
-            true -> bind_const_slot(gidx - 1, actual_val, out_subst, ust),
+            true -> (get_non_lt_gparam(prog, callee_did, gidx - 1).const_ty_id == carrier && bind_const_slot(gidx - 1, kind, actual_val, out_subst, ust)),
             _ -> true
         }
     }

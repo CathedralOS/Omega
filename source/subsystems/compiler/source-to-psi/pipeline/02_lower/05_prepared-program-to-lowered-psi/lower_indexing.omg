@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
@@ -481,21 +482,21 @@ machine lower_contract_plain_leaf(
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine emit_const_len(
-            prog: @|pops|::ProgramArena,
-            next_i: u64,
-            clen: u64,
-            exp_ty: u16,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            terminates?
-        {
-            let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, clen, pos, ir);
-            transition vid > 0 && vid < |psi|::MAX_VALS {
-                true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
-                _ -> |lcor|::err_expr_d(ir, 112, pos)
-            }
+    }
+    machine emit_const_len(
+        prog: @|pops|::ProgramArena,
+        next_i: u64,
+        extent: u64,
+        exp_ty: u16,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, extent, pos, ir);
+        transition value > 0 && value < |psi|::MAX_VALS {
+            true -> ret_res(prog, next_i, value, exp_ty, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
     machine unwrap_arg_field(
@@ -645,6 +646,9 @@ machine lower_contract_plain_leaf(
             _ -> bty
         };
         transition {
+            // A fixed array's extent belongs to its type, even after element writes.
+            (bty == |psi|::TY_ARRAY || (is_br && ir.borrowed_array_params[pid])) && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) ->
+                emit_const_len(prog, i + 3, p.field_count, exp_ty, pos, ir),
             bty == |psi|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) -> emit_sl_len(prog, i + 3, pid, exp_ty, pos, ir),
             rec_ty == |psi|::TY_CODE_LAYOUT -> emit_cl_contract_field(src, prog, ts, i, pid, f_pos, f_len, is_br, exp_ty, pos, base, ir),
             |psi|::is_layout_storage_type(rec_ty) -> {
@@ -2846,7 +2850,7 @@ machine lower_contract_plain_leaf(
     {
         let substitution: |mcor|::TypeSubst = |mcor|::retained_data_substitution(prog, declaration, template);
         transition substitution.template_decl == template && parameter_slot > 0 && parameter_slot <= 16 && parameter_slot <= (substitution.arg_count as u64)
-                && substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST {
+                && (substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST || substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_RUNTIME_VAL) {
             true -> try_rval_gparam(src, prog, token_index, position, parameter_slot, expected_type, @substitution, ir),
             _ -> |lcor|::err_expr_d(ir, 112, position)
         }
@@ -2899,10 +2903,6 @@ machine lower_contract_plain_leaf(
         {
             let sk: u8 = sub.arg_kinds[k];
             let cv: u64 = sub.arg_consts[k];
-            let lp: u64 = match sk == |arena|::GPARAM_RUNTIME_VAL {
-                true -> find_place_by_hash(src, ir, cv, 1),
-                _ -> 0
-            };
             let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, sub.template_decl, k);
             let cty: u16 = match gp.const_ty_id != 0 {
                 true -> gp.const_ty_id,
@@ -2913,7 +2913,8 @@ machine lower_contract_plain_leaf(
                     }
             };
             transition {
-                lp > 0 && lp < 128 -> emit_local_rd(prog, next_i, lp, exp_ty, pos, ir),
+                sk == |arena|::GPARAM_RUNTIME_VAL && prog.decls[sub.template_decl].kind == |arena|::DECL_DATA ->
+                    read_immutable_index(src, prog, ir, cv >> 32, cv & 0xFFFF_FFFF, gp.const_ty_id, next_i, exp_ty, pos),
                 sk == |arena|::GPARAM_CONST -> {
                     let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, cty, 0, 0, cv, pos, ir);
                     match vid > 0 && vid < |psi|::MAX_VALS {
@@ -2924,37 +2925,37 @@ machine lower_contract_plain_leaf(
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine find_place_by_hash(
+        // The retained application identifies the written argument, not a
+        // value. Only immutable scalar bindings can be read again unchanged.
+        machine read_immutable_index(
             src: @[u8],
-            ir: @|psi|::TerminalMachine,
-            want_h: u64,
-            p: u64
-        ) -> u64
+            program: @|pops|::ProgramArena,
+            body: @mutable |psi|::TerminalMachine,
+            start: u64,
+            length: u64,
+            carrier: u16,
+            next_token: u64,
+            expected: u16,
+            position: u64
+        ) -> |lcor|::ExprResult
             terminates?
         {
-            transition p <= ir.place_count && p < 128 {
-                true -> chk_ph(src, ir, want_h, p),
+            let owner: u64 = body.decl_id;
+            let local: bool = match owner > 0 && owner < |arena|::MAX_DECLS && length > 0 && start < src.length && length <= src.length - start {
+                true -> {
+                    let declaration: |ptab|::Decl = program.decls[owner];
+                    start >= declaration.body_start && start - declaration.body_start < declaration.body_len
+                },
+                _ -> false
+            };
+            let place: u64 = match local {
+                true -> |lcor|::lookup_place(src, body, start, length),
                 _ -> 0
-            }
-        }
-        machine chk_ph(
-            src: @[u8],
-            ir: @|psi|::TerminalMachine,
-            want_h: u64,
-            p: u64
-        ) -> u64
-            requires p < 128
-            terminates?
-        {
-            let pl: |psi|::Place = ir.places[p];
-            let hit: bool = pl.name_len > 0 && pl.name_start <= src.length && pl.name_len <= src.length - pl.name_start && |arena|::fnv1a_span(
-                src,
-                pl.name_start,
-                pl.name_len
-            ) == want_h;
-            transition hit {
-                true -> p,
-                _ -> find_place_by_hash(src, ir, want_h, p + 1)
+            };
+            transition place > 0 && place < |psi|::MAX_PLACES && body.places[place].mutable_flag == 0 && body.places[place].name_start < start
+                    && body.places[place].type_id == carrier && (carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0) {
+                true -> emit_local_rd(program, next_token, place, expected, position, body),
+                _ -> |lcor|::err_expr_d(body, 112, position)
             }
         }
     }
@@ -7975,6 +7976,199 @@ machine is_bundled_core_import(
     }
 }
 
+// Read a direct counted projection through the ordinary contract field path.
+// Preserve the receiver and field tokens from their respective declarations.
+machine counted_field(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    projection: u64
+) -> |lex|::Token
+    terminates?
+{
+    transition projection > 0 && projection < |arena|::MAX_DECLS && |content_projection|::has_core_content_edge(src, program, projection) {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[projection];
+            let start: u64 = declaration.body_start;
+            let length: u64 = declaration.body_len;
+            let parameter: u64 = declaration.first_param;
+            mutable body: |lex|::SmallTokenStream;
+            transition parameter > 0 && parameter < |arena|::MAX_PARAMS && start < src.length && length <= src.length - start && |lex|::lex_slice_small(
+                    @src[start..start + length],
+                    @mutable body
+                ) {
+                true -> inspect(src, program, declaration.file_id, @body, start, program.params[parameter].name_start, program.params[parameter].name_len),
+                _ -> |lex|::Token { .. }
+            }
+        },
+        _ -> |lex|::Token { .. }
+    }
+    machine inspect(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        file: u64,
+        body: @|lex|::SmallTokenStream,
+        base: u64,
+        name: u64,
+        length: u64
+    ) -> |lex|::Token
+        terminates?
+    {
+        // { |module|::CountedQuantity { magnitude: embed(subject.field) as Nat } }
+        let start: u64 = match body.tokens[1].kind == |lex|::TOK_LBRACE {
+            true -> 2,
+            _ -> 1
+        };
+        let end: u64 = match start == 2 && body.count > 0 && body.count < 128 && body.tokens[body.count].kind == |lex|::TOK_RBRACE {
+            true -> body.count - 1,
+            _ -> body.count
+        };
+        let constructor: bool = |lcor|::ctok_kind(body, start) == |lex|::TOK_PIPE && |lcor|::ctok_kind(body, start + 2) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            body,
+            start + 3
+        ) == |lex|::TOK_COLON2 && is_content_module_import(src, program, file, |lcor|::ctok_abs_start(body, start + 1, base), |lcor|::ctok_len(body, start + 1))
+            && word(src, body, start + 4, base, "CountedQuantity") && |lcor|::ctok_kind(body, start + 5) == |lex|::TOK_LBRACE && word(
+            src,
+            body,
+            start + 6,
+            base,
+            "magnitude"
+        ) && |lcor|::ctok_kind(body, start + 7) == |lex|::TOK_COLON;
+        let direct: bool = word(src, body, start + 8, base, "embed") && |lcor|::ctok_kind(body, start + 9) == |lex|::TOK_LPAREN && |lcor|::spans_equal(
+            src,
+            name,
+            length,
+            |lcor|::ctok_abs_start(body, start + 10, base),
+            |lcor|::ctok_len(body, start + 10)
+        ) && |lcor|::ctok_kind(body, start + 11) == |lex|::TOK_DOT && |lcor|::ctok_kind(body, start + 12) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
+            body,
+            start + 13
+        ) == |lex|::TOK_RPAREN && |lcor|::ctok_kind(body, start + 14) == |lex|::TOK_AS;
+        let natural: bool = (end == start + 16 || (end == start + 20 && |lcor|::ctok_kind(body, start + 15) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            body,
+            start + 17
+        ) == |lex|::TOK_PIPE && |lcor|::ctok_kind(body, start + 18) == |lex|::TOK_COLON2)) && end > 0 && word(src, body, end - 1, base, "Nat")
+            && |lcor|::ctok_kind(body, end) == |lex|::TOK_RBRACE;
+        match constructor && direct && natural {
+            true -> |lex|::Token {
+                    kind: |lex|::TOK_IDENT,
+                    start: |lcor|::ctok_abs_start(body, start + 12, base),
+                    len: |lcor|::ctok_len(body, start + 12)
+                },
+            _ -> |lex|::Token { .. }
+        }
+    }
+    machine word(
+        src: @[u8],
+        body: @|lex|::SmallTokenStream,
+        token: u64,
+        base: u64,
+        spelling: @[u8]
+    ) -> bool
+        terminates?
+    {
+        |lcor|::span_eq(src, |lcor|::ctok_abs_start(body, token, base), |lcor|::ctok_len(body, token), spelling)
+    }
+}
+
+public machine capture_counted_input(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::SmallTokenStream,
+    argument: u64,
+    base: u64,
+    owner: u64,
+    arguments: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition argument > 6 && argument < 125 && |lcor|::ctok_kind(tokens, argument) == |lex|::TOK_AT && |lcor|::ctok_kind(tokens, argument - 5) == |lex|::TOK_COLON2
+            && |lcor|::ctok_kind(tokens, argument - 3) == |lex|::TOK_LPAREN {
+        true -> {
+            let start: u64 = |lcor|::ctok_abs_start(tokens, argument - 6, base);
+            let member: u64 = |lcor|::ctok_abs_start(tokens, argument - 4, base);
+            let length: u64 = |lcor|::ctok_len(tokens, argument - 4);
+            let scope: u64 = contract_file(program, owner, ir.decl_id);
+            let projection: u64 = match start < member && member < src.length && length <= src.length - member && |lcor|::span_eq(
+                    src,
+                    member,
+                    length,
+                    "content"
+                ) {
+                true -> |arena|::lookup_decl_scoped(src, program, 0, scope, |arena|::DECL_MACHINE, false, start, member + length - start),
+                _ -> 0
+            };
+            let field: |lex|::Token = counted_field(src, program, projection);
+            read_counted_field(src, program, tokens, argument + 1, base, field, owner, arguments, 0, ir)
+        },
+        _ -> |lcor|::ExprResult { .. }
+    }
+}
+
+machine read_counted_field(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::SmallTokenStream,
+    subject: u64,
+    base: u64,
+    field: |lex|::Token,
+    owner: u64,
+    arguments: u64,
+    result: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    transition field.len > 0 && subject < 124 && |lcor|::ctok_kind(tokens, subject) == |lex|::TOK_IDENT {
+        true -> {
+            mutable path: |lex|::SmallTokenStream;
+            let position: u64 = |lcor|::ctok_abs_start(tokens, subject, base);
+            path.tokens[1] = |lex|::Token {
+                kind: |lex|::TOK_IDENT,
+                start: position,
+                len: |lcor|::ctok_len(tokens, subject)
+            };
+            path.tokens[2] = |lex|::Token { kind: |lex|::TOK_DOT, start: position, len: 1 };
+            let nested: bool = |lcor|::ctok_kind(tokens, subject + 1) == |lex|::TOK_DOT && |lcor|::ctok_kind(tokens, subject + 2) == |lex|::TOK_IDENT;
+            match nested {
+                true -> {
+                    path.tokens[3] = |lex|::Token {
+                        kind: |lex|::TOK_IDENT,
+                        start: |lcor|::ctok_abs_start(tokens, subject + 2, base),
+                        len: |lcor|::ctok_len(tokens, subject + 2)
+                    };
+                    path.tokens[4] = path.tokens[2];
+                    path.tokens[5] = field;
+                    path.count = 5;
+                },
+                _ -> {
+                    path.tokens[3] = field;
+                    path.count = 3;
+                }
+            };
+            path.ok = true;
+            let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+            let observed: |lcor|::ExprResult = lower_contract_plain_leaf(src, program, @path, 1, 0, |psi|::TY_NONE, owner, arguments, result, @empty, ir);
+            let embedded: u64 = match observed.val_id > 0 && path.count <= 5 && observed.next_tok == path.count + 1 && |psi|::strip_domains(
+                    program,
+                    observed.type_id
+                ) == |psi|::TY_U64 {
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, observed.val_id, 0, 0, position, ir),
+                _ -> 0
+            };
+            |lcor|::ExprResult {
+                val_id: embedded,
+                type_id: |psi|::TY_INT,
+                next_tok: match nested {
+                    true -> subject + 3,
+                    _ -> subject + 1
+                }
+            }
+        },
+        _ -> |lcor|::ExprResult { .. }
+    }
+}
+
 data ContentTermResult [copy] {
     ok: bool;
     count: u64;
@@ -8052,7 +8246,7 @@ machine lower_content_identity(
         }
     };
     ir.erased_mode = saved_erasure;
-    let call_site_rp: u64 = match predicate_value == 0 && subst_call_args > 0 {
+    let call_site_rp: u64 = match is_interval && predicate_value == 0 && subst_call_args > 0 {
         true -> skip_call_site_content_args(tokens, argument_token, 0),
         _ -> 0
     };
@@ -8434,7 +8628,21 @@ machine lower_content_identity(
                             result_value,
                             ir
                         ),
-                    _ -> lower_counted_leaf(src, program, tokens, projection_decl, subject_token, has_old, position, ir)
+                    _ ->
+                        lower_counted_leaf(
+                            src,
+                            program,
+                            tokens,
+                            projection_decl,
+                            subject_token,
+                            has_old,
+                            position,
+                            base,
+                            subst_decl,
+                            subst_call_args,
+                            result_value,
+                            ir
+                        )
                 },
             _ -> ContentTermResult { ok: false, .. }
         }
@@ -8448,6 +8656,10 @@ machine lower_content_identity(
         subject_token: u64,
         has_old: bool,
         position: u64,
+        base: u64,
+        owner: u64,
+        arguments: u64,
+        result_value: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> ContentTermResult
         requires projection_decl < |arena|::MAX_DECLS, subject_token < 4092
@@ -8466,17 +8678,41 @@ machine lower_content_identity(
         let decl_record: |ptab|::Decl = program.decls[projection_decl];
         let is_unit_body: bool = decl_record.body_len > 0 && decl_record.body_start <= src.length && decl_record.body_len <= src.length - decl_record.body_start
             && span_contains_lit(src, decl_record.body_start, decl_record.body_start + decl_record.body_len, "Succ");
-        let unit_value: u64 = match close_ok && is_unit_body {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_INT, 0, 0, 1, position, ir),
+        let field: |lex|::Token = counted_field(src, program, projection_decl);
+        let shared: bool = subject_token > 1 && |lcor|::ctok_kind(tokens, subject_token - 1) == |lex|::TOK_AT;
+        let magnitude: u64 = match {
+            close_ok && is_unit_body -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_INT, 0, 0, 1, position, ir),
+            close_ok && shared && field.len > 0 && has_old && subject_token > 3 -> {
+                let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+                let entry: |lcor|::ExprResult = lower_contract_plain_leaf(
+                    src,
+                    program,
+                    tokens,
+                    subject_token - 3,
+                    base,
+                    |psi|::TY_INT,
+                    owner,
+                    arguments,
+                    result_value,
+                    @empty,
+                    ir
+                );
+                match entry.next_tok == after_old_rp && entry.type_id == |psi|::TY_INT {
+                    true -> entry.val_id,
+                    _ -> 0
+                }
+            },
+            close_ok && shared && field.len > 0 && !has_old ->
+                read_counted_field(src, program, tokens, subject_token, base, field, owner, arguments, result_value, ir).val_id,
             _ -> 0
         };
-        transition unit_value > 0 && after_old_rp < 4095 {
+        transition magnitude > 0 && after_old_rp < 4095 {
             true -> ContentTermResult {
                     ok: true,
                     count: 1,
                     next_token: after_old_rp + 1,
                     domain_mask: 0,
-                    start_values: [unit_value, 0],
+                    start_values: [magnitude, 0],
                     end_values: [0, 0]
                 },
             _ -> ContentTermResult { ok: false, .. }

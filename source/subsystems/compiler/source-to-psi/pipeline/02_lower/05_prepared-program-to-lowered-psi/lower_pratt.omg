@@ -508,7 +508,7 @@ machine lower_path_tf_call(
             _ -> contract_id
         };
         transition contract_id == 0 || req > 0 {
-            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, cdid, req, allow_bnd, pos, base, expected_ty, ir),
+            true -> |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, req, allow_bnd, @sub, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 157, pos)
         }
     }
@@ -793,10 +793,10 @@ machine lower_path_tf_call(
     {
         let td: |ptab|::Decl = prog.decls[tgt.callee_id];
         let is_stub: bool = td.body_len == 0 && td.ret_type_len == 0 && td.gparam_count == 0;
+        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
         let cdid: u64 = match is_stub {
             true -> tgt.callee_id,
             _ -> {
-                mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
                 let cur_s: |mcor|::TypeSubst = mono.cur_subst;
                 let cur_d: u64 = mono.cur_depth;
                 let next_d: u64 = match cur_d < 64 {
@@ -810,7 +810,7 @@ machine lower_path_tf_call(
                 }
             }
         };
-        let res: |lcor|::ExprResult = |lcal|::lower_call_by_id_ex(
+        let res: |lcor|::ExprResult = |lcal|::lower_applied_call(
             src,
             prog,
             mono,
@@ -820,6 +820,7 @@ machine lower_path_tf_call(
             cdid,
             tgt.contract_id,
             tgt.allow_bnd,
+            @sub,
             pos,
             base,
             expected_ty,
@@ -2821,7 +2822,7 @@ public machine lower_qualified_atom(
             true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
             _ -> 0
         };
-        |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, cdid, pos, base, expected_ty, ir)
+        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
     }
 
     machine is_float_alias(
@@ -3504,7 +3505,8 @@ machine lower_tf_chained_sat_call(
             _ -> 0
         };
         transition concrete > 0 && concrete < |arena|::MAX_DECLS && prog.decls[concrete].mono_origin_decl == target.callee_id {
-            true -> |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, concrete, target.contract_id, target.allow_bnd, pos, base, expected_ty, ir),
+            true ->
+                |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, concrete, target.contract_id, target.allow_bnd, @sub, pos, base, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 156, pos)
         }
     }
@@ -3583,6 +3585,7 @@ data LayoutReference [copy] {
     decl: u64;
     call: bool;
     next: u64;
+    arguments: |mcor|::TypeSubst;
 }
 
 data LayoutFrame [copy] {
@@ -3619,10 +3622,7 @@ machine layout_geometry(
 ) -> |mcor|::ConstEvalRes
     terminates?
 {
-    let cur_s: |mcor|::TypeSubst = match require_selected_layout {
-        true -> |mono|::empty_subst(),
-        _ -> mono.cur_subst
-    };
+    let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let cur_d: u64 = mono.cur_depth;
     let rt: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, ts_s, ts_l, @cur_s, cur_d);
     let ty: u16 = |psi|::strip_domains(prog, rt.type_id);
@@ -4330,7 +4330,7 @@ public machine lower_turbofish_atom(
             true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
             _ -> 0
         };
-        |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, cdid, pos, base, expected_ty, ir)
+        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
     }
 }
 
@@ -5398,8 +5398,11 @@ public machine evaluate_layout_constant(
         transition |lex|::lex_slice(@source[start..start + extent], @mutable tokens) {
             true -> {
                 let saved_file: u64 = program.mods.active_fid;
+                let saved_arguments: |mcor|::TypeSubst = mono.cur_subst;
                 program.mods.active_fid = file;
+                mono.cur_subst = |mono|::empty_subst();
                 let result: LayoutInitializer = evaluate_layout_initializer(source, program, mono, providers, @tokens, start);
+                mono.cur_subst = saved_arguments;
                 program.mods.active_fid = saved_file;
                 result
             },
@@ -5420,8 +5423,8 @@ public machine evaluate_layout_constant(
     ) -> LayoutInitializer
         terminates?
     {
-        let reference: LayoutReference = read_layout_reference(src, prog, prog.mods.active_fid, tokens, base, 1);
-        let leading_ref: bool = reference.decl > 0 && |lcor|::tok_kind(tokens, 2) != |lex|::TOK_COLON2;
+        let reference: LayoutReference = read_layout_reference(src, prog, mono, tokens, base, 1);
+        let leading_ref: bool = reference.decl > 0;
         transition {
             leading_ref -> {
                 mutable frames: [LayoutFrame; 8];
@@ -5455,8 +5458,8 @@ public machine evaluate_layout_constant(
 
     machine read_layout_reference(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
-        file: u64,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
         tokens: @|lex|::TokenStream,
         base: u64,
         first: u64
@@ -5466,20 +5469,65 @@ public machine evaluate_layout_constant(
     {
         let name: u64 = |lcor|::tok_abs_start(tokens, first, base);
         let len: u64 = |lcor|::tok_len(tokens, first);
-        let call: bool = |lcor|::tok_kind(tokens, first + 1) == |lex|::TOK_LPAREN && |lcor|::tok_kind(tokens, first + 2) == |lex|::TOK_RPAREN;
+        let file: u64 = prog.mods.active_fid;
+        let qualified: bool = |lcor|::tok_kind(tokens, first + 1) == |lex|::TOK_COLON2;
+        let open: u64 = match qualified && |lcor|::tok_kind(tokens, first + 2) == |lex|::TOK_LT {
+            true -> |llfp|::scan_angle_close(tokens, first + 2, base).next_tok,
+            _ -> first + 1
+        };
+        let call: bool = open > first && open < 4093 && |lcor|::tok_kind(tokens, open) == |lex|::TOK_LPAREN && |lcor|::tok_kind(tokens, open + 1) == |lex|::TOK_RPAREN;
         let kind: u8 = match call {
             true -> |arena|::DECL_MACHINE,
             _ -> |arena|::DECL_CONST
         };
-        let did: u64 = match |lcor|::tok_kind(tokens, first) == |lex|::TOK_IDENT {
+        let did: u64 = match |lcor|::tok_kind(tokens, first) == |lex|::TOK_IDENT && (!qualified || call) {
             true -> |arena|::lookup_decl_scoped(src, prog, 0, file, kind, false, name, len),
             _ -> 0
         };
-        let next: u64 = match call {
-            true -> first + 3,
+        let next: u64 = match call && open < 4093 {
+            true -> open + 2,
             _ -> first + 1
         };
-        LayoutReference { decl: did, call: call, next: next }
+        mutable arguments: |mcor|::TypeSubst = |mono|::empty_subst();
+        let valid: bool = match qualified && call && did > 0 && did < |arena|::MAX_DECLS && open > first + 3 {
+            true -> {
+                let caller: |mcor|::TypeSubst = mono.cur_subst;
+                let depth: u64 = mono.cur_depth;
+                let start: u64 = |lcor|::tok_abs_start(tokens, first + 3, base);
+                let end: u64 = |llfp|::scan_angle_close(tokens, first + 2, base).end_byte;
+                start < end && |mono|::parse_explicit_gargs(src, prog, mono, did, start, end, @caller, depth, @mutable arguments) && |mcor|::check_gparam_bounds(
+                    prog,
+                    mono,
+                    did,
+                    @arguments
+                ) && closed_arguments(@arguments, 0)
+            },
+            _ -> !qualified
+        };
+        let declaration: u64 = match valid {
+            true -> did,
+            _ -> 0
+        };
+        LayoutReference {
+            decl: declaration,
+            call: call,
+            next: next,
+            arguments: arguments
+        }
+
+        machine closed_arguments(
+            arguments: @|mcor|::TypeSubst,
+            slot: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                slot == (arguments.arg_count as u64) -> true,
+                slot < 16 && (arguments.arg_kinds[slot] == |arena|::GPARAM_TYPE || arguments.arg_kinds[slot] == |arena|::GPARAM_CONST) ->
+                    closed_arguments(arguments, slot + 1),
+                _ -> false
+            }
+        }
     }
 
     machine descend_layout_reference(
@@ -5565,18 +5613,25 @@ public machine evaluate_layout_constant(
             true -> |lex|::TOK_RBRACE,
             _ -> |lex|::TOK_EOF
         };
-        let next: LayoutReference = read_layout_reference(src, prog, file, tokens, base, first);
-        let leading_ref: bool = next.decl > 0 && |lcor|::tok_kind(tokens, first + 1) != |lex|::TOK_COLON2;
+        let saved: u64 = prog.mods.active_fid;
+        let saved_arguments: |mcor|::TypeSubst = mono.cur_subst;
+        prog.mods.active_fid = file;
+        mono.cur_subst = reference.arguments;
+        let next: LayoutReference = read_layout_reference(src, prog, mono, tokens, base, first);
+        prog.mods.active_fid = saved;
+        mono.cur_subst = saved_arguments;
+        let leading_ref: bool = next.decl > 0;
         transition {
             leading_ref -> {
                 frames[depth] = LayoutFrame { reference: reference, resume: next.next };
                 descend_layout_reference(src, prog, mono, prov, next, depth + 1, frames)
             },
-            has_layout_query(src, prog, file, tokens, base, first) -> {
-                let saved: u64 = prog.mods.active_fid;
+            has_layout_query(src, prog, file, tokens, base, first) || (reference.call && |lcor|::tok_kind(tokens, first) == |lex|::TOK_INT) -> {
                 prog.mods.active_fid = file;
+                mono.cur_subst = reference.arguments;
                 let value: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, tokens, base, first, |lex|::TOK_PLUS, 0, end);
                 let verified: |mcor|::ConstEvalRes = verify_layout_reference(src, prog, mono, prov, reference, tokens, value);
+                mono.cur_subst = saved_arguments;
                 prog.mods.active_fid = saved;
                 resume_layout_reference(src, prog, mono, prov, depth, frames, verified)
             },
@@ -5641,12 +5696,15 @@ public machine evaluate_layout_constant(
                             _ -> |lex|::TOK_EOF
                         };
                         let saved: u64 = prog.mods.active_fid;
+                        let saved_arguments: |mcor|::TypeSubst = mono.cur_subst;
                         prog.mods.active_fid = d.file_id;
+                        mono.cur_subst = reference.arguments;
                         let folded: |mcor|::ConstEvalRes = match lexed {
                             true -> next_layout_term(src, prog, mono, prov, @tokens, start, frame.resume, value, end),
                             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                         };
                         let verified: |mcor|::ConstEvalRes = verify_layout_reference(src, prog, mono, prov, reference, @tokens, folded);
+                        mono.cur_subst = saved_arguments;
                         prog.mods.active_fid = saved;
                         verified
                     },
@@ -5671,7 +5729,7 @@ public machine evaluate_layout_constant(
     {
         let did: u64 = reference.decl;
         let d: |ptab|::Decl = prog.decls[did];
-        let clean_call: bool = !reference.call || (d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.param_count == 0 && d.gparam_count == 0
+        let clean_call: bool = !reference.call || (d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.param_count == 0 && d.gparam_count == (reference.arguments.arg_count as u64)
             && d.req_count == 0 && (prog.decl_proof_flags[did] & |arena|::FLAG_IS_AXIOM) == 0 && prog.effects.decl_reaches[did] == 0 && prog.effects.decl_crashes[did] == 0
             && (prog.effects.decl_op_flags[did] & (~|arena|::EFF_HAS_REACHES)) == 0 && (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0
             && |lcor|::tok_kind(tokens, 1) == |lex|::TOK_LBRACE);
@@ -6471,12 +6529,13 @@ public machine lower_simple_atom(
             49 ->
                 match i < 4093 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, i + 2)) {
                     true ->
-                        match |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) == 0 && |lcal|::is_nonscalar_const_at(
+                        match |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)) == 0 && |lcal|::projection_constant(
                                 src,
                                 prog,
+                                @mono.cur_subst,
                                 |lcor|::tok_abs_start(ts, i, base),
                                 |lcor|::tok_len(ts, i)
-                            ) {
+                            ) > 0 {
                             true -> |lcal|::lower_nonscalar_const_field_read(src, prog, mono, prov, ts, i, base, |psi|::TY_NONE, ir),
                             _ -> |lcal|::lower_field_read_mono(src, prog, mono, ts, i, base, |psi|::TY_NONE, ir)
                         },

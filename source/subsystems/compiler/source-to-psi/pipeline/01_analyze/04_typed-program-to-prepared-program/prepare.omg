@@ -360,7 +360,7 @@ public machine machine_contract_substitution(
     }
 }
 
-// A specialization key can carry a runtime name hash. That key never
+// A specialization key can carry a runtime argument span. That span never
 // identifies a value for a contract observation.
 public machine static_contract_substitution(
     substitution: |mcor|::TypeSubst

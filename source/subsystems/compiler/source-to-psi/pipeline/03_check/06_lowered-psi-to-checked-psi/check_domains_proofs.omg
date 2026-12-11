@@ -4015,6 +4015,11 @@ machine proves_live_integer_order(
     }
 }
 
+data ProductExpansion {
+    summands: u64;
+    required_terms: u64;
+}
+
 data PolyTarget [copy] {
     kind: u8; // 0 = failed, 1 = atom (place_id, leaf_slot), 2 = inst (inst_index)
     first: u64;
@@ -4270,11 +4275,96 @@ public machine check_assert_inst(
 {
     let is_req: bool = ins.op == |psi|::OP_ASSERT_REQ;
     transition {
+        ins.op == |psi|::OP_PROOF_ASSERT -> check_proof(prog, ir, ins, idx, err_code, cs),
         is_req && ins.imm == |psi|::EST_PROBE_BEGIN -> do_probe_begin(prog, ir, ins.dst, ins.arg0, ins.arg1, cs),
         is_req && ins.imm == |psi|::EST_PROBE_COMMIT -> do_probe_commit(prog, ir, ins.arg0, ins.arg1, ins.dst, cs),
         ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> verify(prog, ir, ins, idx, ins.arg0, err_code, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
+    machine check_proof(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        failure: u8,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        let reason: u8 = match ins.imm {
+            1 -> |cst|::CHK_LEMMA_PRECOND,
+            2 -> |cst|::CHK_INDUCTION_STEP_FAIL,
+            3 -> |cst|::CHK_QUANTIFIER_FAIL,
+            _ -> failure
+        };
+        transition {
+            proof_assertion_holds(ir, ins, idx, cs) -> true,
+            ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && natural_identity(ir, ins.arg1, idx) -> {
+                mutable expansion: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                let proved: bool = proves_poly_eq(prog, ir, ins.arg1, idx, true, @mutable expansion);
+                transition {
+                    proved -> true,
+                    expansion.required_terms > 0 -> {
+                        cs.expansion_required = expansion.required_terms;
+                        |cint|::reject(cs, |cst|::CHK_INDEX_EXPANSION_INCOMPLETE, idx, ins.src_tok)
+                    },
+                    _ -> |cint|::reject(cs, reason, idx, ins.src_tok)
+                }
+            },
+            _ -> |cint|::reject(cs, reason, idx, ins.src_tok)
+        }
+    }
+
+    // The erased theorem route has no executable place-version history.
+    // Only normalize a pure natural expression over immutable inputs here.
+    machine natural_identity(
+        ir: @|psi|::TerminalMachine,
+        goal: u64,
+        before: u64
+    ) -> bool
+        requires goal < |psi|::MAX_VALS
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, goal, before);
+        transition definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CMP_EQ && ir.block_count == 1 {
+            true -> {
+                let equality: |psi|::Inst = ir.insts[definition];
+                equality.arg0 > 0 && equality.arg0 < |psi|::MAX_VALS && equality.arg1 > 0 && equality.arg1 < |psi|::MAX_VALS && ir.vals[equality.arg0].type_id == |psi|::TY_NAT
+                    && ir.vals[equality.arg1].type_id == |psi|::TY_NAT && pure_prefix(ir, 1, definition)
+            },
+            _ -> false
+        }
+        machine pure_prefix(
+            ir: @|psi|::TerminalMachine,
+            index: u64,
+            stop: u64
+        ) -> bool
+            terminates?
+        {
+            transition {
+                index == stop -> true,
+                index < stop && index < |psi|::MAX_INSTS -> {
+                    let instruction: |psi|::Inst = ir.insts[index];
+                    let operand: u64 = instruction.arg0;
+                    let natural: bool = instruction.type_id == |psi|::TY_NAT;
+                    let allowed: bool = match instruction.op {
+                        |psi|::OP_READ ->
+                            natural && operand > 0 && operand < |psi|::MAX_PLACES && ir.places[operand].kind == |psi|::PLACE_PARAM && ir.places[operand].type_id == |psi|::TY_NAT
+                                && ir.places[operand].mutable_flag == 0,
+                        |psi|::OP_CONST_INT -> natural,
+                        |psi|::OP_MATH_BINOP -> natural && (instruction.imm == |psi|::MATH_OP_ADD || instruction.imm == |psi|::MATH_OP_MUL),
+                        _ -> false
+                    };
+                    transition allowed {
+                        true -> pure_prefix(ir, index + 1, stop),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
     machine do_probe_begin(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -4528,6 +4618,7 @@ public machine check_assert_inst(
         ) -> bool
             terminates?
         {
+            mutable expansion: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
             transition cv < 1024 {
                 true ->
                     (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1) || is_cmp_eq_struct_ok(
@@ -4540,7 +4631,14 @@ public machine check_assert_inst(
                         cs,
                         cv,
                         idx
-                    ) || proves_float_bits_round_trip(ir, cs, cv, idx) || proves_wrapping_equality(prog, ir, cs, cv, idx) || proves_poly_eq(prog, ir, cv, idx),
+                    ) || proves_float_bits_round_trip(ir, cs, cv, idx) || proves_wrapping_equality(prog, ir, cs, cv, idx) || proves_poly_eq(
+                        prog,
+                        ir,
+                        cv,
+                        idx,
+                        false,
+                        @mutable expansion
+                    ),
                 _ -> false
             }
         }
@@ -4725,7 +4823,9 @@ public machine check_assert_inst(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cv: u64,
-        before: u64
+        before: u64,
+        direct_only: bool,
+        expansion: @mutable ProductExpansion
     ) -> bool
         requires cv < 1024
         terminates?
@@ -4734,9 +4834,9 @@ public machine check_assert_inst(
         transition def_index > 0 && def_index < |psi|::MAX_INSTS && (ir.insts[def_index].op == |psi|::OP_CMP_EQ || ir.insts[def_index].op == |psi|::OP_CMP_LE) {
             true -> {
                 let cmp_inst: |psi|::Inst = ir.insts[def_index];
-                let left: |polynomial|::PolyResult = eval_poly_0(prog, ir, cmp_inst.arg0, def_index);
+                let left: |polynomial|::PolyResult = eval_poly_0(prog, ir, cmp_inst.arg0, def_index, expansion);
                 let right: |polynomial|::PolyResult = match left.status == |polynomial|::POLY_OK {
-                    true -> eval_poly_0(prog, ir, cmp_inst.arg1, def_index),
+                    true -> eval_poly_0(prog, ir, cmp_inst.arg1, def_index, expansion),
                     _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                 };
                 let direct_eq: bool = match left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
@@ -4749,6 +4849,7 @@ public machine check_assert_inst(
                 let goal_is_le: bool = cmp_inst.op == |psi|::OP_CMP_LE;
                 transition {
                     direct_eq -> true,
+                    direct_only -> false,
                     left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK && ir.block_count >= 1 -> {
                         let one_hop: bool = matches_entry_poly_eq(
                             prog,
@@ -4795,9 +4896,10 @@ public machine check_assert_inst(
                             match assume_def > 0 && assume_def < |psi|::MAX_INSTS && ir.insts[assume_def].op == |psi|::OP_CMP_EQ {
                                 true -> {
                                     let eq_inst: |psi|::Inst = ir.insts[assume_def];
-                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def);
+                                    mutable premise: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def, @mutable premise);
                                     let p_right: |polynomial|::PolyResult = match p_left.status == |polynomial|::POLY_OK {
-                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def),
+                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def, @mutable premise),
                                         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                                     };
                                     match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
@@ -4855,9 +4957,10 @@ public machine check_assert_inst(
                             match op_ok && assume_def > 0 && assume_def < |psi|::MAX_INSTS {
                                 true -> {
                                     let eq_inst: |psi|::Inst = ir.insts[assume_def];
-                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def);
+                                    mutable premise: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def, @mutable premise);
                                     let p_right: |polynomial|::PolyResult = match p_left.status == |polynomial|::POLY_OK {
-                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def),
+                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def, @mutable premise),
                                         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                                     };
                                     match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
@@ -5082,6 +5185,10 @@ public machine check_assert_inst(
             }
         }
         machine combine_poly(
+            limit: u64,
+            expansion: @mutable ProductExpansion,
+            left_count: u64,
+            right_count: u64,
             inst: |psi|::Inst,
             left: |polynomial|::PolyResult,
             right: |polynomial|::PolyResult
@@ -5090,13 +5197,25 @@ public machine check_assert_inst(
         {
             let is_sub: bool = inst.op == |psi|::OP_SUB_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_SUB);
             let is_mul: bool = inst.op == |psi|::OP_MUL_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_MUL);
-            transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
-                true ->
-                    match is_mul {
-                        true -> |polynomial|::poly_product(left.form, right.form, 0i64),
-                        _ -> |polynomial|::poly_merge(left.form, right.form, is_sub, 0i64)
-                    },
-                _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+            transition {
+                left.status != |polynomial|::POLY_OK || right.status != |polynomial|::POLY_OK || left_count > |polynomial|::POLY_MAX_TERMS || right_count > |polynomial|::POLY_MAX_TERMS ->
+                    |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. },
+                !is_mul -> {
+                    expansion.summands = left_count + right_count;
+                    |polynomial|::poly_merge(left.form, right.form, is_sub, 0i64)
+                },
+                _ -> {
+                    // Count syntactic summands even when identical terms share a coefficient.
+                    let count: u64 = left_count * right_count;
+                    expansion.summands = count;
+                    transition count > limit {
+                        true -> {
+                            expansion.required_terms = count;
+                            |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                        },
+                        _ -> |polynomial|::poly_product(left.form, right.form, 0i64)
+                    }
+                }
             }
         }
         machine is_poly_binop(
@@ -5111,7 +5230,8 @@ public machine check_assert_inst(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5121,16 +5241,20 @@ public machine check_assert_inst(
                     let inst: |psi|::Inst = ir.insts[target.first];
                     let left: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg0, target.first);
                     let right: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    combine_poly(prog.index_expansion_terms, expansion, 1, 1, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
         machine eval_poly_1(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5138,18 +5262,24 @@ public machine check_assert_inst(
             transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
                 true -> {
                     let inst: |psi|::Inst = ir.insts[target.first];
-                    let left: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg0, target.first);
-                    let right: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    let left: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg0, target.first, expansion);
+                    let left_count: u64 = expansion.summands;
+                    let right: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg1, target.first, expansion);
+                    let right_count: u64 = expansion.summands;
+                    combine_poly(prog.index_expansion_terms, expansion, left_count, right_count, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
         machine eval_poly_0(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5157,11 +5287,16 @@ public machine check_assert_inst(
             transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
                 true -> {
                     let inst: |psi|::Inst = ir.insts[target.first];
-                    let left: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg0, target.first);
-                    let right: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    let left: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg0, target.first, expansion);
+                    let left_count: u64 = expansion.summands;
+                    let right: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg1, target.first, expansion);
+                    let right_count: u64 = expansion.summands;
+                    combine_poly(prog.index_expansion_terms, expansion, left_count, right_count, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
     }
@@ -6028,7 +6163,7 @@ machine prove_val_le(
         let da: u64 = ir.vals[a].def_inst;
         let db: u64 = ir.vals[b].def_inst;
         transition da > 0 && da < 1024 && db > 0 && db < 1024 {
-            true -> cmp_sub(ir, cs, da, db),
+            true -> cmp_sub(ir, cs, da, db, b),
             _ -> false
         }
     }
@@ -6036,19 +6171,30 @@ machine prove_val_le(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         da: u64,
-        db: u64
+        db: u64,
+        bound: u64
     ) -> bool
         requires da < 1024, db < 1024
         terminates?
     {
         let ia: |psi|::Inst = ir.insts[da];
         let ib: |psi|::Inst = ir.insts[db];
-        ia.op == |psi|::OP_SUB_TRAP && ib.op == |psi|::OP_SUB_TRAP && |crel|::same_val_source(ir, cs, ia.arg0, ib.arg0) && |crel|::same_val_source(
+        // Unsigned saturating subtraction clamps at zero. Both zero and the
+        // exact difference are bounded above by the original minuend.
+        let unsigned: bool = |psi|::int_bit_width(ia.type_id) > 0 && !|psi|::is_signed_type(ia.type_id) && ia.type_id != |psi|::TY_BOOL;
+        let bounded: bool = ia.op == |psi|::OP_SUB_TRAP && ia.imm == |psi|::ARITH_SAT && unsigned && ib.type_id == ia.type_id && ia.arg0 > 0 && ia.arg0 < |psi|::MAX_VALS
+            && ia.arg1 > 0 && ia.arg1 < |psi|::MAX_VALS && ir.vals[ia.arg0].type_id == ia.type_id && ir.vals[ia.arg1].type_id == ia.type_id && |crel|::same_val_source(
             ir,
             cs,
-            ia.arg1,
-            ib.arg1
-        )
+            ia.arg0,
+            bound
+        );
+        bounded || (ia.op == |psi|::OP_SUB_TRAP && ib.op == |psi|::OP_SUB_TRAP && ia.type_id == ib.type_id && ia.imm == ib.imm && |crel|::same_val_source(
+            ir,
+            cs,
+            ia.arg0,
+            ib.arg0
+        ) && |crel|::same_val_source(ir, cs, ia.arg1, ib.arg1))
     }
 }
 
@@ -7991,7 +8137,7 @@ machine proves_entry_identity(
     }
 }
 
-public machine check_proof_assert_inst(
+machine proof_assertion_holds(
     ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
     idx: u64,
@@ -7999,23 +8145,13 @@ public machine check_proof_assert_inst(
 ) -> bool
     terminates?
 {
-    let err_code: u8 = match ins.imm {
-        1 -> |cst|::CHK_LEMMA_PRECOND,
-        2 -> |cst|::CHK_INDUCTION_STEP_FAIL,
-        3 -> |cst|::CHK_QUANTIFIER_FAIL,
-        _ -> |cst|::CHK_THEOREM_UNPROVED
-    };
     let val_ok: bool = ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && chk_bool_val(cs, ins.arg1);
-    let ok: bool = cs.blk_dead != 0 || val_ok || proves_live_integer_order(ir, cs, ins.arg1, idx) || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(
+    cs.blk_dead != 0 || val_ok || proves_live_integer_order(ir, cs, ins.arg1, idx) || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(
         ir,
         cs,
         ins.arg1,
         idx
-    ) || proves_entry_identity(ir, cs, ins.arg1, idx);
-    transition ok {
-        true -> true,
-        _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
-    }
+    ) || proves_entry_identity(ir, cs, ins.arg1, idx)
     machine chk_bool_val(
         cs: @|cst|::CheckState,
         cv: u64
