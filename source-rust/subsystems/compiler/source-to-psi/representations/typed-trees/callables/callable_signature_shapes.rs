@@ -50,23 +50,28 @@ pub(crate) fn realizes_signature(
     else {
         return false;
     };
+    let no_binders = machine_binders.is_empty();
     actual_parameters
         .iter()
         .zip(required_parameters)
         .all(|(actual, required)| {
-            program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
-                binders: &machine_binders,
-                ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
-                    actual.type_reference,
+            (no_binders && actual.type_reference == required.type_reference)
+                || program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
+                    binders: &machine_binders,
+                    ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                        actual.type_reference,
+                    )
+                }) == program.type_identity(
+                    crate::source_state::type_identity::TypeIdentityRequest {
+                        binders: &required_binders,
+                        ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                            required.type_reference,
+                        )
+                    },
                 )
-            }) == program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
-                binders: &required_binders,
-                ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
-                    required.type_reference,
-                )
-            })
         })
         && (!result.is_valid()
+            || (no_binders && state.return_type == result)
             || program.type_identity(crate::source_state::type_identity::TypeIdentityRequest {
                 binders: &machine_binders,
                 ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
@@ -116,16 +121,17 @@ fn realization_static_binders(
             _ => return None,
         }
     }
-    let machine_binders = machine_parameters
+    let mut machine_binders = Vec::with_capacity(machine_parameters.len());
+    let mut required_binders = Vec::with_capacity(required_parameters.len());
+    for (ordinal, (machine_parameter, required_parameter)) in machine_parameters
         .iter()
+        .zip(required_parameters)
         .enumerate()
-        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
-        .collect::<Vec<_>>();
-    let required_binders = required_parameters
-        .iter()
-        .enumerate()
-        .map(|(ordinal, parameter)| (parameter.symbol, format!("${ordinal}")))
-        .collect::<Vec<_>>();
+    {
+        let label = format!("${ordinal}");
+        machine_binders.push((machine_parameter.symbol, label.clone()));
+        required_binders.push((required_parameter.symbol, label));
+    }
     if needs_carrier_check {
         for (machine_parameter, required_parameter) in
             machine_parameters.iter().zip(required_parameters)
@@ -651,10 +657,20 @@ impl crate::source_state::TypedTrees {
                 .machine_by_own_or_state_symbol(owner)
                 .ok_or("lexical call lost its source caller")?;
             let mut scope = caller.symbol;
-            let mut visited = Vec::new();
+            let mut visited_inline = [scope; 4];
+            let mut visited_inline_len = 0usize;
+            let mut visited_overflow: Vec<SymbolHandle> = Vec::new();
             let mut enclosing = None;
-            while scope.is_valid() && !visited.contains(&scope) {
-                visited.push(scope);
+            while scope.is_valid()
+                && !visited_inline[..visited_inline_len].contains(&scope)
+                && !visited_overflow.contains(&scope)
+            {
+                if visited_inline_len < visited_inline.len() {
+                    visited_inline[visited_inline_len] = scope;
+                    visited_inline_len += 1;
+                } else {
+                    visited_overflow.push(scope);
+                }
                 if let Some((implementation, _)) = self.owned_conformance_realization(scope) {
                     enclosing = Some(implementation);
                     break;
@@ -840,8 +856,8 @@ impl crate::source_state::TypedTrees {
                     } else {
                         Vec::new()
                     };
-                    let mut actual_lifetime_binders = Vec::new();
-                    let mut selected_lifetime_binders = Vec::new();
+                    let mut actual_lifetime_binders = Vec::with_capacity(region_map.len());
+                    let mut selected_lifetime_binders = Vec::with_capacity(region_map.len());
                     for (formal, actual_region) in region_map {
                         let index = if let Some(existing) = actual_lifetime_binders
                             .iter()
@@ -1062,6 +1078,32 @@ impl CallbackSignatureIdentity<'_> {
             .map(|(parameters, result, _)| (parameters, result))
             .ok_or("a callable signature has no complete lifetime/type identity")
     }
+
+    fn into_types(
+        self,
+        program: &crate::source_state::TypedTrees,
+        projection: Option<
+            &dyn Fn(
+                crate::source_state::type_identity::identity_context::SignatureRegion,
+            )
+                -> crate::source_state::type_identity::identity_context::SignatureRegion,
+        >,
+    ) -> Result<(Vec<String>, String), &'static str> {
+        program
+            .signature_types(
+                crate::source_state::type_identity::identity_context::SignatureTypeIdentityContext {
+                    binders: self.binders,
+                    signature: self.signature,
+                    lifetime_owners: &[self.lifetime_owner],
+                    substitutions: self.substitutions,
+                    region_projection: projection,
+                },
+                self.parameters,
+                self.result,
+            )
+            .map(|(parameters, result, _)| (parameters, result))
+            .ok_or("a callable signature has no complete lifetime/type identity")
+    }
 }
 
 impl crate::source_state::TypedTrees {
@@ -1117,17 +1159,17 @@ impl crate::source_state::TypedTrees {
         if !modes.is_empty() {
             return Ok(modes);
         }
-        let binders = |required: bool| {
-            corresponding_parameters
-                .iter()
-                .enumerate()
-                .map(|(position, (binder, callback))| {
-                    (
-                        if required { *binder } else { *callback },
-                        format!("$T{position}"),
-                    )
-                })
-                .collect::<Vec<_>>()
+        let (required_binders, supplied_binders) = if corresponding_parameters.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            let mut req_binders = Vec::with_capacity(corresponding_parameters.len());
+            let mut sup_binders = Vec::with_capacity(corresponding_parameters.len());
+            for (position, &(binder, callback)) in corresponding_parameters.iter().enumerate() {
+                let label = format!("$T{position}");
+                req_binders.push((binder, label.clone()));
+                sup_binders.push((callback, label));
+            }
+            (req_binders, sup_binders)
         };
         let supplied_owner = self.lifetime_declaration_owner(supplied.symbol);
         let supplied_lifetimes =
@@ -1144,7 +1186,7 @@ impl crate::source_state::TypedTrees {
             ),
             parameters: required_parameters,
             result: required.return_type,
-            binders: binders(true),
+            binders: required_binders,
             substitutions,
         };
         let supplied_identity = CallbackSignatureIdentity {
@@ -1158,7 +1200,7 @@ impl crate::source_state::TypedTrees {
             ),
             parameters: supplied_parameters,
             result: entry.return_type,
-            binders: binders(false),
+            binders: supplied_binders,
             substitutions: &[],
         };
         let mismatches = |required: &(Vec<String>, String), supplied: &(Vec<String>, String)| {
@@ -1195,6 +1237,9 @@ impl crate::source_state::TypedTrees {
         }
         let required_regions = required_regions.into_inner();
         let supplied_regions = supplied_regions.into_inner();
+        if required_regions.is_empty() && supplied_regions.is_empty() {
+            return Ok(Vec::new());
+        }
         if required_regions.len() != supplied_regions.len() {
             return Err("the callable signatures have no complete region correspondence");
         }
@@ -1223,8 +1268,8 @@ impl crate::source_state::TypedTrees {
             },
             SignatureRegion::Captured(_) | SignatureRegion::Argument { .. } => region,
         };
-        let required_types = required_identity.types(self, None)?;
-        let supplied_types = supplied_identity.types(self, Some(&instantiate))?;
+        let required_types = required_identity.into_types(self, None)?;
+        let supplied_types = supplied_identity.into_types(self, Some(&instantiate))?;
         if !complete.get() {
             return Err("a callback lifetime has no complete instantiation");
         }

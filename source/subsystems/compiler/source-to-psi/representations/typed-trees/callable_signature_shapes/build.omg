@@ -1,0 +1,8 @@
+use callable_signature_shapes_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_callable_signature_shapes" };
+    _ = builder.tests.group::<|tests|::CallableSignatureShapesTests::run>();
+}

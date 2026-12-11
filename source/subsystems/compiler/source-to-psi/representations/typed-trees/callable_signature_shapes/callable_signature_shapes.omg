@@ -1,0 +1,452 @@
+// Pure-Omega port of typed-trees callable signature shape comparison,
+// realization static-binder checks, callback region instantiation,
+// and lifetime binder deduplication.
+
+public const MISMATCH_GENERIC_ARITY: u8 = 1u8;
+public const MISMATCH_PARAM_ARITY: u8 = 2u8;
+public const MISMATCH_PARAM_MODE: u8 = 3u8;
+public const MISMATCH_PARAM_TYPE: u8 = 4u8;
+public const MISMATCH_RETURN_TYPE: u8 = 5u8;
+
+public const PARAM_KIND_TYPE: u8 = 1u8;
+public const PARAM_KIND_CONST: u8 = 2u8;
+public const PARAM_KIND_VALUE: u8 = 3u8;
+
+public const REGION_BOUND: u8 = 1u8;
+public const REGION_CAPTURED: u8 = 2u8;
+public const REGION_ARGUMENT: u8 = 3u8;
+
+public data ParamDesc [copy] {
+    is_const: bool;
+    is_mutable: bool;
+    relevance: u8;
+    type_id: u64;
+}
+
+public data StaticParamDesc [copy] {
+    kind: u8;
+    demands_stronger: bool;
+    bounds_id: u64;
+    carrier_id: u64;
+}
+
+public data ShapeMismatch [copy] {
+    kind: u8;
+    position: u64;
+    required: u64;
+    actual: u64;
+}
+
+public data SignatureRegion [copy] {
+    kind: u8;
+    ordinal: u64;
+    owner: u64;
+}
+
+public data RegionBindingResult [copy] {
+    ok: bool;
+    bound_count: u64;
+}
+
+public data InstantiateRegionResult [copy] {
+    ok: bool;
+    region: SignatureRegion;
+}
+
+public machine param_modes_equal(
+    required: ParamDesc,
+    actual: ParamDesc
+) -> bool
+    reaches none
+{
+    required.is_mutable == actual.is_mutable && required.is_const == actual.is_const && required.relevance == actual.relevance
+}
+
+machine compare_params_step(
+    required: @[ParamDesc],
+    actual: @[ParamDesc],
+    index: u64,
+    out_mismatches: @mutable [ShapeMismatch],
+    written: u64
+) -> u64
+    requires required.length <= 1000000u64
+    requires actual.length == required.length
+    requires index <= required.length
+    requires out_mismatches.length <= 1000000u64
+    requires written <= out_mismatches.length
+    ensures result <= out_mismatches.length
+    terminates?
+{
+    match index == required.length {
+        true -> written,
+        false -> {
+            let req_p: ParamDesc = required[index];
+            let act_p: ParamDesc = actual[index];
+            match param_modes_equal(req_p, act_p) {
+                false ->
+                    match written < out_mismatches.length {
+                        true -> {
+                            out_mismatches[written] = ShapeMismatch {
+                                kind: MISMATCH_PARAM_MODE,
+                                position: index,
+                                required: 0u64,
+                                actual: 0u64
+                            };
+                            compare_params_step(required, actual, index + 1u64, out_mismatches, written + 1u64)
+                        },
+                        false -> written
+                    },
+                true ->
+                    match req_p.type_id == act_p.type_id {
+                        true -> compare_params_step(required, actual, index + 1u64, out_mismatches, written),
+                        false ->
+                            match written < out_mismatches.length {
+                                true -> {
+                                    out_mismatches[written] = ShapeMismatch {
+                                        kind: MISMATCH_PARAM_TYPE,
+                                        position: index,
+                                        required: req_p.type_id,
+                                        actual: act_p.type_id
+                                    };
+                                    compare_params_step(required, actual, index + 1u64, out_mismatches, written + 1u64)
+                                },
+                                false -> written
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine compare_callable_signature_shapes(
+    required_generic_arity: u64,
+    actual_generic_arity: u64,
+    required_params: @[ParamDesc],
+    actual_params: @[ParamDesc],
+    required_return_type: u64,
+    actual_return_type: u64,
+    out_mismatches: @mutable [ShapeMismatch]
+) -> u64
+    requires required_params.length <= 1000000u64
+    requires actual_params.length <= 1000000u64
+    requires out_mismatches.length <= 1000000u64
+    ensures result <= out_mismatches.length
+    terminates?
+{
+    match required_generic_arity != actual_generic_arity {
+        true ->
+            match out_mismatches.length > 0u64 {
+                true -> {
+                    out_mismatches[0u64] = ShapeMismatch {
+                        kind: MISMATCH_GENERIC_ARITY,
+                        position: 0u64,
+                        required: required_generic_arity,
+                        actual: actual_generic_arity
+                    };
+                    1u64
+                },
+                false -> 0u64
+            },
+        false ->
+            match required_params.length != actual_params.length {
+                true ->
+                    match out_mismatches.length > 0u64 {
+                        true -> {
+                            out_mismatches[0u64] = ShapeMismatch {
+                                kind: MISMATCH_PARAM_ARITY,
+                                position: 0u64,
+                                required: required_params.length,
+                                actual: actual_params.length
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                false -> {
+                    let after_params: u64 = compare_params_step(required_params, actual_params, 0u64, out_mismatches, 0u64);
+                    match actual_return_type != required_return_type {
+                        false -> after_params,
+                        true ->
+                            match after_params < out_mismatches.length {
+                                true -> {
+                                    out_mismatches[after_params] = ShapeMismatch {
+                                        kind: MISMATCH_RETURN_TYPE,
+                                        position: 0u64,
+                                        required: required_return_type,
+                                        actual: actual_return_type
+                                    };
+                                    after_params + 1u64
+                                },
+                                false -> after_params
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine static_binders_step(
+    machine_params: @[StaticParamDesc],
+    required_params: @[StaticParamDesc],
+    index: u64
+) -> bool
+    requires machine_params.length <= 1000000u64
+    requires required_params.length == machine_params.length
+    requires index <= machine_params.length
+    terminates?
+{
+    match index == machine_params.length {
+        true -> true,
+        false -> {
+            let mp: StaticParamDesc = machine_params[index];
+            let rp: StaticParamDesc = required_params[index];
+            let ok: bool = match mp.kind == rp.kind {
+                false -> false,
+                true ->
+                    match mp.kind == PARAM_KIND_TYPE {
+                        true -> !rp.demands_stronger,
+                        false -> mp.bounds_id == rp.bounds_id && mp.carrier_id == rp.carrier_id
+                    }
+            };
+            match ok {
+                false -> false,
+                true -> static_binders_step(machine_params, required_params, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine realization_static_binders_compatible(
+    machine_params: @[StaticParamDesc],
+    required_params: @[StaticParamDesc]
+) -> bool
+    requires machine_params.length <= 1000000u64
+    requires required_params.length <= 1000000u64
+    terminates?
+{
+    match machine_params.length != required_params.length {
+        true -> false,
+        false -> static_binders_step(machine_params, required_params, 0u64)
+    }
+}
+
+machine realizes_params_step(
+    actual_params: @[ParamDesc],
+    required_params: @[ParamDesc],
+    index: u64
+) -> bool
+    requires actual_params.length <= 1000000u64
+    requires required_params.length == actual_params.length
+    requires index <= actual_params.length
+    terminates?
+{
+    match index == actual_params.length {
+        true -> true,
+        false -> {
+            let ap: ParamDesc = actual_params[index];
+            let rp: ParamDesc = required_params[index];
+            match ap.is_const == rp.is_const && ap.is_mutable == rp.is_mutable && ap.type_id == rp.type_id {
+                false -> false,
+                true -> realizes_params_step(actual_params, required_params, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine realizes_signature(
+    machine_statics: @[StaticParamDesc],
+    required_statics: @[StaticParamDesc],
+    actual_params: @[ParamDesc],
+    required_params: @[ParamDesc],
+    actual_ret_valid: bool,
+    actual_ret_id: u64,
+    req_ret_valid: bool,
+    req_ret_id: u64
+) -> bool
+    requires machine_statics.length <= 1000000u64
+    requires required_statics.length <= 1000000u64
+    requires actual_params.length <= 1000000u64
+    requires required_params.length <= 1000000u64
+    terminates?
+{
+    match actual_ret_valid != req_ret_valid || actual_params.length != required_params.length {
+        true -> false,
+        false ->
+            match realization_static_binders_compatible(machine_statics, required_statics) {
+                false -> false,
+                true ->
+                    match realizes_params_step(actual_params, required_params, 0u64) {
+                        false -> false,
+                        true -> !req_ret_valid || actual_ret_id == req_ret_id
+                    }
+            }
+    }
+}
+
+public machine callback_needs_second_pass(
+    required_region_count: u64,
+    supplied_region_count: u64
+) -> bool
+    reaches none
+{
+    required_region_count > 0u64 || supplied_region_count > 0u64
+}
+
+machine fill_bindings_step(
+    required_regions: @[SignatureRegion],
+    supplied_regions: @[SignatureRegion],
+    index: u64,
+    bindings_present: @mutable [bool],
+    bindings_region: @mutable [SignatureRegion],
+    max_bound: u64
+) -> RegionBindingResult
+    requires required_regions.length <= 1000000u64
+    requires supplied_regions.length == required_regions.length
+    requires index <= required_regions.length
+    requires bindings_present.length <= 1000000u64
+    requires bindings_region.length == bindings_present.length
+    requires max_bound <= bindings_present.length
+    terminates?
+{
+    match index == required_regions.length {
+        true -> RegionBindingResult { ok: true, bound_count: max_bound },
+        false -> {
+            let sup: SignatureRegion = supplied_regions[index];
+            match sup.kind == REGION_BOUND {
+                false -> fill_bindings_step(required_regions, supplied_regions, index + 1u64, bindings_present, bindings_region, max_bound),
+                true ->
+                    match sup.ordinal >= bindings_present.length {
+                        true -> RegionBindingResult { ok: false, bound_count: 0u64 },
+                        false -> {
+                            match bindings_present[sup.ordinal] {
+                                false -> {
+                                    bindings_present[sup.ordinal] = true;
+                                    bindings_region[sup.ordinal] = required_regions[index];
+                                },
+                                true -> {
+                                }
+                            };
+                            let candidate_bound: u64 = sup.ordinal + 1u64;
+                            let next_max: u64 = match candidate_bound > max_bound {
+                                true -> candidate_bound,
+                                false -> max_bound
+                            };
+                            fill_bindings_step(required_regions, supplied_regions, index + 1u64, bindings_present, bindings_region, next_max)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine build_callback_region_bindings(
+    required_regions: @[SignatureRegion],
+    supplied_regions: @[SignatureRegion],
+    bindings_present: @mutable [bool],
+    bindings_region: @mutable [SignatureRegion]
+) -> RegionBindingResult
+    requires required_regions.length <= 1000000u64
+    requires supplied_regions.length <= 1000000u64
+    requires bindings_present.length <= 1000000u64
+    requires bindings_region.length == bindings_present.length
+    terminates?
+{
+    match required_regions.length != supplied_regions.length {
+        true -> RegionBindingResult { ok: false, bound_count: 0u64 },
+        false -> fill_bindings_step(required_regions, supplied_regions, 0u64, bindings_present, bindings_region, 0u64)
+    }
+}
+
+public machine instantiate_supplied_region(
+    region: SignatureRegion,
+    bindings_present: @[bool],
+    bindings_region: @[SignatureRegion]
+) -> InstantiateRegionResult
+    requires bindings_present.length <= 1000000u64
+    requires bindings_region.length == bindings_present.length
+    reaches none
+{
+    match region.kind == REGION_BOUND {
+        false -> InstantiateRegionResult { ok: true, region: region },
+        true ->
+            match region.ordinal < bindings_present.length {
+                false -> InstantiateRegionResult { ok: false, region: region },
+                true ->
+                    match bindings_present[region.ordinal] {
+                        true -> InstantiateRegionResult { ok: true, region: bindings_region[region.ordinal] },
+                        false -> InstantiateRegionResult { ok: false, region: region }
+                    }
+            }
+    }
+}
+
+machine find_u64_step(
+    values: @[u64],
+    count: u64,
+    index: u64,
+    target: u64
+) -> u64
+    requires count <= values.length
+    requires values.length <= 1000000u64
+    requires index <= count
+    ensures result <= count
+    terminates?
+{
+    match index == count {
+        true -> count,
+        false ->
+            match values[index] == target {
+                true -> index,
+                false -> find_u64_step(values, count, index + 1u64, target)
+            }
+    }
+}
+
+machine collect_lifetime_pairs_step(
+    actual_regions: @[u64],
+    index: u64,
+    out_actual_unique: @mutable [u64],
+    unique_count: u64,
+    out_selected_indices: @mutable [u64]
+) -> u64
+    requires actual_regions.length <= 1000000u64
+    requires index <= actual_regions.length
+    requires out_actual_unique.length == actual_regions.length
+    requires unique_count <= index
+    requires out_selected_indices.length == actual_regions.length
+    ensures result <= actual_regions.length
+    terminates?
+{
+    match index == actual_regions.length {
+        true -> unique_count,
+        false -> {
+            let actual_region: u64 = actual_regions[index];
+            let existing: u64 = find_u64_step(@out_actual_unique[..], unique_count, 0u64, actual_region);
+            match existing < unique_count {
+                true -> {
+                    out_selected_indices[index] = existing;
+                    collect_lifetime_pairs_step(actual_regions, index + 1u64, out_actual_unique, unique_count, out_selected_indices)
+                },
+                false -> {
+                    out_actual_unique[unique_count] = actual_region;
+                    out_selected_indices[index] = unique_count;
+                    collect_lifetime_pairs_step(actual_regions, index + 1u64, out_actual_unique, unique_count + 1u64, out_selected_indices)
+                }
+            }
+        }
+    }
+}
+
+public machine collect_lifetime_binder_pairs(
+    actual_regions: @[u64],
+    out_actual_unique: @mutable [u64],
+    out_selected_indices: @mutable [u64]
+) -> u64
+    requires actual_regions.length <= 1000000u64
+    requires out_actual_unique.length == actual_regions.length
+    requires out_selected_indices.length == actual_regions.length
+    ensures result <= actual_regions.length
+    terminates?
+{
+    collect_lifetime_pairs_step(actual_regions, 0u64, out_actual_unique, 0u64, out_selected_indices)
+}
