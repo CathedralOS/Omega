@@ -1,0 +1,81 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/specialization_regions/`.
+
+use specialization_regions.omg as sr;
+
+public trait SpecializationRegionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_region_union_find_and_pinning()
+    satisfies SpecializationRegionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable parent: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    mutable pinned: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    // Pin slot 1 to region 10, merge slot 0 and slot 1 -> class inherits pin 10.
+    require_true(|sr|::uf_pin(@parent[..], @mutable pinned[..], 1u64, 10u32));
+    require_true(|sr|::uf_union(@mutable parent[..], @mutable pinned[..], 0u64, 1u64));
+    let root0: u64 = |sr|::uf_find(@parent[..], 0u64);
+    let root1: u64 = |sr|::uf_find(@parent[..], 1u64);
+    require_true(root0 == root1);
+    require_true(pinned[root0] == 10u32);
+
+    // Re-pinning to the same region succeeds; pinning to a different region fails closed.
+    require_true(|sr|::uf_pin(@parent[..], @mutable pinned[..], 0u64, 10u32));
+    require_true(!|sr|::uf_pin(@parent[..], @mutable pinned[..], 0u64, 11u32));
+
+    // Pin slot 2 to region 11 -> unioning (0, 2) must fail closed.
+    require_true(|sr|::uf_pin(@parent[..], @mutable pinned[..], 2u64, 11u32));
+    require_true(!|sr|::uf_union(@mutable parent[..], @mutable pinned[..], 0u64, 2u64));
+
+    // Unpinned slot 3 merges cleanly with pinned slot 2.
+    require_true(|sr|::uf_union(@mutable parent[..], @mutable pinned[..], 3u64, 2u64));
+    let root3: u64 = |sr|::uf_find(@parent[..], 3u64);
+    require_true(pinned[root3] == 11u32);
+}
+
+machine test_executable_lifetimes_and_shared_binding_agreement()
+    satisfies SpecializationRegionsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|sr|::executable_lifetime_owner_at(10u32, 20u32, 2u64, 0u64) == 10u32);
+    require_true(|sr|::executable_lifetime_owner_at(10u32, 20u32, 2u64, 1u64) == 10u32);
+    require_true(|sr|::executable_lifetime_owner_at(10u32, 20u32, 2u64, 2u64) == 20u32);
+
+    // Extra instance-owned lifetime formal counts.
+    require_true(|sr|::extra_instance_lifetime_count(10u32, 20u32, 2u64, 2u64) == 0u64);
+    require_true(|sr|::extra_instance_lifetime_count(10u32, 20u32, 2u64, 5u64) == 3u64);
+    require_true(|sr|::extra_instance_lifetime_count(10u32, 10u32, 2u64, 1u64) == 2u64);
+
+    // Shared formal region binding validation.
+    let formals: [u32; 3] = [1u32, 2u32, 1u32];
+    let actuals_ok: [u32; 3] = [100u32, 200u32, 100u32];
+    let actuals_elided: [u32; 3] = [100u32, 200u32, 0u32];
+    let actuals_conflict: [u32; 3] = [100u32, 200u32, 101u32];
+    let short_actuals: [u32; 2] = [100u32, 200u32];
+
+    require_true(|sr|::validate_shared_region_bindings(@formals[..], @actuals_ok[..]) == |sr|::BIND_OK);
+    require_true(|sr|::validate_shared_region_bindings(@formals[..], @actuals_elided[..]) == |sr|::BIND_OK);
+    require_true(|sr|::validate_shared_region_bindings(@formals[..], @actuals_conflict[..]) == |sr|::BIND_ERR_DISAGREE);
+    require_true(|sr|::validate_shared_region_bindings(@formals[..], @short_actuals[..]) == |sr|::BIND_ERR_LEN);
+}

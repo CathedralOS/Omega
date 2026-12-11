@@ -36,8 +36,31 @@ pub(super) fn operand_regions(
     supplier: SymbolHandle,
 ) -> Result<Vec<RegionUse>, &'static str> {
     let mut uses = Vec::new();
-    let mut stack = vec![(reference, 0usize)];
+    append_operand_regions(program, reference, supplier, &mut uses)?;
+    Ok(uses)
+}
+
+fn append_operand_regions(
+    program: &TypedTrees,
+    reference: TypeReferenceHandle,
+    supplier: SymbolHandle,
+    uses: &mut Vec<RegionUse>,
+) -> Result<(), &'static str> {
     let table = &program.type_reference_table;
+    if !table.contains_type_reference(reference) {
+        return Err("specialized type operand contains an invalid type tree");
+    }
+    if !matches!(
+        table.type_reference(reference),
+        TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Generic { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Constrained { .. }
+    ) {
+        return Ok(());
+    }
+    let mut stack = vec![(reference, 0usize)];
     while let Some((reference, depth)) = stack.pop() {
         if depth >= 256 || !table.contains_type_reference(reference) {
             return Err("specialized type operand contains an invalid type tree");
@@ -113,7 +136,7 @@ pub(super) fn operand_regions(
             });
         }
     }
-    Ok(uses)
+    Ok(())
 }
 
 struct SpecializationRegionOperand {
@@ -139,23 +162,20 @@ fn static_binding_regions(
     lexical_owner: SymbolHandle,
 ) -> Result<Vec<Option<LifetimeParameterIdentity>>, &'static str> {
     let mut regions = Vec::new();
+    let mut scratch = Vec::new();
     for binding in bindings {
         match binding.value {
             StaticMachineBindingValue::Type(reference) => {
-                regions.extend(
-                    operand_regions(program, reference, lexical_owner)?
-                        .into_iter()
-                        .map(|site| site.supplied_type_region()),
-                );
+                scratch.clear();
+                append_operand_regions(program, reference, lexical_owner, &mut scratch)?;
+                regions.extend(scratch.iter().map(RegionUse::supplied_type_region));
             }
             StaticMachineBindingValue::Const(reference)
                 if is_applied_conformance_reference(program, reference) =>
             {
-                regions.extend(
-                    operand_regions(program, reference, lexical_owner)?
-                        .into_iter()
-                        .map(|site| Some(site.region)),
-                );
+                scratch.clear();
+                append_operand_regions(program, reference, lexical_owner, &mut scratch)?;
+                regions.extend(scratch.iter().map(|site| Some(site.region)));
             }
             _ => {}
         }
@@ -274,6 +294,9 @@ impl TypedTrees {
             apply_resolved_lifetime_parameter_identity,
         };
 
+        if operands.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let operands = operands
             .iter()
             .map(
@@ -824,10 +847,12 @@ impl TypedTrees {
                         };
                         class_formal[root] = Some(assigned);
                     }
-                    let (name, region) = class_formal[root].clone().unwrap();
-                    site.name = name;
-                    site.region = region;
-                    operand_region_formals.push(region);
+                    let (name, region) = class_formal[root]
+                        .as_ref()
+                        .expect("root class formal initialized above");
+                    site.name = name.clone();
+                    site.region = *region;
+                    operand_region_formals.push(*region);
                     flat_slot += 1;
                 }
             }
@@ -854,12 +879,7 @@ impl TypedTrees {
         Ok((references, operand_region_formals))
     }
 
-    /// Regions of the original declaration keep its identity. Extra formals
-    /// for static type operands belong to the generated executable.
-    pub fn executable_lifetime_parameters(
-        &self,
-        owner: SymbolHandle,
-    ) -> Vec<LifetimeParameterIdentity> {
+    fn executable_lifetime_counts(&self, owner: SymbolHandle) -> (SymbolHandle, usize, usize) {
         let declaration = self.lifetime_declaration_owner(owner);
         let declared = declaration_lifetime_parameters(self, declaration).map_or(0, <[_]>::len);
         let count = self
@@ -870,6 +890,16 @@ impl TypedTrees {
                     .map(|closed| closed.signature.lifetime_parameters.len())
             })
             .map_or(declared, |len| len.max(declared));
+        (declaration, declared, count)
+    }
+
+    /// Regions of the original declaration keep its identity. Extra formals
+    /// for static type operands belong to the generated executable.
+    pub fn executable_lifetime_parameters(
+        &self,
+        owner: SymbolHandle,
+    ) -> Vec<LifetimeParameterIdentity> {
+        let (declaration, declared, count) = self.executable_lifetime_counts(owner);
         (0..count)
             .map(|ordinal| LifetimeParameterIdentity {
                 declaration: if ordinal < declared {
@@ -902,18 +932,15 @@ impl TypedTrees {
             } else {
                 return Ok(Vec::new());
             };
-        let extra = if operand_region_formals.is_empty() {
-            let extra = self
-                .executable_lifetime_parameters(instance)
-                .into_iter()
-                .filter(|formal| formal.declaration == instance)
-                .collect::<Vec<_>>();
-            if extra.is_empty() {
+        let extra_range = if operand_region_formals.is_empty() {
+            let (declaration, declared, count) = self.executable_lifetime_counts(instance);
+            let start = if declaration == instance { 0 } else { declared };
+            if start >= count {
                 return Ok(Vec::new());
             }
-            extra
+            start..count
         } else {
-            Vec::new()
+            0..0
         };
         let table = &self.expression_table;
         if !table.static_machine_application_is_valid(application) {
@@ -951,21 +978,23 @@ impl TypedTrees {
             }
             return Ok(bound);
         }
-        let mut actual = Vec::new();
+        let mut actual = Vec::with_capacity(extra_range.len());
+        let mut scratch = Vec::new();
         for binding in bindings {
             if let StaticMachineBindingValue::Type(reference) = binding.value {
-                actual.extend(
-                    operand_regions(self, reference, source.lexical_owner)?
-                        .into_iter()
-                        .map(|site| site.supplied_type_region()),
-                );
+                scratch.clear();
+                append_operand_regions(self, reference, source.lexical_owner, &mut scratch)?;
+                actual.extend(scratch.iter().map(RegionUse::supplied_type_region));
             }
         }
-        if actual.len() != extra.len() {
+        if actual.len() != extra_range.len() {
             return Err("specialization has another set of type-argument region positions");
         }
-        Ok(extra
-            .into_iter()
+        Ok(extra_range
+            .map(|ordinal| LifetimeParameterIdentity {
+                declaration: instance,
+                ordinal,
+            })
             .zip(actual)
             .filter_map(|(formal, actual)| actual.map(|actual| (formal, actual)))
             .collect())
