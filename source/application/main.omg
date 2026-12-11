@@ -8,11 +8,14 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
+use {system}/virtual_memory.omg as vm;
 
 machine entry_start()
     blocks?
+    crashes? Trap
+    crashes? Abort
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
 {
     mutable av: |cli_spec|::CliArgv;
     let arguments_read: bool = |cli_live|::read_os_argv(@mutable av);

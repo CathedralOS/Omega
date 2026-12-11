@@ -19,6 +19,7 @@ use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as stderr_svc;
 use {system}/time_host.omg;
+use {system}/virtual_memory.omg as vm;
 use cli/live_runner_helpers.omg as lr_hlp;
 use cli/live_runner_policy.omg as lr_pol;
 use cli/live_runner_stream.omg as lr_stm;
@@ -1130,8 +1131,10 @@ public machine run_os_argv(
     av: @|cli_spec|::CliArgv
 )
     blocks?
+    crashes? Trap
+    crashes? Abort
     terminates?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
 {
     mutable plan: |cli_spec|::SpecCliPlan;
     let is_sc: bool = is_scan_argv(av);
@@ -1190,8 +1193,10 @@ public machine run_os_argv(
         plan: @|cli_spec|::SpecCliPlan
     )
         blocks?
+        crashes? Trap
+        crashes? Abort
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
     {
         let is_pkg_cmd: bool = plan.cmd == |cli_spec|::SCMD_PKG_AUDIT || plan.cmd == |cli_spec|::SCMD_PKG_INSTALL || plan.cmd == |cli_spec|::SCMD_PKG_UPDATE
             || plan.cmd == |cli_spec|::SCMD_PKG_HELP;
@@ -1209,8 +1214,10 @@ public machine run_os_argv(
         plan: @|cli_spec|::SpecCliPlan
     )
         blocks?
+        crashes? Trap
+        crashes? Abort
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
     {
         transition plan.cmd == |cli_spec|::SCMD_BATCH_CHECK {
             true -> blocks? dispatch_batch_check(av, plan),
@@ -1243,8 +1250,10 @@ public machine run_os_argv(
         plan: @|cli_spec|::SpecCliPlan
     )
         blocks?
+        crashes? Trap
+        crashes? Abort
         terminates?
-        reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |process_exit|::ProcessExit + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
     {
         let art_s: u64 = plan.inspect_artifact_start as u64;
         let art_l: u64 = plan.inspect_artifact_len as u64;

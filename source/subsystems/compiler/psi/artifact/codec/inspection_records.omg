@@ -15,6 +15,8 @@ use envelope.omg;
 // declaration attachments, then read and attach every counted evidence seal.
 public data RecordLayout [copy] {
     sections: |envelope|::EnvelopeSlices;
+    entry: |prefix|::CallableEntry;
+    identity_count: u64;
     next_semantic_table: u64;
     semantic_identity: |loading|::TerminalPsiIdentity;
     seal_count: u64;
@@ -39,6 +41,19 @@ public machine read(
 ) -> InspectionRecords
     terminates?
 {
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    read_with_metadata(bytes, budget, identities, declaration_scratch, @mutable metadata)
+}
+
+public machine read_with_metadata(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata
+) -> InspectionRecords
+    terminates?
+{
     let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
     let at: |envelope|::EnvelopeSlices = envelope.slices;
     transition {
@@ -56,7 +71,7 @@ public machine read(
                 true ->
                     match |prefix|::decode_semantic_prefix(semantic, identities, @mutable work) {
                         |prefix|::PrefixResult::ResourceLimit -> InspectionRecords::ResourceLimit,
-                        |prefix|::PrefixResult::Decoded { next, entry as _, identity_count as _ } -> {
+                        |prefix|::PrefixResult::Decoded { next, entry, identity_count } -> {
                             mutable enc: |digest|::DomainDigestEncoder;
                             |digest|::dde_init(@mutable enc, "psi-terminal-semantic-fingerprint\0");
                             |digest|::dde_bytes(@mutable enc, semantic);
@@ -65,6 +80,8 @@ public machine read(
                             let optimization: @[u8] = @bytes[at.optimization_start..at.optimization_start + at.optimization_len];
                             let layout: RecordLayout = RecordLayout {
                                 sections: at,
+                                entry: entry,
+                                identity_count: identity_count,
                                 next_semantic_table: next,
                                 semantic_identity: module,
                                 seal_count: 0,
@@ -73,7 +90,7 @@ public machine read(
                             transition {
                                 !optimization_matches(optimization, @mutable enc, module) -> InspectionRecords::InvalidOptimization,
                                 !at.has_publication -> InspectionRecords::PendingModuleValidation { layout: layout },
-                                _ -> read_publication(bytes, layout, declaration_scratch)
+                                _ -> read_publication(bytes, layout, declaration_scratch, metadata)
                             }
                         },
                         _ -> InspectionRecords::InvalidSemanticPrefix
@@ -104,7 +121,8 @@ machine optimization_matches(
 machine read_publication(
     bytes: @[u8],
     layout: RecordLayout,
-    scratch: @mutable [u8]
+    scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> InspectionRecords
     terminates?
 {
@@ -113,7 +131,7 @@ machine read_publication(
         at.pub_metadata_start > bytes.length || at.pub_metadata_len > bytes.length - at.pub_metadata_start -> InspectionRecords::InvalidEnvelope,
         at.pub_metadata_len > scratch.length -> InspectionRecords::ResourceLimit,
         _ ->
-            match read_declarations(@bytes[at.pub_metadata_start..at.pub_metadata_start + at.pub_metadata_len], scratch) {
+            match read_declarations(@bytes[at.pub_metadata_start..at.pub_metadata_start + at.pub_metadata_len], scratch, metadata) {
                 DeclarationResult::Invalid -> InspectionRecords::InvalidDeclarations,
                 DeclarationResult::ResourceLimit -> InspectionRecords::ResourceLimit,
                 DeclarationResult::Read -> {
@@ -145,25 +163,25 @@ machine declaration_error(
 
 machine read_declarations(
     bytes: @[u8],
-    scratch: @mutable [u8]
+    scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> DeclarationResult
     terminates?
 {
     mutable r: |reader|::RecordReader;
     mutable w: |writer|::RecordWriter;
-    mutable metadata: |publication|::PublishedEntryMetadata;
     let limit: |limits|::RecordLimits = |limits|::record_limits_default();
     let opened: |limits|::RecordStatus = |reader|::rr_init(@mutable r, bytes.length, limit);
     transition opened.code == |limits|::REC_OK {
         false -> declaration_error(opened.code),
         true -> {
-            let decoded: |limits|::RecordStatus = |publication|::pub_read(@mutable r, bytes, @mutable metadata);
+            let decoded: |limits|::RecordStatus = |publication|::pub_read(@mutable r, bytes, metadata);
             transition {
                 decoded.code != |limits|::REC_OK -> declaration_error(decoded.code),
                 |reader|::rr_finish(@r, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
                 _ -> {
                     |writer|::rw_init(@mutable w, limit);
-                    let encoded: |limits|::RecordStatus = |publication|::pub_write(@metadata, @mutable w, scratch);
+                    let encoded: |limits|::RecordStatus = |publication|::pub_write(metadata, @mutable w, scratch);
                     transition {
                         encoded.code != |limits|::REC_OK -> declaration_error(encoded.code),
                         w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,

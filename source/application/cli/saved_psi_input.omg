@@ -1,0 +1,347 @@
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fa;
+use {system}/virtual_memory.omg as vm;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as path;
+
+// The descriptor stays open until EOF or refusal. Its metadata is only a size
+// hint except when the operator explicitly limits the input.
+public domain<T> T::FileBytes;
+public data Bytes = |run|::Run<u8 in FileBytes, u8>;
+public data ReadResult {
+    case Loaded(buffer: Bytes in |run|::Run::Live<u8 in FileBytes, u8>, used: u64);
+    case ReadError;
+    case TooLarge;
+    case NoMemory;
+}
+
+public machine release(
+    storage: Bytes in |run|::Run::Live<u8 in FileBytes, u8>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let pages: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in FileBytes>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move pages);
+}
+
+public machine read_file(
+    path: @[u8] in |path|::Path,
+    limited: bool,
+    max: u64
+) -> ReadResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
+    match blocks? |fs|::Filesystem::open(path) {
+        |fs|::OpenResult::Error { kind as _ } -> ReadResult::ReadError,
+        |fs|::OpenResult::Ok { file } -> {
+            let output: ReadResult = blocks? opened(file, limited, max);
+            _ = blocks? |fs|::Filesystem::close(file);
+            move output
+        }
+    }
+}
+
+machine opened(
+    file: |fs|::File,
+    limited: bool,
+    max: u64
+) -> ReadResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemMetadataQuery
+{
+    let limit: u64 = match limited {
+        true -> max,
+        _ -> 18446744073709551615u64
+    };
+    match blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Error { kind as _ } -> blocks? allocate_input(file, limit, 4096),
+        |fs|::MetadataResult::Ok { meta } -> {
+            let observed: u64 = match meta.length >= 0 {
+                true -> meta.length as u64,
+                _ -> 0
+            };
+            transition {
+                observed > limit -> ReadResult::TooLarge,
+                observed < 4096 -> blocks? allocate_input(file, limit, 4096),
+                observed > 1048576 -> blocks? allocate_input(file, limit, 1048576),
+                _ -> blocks? allocate_input(file, limit, observed)
+            }
+        }
+    }
+}
+
+machine allocate_input(
+    file: |fs|::File,
+    limit: u64,
+    size: u64
+) -> ReadResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead
+{
+    match |vm|::VirtualMemoryHost::try_allocate(size) {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> ReadResult::NoMemory,
+        |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+            let buf: Bytes in |run|::Run::Live<u8 in FileBytes, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in FileBytes>(move pages);
+            blocks? consume(file, limit, move buf, 0)
+        }
+    }
+}
+
+data Filled {
+    case End(used: u64);
+    case Full;
+    case Failed;
+}
+
+machine read_chunk(
+    file: |fs|::File,
+    bytes: @mutable [u8],
+    size: u64
+) -> |fs|::IoResult
+    blocks?
+    terminates?
+    reaches |fa|::FilesystemContentRead
+{
+    match blocks? |fs|::Filesystem::read(file, bytes, size) {
+        |fs|::IoResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::Interrupted -> blocks? read_chunk(file, bytes, size),
+                _ -> |fs|::IoResult::Error { kind: kind }
+            },
+        |fs|::IoResult::Ok { count } -> |fs|::IoResult::Ok { count: count }
+    }
+}
+
+machine fill(
+    file: |fs|::File,
+    bytes: @mutable [u8],
+    used: u64
+) -> Filled
+    blocks?
+    terminates?
+    reaches |fa|::FilesystemContentRead
+{
+    transition {
+        used > bytes.length -> Filled::Failed,
+        used == bytes.length -> Filled::Full,
+        _ -> {
+            let end: u64 = bytes.length;
+            let left: u64 = end - used;
+            let chunk: u64 = match left > 65536 {
+                true -> 65536,
+                _ -> left
+            };
+            match blocks? read_chunk(file, @mutable bytes[used..end], chunk) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition {
+                        count == 0 -> Filled::End { used: used },
+                        count > left || count > chunk -> Filled::Failed,
+                        _ -> blocks? fill(file, bytes, used + count)
+                    }
+                },
+                _ -> Filled::Failed
+            }
+        }
+    }
+}
+
+machine consume(
+    file: |fs|::File,
+    limit: u64,
+    buf: Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    used: u64
+) -> ReadResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead
+{
+    mutable owned: Bytes in |run|::Run::Live<u8 in FileBytes, u8> = move buf;
+    let cap: u64 = match owned.count > limit {
+        true -> limit,
+        _ -> owned.count
+    };
+    let r: Filled = blocks? read_into(file, @mutable owned, cap, used);
+    match r {
+        Filled::End { used as actual } -> ReadResult::Loaded { buffer: move owned, used: actual },
+        Filled::Failed -> {
+            release(move owned);
+            ReadResult::ReadError
+        },
+        Filled::Full -> blocks? probe(file, limit, move owned, cap)
+    }
+}
+
+machine read_into(
+    file: |fs|::File,
+    buf: @mutable Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    cap: u64,
+    used: u64
+) -> Filled
+    blocks?
+    terminates?
+    reaches |fa|::FilesystemContentRead
+{
+    let bytes: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in FileBytes, u8>(buf);
+    transition cap <= bytes.length {
+        true -> blocks? fill(file, @mutable bytes[0..cap], used),
+        _ -> Filled::Failed
+    }
+}
+
+machine probe(
+    file: |fs|::File,
+    limit: u64,
+    buf: Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    used: u64
+) -> ReadResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead
+{
+    mutable next: [u8; 1];
+    match blocks? read_chunk(file, @mutable next[..], 1) {
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count == 0 -> ReadResult::Loaded { buffer: move buf, used: used },
+                count != 1 -> {
+                    release(move buf);
+                    ReadResult::ReadError
+                },
+                used >= limit -> {
+                    release(move buf);
+                    ReadResult::TooLarge
+                },
+                _ -> blocks? grow(file, limit, move buf, used, next[0])
+            }
+        },
+        _ -> {
+            release(move buf);
+            ReadResult::ReadError
+        }
+    }
+}
+
+machine grow(
+    file: |fs|::File,
+    limit: u64,
+    buf: Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    used: u64,
+    byte: u8
+) -> ReadResult
+    requires used < limit
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead
+{
+    let size: u64 = match used == 0 {
+        true -> 1,
+        _ ->
+            match used <= limit / 2 && used <= 9223372036854775807u64 {
+                true -> used * 2,
+                _ -> limit
+            }
+    };
+    match |vm|::VirtualMemoryHost::try_allocate(size) {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+            release(move buf);
+            ReadResult::NoMemory
+        },
+        |vm|::VirtualMemoryResult::Ok { extent as pages } -> {
+            let grown: Bytes in |run|::Run::Live<u8 in FileBytes, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in FileBytes>(move pages);
+            blocks? transfer(file, limit, move buf, move grown, 0, used, byte)
+        }
+    }
+}
+
+machine transfer(
+    file: |fs|::File,
+    limit: u64,
+    old: Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    next: Bytes in |run|::Run::Live<u8 in FileBytes, u8>,
+    pos: u64,
+    used: u64,
+    extra: u8
+) -> ReadResult
+    requires used < limit
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead
+{
+    mutable grown: Bytes in |run|::Run::Live<u8 in FileBytes, u8> = move next;
+    transition {
+        used > old.count || used >= grown.count || pos > used -> {
+            release(move old);
+            release(move grown);
+            ReadResult::NoMemory
+        },
+        pos == used -> {
+            let dst: @mutable [u8] = |run|::Run::as_mut_slice(@mutable grown);
+            dst[used] = extra;
+            release(move old);
+            blocks? consume(file, limit, move grown, used + 1)
+        },
+        _ -> {
+            // Carry bytes between disjoint owned runs without keeping two run
+            // views live across a call.
+            mutable scratch: [u8; 4096];
+            let left: u64 = used - pos;
+            let step: u64 = match left > 4096 {
+                true -> 4096,
+                _ -> left
+            };
+            let src: @[u8] = |run|::Run::as_slice(@old);
+            let pulled: bool = copy_chunk(src, pos, @mutable scratch[..], 0, step);
+            let dst: @mutable [u8] = |run|::Run::as_mut_slice(@mutable grown);
+            let pushed: bool = copy_chunk(@scratch[..], 0, dst, pos, step);
+            transition pulled && pushed && step <= left {
+                true -> blocks? transfer(file, limit, move old, move grown, pos + step, used, extra),
+                _ -> {
+                    release(move old);
+                    release(move grown);
+                    ReadResult::NoMemory
+                }
+            }
+        }
+    }
+}
+
+machine copy_chunk(
+    src: @[u8],
+    s: u64,
+    dst: @mutable [u8],
+    d: u64,
+    left: u64
+) -> bool
+    terminates?
+{
+    transition {
+        left == 0 -> true,
+        s >= src.length || d >= dst.length -> false,
+        _ -> {
+            let byte: u8 = src[s];
+            dst[d] = byte;
+            copy_chunk(src, s + 1, dst, d + 1, left - 1)
+        }
+    }
+}

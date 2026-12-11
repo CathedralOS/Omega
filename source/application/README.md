@@ -14,6 +14,28 @@ with two standalone companion applications (`construction/` and `ocreq/`).
 | [construction/](construction/README.md) | Standalone closed-source-set Alpha compiler constructor (`omega_construction`). Stays within the [self-host Omega subset](../../bootstrap/omega/SUBSET.md). |
 | [ocreq/](ocreq/tests/README.md) | Standalone OCREQ V1 compiler request entry (`omega_compiler_request`). |
 
+## Saved Psi inspection
+
+`omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]` reads
+portable PSIART v3/v4 envelopes through EOF. The current Omega inspector supports
+one isolated, effect-free, single-block machine with unqualified fixed-width
+unsigned integer parameters and result, integer constants, wrapping addition,
+and a return. It checks the machine contract, references and types, optimization
+record, publication declaration owners, semantic fingerprint, and empty operation
+evidence roster before printing the program. Other semantic shapes, debug
+companions, nonempty evidence rosters, and observation profiles for portable
+artifacts currently return a refusal. The older interpreter module format retains
+its own inspection and observation-profile reader.
+
+The scalar reader provides workspace for 4,096 interned identities, 1,024
+parameters, and 2,048 operations. An explicit input byte limit applies to the
+complete file. Cross-implementation coverage generates portable programs with
+Rust and compares the Omega summaries and refusal cases.
+
+```sh
+python3 source/application/tests/saved_psi_inspection.py /path/to/rust/omega /path/to/omega/omega
+```
+
 ## Imports and Testing
 
 Relative `use` paths inside the `omega` package resolve from `source/application/`
