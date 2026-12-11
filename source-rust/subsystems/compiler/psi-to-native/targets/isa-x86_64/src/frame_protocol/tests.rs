@@ -461,3 +461,186 @@ fn frame_address_and_pointer_store_use_shortest_canonical_displacement_and_rejec
     let overlong = [0x48, 0x8d, 0x5c, 0x24, 16, 0x48, 0x89, 0x83, 0, 0, 0, 0];
     assert!(super::decode_pointer_store_suffix(model, rax, rbx, &overlong).is_none());
 }
+
+#[test]
+fn compact_push_pop_encodes_six_gpr_frame_in_twenty_bytes() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let names = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
+    let slots: Vec<X86_64FrameSlot> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| X86_64FrameSlot {
+            view: model.model().view_named(name).unwrap().id,
+            offset_bytes: (index as u64) * 8,
+            size_bytes: 8,
+        })
+        .collect();
+    let encoded = encode_system_v_amd64_frame_protocol(model, 48, NO_PROBE, &slots).unwrap();
+    // Prologue: push r15; push r14; push r13; push r12; push rbp; push rbx (10 bytes).
+    assert_eq!(
+        encoded.prologue,
+        &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53]
+    );
+    // Epilogue: pop rbx; pop rbp; pop r12; pop r13; pop r14; pop r15 (10 bytes).
+    assert_eq!(
+        encoded.epilogue,
+        &[0x5b, 0x5d, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f]
+    );
+    let step = |end_offset, register| FrameProtocolStep {
+        end_offset,
+        effect: FrameProtocolEffect::PushPopRegister { register },
+    };
+    assert_eq!(
+        encoded.prologue_steps,
+        [
+            step(2, MachineRegister::X86R15),
+            step(4, MachineRegister::X86R14),
+            step(6, MachineRegister::X86R13),
+            step(8, MachineRegister::X86R12),
+            step(9, MachineRegister::X86Rbp),
+            step(10, MachineRegister::X86Rbx),
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue_steps,
+        [
+            step(1, MachineRegister::X86Rbx),
+            step(2, MachineRegister::X86Rbp),
+            step(4, MachineRegister::X86R12),
+            step(6, MachineRegister::X86R13),
+            step(8, MachineRegister::X86R14),
+            step(10, MachineRegister::X86R15),
+        ]
+    );
+}
+
+#[test]
+fn compact_push_pop_combines_with_sub_and_mov_slots_for_mixed_frames() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let xmm6 = model.model().view_named("xmm6").unwrap().id;
+    let rbx = model.model().view_named("rbx").unwrap().id;
+    let r12 = model.model().view_named("r12").unwrap().id;
+    let encoded = encode_system_v_amd64_frame_protocol(
+        model,
+        64,
+        NO_PROBE,
+        &[
+            X86_64FrameSlot {
+                view: xmm6,
+                offset_bytes: 16,
+                size_bytes: 16,
+            },
+            X86_64FrameSlot {
+                view: rbx,
+                offset_bytes: 48,
+                size_bytes: 8,
+            },
+            X86_64FrameSlot {
+                view: r12,
+                offset_bytes: 56,
+                size_bytes: 8,
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        encoded.prologue,
+        &[
+            0x41, 0x54, // push r12
+            0x53, // push rbx
+            0x48, 0x83, 0xec, 48, // sub rsp, 48
+            0x0f, 0x11, 0x74, 0x24, 16, // movups [rsp+16], xmm6
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue,
+        &[
+            0x0f, 0x10, 0x74, 0x24, 16, // movups xmm6, [rsp+16]
+            0x48, 0x83, 0xc4, 48,   // add rsp, 48
+            0x5b, // pop rbx
+            0x41, 0x5c, // pop r12
+        ]
+    );
+    let step = |end_offset, effect| FrameProtocolStep { end_offset, effect };
+    assert_eq!(
+        encoded.prologue_steps,
+        [
+            step(
+                2,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86R12,
+                }
+            ),
+            step(
+                3,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86Rbx,
+                }
+            ),
+            step(7, FrameProtocolEffect::AdjustStack { bytes: 48 }),
+            step(
+                12,
+                FrameProtocolEffect::Register {
+                    register: MachineRegister::X86Xmm(6),
+                    frame_offset_bytes: 16,
+                }
+            ),
+        ]
+    );
+    assert_eq!(
+        encoded.epilogue_steps,
+        [
+            step(
+                5,
+                FrameProtocolEffect::Register {
+                    register: MachineRegister::X86Xmm(6),
+                    frame_offset_bytes: 16,
+                }
+            ),
+            step(9, FrameProtocolEffect::AdjustStack { bytes: 48 }),
+            step(
+                10,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86Rbx,
+                }
+            ),
+            step(
+                12,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86R12,
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn probed_frame_keeps_mov_saves_even_when_gprs_end_at_frame_top() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let r12 = model.model().view_named("r12").unwrap().id;
+    let probe = X86_64StackProbe {
+        interval_bytes: X86_64_STACK_PROBE_INTERVAL_BYTES,
+        touches: 2,
+    };
+    let encoded = encode_system_v_amd64_frame_protocol(
+        model,
+        8_192,
+        probe,
+        &[X86_64FrameSlot {
+            view: r12,
+            offset_bytes: 8_184,
+            size_bytes: 8,
+        }],
+    )
+    .unwrap();
+    assert!(
+        encoded
+            .prologue_steps
+            .iter()
+            .all(|step| !matches!(step.effect, FrameProtocolEffect::PushPopRegister { .. }))
+    );
+    assert_eq!(
+        encoded.epilogue_steps.last().unwrap().effect,
+        FrameProtocolEffect::AdjustStack { bytes: 8_192 }
+    );
+}

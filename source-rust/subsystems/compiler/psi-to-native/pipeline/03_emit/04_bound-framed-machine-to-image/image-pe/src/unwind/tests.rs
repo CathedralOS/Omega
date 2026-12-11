@@ -709,3 +709,88 @@ fn arm64_rows_encode_and_decode_lr_pairs_and_reject_even_gpr_with_lr() {
         .is_err()
     );
 }
+
+#[test]
+fn x64_push_pop_registers_emit_uwop_push_nonvol_and_round_trip() {
+    // push r12 (2B); push rbx (1B); sub rsp, 48 (4B); movups [rsp+16], xmm6 (5B)
+    let frame = FunctionFrameUnwind {
+        prologue: vec![
+            step(
+                2,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86R12,
+                },
+            ),
+            step(
+                3,
+                FrameProtocolEffect::PushPopRegister {
+                    register: MachineRegister::X86Rbx,
+                },
+            ),
+            step(7, FrameProtocolEffect::AdjustStack { bytes: 48 }),
+            step(12, saved(MachineRegister::X86Xmm(6), 16)),
+        ],
+        epilogue: Vec::new(),
+        epilogue_offsets: vec![32],
+    };
+    let output = emit_pe_executable(
+        image_with(NativeTarget::windows_x64(), 64, frame),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit x64 push/pop unwind image");
+    assert_eq!(
+        read_pe_function_frames(&output.bytes).unwrap(),
+        [PeFunctionFrame {
+            begin_rva: 0x1010,
+            end_rva: 0x1050,
+            frame_bytes: 64,
+            saved: vec![
+                (MachineRegister::X86Rbx, 48),
+                (MachineRegister::X86R12, 56),
+                (MachineRegister::X86Xmm(6), 16),
+            ],
+            epilogue_offsets: Vec::new(),
+        }]
+    );
+    // Verify raw UNWIND_INFO bytes: version=1, prolog=12, count=5 codes (padded to 6):
+    // 1. SAVE_XMM128 xmm6 @12 (offset=16/16=1) -> [12, 0x68, 1, 0]
+    // 2. ALLOC_SMALL 48 @7 (info=48/8-1=5)     -> [7, 0x52]
+    // 3. PUSH_NONVOL rbx @3 (info=3)           -> [3, 0x30]
+    // 4. PUSH_NONVOL r12 @2 (info=12)          -> [2, 0xc0]
+    let (directory_rva, _) = exception_directory(&output.bytes);
+    let pdata_offset = file_offset(&output.bytes, directory_rva);
+    let unwind_rva = u32_at(&output.bytes, pdata_offset + 8);
+    let unwind_offset = file_offset(&output.bytes, unwind_rva);
+    assert_eq!(
+        &output.bytes[unwind_offset..unwind_offset + 16],
+        &[
+            1, 12, 5, 0, // header: v1, prolog=12, 5 unwind code slots, no frame reg
+            12, 0x68, 1, 0, // UWOP_SAVE_XMM128 xmm6, 16
+            7, 0x52, // UWOP_ALLOC_SMALL 48
+            3, 0x30, // UWOP_PUSH_NONVOL rbx
+            2, 0xc0, // UWOP_PUSH_NONVOL r12
+            0, 0, // 4-byte alignment padding
+        ]
+    );
+
+    // Negative control: PushPopRegister is rejected on ARM64.
+    let invalid_arm64 = FunctionFrameUnwind {
+        prologue: vec![step(
+            4,
+            FrameProtocolEffect::PushPopRegister {
+                register: MachineRegister::X86Rbx,
+            },
+        )],
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    assert!(
+        emit_pe_executable(
+            image_with(NativeTarget::windows_arm64(), 16, invalid_arm64),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .is_err()
+    );
+}

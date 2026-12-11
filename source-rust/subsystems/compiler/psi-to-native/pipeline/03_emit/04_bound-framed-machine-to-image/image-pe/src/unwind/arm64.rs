@@ -170,6 +170,9 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), D
                 }
             }
         }
+        FrameProtocolEffect::PushPopRegister { .. } => {
+            return Err(unrepresentable("a single-register push/pop on ARM64"));
+        }
     }
     Ok(())
 }

@@ -32,6 +32,10 @@ pub enum FrameProtocolEffect {
         second: MachineRegister,
         frame_offset_bytes: u32,
     },
+    /// The instruction pushes (prologue: `sp -= 8`, then stores at `[sp]`) or
+    /// pops (epilogue: reloads from `[sp]`, then `sp += 8`) the 8-byte
+    /// `register`.
+    PushPopRegister { register: MachineRegister },
     /// The instruction leaves the stack pointer and preserved registers as
     /// they were: a stack-commit probe or an address computation.
     Unchanged,
