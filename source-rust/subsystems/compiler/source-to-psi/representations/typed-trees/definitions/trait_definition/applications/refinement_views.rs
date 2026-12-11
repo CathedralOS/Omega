@@ -36,41 +36,40 @@ impl TraitRefinementClause {
 }
 
 impl<'program> AppliedTraitScope<'program> {
+    fn prefix_scope<'scope>(
+        &'scope self,
+        declaration: &'scope crate::source_state::trait_definition::TraitDefinition,
+        position: usize,
+    ) -> AppliedTraitScope<'scope> {
+        let end = self
+            .substitution_scope_starts
+            .get(position + 1)
+            .copied()
+            .unwrap_or(self.substitutions.len());
+        AppliedTraitScope {
+            declaration,
+            argument_owner: self.argument_owner,
+            substitutions: self.substitutions[..end].to_vec(),
+            substitution_scope_starts: self.substitution_scope_starts[..=position].to_vec(),
+            region_scopes: self.region_scopes[..=position].to_vec(),
+        }
+    }
+
     fn refinement_prefixes<'scope>(
         &'scope self,
         program: &'scope TypedTrees,
     ) -> Vec<AppliedTraitScope<'scope>> {
-        self.region_scopes
-            .iter()
-            .enumerate()
-            .filter_map(|(position, frame)| {
-                let declaration = program.trait_definition_by_symbol(frame.declaration)?;
-                if declaration.refines.is_none() || declaration.refinement_clauses.is_empty() {
-                    return None;
-                }
-                let mut prefix: AppliedTraitScope<'scope> = self.clone();
-                prefix.declaration = declaration;
-                let end = self
-                    .substitution_scope_starts
-                    .get(position + 1)
-                    .copied()
-                    .unwrap_or(self.substitutions.len());
-                prefix.substitutions.truncate(end);
-                prefix.substitution_scope_starts.truncate(position + 1);
-                prefix.region_scopes.truncate(position + 1);
-                Some(prefix)
-            })
-            .collect()
-    }
-
-    fn has_refining_prefix(&self, program: &TypedTrees) -> bool {
-        self.region_scopes.iter().any(|frame| {
-            program
-                .trait_definition_by_symbol(frame.declaration)
-                .is_some_and(|declaration| {
-                    declaration.refines.is_some() && !declaration.refinement_clauses.is_empty()
-                })
-        })
+        let mut prefixes = Vec::new();
+        for (position, frame) in self.region_scopes.iter().enumerate() {
+            let Some(declaration) = program.trait_definition_by_symbol(frame.declaration) else {
+                continue;
+            };
+            if declaration.refines.is_none() || declaration.refinement_clauses.is_empty() {
+                continue;
+            }
+            prefixes.push(self.prefix_scope(declaration, position));
+        }
+        prefixes
     }
 
     pub fn callable_contract_key(
@@ -80,7 +79,8 @@ impl<'program> AppliedTraitScope<'program> {
         SymbolHandle,
         crate::source_state::type_identity::NormalizedTypeIdentity,
     )> {
-        if !self.has_refining_prefix(program) {
+        let prefixes = self.refinement_prefixes(program);
+        if prefixes.is_empty() {
             return crate::source_state::type_identity::local_trait_contract_identity(
                 program,
                 self.application_identity(program)?,
@@ -88,10 +88,7 @@ impl<'program> AppliedTraitScope<'program> {
             )
             .map(|identity| (self.declaration.symbol, identity));
         }
-        let prefixes = self.refinement_prefixes(program);
-        let owner = prefixes
-            .first()
-            .map_or(self.declaration.symbol, |scope| scope.declaration.symbol);
+        let owner = prefixes[0].declaration.symbol;
         let identities = prefixes
             .iter()
             .map(|scope| scope.application_identity(program))
@@ -107,11 +104,11 @@ impl<'program> AppliedTraitScope<'program> {
     /// The portable applications of the refinements whose clauses reach
     /// this scope, sorted. Empty when no refinement narrows its contract.
     pub fn portable_refinement_identities(&self, program: &TypedTrees) -> Option<Vec<String>> {
-        if !self.has_refining_prefix(program) {
+        let prefixes = self.refinement_prefixes(program);
+        if prefixes.is_empty() {
             return Some(Vec::new());
         }
-        let mut identities = self
-            .refinement_prefixes(program)
+        let mut identities = prefixes
             .iter()
             .map(|scope| {
                 scope
@@ -151,29 +148,36 @@ impl<'program> AppliedTraitScope<'program> {
             let Some(declaration) = program.trait_definition_by_symbol(frame.declaration) else {
                 continue;
             };
-            if declaration.refines.is_none()
-                || !declaration
-                    .refinement_clauses
-                    .iter()
-                    .any(|clause| clause.applies_to(requirement))
-            {
+            if declaration.refines.is_none() {
                 continue;
             }
-            let mut prefix: AppliedTraitScope<'_> = self.clone();
-            prefix.declaration = declaration;
-            let end = self
-                .substitution_scope_starts
-                .get(position + 1)
-                .copied()
-                .unwrap_or(self.substitutions.len());
-            prefix.substitutions.truncate(end);
-            prefix.substitution_scope_starts.truncate(position + 1);
-            prefix.region_scopes.truncate(position + 1);
-            let environment = prefix.environment();
+            let matching_count = declaration
+                .refinement_clauses
+                .iter()
+                .filter(|clause| clause.applies_to(requirement))
+                .count();
+            if matching_count == 0 {
+                continue;
+            }
+            let environment = self.prefix_scope(declaration, position).environment();
+            let mut remaining = matching_count;
+            let mut environment = Some(environment);
             for clause in &declaration.refinement_clauses {
-                if clause.applies_to(requirement) {
-                    result.push((clause.clone(), environment.clone()));
+                if !clause.applies_to(requirement) {
+                    continue;
                 }
+                remaining -= 1;
+                let clause_env = if remaining == 0 {
+                    environment
+                        .take()
+                        .expect("remaining matches count matching clauses")
+                } else {
+                    environment
+                        .as_ref()
+                        .expect("remaining matches count matching clauses")
+                        .clone()
+                };
+                result.push((clause.clone(), clause_env));
             }
         }
         result
@@ -283,8 +287,17 @@ impl TypedTrees {
         } else {
             scope
         };
-        let mut members = Vec::new();
-        for &id in self.service_reach_rows.services(row) {
+        let row_services = self.service_reach_rows.services(row);
+        if row_services.is_empty() {
+            let bound = self.service_reach_rows.intern(Vec::new());
+            return Ok(if self.service_reach_rows.is_abstract(row) {
+                self.service_reach_rows.intern_abstract(bound)
+            } else {
+                bound
+            });
+        }
+        let mut members = Vec::with_capacity(row_services.len());
+        for &id in row_services {
             if self
                 .service_reaches
                 .definition(id)
@@ -304,7 +317,7 @@ impl TypedTrees {
                 Ok(())
             })?;
         }
-        let mut ids = Vec::new();
+        let mut ids = Vec::with_capacity(members.len());
         for (original, applied) in members {
             let id = match applied {
                 Some(environment) => self.intern_service_reach_environment(&environment)?,

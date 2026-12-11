@@ -1,0 +1,324 @@
+// Pure-Omega port of typed-trees static-record/evidence bound resolution
+// and trait refinement view narrowing invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/evidence.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/refinement_views.rs`
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+// Symbol kind codes.
+public const SYM_STATE: u8 = 1u8;
+public const SYM_OTHER: u8 = 0u8;
+
+// Operational modality codes: 0 = Allowed, 1 = Never.
+public const MODALITY_ALLOWED: u8 = 0u8;
+public const MODALITY_NEVER: u8 = 1u8;
+
+// Termination guarantee codes: 0 = NoGuarantee, 1 = PremisedTerminates, 2 = UnconditionalTerminates.
+public const TERM_NONE: u8 = 0u8;
+public const TERM_PREMISED: u8 = 1u8;
+public const TERM_UNCONDITIONAL: u8 = 2u8;
+
+// Bound requirement merge status: 0 = empty, 1 = unique, 2 = ambiguous.
+public const REQ_EMPTY: u8 = 0u8;
+public const REQ_UNIQUE: u8 = 1u8;
+public const REQ_AMBIGUOUS: u8 = 2u8;
+
+public data SymbolParentRow [copy] {
+    symbol: u32;
+    parent: u32;
+}
+
+public data BinderChildRow [copy] {
+    symbol: u32;
+    kind: u8;
+}
+
+public data EvidenceOrdinalResult [copy] {
+    ok: bool;
+    ordinal: u64;
+}
+
+public data OperationalSummary [copy] {
+    suspends: bool;
+    suspend_modality: u8;
+    blocks: bool;
+    block_modality: u8;
+    termination: u8;
+}
+
+public data RefinementClauseSummary [copy] {
+    target_member: u32;
+    has_suspends_clause: bool;
+    clause_suspends: bool;
+    has_blocks_clause: bool;
+    clause_blocks: bool;
+    clause_termination: u8;
+}
+
+public data BoundCandidateState [copy] {
+    status: u8;
+    signature_symbol: u32;
+    application_id: u32;
+}
+
+// 1:1 port of lexical parent-chain validation in `TypedTrees::static_record_parameter_schema`.
+// Bounded by `rows.length` steps so cycles always fail closed without allocating a visited set.
+public machine verify_lexical_inheritance_path(
+    rows: @[SymbolParentRow],
+    owner: u32,
+    declared_owner: u32
+) -> bool
+    reaches none
+{
+    match owner == INVALID_SYMBOL || declared_owner == INVALID_SYMBOL {
+        true -> false,
+        false ->
+            match owner == declared_owner {
+                true -> true,
+                false -> walk(rows, owner, declared_owner, rows.length)
+            }
+    }
+
+    machine lookup_parent(
+        table: @[SymbolParentRow],
+        sym: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= table.length
+        reaches none
+        terminates by table.length - idx
+    {
+        match idx < table.length {
+            false -> INVALID_SYMBOL,
+            true -> {
+                let row: SymbolParentRow = table[idx];
+                match row.symbol == sym {
+                    true -> row.parent,
+                    false -> lookup_parent(table, sym, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine walk(
+        table: @[SymbolParentRow],
+        current: u32,
+        target: u32,
+        fuel: u64
+    ) -> bool
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 {
+            true -> false,
+            false -> {
+                let parent: u32 = lookup_parent(table, current, 0u64);
+                match parent == INVALID_SYMBOL {
+                    true -> false,
+                    false ->
+                        match parent == target {
+                            true -> true,
+                            false -> walk(table, parent, target, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of binder child-ordinal verification in `TypedTrees::evidence_requirement_declaration`.
+// Fails closed if any child is not `SYM_STATE`, if child count != `requirements_len`,
+// or if `target` is absent.
+public machine resolve_evidence_requirement_ordinal(
+    children: @[BinderChildRow],
+    requirements_len: u64,
+    target: u32
+) -> EvidenceOrdinalResult
+    reaches none
+{
+    match children.length != requirements_len {
+        true -> EvidenceOrdinalResult { ok: false, ordinal: 0u64 },
+        false -> scan(children, target, 0u64, false, 0u64)
+    }
+
+    machine scan(
+        rows: @[BinderChildRow],
+        needle: u32,
+        idx: u64,
+        found: bool,
+        found_ord: u64
+    ) -> EvidenceOrdinalResult
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> EvidenceOrdinalResult { ok: found, ordinal: found_ord },
+            true -> {
+                let row: BinderChildRow = rows[idx];
+                match row.kind != SYM_STATE {
+                    true -> EvidenceOrdinalResult { ok: false, ordinal: 0u64 },
+                    false ->
+                        match row.symbol == needle {
+                            true -> scan(rows, needle, idx + 1u64, true, idx),
+                            false -> scan(rows, needle, idx + 1u64, found, found_ord)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TraitRefinementClause::applies_to`, `apply_operational_bounds`, and
+// termination-guarantee narrowing in `TypedTrees::apply_callable_refinements`.
+// `target_member == 0u32` represents a trait-wide clause (`requirement: None`).
+public machine apply_refinement_clause_summary(
+    member_id: u32,
+    base: OperationalSummary,
+    clause: RefinementClauseSummary
+) -> OperationalSummary
+    reaches none
+{
+    match clause.target_member != 0u32 && clause.target_member != member_id {
+        true -> base,
+        false -> {
+            let next_suspends: bool = match clause.has_suspends_clause && !clause.clause_suspends {
+                true -> false,
+                false -> base.suspends
+            };
+            let next_suspend_mod: u8 = match clause.has_suspends_clause && !clause.clause_suspends {
+                true -> MODALITY_NEVER,
+                false -> base.suspend_modality
+            };
+            let next_blocks: bool = match clause.has_blocks_clause && !clause.clause_blocks {
+                true -> false,
+                false -> base.blocks
+            };
+            let next_block_mod: u8 = match clause.has_blocks_clause && !clause.clause_blocks {
+                true -> MODALITY_NEVER,
+                false -> base.block_modality
+            };
+            let next_term: u8 = match clause.clause_termination {
+                2u8 -> TERM_UNCONDITIONAL,
+                1u8 ->
+                    match base.termination == TERM_NONE {
+                        true -> TERM_PREMISED,
+                        false -> base.termination
+                    },
+                _ -> base.termination
+            };
+            OperationalSummary {
+                suspends: next_suspends,
+                suspend_modality: next_suspend_mod,
+                blocks: next_blocks,
+                block_modality: next_block_mod,
+                termination: next_term
+            }
+        }
+    }
+}
+
+// 1:1 port of `check_refined_service_ceilings` subset check over sorted service keys.
+public machine check_refined_ceiling_subset(
+    narrowed: @[u32],
+    wider_sorted: @[u32]
+) -> bool
+    reaches none
+{
+    check_all(narrowed, wider_sorted, 0u64)
+
+    machine contains_sorted(
+        haystack: @[u32],
+        needle: u32,
+        lo: u64,
+        len: u64
+    ) -> bool
+        requires lo <= haystack.length
+        requires len <= haystack.length - lo
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> false,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half <= haystack.length - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let value: u32 = haystack[mid];
+                        match value == needle {
+                            true -> true,
+                            false ->
+                                match value < needle {
+                                    true -> {
+                                        let rem: u64 = len - half;
+                                        match rem >= 1u64 {
+                                            false -> false,
+                                            true -> {
+                                                let right_lo: u64 = mid + 1u64;
+                                                let right_len: u64 = rem - 1u64;
+                                                match right_lo <= haystack.length && right_len <= haystack.length - right_lo {
+                                                    false -> false,
+                                                    true -> contains_sorted(haystack, needle, right_lo, right_len)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> contains_sorted(haystack, needle, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_all(
+        needles: @[u32],
+        haystack: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= needles.length
+        reaches none
+        terminates by needles.length - idx
+    {
+        match idx < needles.length {
+            false -> true,
+            true ->
+                match contains_sorted(haystack, needles[idx], 0u64, haystack.length) {
+                    false -> false,
+                    true -> check_all(needles, haystack, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of bound-requirement uniqueness accumulation in `evidence_bound_requirement`.
+public machine merge_bound_requirement_candidate(
+    state: BoundCandidateState,
+    signature_symbol: u32,
+    application_id: u32
+) -> BoundCandidateState
+    reaches none
+{
+    match state.status {
+        0u8 -> BoundCandidateState {
+                status: REQ_UNIQUE,
+                signature_symbol: signature_symbol,
+                application_id: application_id
+            },
+        1u8 ->
+            match state.signature_symbol == signature_symbol && state.application_id == application_id {
+                true -> state,
+                false -> BoundCandidateState {
+                        status: REQ_AMBIGUOUS,
+                        signature_symbol: state.signature_symbol,
+                        application_id: state.application_id
+                    }
+            },
+        _ -> state
+    }
+}

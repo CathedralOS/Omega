@@ -1,0 +1,140 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/evidence_and_refinement_views/`.
+
+use evidence_and_refinement_views.omg as erv;
+
+public trait EvidenceAndRefinementViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_lexical_paths_evidence_ordinals_and_candidate_merging()
+    satisfies EvidenceAndRefinementViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Tree: 30 -> 20 -> 10; Cycle: 50 <-> 51; Orphan: 60 -> 0.
+    let parents: [|erv|::SymbolParentRow; 5] = [
+        |erv|::SymbolParentRow { symbol: 30u32, parent: 20u32 },
+        |erv|::SymbolParentRow { symbol: 20u32, parent: 10u32 },
+        |erv|::SymbolParentRow { symbol: 50u32, parent: 51u32 },
+        |erv|::SymbolParentRow { symbol: 51u32, parent: 50u32 },
+        |erv|::SymbolParentRow { symbol: 60u32, parent: 0u32 }
+    ];
+    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 10u32, 10u32));
+    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 20u32, 10u32));
+    require_true(|erv|::verify_lexical_inheritance_path(@parents[..], 30u32, 10u32));
+    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 50u32, 10u32));
+    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 60u32, 10u32));
+    require_true(!|erv|::verify_lexical_inheritance_path(@parents[..], 0u32, 10u32));
+
+    // Evidence child ordinal resolution.
+    let children_ok: [|erv|::BinderChildRow; 3] = [
+        |erv|::BinderChildRow { symbol: 101u32, kind: |erv|::SYM_STATE },
+        |erv|::BinderChildRow { symbol: 102u32, kind: |erv|::SYM_STATE },
+        |erv|::BinderChildRow { symbol: 103u32, kind: |erv|::SYM_STATE }
+    ];
+    let children_bad_kind: [|erv|::BinderChildRow; 2] = [
+        |erv|::BinderChildRow { symbol: 101u32, kind: |erv|::SYM_STATE },
+        |erv|::BinderChildRow { symbol: 102u32, kind: |erv|::SYM_OTHER }
+    ];
+    let ord_ok: |erv|::EvidenceOrdinalResult = |erv|::resolve_evidence_requirement_ordinal(@children_ok[..], 3u64, 102u32);
+    let ord_wrong_len: |erv|::EvidenceOrdinalResult = |erv|::resolve_evidence_requirement_ordinal(@children_ok[..], 2u64, 102u32);
+    let ord_missing: |erv|::EvidenceOrdinalResult = |erv|::resolve_evidence_requirement_ordinal(@children_ok[..], 3u64, 999u32);
+    let ord_bad_kind: |erv|::EvidenceOrdinalResult = |erv|::resolve_evidence_requirement_ordinal(@children_bad_kind[..], 2u64, 101u32);
+
+    require_true(ord_ok.ok && ord_ok.ordinal == 1u64);
+    require_true(!ord_wrong_len.ok);
+    require_true(!ord_missing.ok);
+    require_true(!ord_bad_kind.ok);
+
+    // Bound requirement candidate merge: Empty -> Unique -> idempotent -> Ambiguous.
+    let s0: |erv|::BoundCandidateState = |erv|::BoundCandidateState {
+        status: |erv|::REQ_EMPTY,
+        signature_symbol: 0u32,
+        application_id: 0u32
+    };
+    let s1: |erv|::BoundCandidateState = |erv|::merge_bound_requirement_candidate(s0, 42u32, 700u32);
+    let s2: |erv|::BoundCandidateState = |erv|::merge_bound_requirement_candidate(s1, 42u32, 700u32);
+    let s3: |erv|::BoundCandidateState = |erv|::merge_bound_requirement_candidate(s2, 42u32, 701u32);
+
+    require_true(s1.status == |erv|::REQ_UNIQUE && s1.signature_symbol == 42u32);
+    require_true(s2.status == |erv|::REQ_UNIQUE);
+    require_true(s3.status == |erv|::REQ_AMBIGUOUS);
+}
+
+machine test_refinement_narrowing_and_service_ceilings()
+    satisfies EvidenceAndRefinementViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let base: |erv|::OperationalSummary = |erv|::OperationalSummary {
+        suspends: true,
+        suspend_modality: |erv|::MODALITY_ALLOWED,
+        blocks: true,
+        block_modality: |erv|::MODALITY_ALLOWED,
+        termination: |erv|::TERM_NONE
+    };
+    // Trait-wide clause (`target_member == 0`) narrows suspends -> Never and adds premised termination.
+    let wide_clause: |erv|::RefinementClauseSummary = |erv|::RefinementClauseSummary {
+        target_member: 0u32,
+        has_suspends_clause: true,
+        clause_suspends: false,
+        has_blocks_clause: false,
+        clause_blocks: true,
+        clause_termination: |erv|::TERM_PREMISED
+    };
+    let r1: |erv|::OperationalSummary = |erv|::apply_refinement_clause_summary(7u32, base, wide_clause);
+    require_true(!r1.suspends && r1.suspend_modality == |erv|::MODALITY_NEVER);
+    require_true(r1.blocks && r1.block_modality == |erv|::MODALITY_ALLOWED);
+    require_true(r1.termination == |erv|::TERM_PREMISED);
+
+    // Clause targeting a different member leaves `r1` untouched.
+    let other_member_clause: |erv|::RefinementClauseSummary = |erv|::RefinementClauseSummary {
+        target_member: 8u32,
+        has_suspends_clause: false,
+        clause_suspends: false,
+        has_blocks_clause: true,
+        clause_blocks: false,
+        clause_termination: |erv|::TERM_UNCONDITIONAL
+    };
+    let r2: |erv|::OperationalSummary = |erv|::apply_refinement_clause_summary(7u32, r1, other_member_clause);
+    require_true(r2.blocks && r2.termination == |erv|::TERM_PREMISED);
+
+    // Matching clause with unconditional terminates overrides premised terminates and narrows blocks.
+    let exact_clause: |erv|::RefinementClauseSummary = |erv|::RefinementClauseSummary {
+        target_member: 7u32,
+        has_suspends_clause: false,
+        clause_suspends: false,
+        has_blocks_clause: true,
+        clause_blocks: false,
+        clause_termination: |erv|::TERM_UNCONDITIONAL
+    };
+    let r3: |erv|::OperationalSummary = |erv|::apply_refinement_clause_summary(7u32, r2, exact_clause);
+    require_true(!r3.blocks && r3.block_modality == |erv|::MODALITY_NEVER);
+    require_true(r3.termination == |erv|::TERM_UNCONDITIONAL);
+
+    // Service ceiling subset checks against sorted base ceiling.
+    let wider: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    let narrowed_ok: [u32; 2] = [10u32, 40u32];
+    let narrowed_bad: [u32; 2] = [20u32, 35u32];
+    let empty: [u32; 0] = [];
+    require_true(|erv|::check_refined_ceiling_subset(@empty[..], @wider[..]));
+    require_true(|erv|::check_refined_ceiling_subset(@narrowed_ok[..], @wider[..]));
+    require_true(!|erv|::check_refined_ceiling_subset(@narrowed_bad[..], @wider[..]));
+}

@@ -53,35 +53,46 @@ impl TypedTrees {
                 return Err("static record binder is outside its exact retained telescope".into());
             }
             let mut lexical = owner;
-            let mut visited = Vec::new();
-            while lexical != declared_owner {
-                if !lexical.is_valid()
-                    || !self.symbols.symbols().nodes().is_valid(lexical)
-                    || visited.contains(&lexical)
+            let parent = self.symbols.get(lexical).parent;
+            if parent != declared_owner {
+                if !parent.is_valid()
+                    || !self.symbols.symbols().nodes().is_valid(parent)
+                    || parent == lexical
                 {
                     return Err(
                         "static record binder has no actual lexical inheritance path".into(),
                     );
                 }
-                visited.push(lexical);
-                lexical = self.symbols.get(lexical).parent;
+                let grandparent = self.symbols.get(parent).parent;
+                if grandparent != declared_owner {
+                    let mut visited = vec![lexical, parent];
+                    lexical = grandparent;
+                    while lexical != declared_owner {
+                        if !lexical.is_valid()
+                            || !self.symbols.symbols().nodes().is_valid(lexical)
+                            || visited.contains(&lexical)
+                        {
+                            return Err(
+                                "static record binder has no actual lexical inheritance path"
+                                    .into(),
+                            );
+                        }
+                        visited.push(lexical);
+                        lexical = self.symbols.get(lexical).parent;
+                    }
+                }
             }
         }
         Ok(Some(schema))
     }
 
-    /// Instantiate a const-record binder's declared schema at an enclosing
-    /// specialization frame's retained static bindings and lifetimes.
-    pub(crate) fn static_record_schema_in_frame<'program>(
-        &'program self,
+    fn extract_frame_type_and_const_bindings(
         frame: &crate::callables::machine_instances::EnclosingInvocationFrame<'_>,
-        binder: SymbolHandle,
-        actual_for_lifetimes: Option<&AppliedTraitScope<'program>>,
-    ) -> Result<Option<AppliedTraitScope<'program>>, String> {
-        let Some(root) = self.static_record_parameter_schema(frame.declaration, binder)? else {
-            return Ok(None);
-        };
-        let frame_bindings = frame
+    ) -> Vec<(
+        SymbolHandle,
+        crate::source_state::types::TypeReferenceHandle,
+    )> {
+        frame
             .bindings
             .iter()
             .filter_map(|binding| match binding.value {
@@ -95,7 +106,19 @@ impl TypedTrees {
                     .then_some((binding.parameter, reference)),
                 _ => None,
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    fn instantiate_static_record_schema_in_frame<'program>(
+        &'program self,
+        frame: &crate::callables::machine_instances::EnclosingInvocationFrame<'_>,
+        root: AppliedTraitScope<'program>,
+        frame_bindings: &[(
+            SymbolHandle,
+            crate::source_state::types::TypeReferenceHandle,
+        )],
+        actual_for_lifetimes: Option<&AppliedTraitScope<'program>>,
+    ) -> Result<AppliedTraitScope<'program>, String> {
         let inferred_lifetimes = if frame.lifetimes.is_empty()
             && let Some(actual) = actual_for_lifetimes
         {
@@ -121,11 +144,31 @@ impl TypedTrees {
             self,
             frame.declaration,
             frame.argument_owner,
-            &frame_bindings,
+            frame_bindings,
             lifetime_bindings,
         )
-        .map(Some)
         .ok_or_else(|| "static record receiver lost its instantiated schema".into())
+    }
+
+    /// Instantiate a const-record binder's declared schema at an enclosing
+    /// specialization frame's retained static bindings and lifetimes.
+    pub(crate) fn static_record_schema_in_frame<'program>(
+        &'program self,
+        frame: &crate::callables::machine_instances::EnclosingInvocationFrame<'_>,
+        binder: SymbolHandle,
+        actual_for_lifetimes: Option<&AppliedTraitScope<'program>>,
+    ) -> Result<Option<AppliedTraitScope<'program>>, String> {
+        let Some(root) = self.static_record_parameter_schema(frame.declaration, binder)? else {
+            return Ok(None);
+        };
+        let frame_bindings = Self::extract_frame_type_and_const_bindings(frame);
+        self.instantiate_static_record_schema_in_frame(
+            frame,
+            root,
+            &frame_bindings,
+            actual_for_lifetimes,
+        )
+        .map(Some)
     }
 
     /// The named implementations and the refined contracts a closed machine's
@@ -138,6 +181,7 @@ impl TypedTrees {
         let frame = self.invocation_frame(
             crate::callables::machine_instances::MachineInstantiation::Specialization(receipt),
         )?;
+        let mut frame_bindings = None;
         let mut selections = Vec::new();
         for binding in frame.bindings {
             let StaticMachineBindingValue::Const(reference) = binding.value else {
@@ -156,9 +200,14 @@ impl TypedTrees {
                 reference,
                 frame.argument_owner,
             );
-            let bound = self
-                .static_record_schema_in_frame(&frame, binding.parameter, actual.as_ref())?
-                .ok_or("refined record parameter lost its declared schema")?;
+            let bindings = frame_bindings
+                .get_or_insert_with(|| Self::extract_frame_type_and_const_bindings(&frame));
+            let bound = self.instantiate_static_record_schema_in_frame(
+                &frame,
+                raw,
+                bindings,
+                actual.as_ref(),
+            )?;
             let operand = self.static_operand_from_type_reference(reference)?;
             let selected = if let Some(selected) = self.conformance_by_symbol(operand.symbol) {
                 selected
@@ -451,21 +500,26 @@ impl TypedTrees {
         &self,
         owner: SymbolHandle,
     ) -> Option<&[crate::source_state::machine::GenericConformanceBound]> {
-        self.callable_conformance_bounds(owner)
-            .or_else(|| {
-                self.trait_definition_by_symbol(owner)
-                    .map(|declaration| declaration.conformance_bounds.as_slice())
-            })
-            .or_else(|| {
-                self.unique_data_definition_by_symbol(owner)
-                    .map(|declaration| declaration.conformance_bounds.as_slice())
-            })
-            .or_else(|| {
-                self.type_aliases()
-                    .iter()
-                    .find(|declaration| declaration.symbol == owner)
-                    .map(|declaration| declaration.conformance_bounds.as_slice())
-            })
+        if let Some(bounds) = self.callable_conformance_bounds(owner) {
+            return Some(bounds);
+        }
+        if !owner.is_valid() || !self.symbols.symbols().nodes().is_valid(owner) {
+            return None;
+        }
+        match self.symbols.get(owner).kind {
+            symbols::SymbolKind::Trait => self
+                .trait_definition_by_symbol(owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+            symbols::SymbolKind::Data => self
+                .unique_data_definition_by_symbol(owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+            symbols::SymbolKind::TypeAlias => self
+                .type_aliases()
+                .iter()
+                .find(|declaration| declaration.symbol == owner)
+                .map(|declaration| declaration.conformance_bounds.as_slice()),
+            _ => None,
+        }
     }
 
     pub fn evidence_bound_requirement<'program>(
@@ -545,8 +599,7 @@ impl TypedTrees {
             )
         })?;
         let mut selected: Option<GenericBoundRequirement<'program>> = None;
-        let mut ambiguous = false;
-        root.visit(self, &mut |application| {
+        let visit_result = root.try_visit(self, &mut |application| {
             for signature in self.trait_machine_signatures(application.declaration) {
                 let matches = if let Some(prepared) = &prepared {
                     prepared.template == signature.symbol
@@ -561,8 +614,11 @@ impl TypedTrees {
                     .as_ref()
                     .map_or(signature, |prepared| prepared.signature);
                 if let Some(known) = &selected {
-                    ambiguous |= known.signature.symbol != signature.symbol
-                        || !known.application.same_application(self, application);
+                    if known.signature.symbol != signature.symbol
+                        || !known.application.same_application(self, application)
+                    {
+                        return Err("ambiguous");
+                    }
                     continue;
                 }
                 selected = Some(GenericBoundRequirement {
@@ -570,8 +626,9 @@ impl TypedTrees {
                     application: application.clone(),
                 });
             }
+            Ok(())
         });
-        if ambiguous {
+        if visit_result.is_err() {
             return Err(format!(
                 "{}: reachable declarations disagree on the requirement application",
                 failure()
