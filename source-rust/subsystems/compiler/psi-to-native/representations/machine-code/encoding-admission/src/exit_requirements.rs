@@ -994,6 +994,7 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedAvgU16x8
             | SelectedInstructionKind::PackedMulHighU16x8
             | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
             | SelectedInstructionKind::PackedCmpEqU64x2
             | SelectedInstructionKind::PackedCmpGtI64x2
             | SelectedInstructionKind::PackedMulI32x4
@@ -1982,6 +1983,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedAvgU16x8
                 | SelectedInstructionKind::PackedMulHighU16x8
                 | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
                 | SelectedInstructionKind::PackedCmpEqU64x2
                 | SelectedInstructionKind::PackedCmpGtI64x2
                 | SelectedInstructionKind::PackedMulI32x4

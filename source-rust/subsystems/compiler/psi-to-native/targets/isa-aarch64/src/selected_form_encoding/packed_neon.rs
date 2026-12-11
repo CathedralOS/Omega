@@ -152,6 +152,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAvgU16x8
             | Kind::PackedMulHighU16x8
             | Kind::PackedMulAddWordsToI32x4
+            | Kind::PackedMulAddBytesU8I8SatToI16x8
             | Kind::PackedCmpEqU64x2
             | Kind::PackedCmpGtI64x2
             | Kind::PackedLoad128 { .. }
@@ -297,6 +298,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAvgU16x8Reg
             | Kind::PackedMulHighU16x8Reg
             | Kind::PackedMulAddWordsToI32x4Reg
+            | Kind::PackedMulAddBytesU8I8SatToI16x8Reg
             | Kind::PackedCmpEqU64x2Reg
             | Kind::PackedCmpGtI64x2Reg
             | Kind::PackedMulAddI32x4Reg

@@ -103,6 +103,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedAvgU16x8
             | Semantic::PackedMulHighU16x8
             | Semantic::PackedMulAddWordsToI32x4
+            | Semantic::PackedMulAddBytesU8I8SatToI16x8
             | Semantic::PackedCmpEqU64x2
             | Semantic::PackedCmpGtI64x2
             | Semantic::PackedSubF32x4
@@ -315,6 +316,7 @@ pub(super) fn declaration(
         | Semantic::PackedAvgU16x8
         | Semantic::PackedMulHighU16x8
         | Semantic::PackedMulAddWordsToI32x4
+        | Semantic::PackedMulAddBytesU8I8SatToI16x8
         | Semantic::PackedCmpEqU64x2
         | Semantic::PackedCmpGtI64x2
         | Semantic::PackedSubF32x4

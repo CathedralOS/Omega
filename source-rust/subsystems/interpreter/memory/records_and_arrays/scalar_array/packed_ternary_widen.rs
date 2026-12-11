@@ -475,7 +475,10 @@ impl TerminalExecution<'_> {
                     | Bin::CmpGtI16x16
                     | Bin::BitAndI16x16
                     | Bin::BitAndNotI16x16
-                    | Bin::AbsDiffI16x16),
+                    | Bin::AbsDiffI16x16
+                    | Bin::MulHighI16x16
+                    | Bin::MulAddBytesU8x16I8x16SaturatingToI16x8
+                    | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -527,6 +530,7 @@ impl TerminalExecution<'_> {
             PackedIntegerBinaryOperation::WrappingAddI16x16
             | PackedIntegerBinaryOperation::WrappingSubI16x16
             | PackedIntegerBinaryOperation::WrappingMulI16x16
+            | PackedIntegerBinaryOperation::MulHighI16x16
             | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
             | PackedIntegerBinaryOperation::MinI16x16
             | PackedIntegerBinaryOperation::MaxI16x16
@@ -545,6 +549,9 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::WrappingAddI16x16 => a.wrapping_add(b),
                             PackedIntegerBinaryOperation::WrappingSubI16x16 => a.wrapping_sub(b),
                             PackedIntegerBinaryOperation::WrappingMulI16x16 => a.wrapping_mul(b),
+                            PackedIntegerBinaryOperation::MulHighI16x16 => {
+                                ((i32::from(a) * i32::from(b)) >> 16) as i16
+                            }
                             PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => {
                                 let scaled = (((i32::from(a) * i32::from(b)) >> 14) + 1) >> 1;
                                 scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
@@ -583,6 +590,52 @@ impl TerminalExecution<'_> {
                         let p1 = i32::from(l[2 * k + 1] as i16)
                             .wrapping_mul(i32::from(r[2 * k + 1] as i16));
                         let v = p0.wrapping_add(p1);
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                let r: [i64; 16] = self.packed_input_i64_lanes(right, right_check)?;
+                (0..8)
+                    .map(|k| {
+                        let sum = i32::from(l[2 * k] as u8) * i32::from(r[2 * k] as i8)
+                            + i32::from(l[2 * k + 1] as u8) * i32::from(r[2 * k + 1] as i8);
+                        let v = sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(v)),
+                        }
+                    })
+                    .collect()
+            }
+            PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
+                let r: [i64; 32] = self.packed_input_i64_lanes(right, right_check)?;
+                (0..16)
+                    .map(|k| {
+                        let sum = i32::from(l[2 * k] as u8) * i32::from(r[2 * k] as i8)
+                            + i32::from(l[2 * k + 1] as u8) * i32::from(r[2 * k + 1] as i8);
+                        let v = sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
                             value: IntegerValue::Signed(i128::from(v)),

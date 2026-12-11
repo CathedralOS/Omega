@@ -112,6 +112,16 @@ public machine wrapping_mul(
     |simd|::Lanes { values: values }
 }
 
+// Signed 16-bit high multiply: ((left[i] as i32 * right[i] as i32) >> 16) as i16.
+public machine mul_high(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpmulhw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 // Q15 rounding high multiply with saturation: ((i32(a) * i32(b) + 16384) >> 15),
 // saturating -32768 * -32768 to 32767.
 public machine mul_high_round_scale(
@@ -131,6 +141,17 @@ public machine mul_add_words_to_i32x8(
 ) -> |simd|::Lanes<i32, 8> {
     mutable values: [i32; 8];
     asm { vpmaddwd_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Pairwise unsigned-byte by signed-byte multiply-add with signed 16-bit saturation:
+// result[i] = clamp(left[2*i] as i32 * right[2*i] as i32 + left[2*i+1] as i32 * right[2*i+1] as i32, -32768, 32767) as i16.
+public machine mul_add_u8_i8_saturating(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<i8, 32>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpmaddubsw_i16x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
 }
 

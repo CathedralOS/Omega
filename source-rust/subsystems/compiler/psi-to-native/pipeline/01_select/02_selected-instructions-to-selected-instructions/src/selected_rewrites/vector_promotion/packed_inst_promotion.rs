@@ -874,6 +874,7 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedAvgU16x8
             | SelectedInstructionKind::PackedMulHighU16x8
             | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
             | SelectedInstructionKind::PackedCmpEqU64x2
             | SelectedInstructionKind::PackedCmpGtI64x2
             | SelectedInstructionKind::PackedMulI32x4
@@ -1287,6 +1288,12 @@ impl<'a> BlockCtx<'a> {
                     ),
                     SelectedInstructionKind::PackedMulAddWordsToI32x4 => (
                         SelectedInstructionKind::PackedMulAddWordsToI32x4Reg,
+                        self.packed_keys
+                            .mul_add_words_to_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8 => (
+                        SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg,
                         self.packed_keys
                             .mul_add_words_to_i32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,

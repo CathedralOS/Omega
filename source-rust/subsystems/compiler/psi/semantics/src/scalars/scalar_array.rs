@@ -44,6 +44,7 @@ pub fn packed_integer_array_type<'types>(
             UdotU8x16ToU32x4 | WidenAddLowU8x16ToI16x8 | WidenAddHighU8x16ToI16x8,
             PackedArrayRole::Input | PackedArrayRole::RightInput,
         )
+        | (MulAddBytesU8x16I8x16SaturatingToI16x8, PackedArrayRole::Input)
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
         }
@@ -128,7 +129,8 @@ pub fn packed_integer_array_type<'types>(
             PackI32x4PairToI16x8Saturating
             | WidenAddU8x8ToI16x8
             | WidenAddLowU8x16ToI16x8
-            | WidenAddHighU8x16ToI16x8,
+            | WidenAddHighU8x16ToI16x8
+            | MulAddBytesU8x16I8x16SaturatingToI16x8,
             PackedArrayRole::Result,
         ) => (IntegerSign::Signed, 16, 8),
         (ShuffleI16x8 { lanes }, _) if lanes.iter().all(|&index| index < 16) => {
@@ -141,13 +143,21 @@ pub fn packed_integer_array_type<'types>(
         )
         | (ShiftLanesU16x8, PackedArrayRole::Input | PackedArrayRole::Result)
         | (WidenMulU8x8ToU16x8, PackedArrayRole::Result) => (IntegerSign::Unsigned, 16, 8),
-        (BitAndI8x16 | BitAndNotI8x16 | BitOrI8x16 | BitXorI8x16, _) => {
+        (BitAndI8x16 | BitAndNotI8x16 | BitOrI8x16 | BitXorI8x16, _)
+        | (MulAddBytesU8x16I8x16SaturatingToI16x8, PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 8, 16)
+        }
+        (MulAddBytesU8x32I8x32SaturatingToI16x16, PackedArrayRole::RightInput) => {
+            (IntegerSign::Signed, 8, 32)
+        }
+        (MulAddBytesU8x32I8x32SaturatingToI16x16, PackedArrayRole::Input) => {
+            (IntegerSign::Unsigned, 8, 32)
         }
         (
             WrappingAddI16x16
             | WrappingSubI16x16
             | WrappingMulI16x16
+            | MulHighI16x16
             | MulHighRoundScaleI16x16
             | UnpackLowWordsInLanesI16x16
             | UnpackHighWordsInLanesI16x16
@@ -166,7 +176,8 @@ pub fn packed_integer_array_type<'types>(
         | (
             PackI32x8PairToI16x16Saturating
             | PackI32x8PairInLanesToI16x16Saturating
-            | BroadcastPairI16x4ToI16x16,
+            | BroadcastPairI16x4ToI16x16
+            | MulAddBytesU8x32I8x32SaturatingToI16x16,
             PackedArrayRole::Result,
         )
         | (

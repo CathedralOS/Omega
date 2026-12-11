@@ -281,7 +281,8 @@ pub const fn packed_primitive_features(
         | P::ShuffleBytesU8x16
         | P::TableLookup2U8x16
         | P::AlignRightBytesU8x16
-        | P::MulHighRoundScaleI16x8 => SimdTargetFeatureRequirement {
+        | P::MulHighRoundScaleI16x8
+        | P::MulAddBytesU8x16I8x16SaturatingToI16x8 => SimdTargetFeatureRequirement {
             x86_64: ssse3,
             aarch64: neon,
         },
@@ -383,7 +384,9 @@ pub const fn packed_primitive_features(
         | P::LowHalfU8x32
         | P::HighHalfU8x32
         | P::WrappingMulI16x16
+        | P::MulHighI16x16
         | P::MulHighRoundScaleI16x16
+        | P::MulAddBytesU8x32I8x32SaturatingToI16x16
         | P::UnpackLowDwordsInLanesI32x8
         | P::UnpackHighDwordsInLanesI32x8
         | P::WidenU8x8ToI32x8

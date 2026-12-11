@@ -350,6 +350,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAvgU16x8
                 | MachineSemanticKind::PackedMulHighU16x8
                 | MachineSemanticKind::PackedMulAddWordsToI32x4
+                | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
                 | MachineSemanticKind::PackedCmpEqU64x2
                 | MachineSemanticKind::PackedCmpGtI64x2
         ) {
@@ -594,6 +595,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAvgU16x8
                 | MachineSemanticKind::PackedMulHighU16x8
                 | MachineSemanticKind::PackedMulAddWordsToI32x4
+                | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
                 | MachineSemanticKind::PackedCmpEqU64x2
                 | MachineSemanticKind::PackedCmpGtI64x2
                 | MachineSemanticKind::PackedAbsI16x8
@@ -1302,7 +1304,10 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedMulHighI16x8 | S::PackedMulHighU16x8 | S::PackedMulAddWordsToI32x4 => {
+        S::PackedMulHighI16x8
+        | S::PackedMulHighU16x8
+        | S::PackedMulAddWordsToI32x4
+        | S::PackedMulAddBytesU8I8SatToI16x8 => {
             let mut effects = memory(
                 vec![0, 1, 2],
                 vec![],
@@ -1765,7 +1770,10 @@ fn encoded_effects(
         | S::PackedCmpGtI64x2Reg
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
-        S::PackedMulHighI16x8Reg | S::PackedMulHighU16x8Reg | S::PackedMulAddWordsToI32x4Reg => {
+        S::PackedMulHighI16x8Reg
+        | S::PackedMulHighU16x8Reg
+        | S::PackedMulAddWordsToI32x4Reg
+        | S::PackedMulAddBytesU8I8SatToI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             let mut clobbers = Vec::new();
             for name in ["q28", "q29", "q30", "q31"] {
@@ -2041,7 +2049,9 @@ fn encoded_effects(
         | S::PackedUnpackHighQuadwordsI16x16Reg
         | S::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | S::PackedMulI16x16Reg
+        | S::PackedMulHighI16x16Reg
         | S::PackedMulHighRoundScaleI16x16Reg
+        | S::PackedMulAddBytesU8I8SatToI16x16Reg
         | S::PackedWidenU8x8ToI32x8Reg
         | S::PackedUnpackLowBytesU8x32Reg
         | S::PackedUnpackHighBytesU8x32Reg
@@ -2250,6 +2260,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedMulHighI16x8
         | MachineSemanticKind::PackedMulHighU16x8
         | MachineSemanticKind::PackedMulAddWordsToI32x4 => MachineSizeKnowledge::ExactBytes(24),
+        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8 => MachineSizeKnowledge::ExactBytes(48),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
         | MachineSemanticKind::PackedShiftLeftBytesU8x16Reg
@@ -2276,6 +2287,9 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         | MachineSemanticKind::PackedMulHighI16x8Reg
         | MachineSemanticKind::PackedMulHighU16x8Reg
         | MachineSemanticKind::PackedMulAddWordsToI32x4Reg => MachineSizeKnowledge::ExactBytes(12),
+        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8Reg => {
+            MachineSizeKnowledge::ExactBytes(36)
+        }
         MachineSemanticKind::PackedTableLookup2U8x16Reg => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(20),

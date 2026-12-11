@@ -974,6 +974,15 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             ],
         ),
         (
+            Kind::PackedMulAddBytesU8I8SatToI16x8,
+            Family::PackedMulAddBytesU8I8SatToI16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xc5, 0xfa, 0x6f, 0x07, 0xc5, 0xfa, 0x6f, 0x0e, 0xc4, 0xe2, 0x79, 0x04, 0xc1, 0xc5,
+                0xfa, 0x7f, 0x02,
+            ],
+        ),
+        (
             Kind::PackedCmpEqU64x2,
             Family::PackedCmpEqU64x2,
             &["rdi", "rsi", "rdx"],
@@ -1014,6 +1023,12 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Family::PackedMulAddWordsToI32x4Reg,
             &["xmm1", "xmm2", "xmm0"],
             &[0xc5, 0xf1, 0xf5, 0xc2],
+        ),
+        (
+            Kind::PackedMulAddBytesU8I8SatToI16x8Reg,
+            Family::PackedMulAddBytesU8I8SatToI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc4, 0xe2, 0x71, 0x04, 0xc2],
         ),
         (
             Kind::PackedCmpEqU64x2Reg,
@@ -2209,5 +2224,49 @@ fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
         assert_every_bit_flip_rejected(encoded.bytes(), |b| {
             validate_x86_64_selected_form_encoding(physical, kind, key, &ops, b).is_err()
         });
+    }
+}
+
+#[test]
+fn vpmulhw_i16x16_and_vpmaddubsw_encode_zero_clobber() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+    let cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedMulHighI16x16Reg,
+            Family::PackedMulHighI16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xe5, 0xc2],
+        ),
+        (
+            Kind::PackedMulAddBytesU8I8SatToI16x8Reg,
+            Family::PackedMulAddBytesU8I8SatToI16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc4, 0xe2, 0x71, 0x04, 0xc2],
+        ),
+        (
+            Kind::PackedMulAddBytesU8I8SatToI16x16Reg,
+            Family::PackedMulAddBytesU8I8SatToI16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x75, 0x04, 0xc2],
+        ),
+    ];
+    for &(kind, family, reg_names, expected_bytes) in cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected_bytes, "{kind:?}");
+        let effects = &encoded.footprint().encoded;
+        assert!(
+            effects.implicit_unit_clobbers.is_empty(),
+            "{kind:?} must have zero implicit clobbers"
+        );
+        assert_eq!(effects.external_operand_reads, vec![0, 1], "{kind:?}");
+        assert_eq!(effects.external_operand_writes, vec![2], "{kind:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
     }
 }

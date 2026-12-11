@@ -997,6 +997,7 @@ pub(super) fn spec(
         | Kind::PackedAvgU16x8Reg
         | Kind::PackedMulHighU16x8Reg
         | Kind::PackedMulAddWordsToI32x4Reg
+        | Kind::PackedMulAddBytesU8I8SatToI16x8Reg
         | Kind::PackedCmpEqU64x2Reg
         | Kind::PackedCmpGtI64x2Reg
         | Kind::PackedAddU8x16Reg
@@ -1068,6 +1069,7 @@ pub(super) fn spec(
                 Kind::PackedAvgU16x8Reg => Family::PackedAvgU16x8Reg,
                 Kind::PackedMulHighU16x8Reg => Family::PackedMulHighU16x8Reg,
                 Kind::PackedMulAddWordsToI32x4Reg => Family::PackedMulAddWordsToI32x4Reg,
+                Kind::PackedMulAddBytesU8I8SatToI16x8Reg => Family::PackedMulAddBytesU8I8SatToI16x8Reg,
                 Kind::PackedCmpEqU64x2Reg => Family::PackedCmpEqU64x2Reg,
                 Kind::PackedCmpGtI64x2Reg => Family::PackedCmpGtI64x2Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
@@ -1258,6 +1260,11 @@ pub(super) fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedMulAddWordsToI32x4Reg => Insn::Vpmaddwd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulAddBytesU8I8SatToI16x8Reg => Insn::Vpmaddubsw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

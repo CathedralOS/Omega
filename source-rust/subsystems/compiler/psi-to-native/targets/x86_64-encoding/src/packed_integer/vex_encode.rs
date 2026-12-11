@@ -1848,6 +1848,11 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin_256(1, 0xd5, destination_ymm, left_ymm, right_ymm),
+            Self::VpmulhwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin_256(1, 0xe5, destination_ymm, left_ymm, right_ymm),
             Self::VpmulhrswYmm {
                 destination_ymm,
                 left_ymm,

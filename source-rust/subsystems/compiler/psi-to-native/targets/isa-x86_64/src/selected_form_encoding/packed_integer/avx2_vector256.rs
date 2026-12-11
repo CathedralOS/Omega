@@ -88,7 +88,9 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedAddI16x16Reg
             | Kind::PackedSubI16x16Reg
             | Kind::PackedMulI16x16Reg
+            | Kind::PackedMulHighI16x16Reg
             | Kind::PackedMulHighRoundScaleI16x16Reg
+            | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
             | Kind::PackedMaddI16x16ToI32x8Reg
             | Kind::PackedAddI32x8Reg
             | Kind::PackedSubI32x8Reg
@@ -434,6 +436,8 @@ fn spec(
         | Kind::PackedAddI16x16Reg
         | Kind::PackedSubI16x16Reg
         | Kind::PackedMulI16x16Reg
+        | Kind::PackedMulHighI16x16Reg
+        | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
         | Kind::PackedMaddI16x16ToI32x8Reg
         | Kind::PackedAddI32x8Reg
         | Kind::PackedSubI32x8Reg
@@ -471,6 +475,10 @@ fn spec(
                 Kind::PackedAddI16x16Reg => Family::PackedAddI16x16Reg,
                 Kind::PackedSubI16x16Reg => Family::PackedSubI16x16Reg,
                 Kind::PackedMulI16x16Reg => Family::PackedMulI16x16Reg,
+                Kind::PackedMulHighI16x16Reg => Family::PackedMulHighI16x16Reg,
+                Kind::PackedMulAddBytesU8I8SatToI16x16Reg => {
+                    Family::PackedMulAddBytesU8I8SatToI16x16Reg
+                }
                 Kind::PackedMaddI16x16ToI32x8Reg => Family::PackedMaddI16x16ToI32x8Reg,
                 Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
                 Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
@@ -549,6 +557,16 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedMulI16x16Reg => Insn::VpmullwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMulHighI16x16Reg => Insn::VpmulhwYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMulAddBytesU8I8SatToI16x16Reg => Insn::VpmaddubswYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

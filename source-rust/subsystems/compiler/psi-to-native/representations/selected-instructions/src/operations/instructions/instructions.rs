@@ -531,6 +531,7 @@ pub enum SelectedInstructionKind {
     PackedAvgU16x8,
     PackedMulHighU16x8,
     PackedMulAddWordsToI32x4,
+    PackedMulAddBytesU8I8SatToI16x8,
     PackedCmpEqU64x2,
     PackedCmpGtI64x2,
     PackedAbsI16x8,
@@ -728,6 +729,7 @@ pub enum SelectedInstructionKind {
     PackedAvgU16x8Reg,
     PackedMulHighU16x8Reg,
     PackedMulAddWordsToI32x4Reg,
+    PackedMulAddBytesU8I8SatToI16x8Reg,
     PackedCmpEqU64x2Reg,
     PackedCmpGtI64x2Reg,
     PackedAbsI16x8Reg,
@@ -837,7 +839,9 @@ pub enum SelectedInstructionKind {
     PackedWidenLowInLanesU8x32Reg,
     PackedWidenHighInLanesU8x32Reg,
     PackedMulI16x16Reg,
+    PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
+    PackedMulAddBytesU8I8SatToI16x16Reg,
     PackedWidenU8x8ToI32x8Reg,
     PackedUnpackLowBytesU8x32Reg,
     PackedUnpackHighBytesU8x32Reg,
@@ -1450,6 +1454,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedAvgU16x8
             | $crate::SelectedInstructionKind::PackedMulHighU16x8
             | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8
             | $crate::SelectedInstructionKind::PackedCmpEqU64x2
             | $crate::SelectedInstructionKind::PackedCmpGtI64x2
             | $crate::SelectedInstructionKind::PackedMulI32x4
@@ -1604,6 +1609,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedAvgU16x8Reg
             | $crate::SelectedInstructionKind::PackedMulHighU16x8Reg
             | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg
             | $crate::SelectedInstructionKind::PackedCmpEqU64x2Reg
             | $crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
@@ -1709,7 +1715,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
             | $crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
             | $crate::SelectedInstructionKind::PackedMulI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighI16x16Reg
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
             | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg

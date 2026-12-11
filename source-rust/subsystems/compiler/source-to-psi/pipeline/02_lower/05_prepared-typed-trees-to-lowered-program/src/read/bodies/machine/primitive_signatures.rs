@@ -247,6 +247,11 @@ impl<'t> Program<'t> {
                 && signature.result.as_ref() == Some(&signature.parameters[0]))
             || (matches!(
                 primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::MulAddBytesU8x16I8x16SaturatingToI16x8
+                    | language_core::sealed_intrinsics::PackedIntegerPrimitive::MulAddBytesU8x32I8x32SaturatingToI16x16
+            ) && signature.parameters.len() == 2)
+            || (matches!(
+                primitive,
                 language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4
             ) && signature.parameters.len() == 3
                 && signature.parameters[1] == signature.parameters[2])
@@ -435,6 +440,11 @@ impl<'t> Program<'t> {
                     language_core::sealed_intrinsics::PackedIntegerPrimitive::ShiftLanesU16x8
                 ) && inputs == 2
                     && signature.result.as_ref() == Some(&signature.parameters[0]))
+                || (matches!(
+                    primitive,
+                    language_core::sealed_intrinsics::PackedIntegerPrimitive::MulAddBytesU8x16I8x16SaturatingToI16x8
+                        | language_core::sealed_intrinsics::PackedIntegerPrimitive::MulAddBytesU8x32I8x32SaturatingToI16x16
+                ) && inputs == 2)
                 || (matches!(
                     primitive,
                     language_core::sealed_intrinsics::PackedIntegerPrimitive::BitSelectF32x4

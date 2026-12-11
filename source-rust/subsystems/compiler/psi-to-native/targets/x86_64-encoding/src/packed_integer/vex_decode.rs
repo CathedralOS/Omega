@@ -524,6 +524,14 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0xe5) => (
+                        Self::VpmulhwYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xfe) => (
                         Self::VpadddYmm {
                             destination_ymm: reg,
