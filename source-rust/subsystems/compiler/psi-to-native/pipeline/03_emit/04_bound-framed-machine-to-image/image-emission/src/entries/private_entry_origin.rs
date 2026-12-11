@@ -39,10 +39,15 @@ impl<'a> EntryOrigins<'a> {
         for private in &artifact.private_functions {
             collect(&private.body, &mut entries)?;
         }
-        entries.sort_unstable_by_key(|row| row.0.to_bytes());
-        let mut merged: Vec<EntryOrigin<'a>> = Vec::with_capacity(entries.len());
-        for row in entries {
-            if let Some(prior) = merged.last_mut().filter(|prior| prior.0 == row.0) {
+        if entries.len() > 1 && !entries.is_sorted_by_key(|row| row.0.to_bytes()) {
+            entries.sort_unstable_by_key(|row| row.0.to_bytes());
+        }
+        let mut write = 0usize;
+        for read in 0..entries.len() {
+            if write > 0 && entries[write - 1].0 == entries[read].0 {
+                let (head, tail) = entries.split_at_mut(read);
+                let prior = &mut head[write - 1];
+                let row = &tail[0];
                 if prior.1 != row.1
                     || prior.2 != row.2
                     || matches!((prior.3, row.3), (Some(left), Some(right)) if left != right)
@@ -51,7 +56,7 @@ impl<'a> EntryOrigins<'a> {
                 {
                     return Err(Error::PrivateEntryRecipeConflict {
                         identity: row.0,
-                        detail: conflicting_recipes(prior, &row),
+                        detail: conflicting_recipes(prior, row),
                     });
                 }
                 if prior.5.is_none() {
@@ -67,10 +72,13 @@ impl<'a> EntryOrigins<'a> {
                     prior.6.plan = row.6.plan;
                 }
             } else {
-                merged.push(row);
+                if write != read {
+                    entries.swap(write, read);
+                }
+                write += 1;
             }
         }
-        let entries = merged;
+        entries.truncate(write);
         Ok(Self { entries })
     }
     pub(crate) fn verify(&self, private: &ObjectCompilerPrivateFunction) -> Result<(), Error> {

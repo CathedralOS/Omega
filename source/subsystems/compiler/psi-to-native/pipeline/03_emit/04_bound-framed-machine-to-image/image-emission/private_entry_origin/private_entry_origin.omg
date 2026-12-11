@@ -1,0 +1,252 @@
+public const STATUS_OK: u64 = 0u64;
+public const ERR_MISMATCH: u64 = 1u64;
+public const ERR_RECIPE_CONFLICT: u64 = 2u64;
+
+public const PLAN_NONE: u64 = 0u64;
+public const PLAN_ACK_NO_ERROR_CODE: u64 = 1u64;
+public const PLAN_ACK_ERROR_CODE: u64 = 2u64;
+public const PLAN_FATAL_CONTEXT: u64 = 3u64;
+
+public data EntryOriginRow [copy] {
+    identity: u64;
+    entry_hash: u64;
+    entry_psi: u64;
+    entry_target: u64;
+    entry_machine: u64;
+    entry_inbound_hash: u64;
+    entry_ordinals_hash: u64;
+    installed: bool;
+    has_plan: bool;
+    plan_kind: u64;
+    plan_payload: u64;
+    has_assumption: bool;
+    assumption_id: u64;
+    has_scope: bool;
+    scope_id: u64;
+}
+
+public data MergeOriginsResult [copy] {
+    status: u64;
+    merged_len: u64;
+    conflict_identity: u64;
+}
+
+public data OriginLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data PrivateEntryCandidate [copy] {
+    identity: u64;
+    identity_caller_psi: u64;
+    source_psi: u64;
+    body_psi: u64;
+    body_target: u64;
+    body_entry_machine: u64;
+    function_machine: u64;
+    inbound_hash: u64;
+    inbound_ordinals_hash: u64;
+    has_execution: bool;
+    exec_callback_identity: u64;
+    exec_entry_hash: u64;
+    exec_scope_id: u64;
+    exec_has_assumption: bool;
+    exec_assumption_id: u64;
+    exec_scope_operation: u64;
+    exec_entry_operation: u64;
+    has_bridge_plan: bool;
+    bridge_plan_kind: u64;
+    bridge_plan_payload: u64;
+}
+
+machine rows_conflict(
+    prior: EntryOriginRow,
+    row: EntryOriginRow
+) -> bool {
+    let plan_conflict: bool = prior.has_plan && row.has_plan && (prior.plan_kind != row.plan_kind || prior.plan_payload != row.plan_payload);
+    let assumption_conflict: bool = prior.has_assumption && row.has_assumption && prior.assumption_id != row.assumption_id;
+    let scope_conflict: bool = prior.has_scope && row.has_scope && prior.scope_id != row.scope_id;
+    prior.entry_hash != row.entry_hash || prior.installed != row.installed || plan_conflict || assumption_conflict || scope_conflict
+}
+
+machine merge_two_rows(
+    prior: EntryOriginRow,
+    row: EntryOriginRow
+) -> EntryOriginRow {
+    let has_scope: bool = prior.has_scope || row.has_scope;
+    let scope_id: u64 = match prior.has_scope {
+        true -> prior.scope_id,
+        false -> row.scope_id
+    };
+    let has_assumption: bool = prior.has_assumption || row.has_assumption;
+    let assumption_id: u64 = match prior.has_assumption {
+        true -> prior.assumption_id,
+        false -> row.assumption_id
+    };
+    let has_plan: bool = prior.has_plan || row.has_plan;
+    let plan_kind: u64 = match prior.has_plan {
+        true -> prior.plan_kind,
+        false -> row.plan_kind
+    };
+    let plan_payload: u64 = match prior.has_plan {
+        true -> prior.plan_payload,
+        false -> row.plan_payload
+    };
+    EntryOriginRow {
+        identity: prior.identity,
+        entry_hash: prior.entry_hash,
+        entry_psi: prior.entry_psi,
+        entry_target: prior.entry_target,
+        entry_machine: prior.entry_machine,
+        entry_inbound_hash: prior.entry_inbound_hash,
+        entry_ordinals_hash: prior.entry_ordinals_hash,
+        installed: prior.installed,
+        has_plan: has_plan,
+        plan_kind: plan_kind,
+        plan_payload: plan_payload,
+        has_assumption: has_assumption,
+        assumption_id: assumption_id,
+        has_scope: has_scope,
+        scope_id: scope_id
+    }
+}
+
+machine merge_in_place_loop(
+    entries: @mutable [EntryOriginRow],
+    len: u64,
+    read: u64,
+    write: u64
+) -> MergeOriginsResult
+    requires read <= len && write <= read && len <= entries.length
+    terminates by len - read
+{
+    match read >= len {
+        true -> MergeOriginsResult {
+                status: STATUS_OK,
+                merged_len: write,
+                conflict_identity: 0u64
+            },
+        false -> {
+            let row: EntryOriginRow = entries[read];
+            match write > 0u64 {
+                true -> {
+                    let prior: EntryOriginRow = entries[write - 1u64];
+                    match prior.identity == row.identity {
+                        true ->
+                            match rows_conflict(prior, row) {
+                                true -> MergeOriginsResult {
+                                        status: ERR_RECIPE_CONFLICT,
+                                        merged_len: write,
+                                        conflict_identity: row.identity
+                                    },
+                                false -> {
+                                    entries[write - 1u64] = merge_two_rows(prior, row);
+                                    merge_in_place_loop(entries, len, read + 1u64, write)
+                                }
+                            },
+                        false -> {
+                            entries[write] = row;
+                            merge_in_place_loop(entries, len, read + 1u64, write + 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    entries[0u64] = row;
+                    merge_in_place_loop(entries, len, read + 1u64, 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine merge_sorted_origins_in_place(
+    entries: @mutable [EntryOriginRow],
+    len: u64
+) -> MergeOriginsResult {
+    match len > entries.length {
+        true -> MergeOriginsResult {
+                status: ERR_MISMATCH,
+                merged_len: 0u64,
+                conflict_identity: 0u64
+            },
+        false -> merge_in_place_loop(entries, len, 0u64, 0u64)
+    }
+}
+
+machine bs_origin_loop(
+    entries: @[EntryOriginRow],
+    identity: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> OriginLookup
+    requires lo <= hi && hi <= entries.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> OriginLookup { found: false, index: 0u64 },
+        false ->
+            match lo >= hi {
+                true -> OriginLookup { found: false, index: 0u64 },
+                false -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    let row: EntryOriginRow = entries[mid];
+                    match row.identity == identity {
+                        true -> OriginLookup { found: true, index: mid },
+                        false ->
+                            match row.identity < identity {
+                                true -> bs_origin_loop(entries, identity, mid + 1u64, hi, steps - 1u64),
+                                false -> bs_origin_loop(entries, identity, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine lookup_entry_origin(
+    entries: @[EntryOriginRow],
+    len: u64,
+    identity: u64
+) -> OriginLookup {
+    match len > entries.length {
+        true -> OriginLookup { found: false, index: 0u64 },
+        false -> bs_origin_loop(entries, identity, 0u64, len, len)
+    }
+}
+
+public machine verify_private_entry_origin(
+    entries: @[EntryOriginRow],
+    merged_len: u64,
+    candidate: PrivateEntryCandidate
+) -> u64 {
+    let found: OriginLookup = lookup_entry_origin(entries, merged_len, candidate.identity);
+    match found.found && found.index < entries.length {
+        false -> ERR_MISMATCH,
+        true -> {
+            let origin: EntryOriginRow = entries[found.index];
+            let exec_domain_bad: bool = origin.installed != candidate.has_execution || (candidate.has_execution && (candidate.exec_callback_identity != candidate.identity
+                || candidate.exec_entry_hash != origin.entry_hash || !origin.has_scope || candidate.exec_scope_id != origin.scope_id || candidate.exec_has_assumption != origin.has_assumption
+                || (origin.has_assumption && candidate.exec_assumption_id != origin.assumption_id) || candidate.exec_scope_operation != candidate.exec_entry_operation));
+            match exec_domain_bad {
+                true -> ERR_MISMATCH,
+                false ->
+                    match origin.installed != origin.has_assumption {
+                        true -> ERR_MISMATCH,
+                        false -> {
+                            let plan_matches: bool = candidate.has_bridge_plan == origin.has_plan && (!origin.has_plan || (candidate.bridge_plan_kind == origin.plan_kind
+                                && candidate.bridge_plan_payload == origin.plan_payload));
+                            let meta_ok: bool = candidate.identity_caller_psi == origin.entry_psi && candidate.source_psi == origin.entry_psi
+                                && candidate.body_psi == origin.entry_psi && candidate.body_target == origin.entry_target && candidate.body_entry_machine == origin.entry_machine
+                                && candidate.function_machine == origin.entry_machine && candidate.inbound_hash == origin.entry_inbound_hash && candidate.inbound_ordinals_hash == origin.entry_ordinals_hash
+                                && plan_matches && origin.installed == origin.has_plan;
+                            match meta_ok {
+                                true -> STATUS_OK,
+                                false -> ERR_MISMATCH
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

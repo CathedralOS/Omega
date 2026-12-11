@@ -1,0 +1,178 @@
+use private_entry_origin.omg as peo;
+
+public trait PrivateEntryOriginTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_in_place_merge_and_verify_installed_entry()
+    satisfies PrivateEntryOriginTests::run
+    crashes? Trap
+{
+    // Two sorted rows for identity 100 complement each other's optional fields,
+    // plus one ordinary callback for identity 200.
+    mutable rows: [|peo|::EntryOriginRow; 3] = [
+        |peo|::EntryOriginRow {
+            identity: 100u64,
+            entry_hash: 500u64,
+            entry_psi: 1u64,
+            entry_target: 2u64,
+            entry_machine: 3u64,
+            entry_inbound_hash: 4u64,
+            entry_ordinals_hash: 5u64,
+            installed: true,
+            has_plan: true,
+            plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+            plan_payload: 0u64,
+            has_assumption: false,
+            assumption_id: 0u64,
+            has_scope: false,
+            scope_id: 0u64
+        },
+        |peo|::EntryOriginRow {
+            identity: 100u64,
+            entry_hash: 500u64,
+            entry_psi: 1u64,
+            entry_target: 2u64,
+            entry_machine: 3u64,
+            entry_inbound_hash: 4u64,
+            entry_ordinals_hash: 5u64,
+            installed: true,
+            has_plan: false,
+            plan_kind: |peo|::PLAN_NONE,
+            plan_payload: 0u64,
+            has_assumption: true,
+            assumption_id: 77u64,
+            has_scope: true,
+            scope_id: 88u64
+        },
+        |peo|::EntryOriginRow {
+            identity: 200u64,
+            entry_hash: 600u64,
+            entry_psi: 1u64,
+            entry_target: 2u64,
+            entry_machine: 9u64,
+            entry_inbound_hash: 10u64,
+            entry_ordinals_hash: 11u64,
+            installed: false,
+            has_plan: false,
+            plan_kind: |peo|::PLAN_NONE,
+            plan_payload: 0u64,
+            has_assumption: false,
+            assumption_id: 0u64,
+            has_scope: false,
+            scope_id: 0u64
+        }
+    ];
+    let merged: |peo|::MergeOriginsResult = |peo|::merge_sorted_origins_in_place(@mutable rows[..], 3u64);
+    assert_true(merged.status == |peo|::STATUS_OK && merged.merged_len == 2u64);
+    assert_true(rows[0u64].has_plan && rows[0u64].has_assumption && rows[0u64].has_scope);
+    assert_true(rows[1u64].identity == 200u64);
+
+    let ok_cand: |peo|::PrivateEntryCandidate = |peo|::PrivateEntryCandidate {
+        identity: 100u64,
+        identity_caller_psi: 1u64,
+        source_psi: 1u64,
+        body_psi: 1u64,
+        body_target: 2u64,
+        body_entry_machine: 3u64,
+        function_machine: 3u64,
+        inbound_hash: 4u64,
+        inbound_ordinals_hash: 5u64,
+        has_execution: true,
+        exec_callback_identity: 100u64,
+        exec_entry_hash: 500u64,
+        exec_scope_id: 88u64,
+        exec_has_assumption: true,
+        exec_assumption_id: 77u64,
+        exec_scope_operation: 42u64,
+        exec_entry_operation: 42u64,
+        has_bridge_plan: true,
+        bridge_plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        bridge_plan_payload: 0u64
+    };
+    assert_true(|peo|::verify_private_entry_origin(@rows[..], merged.merged_len, ok_cand) == |peo|::STATUS_OK);
+
+    // Mismatched operation fails closed
+    let bad_cand: |peo|::PrivateEntryCandidate = |peo|::PrivateEntryCandidate {
+        identity: 100u64,
+        identity_caller_psi: 1u64,
+        source_psi: 1u64,
+        body_psi: 1u64,
+        body_target: 2u64,
+        body_entry_machine: 3u64,
+        function_machine: 3u64,
+        inbound_hash: 4u64,
+        inbound_ordinals_hash: 5u64,
+        has_execution: true,
+        exec_callback_identity: 100u64,
+        exec_entry_hash: 500u64,
+        exec_scope_id: 88u64,
+        exec_has_assumption: true,
+        exec_assumption_id: 77u64,
+        exec_scope_operation: 42u64,
+        exec_entry_operation: 99u64,
+        has_bridge_plan: true,
+        bridge_plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        bridge_plan_payload: 0u64
+    };
+    assert_true(|peo|::verify_private_entry_origin(@rows[..], merged.merged_len, bad_cand) == |peo|::ERR_MISMATCH);
+}
+
+public machine test_recipe_conflict_detection()
+    satisfies PrivateEntryOriginTests::run
+    crashes? Trap
+{
+    mutable rows: [|peo|::EntryOriginRow; 2] = [
+        |peo|::EntryOriginRow {
+            identity: 55u64,
+            entry_hash: 1u64,
+            entry_psi: 1u64,
+            entry_target: 2u64,
+            entry_machine: 3u64,
+            entry_inbound_hash: 4u64,
+            entry_ordinals_hash: 5u64,
+            installed: true,
+            has_plan: true,
+            plan_kind: |peo|::PLAN_ACK_NO_ERROR_CODE,
+            plan_payload: 0u64,
+            has_assumption: false,
+            assumption_id: 0u64,
+            has_scope: false,
+            scope_id: 0u64
+        },
+        |peo|::EntryOriginRow {
+            identity: 55u64,
+            entry_hash: 1u64,
+            entry_psi: 1u64,
+            entry_target: 2u64,
+            entry_machine: 3u64,
+            entry_inbound_hash: 4u64,
+            entry_ordinals_hash: 5u64,
+            installed: true,
+            has_plan: true,
+            plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+            plan_payload: 0u64,
+            has_assumption: false,
+            assumption_id: 0u64,
+            has_scope: false,
+            scope_id: 0u64
+        }
+    ];
+    let res: |peo|::MergeOriginsResult = |peo|::merge_sorted_origins_in_place(@mutable rows[..], 2u64);
+    assert_true(res.status == |peo|::ERR_RECIPE_CONFLICT && res.conflict_identity == 55u64);
+}
