@@ -133,21 +133,21 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
     let capacity = source.len().saturating_mul(2).saturating_div(5).max(16) + 16;
     starts.reserve(capacity);
 
-    let scan_res = scan_bitmask_chunks(source, |chunk_idx, mask| {
-        simd::compact_mask64_into(mask, (chunk_idx * 64) as u32, &mut starts);
+    let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
+        simd::compact_mask64_into(mask, (chunk_index * 64) as u32, &mut starts);
     });
-    let scan_res = match scan_res {
+    let scan_result = match fast_scan_result {
         Ok(None) => {
             starts.clear();
-            scan_split_radix_chunks(source, |chunk_idx, mask| {
-                simd::compact_mask64_into(mask, (chunk_idx * 64) as u32, &mut starts);
+            scan_split_radix_chunks(source, |chunk_index, mask| {
+                simd::compact_mask64_into(mask, (chunk_index * 64) as u32, &mut starts);
             })
         }
         Ok(Some(count)) => Ok(count),
         Err(error) => Err(error),
     };
 
-    match scan_res {
+    match scan_result {
         Ok(token_count) => {
             debug_assert_eq!(starts.len(), token_count);
             starts.push(source.len() as u32);

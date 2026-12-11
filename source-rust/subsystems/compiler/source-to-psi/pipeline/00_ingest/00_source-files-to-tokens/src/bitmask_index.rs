@@ -95,10 +95,10 @@ impl<'source> BitmaskTokenIndex<'source> {
 pub struct BitmaskTokenCursor<'idx, 'source> {
     source: &'source str,
     masks: &'idx [u64],
-    chunk_idx: usize,
+    next_chunk_index: usize,
     current_mask: u64,
-    next_start: usize,
-    has_next: bool,
+    next_token_byte_offset: usize,
+    has_next_token: bool,
 }
 
 impl<'idx, 'source> BitmaskTokenCursor<'idx, 'source> {
@@ -107,56 +107,56 @@ impl<'idx, 'source> BitmaskTokenCursor<'idx, 'source> {
         let mut cursor = Self {
             source,
             masks,
-            chunk_idx: 0,
+            next_chunk_index: 0,
             current_mask: 0,
-            next_start: 0,
-            has_next: false,
+            next_token_byte_offset: 0,
+            has_next_token: false,
         };
-        if let Some(first) = cursor.pop_next_bit() {
-            cursor.next_start = first;
-            cursor.has_next = true;
+        if let Some(first) = cursor.pop_next_token_byte_offset() {
+            cursor.next_token_byte_offset = first;
+            cursor.has_next_token = true;
         }
         cursor
     }
 
     #[inline(always)]
-    fn pop_next_bit(&mut self) -> Option<usize> {
-        let mut m = self.current_mask;
-        if m != 0 {
-            let bit = m.trailing_zeros() as usize;
-            self.current_mask = m & (m - 1);
-            return Some((self.chunk_idx - 1) * 64 + bit);
+    fn pop_next_token_byte_offset(&mut self) -> Option<usize> {
+        let mut remaining_mask = self.current_mask;
+        if remaining_mask != 0 {
+            let bit_offset = remaining_mask.trailing_zeros() as usize;
+            self.current_mask = remaining_mask & (remaining_mask - 1);
+            return Some((self.next_chunk_index - 1) * 64 + bit_offset);
         }
-        let len = self.masks.len();
-        let mut idx = self.chunk_idx;
-        while idx < len {
-            m = self.masks[idx];
-            idx += 1;
-            if m != 0 {
-                let bit = m.trailing_zeros() as usize;
-                self.chunk_idx = idx;
-                self.current_mask = m & (m - 1);
-                return Some((idx - 1) * 64 + bit);
+        let chunk_count = self.masks.len();
+        let mut chunk_index = self.next_chunk_index;
+        while chunk_index < chunk_count {
+            remaining_mask = self.masks[chunk_index];
+            chunk_index += 1;
+            if remaining_mask != 0 {
+                let bit_offset = remaining_mask.trailing_zeros() as usize;
+                self.next_chunk_index = chunk_index;
+                self.current_mask = remaining_mask & (remaining_mask - 1);
+                return Some((chunk_index - 1) * 64 + bit_offset);
             }
         }
-        self.chunk_idx = idx;
+        self.next_chunk_index = chunk_index;
         None
     }
 
     /// Reads the next `(TokenKind, Span)` from the index without allocating.
     #[inline(always)]
     pub fn next_token(&mut self) -> Option<(TokenKind, Span)> {
-        if !self.has_next {
+        if !self.has_next_token {
             return None;
         }
-        let start = self.next_start;
-        let end = match self.pop_next_bit() {
+        let start = self.next_token_byte_offset;
+        let end = match self.pop_next_token_byte_offset() {
             Some(next) => {
-                self.next_start = next;
+                self.next_token_byte_offset = next;
                 next
             }
             None => {
-                self.has_next = false;
+                self.has_next_token = false;
                 self.source.len()
             }
         };
@@ -215,28 +215,28 @@ pub fn index_unit_bitmask_reusing<'source>(
     scratch: &mut BitmaskTokenScratch,
 ) -> Result<BitmaskTokenIndex<'source>, LexError> {
     let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
-    let num_chunks = source.len().div_ceil(64);
+    let chunk_count = source.len().div_ceil(64);
     starts_masks.clear();
-    starts_masks.reserve(num_chunks);
+    starts_masks.reserve(chunk_count);
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    let scan_res = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
+    let fast_scan_result = scan_bitmask_into_buf_aarch64(source, &mut starts_masks);
     #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
-    let scan_res = scan_bitmask_chunks(source, |chunk_idx, mask| {
-        simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
+    let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
+        simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
     });
 
-    let scan_res = match scan_res {
-        Ok(None) => scan_split_radix_chunks(source, |chunk_idx, mask| {
-            simd::write_uninit_u64(&mut starts_masks, chunk_idx, mask);
+    let scan_result = match fast_scan_result {
+        Ok(None) => scan_split_radix_chunks(source, |chunk_index, mask| {
+            simd::write_uninit_u64(&mut starts_masks, chunk_index, mask);
         }),
         Ok(Some(count)) => Ok(count),
         Err(error) => Err(error),
     };
 
-    match scan_res {
+    match scan_result {
         Ok(token_count) => {
-            simd::set_len_u64(&mut starts_masks, num_chunks);
+            simd::set_len_u64(&mut starts_masks, chunk_count);
             Ok(BitmaskTokenIndex {
                 source,
                 starts_masks,
