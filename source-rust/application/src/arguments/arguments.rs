@@ -224,14 +224,15 @@ fn parse_trusted_artifact(
     slot: &mut Option<String>,
 ) -> Result<(), String> {
     set_once(slot, "--trusted-artifact", || {
-        let digest = take_text(arguments, "--trusted-artifact")?;
+        let mut digest = take_text(arguments, "--trusted-artifact")?;
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(
                 "--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer"
                     .into(),
             );
         }
-        Ok(digest.to_ascii_lowercase())
+        digest.make_ascii_lowercase();
+        Ok(digest)
     })
 }
 
@@ -315,13 +316,14 @@ fn parse_psi_subsystem(arguments: &mut Arguments) -> Result<Invocation, String> 
             Invocation::InspectTerminal,
         ),
         Some("--help" | "-h") => Ok(Invocation::Help(inspect::USAGE)),
-        _ => {
-            let error = action.map_or_else(
-                || "missing psi command\n".to_owned(),
-                |action| format!("unknown psi command `{}`\n", action.to_string_lossy()),
-            );
-            Err(format!("{error}{}", inspect::USAGE))
-        }
+        _ => match action {
+            None => Err(format!("missing psi command\n{}", inspect::USAGE)),
+            Some(action) => Err(format!(
+                "unknown psi command `{}`\n{}",
+                action.to_string_lossy(),
+                inspect::USAGE
+            )),
+        },
     }
 }
 
@@ -381,11 +383,15 @@ fn explicit_targets(names: &[String]) -> Result<Vec<target::TargetProfile>, Stri
     target::ExplicitTargetSet::from_caller_names(names)
         .map(|targets| targets.profiles().to_vec())
         .map_err(|diagnostics| {
-            diagnostics
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
+            use std::fmt::Write as _;
+            let mut text = String::new();
+            for (index, diagnostic) in diagnostics.iter().enumerate() {
+                if index > 0 {
+                    text.push('\n');
+                }
+                let _ = write!(text, "{diagnostic}");
+            }
+            text
         })
 }
 
