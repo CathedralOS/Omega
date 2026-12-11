@@ -1,0 +1,92 @@
+use bounds_shift_mul_quot.omg as smq;
+
+public trait BoundedBoundsShiftMulQuotTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_direct_shift_and_four_corner_mul()
+    satisfies BoundedBoundsShiftMulQuotTests::run
+    crashes? Trap
+{
+    // Constant shift count hits single_count_fast; out-of-width rejected.
+    let s_const: |smq|::ShiftPlan = |smq|::plan_direct_shift(true, true, false, 3u64, 3u64, 32u64);
+    assert_true(s_const.valid && s_const.chosen_count == 3u64 && s_const.single_count_fast);
+
+    let s_neg_lo: |smq|::ShiftPlan = |smq|::plan_direct_shift(true, true, true, 1u64, 4u64, 32u64);
+    assert_true(s_neg_lo.valid && s_neg_lo.chosen_count == 4u64 && !s_neg_lo.single_count_fast);
+
+    let s_rsh_pos_lo: |smq|::ShiftPlan = |smq|::plan_direct_shift(false, true, false, 1u64, 4u64, 32u64);
+    assert_true(s_rsh_pos_lo.valid && s_rsh_pos_lo.chosen_count == 4u64);
+
+    let s_bad: |smq|::ShiftPlan = |smq|::plan_direct_shift(true, true, false, 1u64, 32u64, 32u64);
+    assert_true(!s_bad.valid);
+
+    // Four-corner multiply intervals & deduplication.
+    let c4: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(-3i64, 5i64, -2i64, 4i64);
+    assert_true(c4.min_val == -12i64 && c4.max_val == 20i64 && c4.unique_corners == 4u64);
+    let c1: |smq|::FourCornerMul = |smq|::eval_four_corner_mul(7i64, 7i64, 3i64, 3i64);
+    assert_true(c1.min_val == 21i64 && c1.max_val == 21i64 && c1.unique_corners == 1u64);
+
+    assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_WRAPPING, true, -128i64, 127i64, c4, -12i64));
+    assert_true(!|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_WRAPPING, true, -10i64, 127i64, c4, -12i64));
+    assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_SATURATING, true, -10i64, 127i64, c4, -10i64));
+    assert_true(|smq|::direct_mul_goal_admissible(|smq|::MUL_POLICY_EXACT, false, -128i64, 127i64, c4, 25i64));
+}
+
+public machine test_direct_quotient_eight_way_dispatch()
+    satisfies BoundedBoundsShiftMulQuotTests::run
+    crashes? Trap
+{
+    // Positive divisor [2, 4]
+    assert_true(|smq|::classify_direct_quotient_bound(false, -2i64, -20i64, -8i64, 2i64, 4i64) == |smq|::QUOT_POS_UPPER);
+    assert_true(|smq|::classify_direct_quotient_bound(false, 4i64, 0i64, 9i64, 2i64, 4i64) == |smq|::QUOT_POS_UPPER_STRICT);
+    assert_true(|smq|::classify_direct_quotient_bound(true, 2i64, 8i64, 20i64, 2i64, 4i64) == |smq|::QUOT_POS_LOWER);
+    assert_true(|smq|::classify_direct_quotient_bound(true, -3i64, -7i64, 10i64, 2i64, 4i64) == |smq|::QUOT_POS_LOWER_STRICT);
+    // Tight violation rejected immediately before proof building.
+    assert_true(|smq|::classify_direct_quotient_bound(true, 3i64, 8i64, 20i64, 2i64, 4i64) == |smq|::QUOT_REJECTED);
+
+    // Negative divisor [-4, -2]
+    assert_true(|smq|::classify_direct_quotient_bound(false, -2i64, 8i64, 20i64, -4i64, -2i64) == |smq|::QUOT_NEG_UPPER);
+    assert_true(|smq|::classify_direct_quotient_bound(false, 3i64, -7i64, 10i64, -4i64, -2i64) == |smq|::QUOT_NEG_UPPER_STRICT);
+    assert_true(|smq|::classify_direct_quotient_bound(true, 2i64, -20i64, -8i64, -4i64, -2i64) == |smq|::QUOT_NEG_LOWER);
+    assert_true(|smq|::classify_direct_quotient_bound(true, -4i64, -9i64, 0i64, -4i64, -2i64) == |smq|::QUOT_NEG_LOWER_STRICT);
+
+    // Zero-crossing divisor rejected.
+    assert_true(|smq|::classify_direct_quotient_bound(true, 0i64, 0i64, 10i64, -1i64, 2i64) == |smq|::QUOT_REJECTED);
+}
+
+public machine test_signed_eval_add_and_wrap_headroom()
+    satisfies BoundedBoundsShiftMulQuotTests::run
+    crashes? Trap
+{
+    assert_true(|smq|::rem_eval_add_route(0i64, 5i64) == |smq|::EVAL_ADD_ZERO_LEFT);
+    assert_true(|smq|::rem_eval_add_route(5i64, 0i64) == |smq|::EVAL_ADD_ZERO_RIGHT);
+    assert_true(|smq|::rem_eval_add_route(5i64, 7i64) == |smq|::EVAL_ADD_POS_POS);
+    assert_true(|smq|::rem_eval_add_route(-5i64, -7i64) == |smq|::EVAL_ADD_NEG_NEG);
+    assert_true(|smq|::rem_eval_add_route(5i64, -5i64) == |smq|::EVAL_ADD_POS_NEG_CANCEL);
+    assert_true(|smq|::rem_eval_add_route(8i64, -5i64) == |smq|::EVAL_ADD_POS_NEG_GT);
+    assert_true(|smq|::rem_eval_add_route(3i64, -5i64) == |smq|::EVAL_ADD_POS_NEG_LT);
+    assert_true(|smq|::rem_eval_add_route(-5i64, 8i64) == |smq|::EVAL_ADD_NEG_POS_COMM);
+
+    // Wrapping headroom: +10 on [0, 255] needs upper bound <= 245; -10 needs lower bound >= 10.
+    assert_true(|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, false, false, 0i64, true, 245i64));
+    assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, false, false, 0i64, true, 246i64));
+    assert_true(|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, true, true, 10i64, false, 0i64));
+    assert_true(!|smq|::wrap_no_wrap_headroom_ok(0i64, 255i64, 10i64, true, true, 9i64, false, 0i64));
+}

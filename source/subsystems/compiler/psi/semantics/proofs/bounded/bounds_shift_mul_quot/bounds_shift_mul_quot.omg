@@ -1,0 +1,348 @@
+// 1:1 port of `bounded_denotation/arithmetic/bounds/shift_mul_quot.rs`:
+// Direct shift exponent/monotonicity selection, four-corner multiply interval
+// policies (Exact/Saturating/Wrapping), 8-way direct quotient core pre-check,
+// signed binary-applied add routing, and wrap no-wrap headroom checks.
+
+public const MUL_POLICY_EXACT: u64 = 0u64;
+public const MUL_POLICY_SATURATING: u64 = 1u64;
+public const MUL_POLICY_WRAPPING: u64 = 2u64;
+
+public const QUOT_REJECTED: u64 = 0u64;
+public const QUOT_POS_UPPER: u64 = 1u64;
+public const QUOT_POS_UPPER_STRICT: u64 = 2u64;
+public const QUOT_POS_LOWER: u64 = 3u64;
+public const QUOT_POS_LOWER_STRICT: u64 = 4u64;
+public const QUOT_NEG_UPPER: u64 = 5u64;
+public const QUOT_NEG_UPPER_STRICT: u64 = 6u64;
+public const QUOT_NEG_LOWER: u64 = 7u64;
+public const QUOT_NEG_LOWER_STRICT: u64 = 8u64;
+
+public const EVAL_ADD_ZERO_LEFT: u64 = 1u64;
+public const EVAL_ADD_ZERO_RIGHT: u64 = 2u64;
+public const EVAL_ADD_POS_POS: u64 = 3u64;
+public const EVAL_ADD_NEG_NEG: u64 = 4u64;
+public const EVAL_ADD_POS_NEG_CANCEL: u64 = 5u64;
+public const EVAL_ADD_POS_NEG_GT: u64 = 6u64;
+public const EVAL_ADD_POS_NEG_LT: u64 = 7u64;
+public const EVAL_ADD_NEG_POS_COMM: u64 = 8u64;
+
+public data ShiftPlan [copy] {
+    valid: bool;
+    chosen_count: u64;
+    single_count_fast: bool;
+}
+
+public data FourCornerMul [copy] {
+    min_val: i64;
+    max_val: i64;
+    unique_corners: u64;
+}
+
+machine clamp_mul_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a * b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine clamp_sub_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a - b
+        },
+        false -> 0i64
+    }
+}
+
+machine min_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine clamp_range_i64(
+    lo: i64,
+    hi: i64,
+    v: i64
+) -> i64 {
+    transition v < lo {
+        true -> lo,
+        false -> {
+            transition v > hi {
+                true -> hi,
+                false -> v
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine select_i64(
+    cond: bool,
+    when_true: i64,
+    when_false: i64
+) -> i64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine select_bool(
+    cond: bool,
+    when_true: bool,
+    when_false: bool
+) -> bool {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+public machine plan_direct_shift(
+    left_shift: bool,
+    root_is_lower: bool,
+    bound_neg: bool,
+    c_min: u64,
+    c_max: u64,
+    bits: u64
+) -> ShiftPlan {
+    transition c_min > c_max || c_max >= bits {
+        true -> ShiftPlan { valid: false, chosen_count: 0u64, single_count_fast: false },
+        false -> {
+            let use_max: bool = select_bool(left_shift, root_is_lower == bound_neg, root_is_lower != bound_neg);
+            ShiftPlan {
+                valid: true,
+                chosen_count: select_u64(use_max, c_max, c_min),
+                single_count_fast: c_min == c_max
+            }
+        }
+    }
+}
+
+public machine eval_four_corner_mul(
+    left_lo: i64,
+    left_hi: i64,
+    right_lo: i64,
+    right_hi: i64
+) -> FourCornerMul {
+    let p0: i64 = clamp_mul_i64(left_lo, right_lo);
+    let p1: i64 = clamp_mul_i64(left_lo, right_hi);
+    let p2: i64 = clamp_mul_i64(left_hi, right_lo);
+    let p3: i64 = clamp_mul_i64(left_hi, right_hi);
+    let min_v: i64 = min_i64(min_i64(p0, p1), min_i64(p2, p3));
+    let max_v: i64 = max_i64(max_i64(p0, p1), max_i64(p2, p3));
+    let l_same: bool = left_lo == left_hi;
+    let r_same: bool = right_lo == right_hi;
+    let unique: u64 = select_u64(l_same && r_same, 1u64, select_u64(l_same || r_same, 2u64, 4u64));
+    FourCornerMul { min_val: min_v, max_val: max_v, unique_corners: unique }
+}
+
+public machine direct_mul_goal_admissible(
+    policy: u64,
+    lower: bool,
+    lo: i64,
+    hi: i64,
+    corners: FourCornerMul,
+    goal_val: i64
+) -> bool {
+    transition policy == MUL_POLICY_WRAPPING {
+        true -> {
+            let ext: i64 = select_i64(lower, corners.min_val, corners.max_val);
+            corners.min_val >= lo && corners.max_val <= hi && ext == goal_val
+        },
+        false -> {
+            transition policy == MUL_POLICY_SATURATING {
+                true -> {
+                    let ext: i64 = select_i64(lower, corners.min_val, corners.max_val);
+                    clamp_range_i64(lo, hi, ext) == goal_val
+                },
+                false -> {
+                    transition lower {
+                        true -> {
+                            goal_val <= corners.min_val
+                        },
+                        false -> {
+                            corners.max_val <= goal_val
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_direct_quotient_bound(
+    lower: bool,
+    c_val: i64,
+    left_lo: i64,
+    left_hi: i64,
+    right_lo: i64,
+    right_hi: i64
+) -> u64 {
+    let right_pos: bool = right_lo > 0i64;
+    let right_neg: bool = right_hi < 0i64;
+    transition !right_pos && !right_neg {
+        true -> QUOT_REJECTED,
+        false -> {
+            transition right_pos {
+                true -> {
+                    transition !lower {
+                        true -> {
+                            transition c_val < 0i64 {
+                                true -> {
+                                    let prod: i64 = clamp_mul_i64(c_val, right_hi);
+                                    select_u64(left_hi <= prod, QUOT_POS_UPPER, QUOT_REJECTED)
+                                },
+                                false -> {
+                                    let c1: i64 = clamp_add_i64(c_val, 1i64);
+                                    let prod: i64 = clamp_mul_i64(c1, right_lo);
+                                    select_u64(left_hi < prod, QUOT_POS_UPPER_STRICT, QUOT_REJECTED)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition c_val > 0i64 {
+                                true -> {
+                                    let prod: i64 = clamp_mul_i64(c_val, right_hi);
+                                    select_u64(prod <= left_lo, QUOT_POS_LOWER, QUOT_REJECTED)
+                                },
+                                false -> {
+                                    let cm1: i64 = clamp_sub_i64(c_val, 1i64);
+                                    let prod: i64 = clamp_mul_i64(cm1, right_lo);
+                                    select_u64(prod < left_lo, QUOT_POS_LOWER_STRICT, QUOT_REJECTED)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition !lower {
+                        true -> {
+                            transition c_val < 0i64 {
+                                true -> {
+                                    let prod: i64 = clamp_mul_i64(c_val, right_lo);
+                                    select_u64(prod <= left_lo, QUOT_NEG_UPPER, QUOT_REJECTED)
+                                },
+                                false -> {
+                                    let c1: i64 = clamp_add_i64(c_val, 1i64);
+                                    let prod: i64 = clamp_mul_i64(c1, right_hi);
+                                    select_u64(prod < left_lo, QUOT_NEG_UPPER_STRICT, QUOT_REJECTED)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition c_val > 0i64 {
+                                true -> {
+                                    let prod: i64 = clamp_mul_i64(c_val, right_lo);
+                                    select_u64(left_hi <= prod, QUOT_NEG_LOWER, QUOT_REJECTED)
+                                },
+                                false -> {
+                                    let cm1: i64 = clamp_sub_i64(c_val, 1i64);
+                                    let prod: i64 = clamp_mul_i64(cm1, right_hi);
+                                    select_u64(left_hi < prod, QUOT_NEG_LOWER_STRICT, QUOT_REJECTED)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rem_eval_add_route(
+    a: i64,
+    b: i64
+) -> u64 {
+    transition a == 0i64 {
+        true -> EVAL_ADD_ZERO_LEFT,
+        false -> {
+            transition b == 0i64 {
+                true -> EVAL_ADD_ZERO_RIGHT,
+                false -> {
+                    transition a >= 0i64 && b >= 0i64 {
+                        true -> EVAL_ADD_POS_POS,
+                        false -> {
+                            transition a < 0i64 && b < 0i64 {
+                                true -> EVAL_ADD_NEG_NEG,
+                                false -> {
+                                    transition a >= 0i64 && b < 0i64 {
+                                        true -> {
+                                            let b_abs: i64 = clamp_sub_i64(0i64, b);
+                                            transition a == b_abs {
+                                                true -> EVAL_ADD_POS_NEG_CANCEL,
+                                                false -> select_u64(a > b_abs, EVAL_ADD_POS_NEG_GT, EVAL_ADD_POS_NEG_LT)
+                                            }
+                                        },
+                                        false -> EVAL_ADD_NEG_POS_COMM
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wrap_no_wrap_headroom_ok(
+    lo: i64,
+    hi: i64,
+    raw_val: i64,
+    is_sub: bool,
+    has_op_lo: bool,
+    op_lo: i64,
+    has_op_hi: bool,
+    op_hi: i64
+) -> bool {
+    let delta: i64 = select_i64(is_sub, clamp_sub_i64(0i64, raw_val), raw_val);
+    let lo_ok: bool = delta >= 0i64 || (has_op_lo && clamp_add_i64(op_lo, delta) >= lo);
+    let hi_ok: bool = delta <= 0i64 || (has_op_hi && clamp_add_i64(op_hi, delta) <= hi);
+    lo_ok && hi_ok
+}

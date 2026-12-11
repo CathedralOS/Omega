@@ -1,0 +1,8 @@
+use bounds_shift_mul_quot_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_bounds_shift_mul_quot" };
+    _ = builder.tests.group::<|tests|::BoundedBoundsShiftMulQuotTests::run>();
+}

@@ -48,31 +48,46 @@ impl Denotation {
             return Ok(None);
         };
 
-        // Unpack `root_bound` conjunction into `(prop, ev)` parts.
-        let parts: Vec<(&Proposition, TermHandle)> = match root_bound {
-            Proposition::Conjunction(ps) if ps.len() == 1 => vec![(&ps[0], root_ev)],
-            Proposition::Conjunction(ps) if ps.len() >= 2 => {
-                let mut out = Vec::with_capacity(ps.len());
-                let mut rest = root_ev;
-                for (i, p) in ps.iter().enumerate() {
-                    if i + 1 < ps.len() {
-                        out.push((p, self.fst(rest)));
-                        rest = self.snd(rest);
-                    } else {
-                        out.push((p, rest));
-                    }
-                }
-                out
+        // Pre-validate goal shape before unpacking conjunctions or elaborating terms.
+        let right_goal = if left_shift {
+            if !matches!(goal, Proposition::IntegerMathLessOrEqual(..)) {
+                return Ok(None);
             }
-            _ => vec![(root_bound, root_ev)],
+            None
+        } else {
+            let (goal_lower, goal_lit) = match goal {
+                Proposition::LessOrEqual(l, r) if r == &witness.target => (true, l),
+                Proposition::LessOrEqual(l, r) if l == &witness.target => (false, r),
+                _ => return Ok(None),
+            };
+            let Some((g_ty, g_val)) = goal_lit.integer_big() else {
+                return Ok(None);
+            };
+            if g_ty != value_type {
+                return Ok(None);
+            }
+            Some((goal_lower, goal_lit, g_val))
         };
 
+        // Walk `root_bound` conjunction parts in place without heap-allocating a `Vec`.
         let mut val_bound: Option<(bool, BigInt, TermHandle, TermHandle)> = None;
         let mut exact_count: Option<(BigInt, TermHandle, &Proposition, TermHandle)> = None;
         let mut count_lo: Option<(BigInt, TermHandle, TermHandle)> = None;
         let mut count_hi: Option<(BigInt, TermHandle, TermHandle)> = None;
 
-        for (part, ev) in &parts {
+        let part_slice: &[Proposition] = match root_bound {
+            Proposition::Conjunction(ps) if !ps.is_empty() => ps.as_slice(),
+            _ => std::slice::from_ref(root_bound),
+        };
+        let mut rest_ev = root_ev;
+        for (idx, part) in part_slice.iter().enumerate() {
+            let ev = if idx + 1 < part_slice.len() {
+                let head = self.fst(rest_ev);
+                rest_ev = self.snd(rest_ev);
+                head
+            } else {
+                rest_ev
+            };
             match part {
                 Proposition::LessOrEqual(l, r) if r == &witness.root => {
                     let Some((ty, v)) = l.integer_big() else {
@@ -82,7 +97,7 @@ impl Denotation {
                         return Ok(None);
                     }
                     let lt = self.fixed_scalar_term(l)?;
-                    val_bound = Some((true, v, lt, *ev));
+                    val_bound = Some((true, v, lt, ev));
                 }
                 Proposition::LessOrEqual(l, r) if l == &witness.root => {
                     let Some((ty, v)) = r.integer_big() else {
@@ -92,7 +107,7 @@ impl Denotation {
                         return Ok(None);
                     }
                     let rt = self.fixed_scalar_term(r)?;
-                    val_bound = Some((false, v, rt, *ev));
+                    val_bound = Some((false, v, rt, ev));
                 }
                 Proposition::Equal(l, r) if l == count || r == count => {
                     let lit = if l == count { r } else { l };
@@ -103,7 +118,7 @@ impl Denotation {
                         return Ok(None);
                     }
                     let lt = self.fixed_scalar_term(lit)?;
-                    exact_count = Some((v, lt, *part, *ev));
+                    exact_count = Some((v, lt, part, ev));
                 }
                 Proposition::LessOrEqual(l, r) if r == count => {
                     let Some((ty, v)) = l.integer_big() else {
@@ -114,7 +129,7 @@ impl Denotation {
                     }
                     if count_lo.as_ref().is_none_or(|(prior, _, _)| *prior < v) {
                         let lt = self.fixed_scalar_term(l)?;
-                        count_lo = Some((v, lt, *ev));
+                        count_lo = Some((v, lt, ev));
                     }
                 }
                 Proposition::LessOrEqual(l, r) if l == count => {
@@ -125,7 +140,7 @@ impl Denotation {
                         return Ok(None);
                     }
                     let rt = self.fixed_scalar_term(r)?;
-                    count_hi = Some((v, rt, *ev));
+                    count_hi = Some((v, rt, ev));
                 }
                 _ => return Ok(None),
             }
@@ -134,6 +149,11 @@ impl Denotation {
         let Some((root_is_lower, bound_val, bound_t, val_ev)) = val_bound else {
             return Ok(None);
         };
+        if let Some((goal_lower, _, _)) = &right_goal
+            && *goal_lower != root_is_lower
+        {
+            return Ok(None);
+        }
         let val_t = self.fixed_scalar_term(value)?;
         let count_t = self.fixed_scalar_term(count)?;
         let (core, order, mul_laws, pow2) = self.ensure_integer_pow2_laws()?;
@@ -217,14 +237,19 @@ impl Denotation {
         // Derive `d_min_t <= int_pow2 count_t <= d_max_t` and `0 < int_pow2 count_t`.
         let (c_min_t, z_le_cmin, pow_cmin_eq) =
             self.pow2_binary_literal_eq(u64::from(c_min_u32))?;
-        let (c_max_t, _, pow_cmax_eq) = self.pow2_binary_literal_eq(u64::from(c_max_u32))?;
         let d_min_val = BigInt::from_u64(1).shl_bits(c_min_u32 as usize);
-        let d_max_val = BigInt::from_u64(1).shl_bits(c_max_u32 as usize);
         let d_min_t = self.math_literal(d_min_val.clone())?;
-        let d_max_t = self.math_literal(d_max_val.clone())?;
         let d_t = self.pow2_term(count_t)?;
         let pow_cmin_t = self.pow2_term(c_min_t)?;
-        let pow_cmax_t = self.pow2_term(c_max_t)?;
+        let (c_max_t, pow_cmax_eq, d_max_val, d_max_t, pow_cmax_t) = if c_max_u32 == c_min_u32 {
+            (c_min_t, pow_cmin_eq, d_min_val.clone(), d_min_t, pow_cmin_t)
+        } else {
+            let (c_max_t, _, pow_cmax_eq) = self.pow2_binary_literal_eq(u64::from(c_max_u32))?;
+            let d_max_val = BigInt::from_u64(1).shl_bits(c_max_u32 as usize);
+            let d_max_t = self.math_literal(d_max_val.clone())?;
+            let pow_cmax_t = self.pow2_term(c_max_t)?;
+            (c_max_t, pow_cmax_eq, d_max_val, d_max_t, pow_cmax_t)
+        };
         let pow_mono = self.constant(pow2.int_pow2_mono);
         let raw_lo_pow = self
             .arena
@@ -359,9 +384,10 @@ impl Denotation {
             let with_target = if self.arena.structurally_equal(val_mul_d, goal_shift_t) {
                 with_lit
             } else if self.arena.structurally_equal(d_t, goal_shift_t)
-                && value
-                    .integer_big()
-                    .is_some_and(|(_, v)| v == BigInt::from_u64(1))
+                && matches!(
+                    value.integer_value(),
+                    Some((_, IntegerValue::Signed(1) | IntegerValue::Unsigned(1)))
+                )
             {
                 let one_left = self.constant(mul_laws.int_mul_one_left);
                 let eq_1d = self.app(one_left, d_t);
@@ -383,18 +409,10 @@ impl Denotation {
             return Ok(None);
         }
 
-        // Right shift: goal is `LessOrEqual(lit, target)` or `LessOrEqual(target, lit)`.
-        let (goal_lower, goal_lit) = match goal {
-            Proposition::LessOrEqual(l, r) if r == &witness.target && root_is_lower => (true, l),
-            Proposition::LessOrEqual(l, r) if l == &witness.target && !root_is_lower => (false, r),
-            _ => return Ok(None),
-        };
-        let Some((g_ty, g_val)) = goal_lit.integer_big() else {
+        // Right shift: goal was pre-validated above.
+        let Some((goal_lower, goal_lit, g_val)) = right_goal else {
             return Ok(None);
         };
-        if g_ty != value_type {
-            return Ok(None);
-        }
         let use_max = root_is_lower != bound_val.is_negative();
         let chosen_c = if use_max { c_max_u32 } else { c_min_u32 };
         let (d_ch_val, d_ch_t) = if use_max {
@@ -670,17 +688,17 @@ impl Denotation {
             {
                 return Ok(None);
             }
-            let mut lower_evs = Vec::with_capacity(4);
-            let mut upper_evs = Vec::with_capacity(4);
-            let mut seen: Vec<(TermHandle, TermHandle, TermHandle, TermHandle)> =
-                Vec::with_capacity(4);
-            for ((xv, xt, yv, yt), pv) in corners.into_iter().zip(pvs.iter()) {
-                if let Some(&(_, _, lev, uev)) = seen
+            let mut lower_evs = [min_t; 4];
+            let mut upper_evs = [max_t; 4];
+            let mut seen = [(min_t, min_t, min_t, max_t); 4];
+            let mut seen_len = 0usize;
+            for (idx, ((xv, xt, yv, yt), pv)) in corners.into_iter().zip(pvs.iter()).enumerate() {
+                if let Some(&(_, _, lev, uev)) = seen[..seen_len]
                     .iter()
                     .find(|&&(cxt, cyt, _, _)| cxt == xt && cyt == yt)
                 {
-                    lower_evs.push(lev);
-                    upper_evs.push(uev);
+                    lower_evs[idx] = lev;
+                    upper_evs[idx] = uev;
                     continue;
                 }
                 let pt = self.math_literal(pv.clone())?;
@@ -695,9 +713,10 @@ impl Denotation {
                     return Ok(None);
                 };
                 let uev = self.ord_subst(false, true, pt, xyt, max_t, sym_eq, p_le_max)?;
-                seen.push((xt, yt, lev, uev));
-                lower_evs.push(lev);
-                upper_evs.push(uev);
+                seen[seen_len] = (xt, yt, lev, uev);
+                seen_len += 1;
+                lower_evs[idx] = lev;
+                upper_evs[idx] = uev;
             }
             let lo_head = self.constant(mul_laws.int_mul_interval_lower);
             let hi_head = self.constant(mul_laws.int_mul_interval_upper);
@@ -807,11 +826,15 @@ impl Denotation {
             }
             (g_val.clone(), g_t, None)
         };
-        let mut corner_evs = Vec::with_capacity(4);
-        let mut seen: Vec<(TermHandle, TermHandle, TermHandle)> = Vec::with_capacity(4);
-        for ((xv, xt, yv, yt), pv) in corners.into_iter().zip(pvs.iter()) {
-            if let Some(&(_, _, ev)) = seen.iter().find(|&&(cxt, cyt, _)| cxt == xt && cyt == yt) {
-                corner_evs.push(ev);
+        let mut corner_evs = [raw_t; 4];
+        let mut seen = [(raw_t, raw_t, raw_t); 4];
+        let mut seen_len = 0usize;
+        for (idx, ((xv, xt, yv, yt), pv)) in corners.into_iter().zip(pvs.iter()).enumerate() {
+            if let Some(&(_, _, ev)) = seen[..seen_len]
+                .iter()
+                .find(|&&(cxt, cyt, _)| cxt == xt && cyt == yt)
+            {
+                corner_evs[idx] = ev;
                 continue;
             }
             let pt = self.math_literal(pv.clone())?;
@@ -829,8 +852,9 @@ impl Denotation {
                 };
                 self.ord_subst(false, true, pt, xyt, raw_t, sym_eq, p_le_g)?
             };
-            seen.push((xt, yt, ev));
-            corner_evs.push(ev);
+            seen[seen_len] = (xt, yt, ev);
+            seen_len += 1;
+            corner_evs[idx] = ev;
         }
         let head = self.constant(if lower {
             mul_laws.int_mul_interval_lower
@@ -1151,12 +1175,70 @@ impl Denotation {
         } else {
             return Ok(None);
         };
+        // Pre-check numeric quotient bound validity before loading division laws or
+        // constructing multiplication/order proof terms.
+        let (aux_c, prod) = if right_pos {
+            if !lower {
+                if c_val.is_negative() {
+                    let prod = c_val.mul(right_hi);
+                    if left_hi > &prod {
+                        return Ok(None);
+                    }
+                    (None, prod)
+                } else {
+                    let c1 = c_val.add(&one_big);
+                    let prod = c1.mul(right_lo);
+                    if left_hi >= &prod {
+                        return Ok(None);
+                    }
+                    (Some(c1), prod)
+                }
+            } else if *c_val > zero_big {
+                let prod = c_val.mul(right_hi);
+                if &prod > left_lo {
+                    return Ok(None);
+                }
+                (None, prod)
+            } else {
+                let cm1 = c_val.sub(&one_big);
+                let prod = cm1.mul(right_lo);
+                if &prod >= left_lo {
+                    return Ok(None);
+                }
+                (Some(cm1), prod)
+            }
+        } else if !lower {
+            if c_val.is_negative() {
+                let prod = c_val.mul(right_lo);
+                if &prod > left_lo {
+                    return Ok(None);
+                }
+                (None, prod)
+            } else {
+                let c1 = c_val.add(&one_big);
+                let prod = c1.mul(right_hi);
+                if &prod >= left_lo {
+                    return Ok(None);
+                }
+                (Some(c1), prod)
+            }
+        } else if *c_val > zero_big {
+            let prod = c_val.mul(right_lo);
+            if left_hi > &prod {
+                return Ok(None);
+            }
+            (None, prod)
+        } else {
+            let cm1 = c_val.sub(&one_big);
+            let prod = cm1.mul(right_hi);
+            if left_hi >= &prod {
+                return Ok(None);
+            }
+            (Some(cm1), prod)
+        };
         let (core, _, mul_laws, _, div_laws) = self.integer_div_laws()?;
         let int = self.constant(core.int);
         let one = self.constant(core.int_one);
-        let neg_fn = self.constant(core.int_neg);
-        let mul_fn = self.constant(core.int_mul);
-        let neg_one = self.app(neg_fn, one);
         if right_pos {
             let Some(one_le_rlo) = self.big_le_numeral(&one_big, right_lo)? else {
                 return Ok(None);
@@ -1166,7 +1248,6 @@ impl Denotation {
             if !lower {
                 if c_val.is_negative() {
                     // a <= left_hi <= c * right_hi <= c * b
-                    let prod = c_val.mul(right_hi);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(hi_le_prod) = self.big_le_numeral(left_hi, &prod)? else {
                         return Ok(None);
@@ -1196,12 +1277,11 @@ impl Denotation {
                     let Some(zero_le_c) = self.big_le_numeral(&zero_big, c_val)? else {
                         return Ok(None);
                     };
-                    let c1 = c_val.add(&one_big);
+                    let c1 = aux_c.expect("c + 1 precomputed");
                     let c1_t = self.math_literal(c1.clone())?;
                     let Some(zero_le_c1) = self.big_le_numeral(&zero_big, &c1)? else {
                         return Ok(None);
                     };
-                    let prod = c1.mul(right_lo);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(hi_lt_prod) = self.big_lt_numeral(left_hi, &prod)? else {
                         return Ok(None);
@@ -1224,6 +1304,7 @@ impl Denotation {
                     let c_plus_1_b = self.binary_terms(BinaryOp::Mul, c_plus_1, b)?;
                     let succ_eq = self.rem_succ_applied_big(c_val)?;
                     let sym_succ = self.symmetry(int, c_plus_1, c1_t, succ_eq);
+                    let mul_fn = self.constant(core.int_mul);
                     let mul_c1_eq = {
                         let shifted_kb = shift(&mut self.arena, c1_b, 0, 2);
                         let shifted_b = shift(&mut self.arena, b, 0, 2);
@@ -1250,7 +1331,6 @@ impl Denotation {
                 let cb_le_crhi = self
                     .arena
                     .apply_arguments(mono_l, &[c_t, b, right_hi_t, zero_le_c, right_hi_ev]);
-                let prod = c_val.mul(right_hi);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(prod_le_lo) = self.big_le_numeral(&prod, left_lo)? else {
                     return Ok(None);
@@ -1275,14 +1355,13 @@ impl Denotation {
                 let Some(c_le_zero) = self.big_le_numeral(c_val, &zero_big)? else {
                     return Ok(None);
                 };
-                let cm1 = c_val.sub(&one_big);
+                let cm1 = aux_c.expect("c - 1 precomputed");
                 let cm1_t = self.math_literal(cm1.clone())?;
                 let Some(cm1_le_n1) = self.big_le_numeral(&cm1, &neg_one_big)? else {
                     return Ok(None);
                 };
                 let cm1b_le_cm1rlo =
                     self.int_mul_le_anti_left(cm1_t, right_lo_t, b, right_lo_ev, cm1_le_n1)?;
-                let prod = cm1.mul(right_lo);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(prod_lt_lo) = self.big_lt_numeral(&prod, left_lo)? else {
                     return Ok(None);
@@ -1308,6 +1387,7 @@ impl Denotation {
                 let c_sub_1_b = self.binary_terms(BinaryOp::Mul, c_sub_1, b)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(c_val)?;
                 let sym_sub = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
+                let mul_fn = self.constant(core.int_mul);
                 let mul_cm1_eq = {
                     let shifted_kb = shift(&mut self.arena, cm1_b, 0, 2);
                     let shifted_b = shift(&mut self.arena, b, 0, 2);
@@ -1326,6 +1406,8 @@ impl Denotation {
                 )))
             }
         } else {
+            let neg_fn = self.constant(core.int_neg);
+            let neg_one = self.app(neg_fn, one);
             let Some(rhi_le_n1) = self.big_le_numeral(right_hi, &neg_one_big)? else {
                 return Ok(None);
             };
@@ -1339,7 +1421,6 @@ impl Denotation {
                     };
                     let cb_le_crlo =
                         self.int_mul_le_anti_left(c_t, right_lo_t, b, right_lo_ev, c_le_n1)?;
-                    let prod = c_val.mul(right_lo);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(prod_le_lo) = self.big_le_numeral(&prod, left_lo)? else {
                         return Ok(None);
@@ -1364,7 +1445,7 @@ impl Denotation {
                     let Some(zero_le_c) = self.big_le_numeral(&zero_big, c_val)? else {
                         return Ok(None);
                     };
-                    let c1 = c_val.add(&one_big);
+                    let c1 = aux_c.expect("c + 1 precomputed");
                     let c1_t = self.math_literal(c1.clone())?;
                     let Some(zero_le_c1) = self.big_le_numeral(&zero_big, &c1)? else {
                         return Ok(None);
@@ -1373,7 +1454,6 @@ impl Denotation {
                     let c1b_le_c1rhi = self
                         .arena
                         .apply_arguments(mono_l, &[c1_t, b, right_hi_t, zero_le_c1, right_hi_ev]);
-                    let prod = c1.mul(right_hi);
                     let prod_t = self.math_literal(prod.clone())?;
                     let Some(prod_lt_lo) = self.big_lt_numeral(&prod, left_lo)? else {
                         return Ok(None);
@@ -1399,6 +1479,7 @@ impl Denotation {
                     let c_plus_1_b = self.binary_terms(BinaryOp::Mul, c_plus_1, b)?;
                     let succ_eq = self.rem_succ_applied_big(c_val)?;
                     let sym_succ = self.symmetry(int, c_plus_1, c1_t, succ_eq);
+                    let mul_fn = self.constant(core.int_mul);
                     let mul_c1_eq = {
                         let shifted_kb = shift(&mut self.arena, c1_b, 0, 2);
                         let shifted_b = shift(&mut self.arena, b, 0, 2);
@@ -1421,7 +1502,6 @@ impl Denotation {
                 let Some(zero_le_c) = self.big_le_numeral(&zero_big, c_val)? else {
                     return Ok(None);
                 };
-                let prod = c_val.mul(right_lo);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(hi_le_prod) = self.big_le_numeral(left_hi, &prod)? else {
                     return Ok(None);
@@ -1449,12 +1529,11 @@ impl Denotation {
                 let Some(c_le_zero) = self.big_le_numeral(c_val, &zero_big)? else {
                     return Ok(None);
                 };
-                let cm1 = c_val.sub(&one_big);
+                let cm1 = aux_c.expect("c - 1 precomputed");
                 let cm1_t = self.math_literal(cm1.clone())?;
                 let Some(cm1_le_n1) = self.big_le_numeral(&cm1, &neg_one_big)? else {
                     return Ok(None);
                 };
-                let prod = cm1.mul(right_hi);
                 let prod_t = self.math_literal(prod.clone())?;
                 let Some(hi_lt_prod) = self.big_lt_numeral(left_hi, &prod)? else {
                     return Ok(None);
@@ -1475,6 +1554,7 @@ impl Denotation {
                 let c_sub_1_b = self.binary_terms(BinaryOp::Mul, c_sub_1, b)?;
                 let sub_eq = self.rem_nonpos_sub_one_eq(c_val)?;
                 let sym_sub = self.symmetry(int, c_sub_1, cm1_t, sub_eq);
+                let mul_fn = self.constant(core.int_mul);
                 let mul_cm1_eq = {
                     let shifted_kb = shift(&mut self.arena, cm1_b, 0, 2);
                     let shifted_b = shift(&mut self.arena, b, 0, 2);
@@ -1518,29 +1598,30 @@ impl Denotation {
         b: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, order, bw_laws) = self.integer_binary_add_laws()?;
-        let int = self.constant(core.int);
-        let zero = self.constant(core.int_zero);
-        let neg_fn = self.constant(core.int_neg);
-        let add_fn = self.constant(core.int_add);
-        let a_s = self.rem_applied_signed_big(a)?;
-        let b_s = self.rem_applied_signed_big(b)?;
         if a.is_zero() {
+            let b_s = self.rem_applied_signed_big(b)?;
             let head = self.constant(order.int_add_zero_left);
             return Ok(self.app(head, b_s));
         }
         if b.is_zero() {
+            let a_s = self.rem_applied_signed_big(a)?;
             let head = self.constant(order.int_add_zero_right);
             return Ok(self.app(head, a_s));
         }
+        if !a.is_negative() && !b.is_negative() {
+            return self.rem_eval_add_applied_big(a, b);
+        }
+        let int = self.constant(core.int);
+        let neg_fn = self.constant(core.int_neg);
         match (a.is_negative(), b.is_negative()) {
-            (false, false) => self.rem_eval_add_applied_big(a, b),
+            (false, false) => unreachable!(),
             (true, true) => {
                 let a_abs = a.abs();
                 let b_abs = b.abs();
-                let s_abs = a_abs.add(&b_abs);
-                let a_app = self.rem_applied_big(&a_abs)?;
-                let b_app = self.rem_applied_big(&b_abs)?;
-                let s_app = self.rem_applied_big(&s_abs)?;
+                let (a_app, b_app, s_app, pos_eq) =
+                    self.rem_eval_add_applied_big_inner(&a_abs, &b_abs)?;
+                let a_s = self.app(neg_fn, a_app);
+                let b_s = self.app(neg_fn, b_app);
                 let ab_add = self.binary_terms(BinaryOp::Add, a_app, b_app)?;
                 let s0 = self.binary_terms(BinaryOp::Add, a_s, b_s)?;
                 let s1 = self.app(neg_fn, ab_add);
@@ -1548,7 +1629,6 @@ impl Denotation {
                 let neg_add_fn = self.constant(order.int_neg_add);
                 let neg_add_app = self.arena.apply_binary(neg_add_fn, a_app, b_app);
                 let e1 = self.symmetry(int, s1, s0, neg_add_app);
-                let pos_eq = self.rem_eval_add_applied_big(&a_abs, &b_abs)?;
                 let e2 = {
                     let shifted = shift(&mut self.arena, s1, 0, 2);
                     let v1 = self.var(1);
@@ -1561,17 +1641,19 @@ impl Denotation {
             }
             (false, true) => {
                 let b_abs = b.abs();
-                let b_app = self.rem_applied_big(&b_abs)?;
                 if *a == b_abs {
+                    let a_s = self.rem_applied_big(a)?;
                     let head = self.constant(order.int_add_neg_right);
                     return Ok(self.app(head, a_s));
                 }
+                let add_fn = self.constant(core.int_add);
                 if *a > b_abs {
                     // a = d + b_abs => a + (-b_abs) = (d + b_abs) - b_abs = d
                     let d = a.sub(&b_abs);
-                    let d_app = self.rem_applied_big(&d)?;
+                    let (d_app, b_app, a_s, eq_db) =
+                        self.rem_eval_add_applied_big_inner(&d, &b_abs)?;
+                    let b_s = self.app(neg_fn, b_app);
                     let db = self.binary_terms(BinaryOp::Add, d_app, b_app)?;
-                    let eq_db = self.rem_eval_add_applied_big(&d, &b_abs)?;
                     let sym_db = self.symmetry(int, db, a_s, eq_db);
                     let s0 = self.binary_terms(BinaryOp::Add, a_s, b_s)?;
                     let s1 = self.binary_terms(BinaryOp::Add, db, b_s)?;
@@ -1595,10 +1677,11 @@ impl Denotation {
                     Ok(self.transitivity(int, s0, s1, d_app, e1, s1_eq_d))
                 } else {
                     // b_abs = a + d => a + (-b_abs) = a + ((-a) + (-d)) = (a + (-a)) + (-d) = 0 + (-d) = -d
+                    let zero = self.constant(core.int_zero);
                     let d = b_abs.sub(a);
-                    let d_app = self.rem_applied_big(&d)?;
+                    let (a_s, d_app, b_app, eq_ad) = self.rem_eval_add_applied_big_inner(a, &d)?;
+                    let b_s = self.app(neg_fn, b_app);
                     let ad = self.binary_terms(BinaryOp::Add, a_s, d_app)?;
-                    let eq_ad = self.rem_eval_add_applied_big(a, &d)?;
                     let sym_ad = self.symmetry(int, ad, b_app, eq_ad);
                     let neg_a = self.app(neg_fn, a_s);
                     let neg_d = self.app(neg_fn, d_app);
@@ -1651,6 +1734,8 @@ impl Denotation {
                 }
             }
             (true, false) => {
+                let a_s = self.rem_applied_signed_big(a)?;
+                let b_s = self.rem_applied_big(b)?;
                 let s0 = self.binary_terms(BinaryOp::Add, a_s, b_s)?;
                 let s1 = self.binary_terms(BinaryOp::Add, b_s, a_s)?;
                 let sum = a.add(b);
@@ -1672,9 +1757,7 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, order, clamp) = self.integer_clamp_laws()?;
         let int = self.constant(core.int);
-        let zero = self.constant(core.int_zero);
         let neg_fn = self.constant(core.int_neg);
-        let add_fn = self.constant(core.int_add);
         let sub_def_fn = self.constant(clamp.int_sub_def_eq);
         let a_s = self.rem_applied_signed_big(a)?;
         let b_s = self.rem_applied_signed_big(b)?;
@@ -1682,9 +1765,9 @@ impl Denotation {
         let neg_b_s = self.app(neg_fn, b_s);
         let add_a_neg_b = self.binary_terms(BinaryOp::Add, a_s, neg_b_s)?;
         let def_eq = self.arena.apply_binary(sub_def_fn, a_s, b_s);
-        let diff = a.sub(b);
-        let diff_s = self.rem_applied_signed_big(&diff)?;
-        let add_eq = if b.is_zero() {
+        let (diff_s, add_eq) = if b.is_zero() {
+            let zero = self.constant(core.int_zero);
+            let add_fn = self.constant(core.int_add);
             let s1 = self.binary_terms(BinaryOp::Add, a_s, zero)?;
             let nz_eq = self.constant(order.int_negate_zero);
             let e1 = {
@@ -1698,10 +1781,15 @@ impl Denotation {
             };
             let add_z_r = self.constant(order.int_add_zero_right);
             let e2 = self.app(add_z_r, a_s);
-            self.transitivity(int, add_a_neg_b, s1, a_s, e1, e2)
+            (a_s, self.transitivity(int, add_a_neg_b, s1, a_s, e1, e2))
         } else if !b.is_negative() {
-            self.rem_eval_add_big(a, &b.negate())?
+            let diff = a.sub(b);
+            let diff_s = self.rem_applied_signed_big(&diff)?;
+            (diff_s, self.rem_eval_add_big(a, &b.negate())?)
         } else {
+            let add_fn = self.constant(core.int_add);
+            let diff = a.sub(b);
+            let diff_s = self.rem_applied_signed_big(&diff)?;
             let b_abs = b.abs();
             let b_app = self.rem_applied_big(&b_abs)?;
             let s1 = self.binary_terms(BinaryOp::Add, a_s, b_app)?;
@@ -1717,7 +1805,10 @@ impl Denotation {
                 self.id_elim(int, neg_b_s, b_app, nn_eq, base, body)
             };
             let e2 = self.rem_eval_add_big(a, &b_abs)?;
-            self.transitivity(int, add_a_neg_b, s1, diff_s, e1, e2)
+            (
+                diff_s,
+                self.transitivity(int, add_a_neg_b, s1, diff_s, e1, e2),
+            )
         };
         Ok(self.transitivity(int, sub_ab, add_a_neg_b, diff_s, def_eq, add_eq))
     }
@@ -1782,7 +1873,9 @@ impl Denotation {
         let int = self.constant(core.int);
         let dbl = self.constant(core.int_double);
         let succ = self.constant(core.nat_succ);
-        let one_lit = self.rem_applied_big(&BigInt::from_u64(1))?;
+        let zero_bin = self.binary_term(false, 0)?;
+        let odd = self.constant(core.int_odd);
+        let one_lit = self.app(odd, zero_bin);
         let mut cur_nat = self.constant(core.nat_zero);
         let mut cur_lit = one_lit;
         let mut cur_eq = self.refl(int, one_lit);
@@ -1821,17 +1914,9 @@ impl Denotation {
             raw_val.clone()
         };
         let (_, order) = self.ensure_integer_order_laws()?;
-        let op_t = self.fixed_scalar_term(operand)?;
-        let raw_t = self.math_literal(raw_val.clone())?;
-        let exact_t = self.binary_terms(
-            if is_sub { BinaryOp::Sub } else { BinaryOp::Add },
-            op_t,
-            raw_t,
-        )?;
-        let raw_le_raw = self.le_refl(raw_t)?;
 
         // Find lower bound `op_lo_val <= op_t` with `op_lo_val + delta >= lo`.
-        let op_lo = if lo.add(&delta) >= lo {
+        let op_lo = if !delta.is_negative() {
             let (_, ev) = self.carrier_bound(operand, true, &ity)?;
             Some((lo.clone(), ev))
         } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
@@ -1849,6 +1934,7 @@ impl Denotation {
             && cur_val.add(&delta) >= lo
         {
             let le_ev = if strict {
+                let op_t = self.fixed_scalar_term(operand)?;
                 let cv_t = self.math_literal(cur_val.clone())?;
                 let lt_to_le = self.constant(order.int_lt_to_le);
                 self.arena.apply_arguments(lt_to_le, &[cv_t, op_t, cur_ev])
@@ -1864,7 +1950,7 @@ impl Denotation {
         };
 
         // Find upper bound `op_t <= op_hi_val` with `op_hi_val + delta <= hi`.
-        let op_hi = if hi.add(&delta) <= hi {
+        let op_hi = if delta.is_negative() || delta.is_zero() {
             let (_, ev) = self.carrier_bound(operand, false, &ity)?;
             Some((hi.clone(), ev))
         } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
@@ -1882,6 +1968,7 @@ impl Denotation {
             && cur_val.add(&delta) <= hi
         {
             let le_ev = if strict {
+                let op_t = self.fixed_scalar_term(operand)?;
                 let cv_t = self.math_literal(cur_val.clone())?;
                 let lt_to_le = self.constant(order.int_lt_to_le);
                 self.arena.apply_arguments(lt_to_le, &[op_t, cv_t, cur_ev])
@@ -1895,6 +1982,15 @@ impl Denotation {
         let Some((op_hi_val, op_hi_ev)) = op_hi else {
             return Ok(None);
         };
+
+        let op_t = self.fixed_scalar_term(operand)?;
+        let raw_t = self.math_literal(raw_val.clone())?;
+        let exact_t = self.binary_terms(
+            if is_sub { BinaryOp::Sub } else { BinaryOp::Add },
+            op_t,
+            raw_t,
+        )?;
+        let raw_le_raw = self.le_refl(raw_t)?;
 
         let min_val = op_lo_val.add(&delta);
         let max_val = op_hi_val.add(&delta);
