@@ -4655,21 +4655,7 @@ public machine emit_specialized_call_after_args(
     terminates?
 {
     let selected: |mcor|::TypeSubst = |preparation|::machine_contract_substitution(prog, specializations, callee);
-    let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(selected);
-    emit_call_after_args_sub(
-        src,
-        prog,
-        @contract_substitution,
-        next_token,
-        callee,
-        contract,
-        arguments,
-        argument_count,
-        result_type,
-        result_element_type,
-        position,
-        ir
-    )
+    emit_call_after_args_sub(src, prog, @selected, next_token, callee, contract, arguments, argument_count, result_type, result_element_type, position, ir)
 }
 
 machine emit_call_after_args_sub(

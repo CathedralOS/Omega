@@ -3445,14 +3445,36 @@ machine try_qual_call(
         terminates?
     {
         let inferred: bool = arg_i == call_token + 6;
-        let written_type: u16 = match arg_i == call_token + 10 && |lcor|::ctok_kind(ts, call_token + 7) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
-                ts,
-                call_token + 8
-            ) == |lex|::TOK_GT {
-            true -> |lcor|::resolve_builtin_type(src, |lcor|::ctok_abs_start(ts, call_token + 7, base), |lcor|::ctok_len(ts, call_token + 7)),
+        let has_type_args: bool = !inferred && arg_i >= call_token + 10 && arg_i < 4095 && |lcor|::ctok_kind(ts, call_token + 5) == |lex|::TOK_COLON2
+            && |lcor|::ctok_kind(ts, call_token + 6) == |lex|::TOK_LT;
+        let closing_kind: u16 = match has_type_args {
+            true -> |lcor|::ctok_kind(ts, arg_i - 2),
+            _ -> 0
+        };
+        let type_start: u64 = match has_type_args {
+            true -> |lcor|::ctok_abs_start(ts, call_token + 7, base),
+            _ -> 0
+        };
+        let closing_start: u64 = match has_type_args {
+            true -> |lcor|::ctok_abs_start(ts, arg_i - 2, base),
+            _ -> 0
+        };
+        let type_end: u64 = match closing_kind {
+            |lex|::TOK_GT -> closing_start,
+            |lex|::TOK_SHR ->
+                match closing_start < src.length {
+                    true -> closing_start + 1,
+                    _ -> 0
+                },
+            _ -> 0
+        };
+        let written_type: u16 = match has_type_args && type_end > type_start {
+            true -> |llfp|::resolve_type_in_file(src, prog, scope_file, type_start, type_end - type_start),
             _ -> |psi|::TY_NONE
         };
-        let supported: bool = inferred || written_type == |psi|::TY_BOOL || |psi|::int_bit_width(written_type) > 0;
+        let supported_written: bool = written_type == |psi|::TY_BOOL || |psi|::int_bit_width(written_type) > 0 || |psi|::is_float_type(written_type)
+            || |psi|::is_data_type(written_type);
+        let supported: bool = inferred || supported_written;
         let a: |lcor|::ExprResult = match supported && (expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL) {
             true -> lower_qarg(src, prog, ts, arg_i, written_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
@@ -3463,12 +3485,26 @@ machine try_qual_call(
             _ -> |lcor|::err_expr(ir, pos)
         };
         let ok_rp: bool = b.val_id > 0 && b.next_tok < 4095 && |lcor|::ctok_kind(ts, b.next_tok) == |lex|::TOK_RPAREN;
-        let exact: bool = a.val_id > 0 && a.val_id < |psi|::MAX_VALS && b.val_id > 0 && b.val_id < |psi|::MAX_VALS && a.type_id == b.type_id && (a.type_id == |psi|::TY_BOOL
-            || |psi|::int_bit_width(a.type_id) > 0) && (inferred || a.type_id == written_type) && ir.vals[a.val_id].type_id == a.type_id && ir.vals[b.val_id].type_id == b.type_id;
+        let a_data_decl: u64 = |psi|::data_decl_id(a.type_id);
+        let written_data_decl: u64 = |psi|::data_decl_id(written_type);
+        let written_matches: bool = inferred || a.type_id == written_type || (|psi|::is_data_type(a.type_id) && |psi|::is_data_type(written_type)
+            && a_data_decl > 0 && a_data_decl < |arena|::MAX_DECLS && prog.decls[a_data_decl].mono_origin_decl == written_data_decl);
+        let supported_operand: bool = a.type_id == |psi|::TY_BOOL || |psi|::int_bit_width(a.type_id) > 0 || |psi|::is_float_type(a.type_id) || |psi|::is_data_type(a.type_id);
+        let exact: bool = a.val_id > 0 && a.val_id < |psi|::MAX_VALS && b.val_id > 0 && b.val_id < |psi|::MAX_VALS && a.type_id == b.type_id && supported_operand
+            && written_matches && ir.vals[a.val_id].type_id == a.type_id && ir.vals[b.val_id].type_id == b.type_id;
+        let old_erasure: u8 = ir.erased_mode;
+        match ok_rp && exact && |psi|::is_data_type(a.type_id) {
+            true -> {
+                ir.erased_mode = |psi|::INST_ERASED;
+            },
+            _ -> {
+            }
+        };
         let vid: u64 = match ok_rp && exact {
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, a.val_id, b.val_id, 0, pos, ir),
             _ -> 0
         };
+        ir.erased_mode = old_erasure;
         transition vid > 0 && b.next_tok < 4095 {
             true -> |lcor|::ExprResult {
                     val_id: vid,
