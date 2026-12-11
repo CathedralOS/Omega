@@ -296,20 +296,29 @@ pub fn indexed_domain_instance_name_with_substitutions(
         )
         .with_refusal_kind(TypingRefusalKind::DomainIndexArityMismatch));
     }
+    let base = program
+        .semantic_domains
+        .name(domain.semantic_id)
+        .unwrap_or(domain.name.as_str());
     if arguments.is_empty() {
-        return Ok(program
-            .semantic_domains
-            .name(domain.semantic_id)
-            .unwrap_or(domain.name.as_str())
-            .to_owned());
+        return Ok(base.to_owned());
     }
-    let mut identities = Vec::with_capacity(arguments.len());
-    for (parameter, argument) in parameters.iter().zip(arguments) {
+    let mut rendered = String::with_capacity(base.len() + 2 + arguments.len() * 12);
+    rendered.push_str(base);
+    rendered.push('<');
+    for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+        if index > 0 {
+            rendered.push(',');
+        }
         match parameter.kind {
-            crate::source_state::data::TypeParameterKind::Type => identities.push(format!(
-                "type:{}",
-                substituted_type_identity_text(program, *argument, substitutions)?
-            )),
+            crate::source_state::data::TypeParameterKind::Type => {
+                rendered.push_str("type:");
+                rendered.push_str(&substituted_type_identity_text(
+                    program,
+                    *argument,
+                    substitutions,
+                )?);
+            }
             crate::source_state::data::TypeParameterKind::Const { type_reference } => {
                 let resolved_type = {
                     let base = program
@@ -334,7 +343,7 @@ pub fn indexed_domain_instance_name_with_substitutions(
                     }
                 };
                 let expected = const_index_type_name(program, resolved_type)?;
-                identities.push(closed_domain_argument_identity(
+                rendered.push_str(&closed_domain_argument_identity(
                     program,
                     *argument,
                     &expected,
@@ -350,11 +359,8 @@ pub fn indexed_domain_instance_name_with_substitutions(
             }
         }
     }
-    let base = program
-        .semantic_domains
-        .name(domain.semantic_id)
-        .unwrap_or(domain.name.as_str());
-    Ok(format!("{base}<{}>", identities.join(",")))
+    rendered.push('>');
+    Ok(rendered)
 }
 
 fn substituted_type_identity_text(
@@ -453,18 +459,22 @@ pub fn has_carrier_parameter(program: &TypedTrees, domain: &DomainDefinition) ->
 
 pub fn carrier_matches_integer_width(
     program: &TypedTrees,
-    carrier: TypeReferenceHandle,
+    mut carrier: TypeReferenceHandle,
     expected_sign: numerics::integer_carrier::IntegerSign,
 ) -> bool {
-    if !carrier.is_valid() || !program.contains_type_reference(carrier) {
-        return false;
-    }
-    let plain = program
-        .type_reference_table
-        .unconstrained_type_reference(carrier);
-    if let Some(laid) = program.layout_storage_arguments(plain) {
-        return carrier_matches_integer_width(program, laid.semantic_type, expected_sign);
-    }
+    let plain = loop {
+        if !carrier.is_valid() || !program.contains_type_reference(carrier) {
+            return false;
+        }
+        let plain = program
+            .type_reference_table
+            .unconstrained_type_reference(carrier);
+        if let Some(laid) = program.layout_storage_arguments(plain) {
+            carrier = laid.semantic_type;
+            continue;
+        }
+        break plain;
+    };
     match program.type_reference_node(plain) {
         Named { symbol, .. } => matches!(
             program.symbols.builtin_type_atom(*symbol),
@@ -508,15 +518,19 @@ pub fn extract_carrier_argument(
 
 fn extract_integer_width_argument(
     program: &mut TypedTrees,
-    carrier: TypeReferenceHandle,
+    mut carrier: TypeReferenceHandle,
     expected_sign: numerics::integer_carrier::IntegerSign,
 ) -> Result<TypeReferenceHandle, Diagnostic> {
-    let plain = program
-        .type_reference_table
-        .unconstrained_type_reference(carrier);
-    if let Some(laid) = program.layout_storage_arguments(plain) {
-        return extract_integer_width_argument(program, laid.semantic_type, expected_sign);
-    }
+    let plain = loop {
+        let plain = program
+            .type_reference_table
+            .unconstrained_type_reference(carrier);
+        if let Some(laid) = program.layout_storage_arguments(plain) {
+            carrier = laid.semantic_type;
+            continue;
+        }
+        break plain;
+    };
     let width_bits = match program.type_reference_node(plain) {
         Named { symbol, .. } => match program.symbols.builtin_type_atom(*symbol) {
             Some(symbols::BuiltinTypeAtom::Integer(fixed)) if fixed.sign() == expected_sign => {
@@ -629,7 +643,8 @@ fn domain_target_matches_carrier(
     if !carrier.is_valid() || !target.is_valid() {
         return false;
     }
-    match carrier_binding(program, domain) {
+    let binding = carrier_binding(program, domain);
+    match binding {
         Some(DomainCarrierBinding::GenericType) => return true,
         Some(DomainCarrierBinding::IntegerWidth(expected_sign)) => {
             if !carrier_matches_integer_width(program, carrier, expected_sign) {
@@ -645,21 +660,28 @@ fn domain_target_matches_carrier(
         }
         None => {}
     }
-    let substitutions = index_parameters(program, domain)
-        .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| (parameter.symbol, *argument))
-        .collect::<Vec<_>>();
+    let substitutions = if arguments.is_empty() {
+        Vec::new()
+    } else {
+        let all_params = program.domain_type_parameters(domain);
+        let index_params = if binding.is_some() {
+            all_params.slice(1..all_params.len())
+        } else {
+            all_params
+        };
+        index_params
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| (parameter.symbol, *argument))
+            .collect::<Vec<_>>()
+    };
     let target = program.type_identity_with_simultaneous_substitutions(TypeIdentityRequest {
         substitutions: &substitutions,
         ..TypeIdentityRequest::package_qualified(target)
     });
     // An additional qualification can apply to an already qualified
     // value. A qualification on the declared target is still required.
-    let matches = |supplied| {
-        let underlying = program
-            .type_reference_table
-            .unconstrained_type_reference(supplied);
+    let matches_with_underlying = |supplied, underlying| {
         program.package_qualified_type_identity(supplied) == target
             || (underlying != supplied
                 && program.package_qualified_type_identity(underlying) == target)
@@ -668,14 +690,18 @@ fn domain_target_matches_carrier(
     // (plans.md, "Representation applications"), so its base type is `T`
     // (`RegisterStorage in Registers::Placed` qualifies `Registers`). Keep the
     // layout on the application without erasing anything else about `T`.
-    matches(carrier)
+    let unconstrained_carrier = program
+        .type_reference_table
+        .unconstrained_type_reference(carrier);
+    matches_with_underlying(carrier, unconstrained_carrier)
         || program
-            .layout_storage_arguments(
-                program
+            .layout_storage_arguments(unconstrained_carrier)
+            .is_some_and(|laid| {
+                let underlying = program
                     .type_reference_table
-                    .unconstrained_type_reference(carrier),
-            )
-            .is_some_and(|laid| matches(laid.semantic_type))
+                    .unconstrained_type_reference(laid.semantic_type);
+                matches_with_underlying(laid.semantic_type, underlying)
+            })
 }
 
 /// Nominal domains a declaration inherits from its parent and base type.
@@ -798,29 +824,35 @@ pub fn domain_by_symbol(program: &TypedTrees, symbol: SymbolHandle) -> Option<&D
 
 fn const_index_type_name(
     program: &TypedTrees,
-    type_reference: TypeReferenceHandle,
+    mut type_reference: TypeReferenceHandle,
 ) -> Result<String, Diagnostic> {
     use crate::source_state::types::TypeReferenceNode;
-    match program.type_reference_table.type_reference(type_reference) {
-        TypeReferenceNode::Named { .. } => Ok(program
-            .primitive_type_reference(type_reference)
-            .map_or_else(
-                || program.normalized_type_identity_text(type_reference),
-                |primitive| primitive.name(),
-            )),
-        TypeReferenceNode::FixedArray { .. }
-            if program.closed_fixed_array_length(type_reference).is_some() =>
-        {
-            Ok(program.normalized_type_identity_text(type_reference))
+    loop {
+        match program.type_reference_table.type_reference(type_reference) {
+            TypeReferenceNode::Named { .. } => {
+                return Ok(program
+                    .primitive_type_reference(type_reference)
+                    .map_or_else(
+                        || program.normalized_type_identity_text(type_reference),
+                        |primitive| primitive.name(),
+                    ));
+            }
+            TypeReferenceNode::FixedArray { .. }
+                if program.closed_fixed_array_length(type_reference).is_some() =>
+            {
+                return Ok(program.normalized_type_identity_text(type_reference));
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                type_reference = *base_type;
+            }
+            TypeReferenceNode::Unit => return Ok("()".to_owned()),
+            _ => {
+                return Err(Diagnostic::error(
+                    "indexed-domain const parameter types must have canonical structural identity",
+                )
+                .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid));
+            }
         }
-        TypeReferenceNode::Constrained { base_type, .. } => {
-            const_index_type_name(program, *base_type)
-        }
-        TypeReferenceNode::Unit => Ok("()".to_owned()),
-        _ => Err(Diagnostic::error(
-            "indexed-domain const parameter types must have canonical structural identity",
-        )
-        .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid)),
     }
 }
 
@@ -1106,8 +1138,29 @@ pub fn domain_subject_reference(
     {
         return false;
     }
+    let crate::source_state::expression::ExpressionNode::Name(path) =
+        program.expression_table.expression(expression)
+    else {
+        return false;
+    };
+    if path.symbol != domain.subject_symbol
+        || path.head_symbol != domain.subject_symbol
+        || path.members.count() != 1
+        || program
+            .expression_table
+            .name_path_member_symbols(path.member_symbols)
+            != [domain.subject_symbol]
+    {
+        return false;
+    }
     let subject = program.symbols.get(domain.subject_symbol);
-    let applied_subject = program
+    if subject.kind != symbols::SymbolKind::Parameter {
+        return false;
+    }
+    if subject.parent == domain.symbol {
+        return true;
+    }
+    program
         .domain_application(domain.symbol, domain.semantic_id)
         .is_some_and(|application| {
             application
@@ -1121,24 +1174,7 @@ pub fn domain_subject_reference(
                         program.symbols.authored_origin(domain.subject_symbol)
                             == declared.subject_symbol
                     })
-        });
-    if subject.kind != symbols::SymbolKind::Parameter
-        || (subject.parent != domain.symbol && !applied_subject)
-    {
-        return false;
-    }
-    let crate::source_state::expression::ExpressionNode::Name(path) =
-        program.expression_table.expression(expression)
-    else {
-        return false;
-    };
-    path.symbol == domain.subject_symbol
-        && path.head_symbol == domain.subject_symbol
-        && path.members.count() == 1
-        && program
-            .expression_table
-            .name_path_member_symbols(path.member_symbols)
-            == [domain.subject_symbol]
+        })
 }
 
 pub fn subject_membership_facts<'a>(
