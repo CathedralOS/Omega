@@ -178,13 +178,31 @@ pub(crate) mod queries {
             left: SymbolHandle,
             right: SymbolHandle,
         ) -> bool {
+            if left == right {
+                return true;
+            }
+            if !left.is_valid()
+                || !right.is_valid()
+                || !self.symbols.symbols().nodes().is_valid(left)
+                || !self.symbols.symbols().nodes().is_valid(right)
+            {
+                return false;
+            }
             let head_and_entry = |head, entry| {
                 self.machine_by_symbol(head).is_some_and(|machine| {
                     self.unique_machine_by_entry_state_symbol(entry)
                         .is_some_and(|(owner, _)| owner.symbol == machine.symbol)
                 })
             };
-            left == right || head_and_entry(left, right) || head_and_entry(right, left)
+            match (self.symbols.get(left).kind, self.symbols.get(right).kind) {
+                (symbols::SymbolKind::Machine, symbols::SymbolKind::State) => {
+                    head_and_entry(left, right)
+                }
+                (symbols::SymbolKind::State, symbols::SymbolKind::Machine) => {
+                    head_and_entry(right, left)
+                }
+                _ => false,
+            }
         }
 
         pub fn applied_machine_callables(
