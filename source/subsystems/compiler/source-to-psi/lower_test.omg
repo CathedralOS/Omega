@@ -862,6 +862,44 @@ machine require_true(
     }
 }
 
+machine lower_inline_record_elements_in_array_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let mixed: @[u8] = "data Pair [copy] { value: u8; } data Row [copy] { items: [Pair; 2]; } machine make() -> Row { let p: Pair = Pair { value: 37u8 }; Row { items: [p, Pair { value: 71u8 }] } }";
+    require_true(|index|::scan_file(mixed, ts, prog));
+    let mixed_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(mixed, prog, mono, mixed_did, ts, ir));
+    mutable checker: |cst|::CheckState;
+    require_true(ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+
+    let wrong_type: @[u8] = "data Pair [copy] { value: u8; } data Other [copy] { value: u8; } data Row [copy] { items: [Pair; 1]; } machine make() -> Row { Row { items: [Other { value: 37u8 }] } }";
+    require_true(|index|::scan_file(wrong_type, ts, prog));
+    let wrong_type_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong_type, prog, mono, wrong_type_did, ts, ir));
+
+    let wrong_count: @[u8] = "data Pair [copy] { value: u8; } data Row [copy] { items: [Pair; 1]; } machine make() -> Row { Row { items: [Pair { value: 37u8 }, Pair { value: 71u8 }] } }";
+    require_true(|index|::scan_file(wrong_count, ts, prog));
+    let wrong_count_did: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(wrong_count, prog, mono, wrong_count_did, ts, ir));
+
+    let files: [u8; 314] = "items.omgother.omgmain.omgpublic data Pair [copy] { value: u64; }public data Pair [copy] { value: u64; }use items.omg; use other.omg; data Row { items: [|items|::Pair; 1]; } machine good() -> Row { Row { items:[|items|::Pair {value: 37u64}] } } machine bad() -> Row { Row { items:[|other|::Pair {value: 37u64}] } }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@files[..], 0, 9, 26, 39, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 9, 9, 65, 39, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 18, 8, 104, 210, ts, prog));
+    require_true(|index|::resolve_layouts(@files[..], prog));
+    let last: u64 = find_last_machine_did(prog);
+    require_true(last > 1 && lower_plain(@files[..], prog, mono, last - 1, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(!lower_plain(@files[..], prog, mono, last, ts, ir));
+}
+
 machine lower_lifecycle_example(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

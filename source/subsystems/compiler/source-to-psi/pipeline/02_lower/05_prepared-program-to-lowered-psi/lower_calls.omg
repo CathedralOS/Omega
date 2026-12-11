@@ -1164,15 +1164,21 @@ public machine lower_inline_record_lit_by_did(
             requires k < 128, alen <= 128, stride <= 65536, byte_off <= 4194304
             terminates?
         {
-            let er: |lcor|::ExprResult = match cur_i < 4090 && |lcor|::tok_kind(ts, cur_i) == |lex|::TOK_MATCH {
-                true -> |lcac|::lower_rec_field_match(src, prog, mono, ts, cur_i, base, ety, ir),
+            let token: u16 = |lcor|::tok_kind(ts, cur_i);
+            let local_record: bool = cur_i < 4092 && token == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur_i + 1) == |lex|::TOK_LBRACE;
+            let qualified_record: bool = cur_i < 4089 && |ldin|::is_qual_ident_prefix(ts, cur_i) && |lcor|::tok_kind(ts, cur_i + 5) == |lex|::TOK_LBRACE;
+            let record: bool = local_record || qualified_record;
+            let er: |lcor|::ExprResult = match {
+                cur_i < 4092 && record -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, cur_i, base, ety, ir),
+                cur_i < 4090 && token == |lex|::TOK_MATCH -> |lcac|::lower_rec_field_match(src, prog, mono, ts, cur_i, base, ety, ir),
                 _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, cur_i, base, ety, ir)
             };
-            let is_rep: bool = k == 0 && er.val_id > 0 && er.next_tok < 4092 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_SEMI;
+            let separator: u16 = |lcor|::tok_kind(ts, er.next_tok);
+            let is_rep: bool = !record && k == 0 && er.val_id > 0 && er.next_tok < 4092 && separator == |lex|::TOK_SEMI;
             transition is_rep {
                 true -> rep_af(src, prog, mono, ts, er.next_tok + 1, er.val_id, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
                 _ -> {
-                    let iid: u64 = match er.val_id > 0 {
+                    let iid: u64 = match er.val_id > 0 && (!record || er.type_id == ety) && (separator == |lex|::TOK_COMMA || separator == |lex|::TOK_RBRACKET) {
                         true ->
                             |psi|::push_inst(
                                 ir,
@@ -1197,7 +1203,7 @@ public machine lower_inline_record_lit_by_did(
                         }
                     };
                     let ok_w: bool = iid > 0;
-                    let has_c: bool = er.next_tok < 4094 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA;
+                    let has_c: bool = er.next_tok < 4094 && separator == |lex|::TOK_COMMA;
                     let nxt: u64 = match has_c {
                         true -> er.next_tok + 1,
                         _ -> er.next_tok
