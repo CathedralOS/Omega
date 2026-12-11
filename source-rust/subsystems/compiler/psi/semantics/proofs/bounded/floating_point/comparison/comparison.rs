@@ -66,9 +66,6 @@ pub(crate) fn check_chain<'a>(
     let equality_only = |premise: &Order<'_>| !goal.symmetric || premise.symmetric;
     let mut premises = premises.into_iter();
     let step_from = |current: &ScalarTerm, edge: &Order<'a>| -> Option<&'a ScalarTerm> {
-        if edge.format != goal.format {
-            return None;
-        }
         if edge.left == current {
             Some(edge.right)
         } else if edge.symmetric && edge.right == current {
@@ -83,6 +80,9 @@ pub(crate) fn check_chain<'a>(
         .ok_or_else(|| invalid("chain has no positive ordered premise"))?;
     if !equality_only(&first) {
         return Err(invalid("an equality chain cites an order premise"));
+    }
+    if first.format != goal.format {
+        return Err(invalid("first premise changes the format or subject"));
     }
     // Equality has canonical endpoint order. The submitted chain can run
     // from either endpoint, even when its first edge touches both of them.
@@ -99,6 +99,9 @@ pub(crate) fn check_chain<'a>(
         let next = order(premise).ok_or_else(|| invalid("premise is not positive IEEE order"))?;
         if !equality_only(&next) {
             return Err(invalid("an equality chain cites an order premise"));
+        }
+        if next.format != goal.format {
+            return Err(invalid("middle subject or format does not rejoin"));
         }
         forward = forward.and_then(|from| step_from(from, &next));
         reverse = reverse.and_then(|from| step_from(from, &next));

@@ -1,0 +1,189 @@
+// Pure Omega port of proof-admission IEEE floating-point positive order chain
+// verification with single format-check per premise and bidirectional equality chains.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/comparison/comparison.rs`.
+
+public data IeeeFormat [copy] {
+    case Binary32;
+    case Binary64;
+}
+
+public data IeeeOrderKind [copy] {
+    case LessThan;
+    case LessOrEqual;
+    case Equal;
+    case NotOrder;
+}
+
+public data IeeeOrderEdge [copy] {
+    kind: IeeeOrderKind;
+    format: IeeeFormat;
+    left: u64;
+    right: u64;
+}
+
+public data ChainVerdict [copy] {
+    case Valid;
+    case InvalidConclusion;
+    case EmptyChain;
+    case InvalidPremise;
+    case EqualityCitesOrder;
+    case FormatMismatch;
+    case SubjectBreak;
+    case MissingStrictEdge;
+}
+
+machine formats_equal(
+    a: IeeeFormat,
+    b: IeeeFormat
+) -> bool {
+    match a {
+        IeeeFormat::Binary32 ->
+            match b {
+                IeeeFormat::Binary32 -> true,
+                IeeeFormat::Binary64 -> false
+            },
+        IeeeFormat::Binary64 ->
+            match b {
+                IeeeFormat::Binary32 -> false,
+                IeeeFormat::Binary64 -> true
+            }
+    }
+}
+
+machine is_order_kind(
+    kind: IeeeOrderKind
+) -> bool {
+    match kind {
+        IeeeOrderKind::NotOrder -> false,
+        _ -> true
+    }
+}
+
+machine is_strict(
+    kind: IeeeOrderKind
+) -> bool {
+    match kind {
+        IeeeOrderKind::LessThan -> true,
+        _ -> false
+    }
+}
+
+machine is_symmetric(
+    kind: IeeeOrderKind
+) -> bool {
+    match kind {
+        IeeeOrderKind::Equal -> true,
+        _ -> false
+    }
+}
+
+data StepEndpoint [copy] {
+    valid: bool;
+    next: u64;
+}
+
+machine step_from(
+    active: StepEndpoint,
+    edge: IeeeOrderEdge
+) -> StepEndpoint {
+    match !active.valid {
+        true -> active,
+        false ->
+            match edge.left == active.next {
+                true -> StepEndpoint { valid: true, next: edge.right },
+                false ->
+                    match is_symmetric(edge.kind) && edge.right == active.next {
+                        true -> StepEndpoint { valid: true, next: edge.left },
+                        false -> StepEndpoint { valid: false, next: 0u64 }
+                    }
+            }
+    }
+}
+
+machine check_chain_step(
+    goal: IeeeOrderEdge,
+    goal_sym: bool,
+    goal_strict: bool,
+    premises: @[IeeeOrderEdge],
+    bound: u64,
+    index: u64,
+    fwd: StepEndpoint,
+    rev: StepEndpoint,
+    saw_strict: bool
+) -> ChainVerdict
+    requires index <= bound
+    terminates by bound - index
+{
+    match index >= bound || index >= premises.length {
+        true -> {
+            let reached: bool = (fwd.valid && fwd.next == goal.right) || (rev.valid && rev.next == goal.left);
+            match !reached {
+                true -> ChainVerdict::SubjectBreak,
+                false ->
+                    match goal_strict && !saw_strict {
+                        true -> ChainVerdict::MissingStrictEdge,
+                        false -> ChainVerdict::Valid
+                    }
+            }
+        },
+        false -> {
+            let edge: IeeeOrderEdge = premises[index];
+            match !is_order_kind(edge.kind) {
+                true -> ChainVerdict::InvalidPremise,
+                false ->
+                    match goal_sym && !is_symmetric(edge.kind) {
+                        true -> ChainVerdict::EqualityCitesOrder,
+                        false ->
+                            match !formats_equal(edge.format, goal.format) {
+                                true -> ChainVerdict::FormatMismatch,
+                                false -> {
+                                    let next_fwd: StepEndpoint = step_from(fwd, edge);
+                                    let next_rev: StepEndpoint = step_from(rev, edge);
+                                    match !next_fwd.valid && !next_rev.valid {
+                                        true -> ChainVerdict::SubjectBreak,
+                                        false ->
+                                            check_chain_step(
+                                                goal,
+                                                goal_sym,
+                                                goal_strict,
+                                                premises,
+                                                bound,
+                                                index + 1u64,
+                                                next_fwd,
+                                                next_rev,
+                                                saw_strict || is_strict(edge.kind)
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_ieee_order_chain(
+    goal: IeeeOrderEdge,
+    premises: @[IeeeOrderEdge],
+    count: u64
+) -> ChainVerdict {
+    match !is_order_kind(goal.kind) {
+        true -> ChainVerdict::InvalidConclusion,
+        false -> {
+            let bound: u64 = match count <= premises.length {
+                true -> count,
+                false -> premises.length
+            };
+            match bound == 0u64 {
+                true -> ChainVerdict::EmptyChain,
+                false -> {
+                    let goal_sym: bool = is_symmetric(goal.kind);
+                    let goal_strict: bool = is_strict(goal.kind);
+                    let init_fwd: StepEndpoint = StepEndpoint { valid: true, next: goal.left };
+                    let init_rev: StepEndpoint = StepEndpoint { valid: goal_sym, next: goal.right };
+                    check_chain_step(goal, goal_sym, goal_strict, premises, bound, 0u64, init_fwd, init_rev, false)
+                }
+            }
+        }
+    }
+}

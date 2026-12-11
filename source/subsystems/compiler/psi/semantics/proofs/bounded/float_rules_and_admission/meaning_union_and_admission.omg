@@ -1,0 +1,173 @@
+// Pure Omega port of proof-admission obligation route checks and float-meaning
+// union-find class merging with format invariance and literal/representation propagation.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/admission/admission.rs`
+// and `floating_point/meaning/meaning.rs`.
+
+public data ObligationClass [copy] {
+    case Derivable;
+    case AdmissionAuthorized;
+}
+
+public data AdmissionSite [copy] {
+    site_id: u64;
+    kind_id: u32;
+    authority_id: u64;
+}
+
+public data EvidenceRouteKind [copy] {
+    case KernelDerived;
+    case ProofEvidenceDerived;
+    case Admitted;
+    case SourceChecked;
+}
+
+public data RouteVerdict [copy] {
+    case AcceptedKernel;
+    case AcceptedProofEvidence;
+    case AdmissionCannotReplaceDerivation;
+    case AdmissionSiteMismatch;
+    case AdmissionNotAcceptedByProfile;
+    case SourceCheckedOutsideOperation;
+}
+
+public machine decide_admission_route(
+    class: ObligationClass,
+    authorized: AdmissionSite,
+    is_primitive_derivable: bool,
+    route: EvidenceRouteKind,
+    supplied: AdmissionSite
+) -> RouteVerdict {
+    match route {
+        EvidenceRouteKind::KernelDerived -> RouteVerdict::AcceptedKernel,
+        EvidenceRouteKind::ProofEvidenceDerived -> RouteVerdict::AcceptedProofEvidence,
+        EvidenceRouteKind::SourceChecked -> RouteVerdict::SourceCheckedOutsideOperation,
+        EvidenceRouteKind::Admitted ->
+            match class {
+                ObligationClass::Derivable -> RouteVerdict::AdmissionCannotReplaceDerivation,
+                ObligationClass::AdmissionAuthorized ->
+                    match is_primitive_derivable {
+                        true -> RouteVerdict::AdmissionCannotReplaceDerivation,
+                        false ->
+                            match supplied.site_id != authorized.site_id || supplied.kind_id != authorized.kind_id || supplied.authority_id != authorized.authority_id {
+                                true -> RouteVerdict::AdmissionSiteMismatch,
+                                false -> RouteVerdict::AdmissionNotAcceptedByProfile
+                            }
+                    }
+            }
+    }
+}
+
+public data JoinVerdict [copy] {
+    case Merged;
+    case AlreadyEqual;
+    case FormatMismatch;
+    case OutOfRange;
+}
+
+machine find_root_walk(
+    parents: @[u64],
+    cur: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || cur >= parents.length {
+        true -> cur,
+        false -> {
+            let parent: u64 = parents[cur];
+            match parent == cur {
+                true -> cur,
+                false -> find_root_walk(parents, parent, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine compress_path(
+    parents: @mutable [u64],
+    cur: u64,
+    root: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    match fuel == 0u64 || cur >= parents.length {
+        true -> {
+        },
+        false -> {
+            let parent: u64 = parents[cur];
+            match parent == root {
+                true -> {
+                },
+                false -> {
+                    parents[cur] = root;
+                    compress_path(parents, parent, root, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine uf_find_root(
+    parents: @mutable [u64],
+    id: u64
+) -> u64 {
+    let limit: u64 = parents.length;
+    let root: u64 = find_root_walk(parents, id, limit);
+    compress_path(parents, id, root, limit);
+    root
+}
+
+public machine uf_join(
+    parents: @mutable [u64],
+    sizes: @mutable [u64],
+    formats: @[u8],
+    has_literal: @mutable [bool],
+    represented: @mutable [bool],
+    left_in: u64,
+    right_in: u64
+) -> JoinVerdict {
+    match left_in >= parents.length || right_in >= parents.length {
+        true -> JoinVerdict::OutOfRange,
+        false -> {
+            let r_left: u64 = uf_find_root(parents, left_in);
+            let r_right: u64 = uf_find_root(parents, right_in);
+            match r_left >= parents.length || r_right >= parents.length || r_left >= sizes.length || r_right >= sizes.length || r_left >= formats.length
+                    || r_right >= formats.length || r_left >= has_literal.length || r_right >= has_literal.length || r_left >= represented.length
+                    || r_right >= represented.length {
+                true -> JoinVerdict::OutOfRange,
+                false ->
+                    match r_left == r_right {
+                        true -> JoinVerdict::AlreadyEqual,
+                        false ->
+                            match formats[r_left] != formats[r_right] {
+                                true -> JoinVerdict::FormatMismatch,
+                                false -> {
+                                    let keep: u64 = match sizes[r_left] < sizes[r_right] {
+                                        true -> r_right,
+                                        false -> r_left
+                                    };
+                                    let drop: u64 = match sizes[r_left] < sizes[r_right] {
+                                        true -> r_left,
+                                        false -> r_right
+                                    };
+                                    parents[drop] = keep;
+                                    let s_keep: u64 = sizes[keep];
+                                    let s_drop: u64 = sizes[drop];
+                                    match s_keep <= 4294967295u64 && s_drop <= 4294967295u64 {
+                                        true -> {
+                                            sizes[keep] = s_keep + s_drop;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    has_literal[keep] = has_literal[keep] || has_literal[drop];
+                                    represented[keep] = represented[keep] || represented[drop];
+                                    JoinVerdict::Merged
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

@@ -14,7 +14,7 @@ fn value(raw: u64, format: IeeeFloatFormat) -> ScalarTerm {
 }
 
 fn widening(source: ScalarTerm, wide: ScalarTerm) -> Proposition {
-    let convert = Normalization::new().unwrap().convert;
+    let convert = Normalization::new().unwrap().catalog.convert;
     Proposition::DeclarationIdentity(
         ClauseIdentity::float_result_equation(wide, convert, IeeeFloatFormat::Binary64, [source])
             .unwrap(),
@@ -621,7 +621,7 @@ fn integer_operands_keep_unknown_value_identity_and_exact_carriers() {
 fn closed_float_conversions_compute_without_an_assumed_rule() {
     use IeeeFloatValue::{Binary32, Binary64};
 
-    let convert = Normalization::new().unwrap().convert;
+    let convert = Normalization::new().unwrap().catalog.convert;
     let context = PropositionContext::default();
     // The two adjacent binary64 inputs straddle a tie at the even binary32 result.
     let cases = [

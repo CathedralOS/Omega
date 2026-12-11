@@ -1,0 +1,8 @@
+use float_rules_and_admission_test.omg as fratest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_float_rules_and_admission" };
+    _ = builder.tests.group::<|fratest|::FloatRulesAndAdmissionTests::run>();
+}
