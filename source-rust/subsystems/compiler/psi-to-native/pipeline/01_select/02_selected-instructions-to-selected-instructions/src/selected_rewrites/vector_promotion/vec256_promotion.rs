@@ -16,6 +16,8 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
         SelectedInstructionKind::PackedLoad256 { .. }
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::PackedCopy256Reg
+            | SelectedInstructionKind::PackedMaterializeZero256
+            | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
             | SelectedInstructionKind::PackedSplatF32x8Reg
             | SelectedInstructionKind::PackedAddF32x8Reg
             | SelectedInstructionKind::PackedSubF32x8Reg
@@ -98,6 +100,8 @@ struct Vec256Keys<'a> {
     store_256_row: &'a RegisterInstructionConstraint,
     copy_256_key: RegisterConstraintKey,
     copy_256_row: &'a RegisterInstructionConstraint,
+    materialize_zero_256_key: Option<RegisterConstraintKey>,
+    materialize_zero_256_row: Option<&'a RegisterInstructionConstraint>,
     frame_address_key: RegisterConstraintKey,
     frame_address_row: &'a RegisterInstructionConstraint,
     vec256_class: RegisterClassId,
@@ -124,6 +128,9 @@ impl<'a> Vec256Keys<'a> {
         let store_256_row = environment.constraint(store_256_key)?;
         let copy_256_row = environment.constraint(copy_256_key)?;
         let frame_address_row = environment.constraint(frame_address_key)?;
+        let materialize_zero_256_key = keys.packed_materialize_zero_256;
+        let materialize_zero_256_row =
+            materialize_zero_256_key.and_then(|k| environment.constraint(k));
         environment.constraint(keys.packed_splat_f32x8_reg?)?;
         environment.constraint(keys.packed_add_f32x8_reg?)?;
         environment.constraint(keys.packed_sub_f32x8_reg?)?;
@@ -141,6 +148,8 @@ impl<'a> Vec256Keys<'a> {
             store_256_row,
             copy_256_key,
             copy_256_row,
+            materialize_zero_256_key,
+            materialize_zero_256_row,
             frame_address_key,
             frame_address_row,
             vec256_class,
@@ -700,10 +709,43 @@ struct Vec256BlockParam {
     parameter_index: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SlotSplatRun {
+    lane_bytes: u8,
+    /// `None` for constant zero; `Some(v)` for a runtime or non-zero constant GPR.
+    value: Option<VirtualRegisterId>,
+    /// Masked constant lane value when known, so distinct `MaterializeI64` vregs
+    /// carrying the same constant lane still coalesce into one splat.
+    const_lane: Option<u64>,
+    /// Bitmask of written lanes `0..(32 / lane_bytes)` starting at `base_off`.
+    written_mask: u32,
+}
+
+#[inline]
+fn splat_lane_mask(lane_bytes: u8) -> u64 {
+    match lane_bytes {
+        1 => 0xFF,
+        2 => 0xFFFF,
+        4 => 0xFFFF_FFFF,
+        _ => u64::MAX,
+    }
+}
+
+#[inline]
+fn splat_full_mask(lane_bytes: u8) -> u32 {
+    match lane_bytes {
+        1 => u32::MAX,
+        2 => 0x0000_FFFF,
+        4 => 0x0000_00FF,
+        _ => 0x0000_000F,
+    }
+}
+
 #[derive(Clone)]
 struct SavedVec256State {
     slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
     slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+    slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
     gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))>,
     pending_flush: Vec<(LocalStorageSlotId, u32)>,
     ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))>,
@@ -946,6 +988,31 @@ pub(super) fn promote_vec256(
         }
     }
 
+    let mut const_gprs: StampMap<u64> = StampMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                && inst.operands.len() == 1
+                && let Some(bits) = integer_value_to_u64(value)
+            {
+                let dst = inst.operands[0].virtual_register;
+                if !multi_def_vregs.contains(&dst) {
+                    const_gprs.insert(dst.0, bits);
+                }
+            } else if let SelectedInstructionKind::CopyI64 = inst.kind
+                && inst.operands.len() == 2
+            {
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                if !multi_def_vregs.contains(&dst)
+                    && let Some(&value) = const_gprs.get(src.0)
+                {
+                    const_gprs.insert(dst.0, value);
+                }
+            }
+        }
+    }
+
     let mut forwarded_state: Vec<Option<SavedVec256State>> = vec![None; n];
     let mut def_info: StampMap<(usize, bool)> = StampMap::new();
     let mut last_use: StampMap<usize> = StampMap::new();
@@ -954,6 +1021,7 @@ pub(super) fn promote_vec256(
         let mut slot_vec256: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
         let mut slot_qwords: Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])> =
             Vec::new();
+        let mut slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)> = Vec::new();
         let mut gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
         let mut pending_flush: Vec<(LocalStorageSlotId, u32)> = Vec::new();
         let mut ext_vec256: Vec<((VirtualRegisterId, u32), VirtualRegisterId)> = Vec::new();
@@ -963,6 +1031,7 @@ pub(super) fn promote_vec256(
         if let Some(saved) = forwarded_state[block_idx].take() {
             slot_vec256 = saved.slot_vec256;
             slot_qwords = saved.slot_qwords;
+            slot_splats = saved.slot_splats;
             gpr_qword = saved.gpr_qword;
             pending_flush = saved.pending_flush;
             ptr_origin = saved.ptr_origin;
@@ -1098,6 +1167,7 @@ pub(super) fn promote_vec256(
              len: u32,
              slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
              slot_qwords: &mut Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+             slot_splats: &mut Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
              pending_flush: &mut Vec<(LocalStorageSlotId, u32)>| {
                 let end = start.saturating_add(len);
                 slot_vec256.retain(|&((s, off), _)| {
@@ -1106,9 +1176,129 @@ pub(super) fn promote_vec256(
                 slot_qwords.retain(|&((s, off), _)| {
                     !(s == slot && off < end && start < off.saturating_add(32))
                 });
+                slot_splats.retain(|&((s, off), _)| {
+                    !(s == slot && off < end && start < off.saturating_add(32))
+                });
                 pending_flush.retain(|&(s, off)| {
                     !(s == slot && off < end && start < off.saturating_add(32))
                 });
+            };
+
+        let record_splat_store =
+            |slot: LocalStorageSlotId,
+             total_off: u32,
+             lane_bytes: u8,
+             val: VirtualRegisterId,
+             out: &mut Vec<SelectedInstruction>,
+             slot_vec256: &mut Vec<((LocalStorageSlotId, u32), VirtualRegisterId)>,
+             slot_qwords: &mut Vec<((LocalStorageSlotId, u32), [Option<VirtualRegisterId>; 4])>,
+             slot_splats: &mut Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
+             pending_flush: &mut Vec<(LocalStorageSlotId, u32)>,
+             next_inst_id: &mut u32,
+             next_vreg_id: &mut u32,
+             added_vregs: &mut Vec<VirtualRegister>| {
+                let const_lane = const_gprs
+                    .get(val.0)
+                    .copied()
+                    .map(|c| c & splat_lane_mask(lane_bytes));
+                let is_zero = const_lane == Some(0);
+                let matched_pos = slot_splats.iter().position(|&((s, base_off), run)| {
+                    s == slot
+                        && run.lane_bytes == lane_bytes
+                        && total_off >= base_off
+                        && total_off - base_off < 32
+                        && (total_off - base_off).is_multiple_of(u32::from(lane_bytes))
+                        && if is_zero {
+                            run.value.is_none()
+                        } else {
+                            run.value == Some(val)
+                                || (const_lane.is_some() && run.const_lane == const_lane)
+                        }
+                });
+                if let Some(pos) = matched_pos {
+                    let base_off = slot_splats[pos].0.1;
+                    let lane_idx = (total_off - base_off) / u32::from(lane_bytes);
+                    slot_splats[pos].1.written_mask |= 1u32 << lane_idx;
+                    if slot_splats[pos].1.written_mask == splat_full_mask(lane_bytes) {
+                        slot_splats.remove(pos);
+                        invalidate_overlapping(
+                            slot,
+                            base_off,
+                            32,
+                            slot_vec256,
+                            slot_qwords,
+                            slot_splats,
+                            pending_flush,
+                        );
+                        let synth_id = SelectedInstructionId(*next_inst_id);
+                        *next_inst_id = next_inst_id.saturating_add(1);
+                        let ymm = if is_zero
+                            && let (Some(z_key), Some(z_row)) =
+                                (vk.materialize_zero_256_key, vk.materialize_zero_256_row)
+                        {
+                            let vreg = alloc_scratch_vreg(
+                                next_vreg_id,
+                                added_vregs,
+                                packed_vec256_scalar_type(),
+                                vk.vec256_class,
+                                synth_id,
+                                0,
+                            );
+                            out.push(build_inst(
+                                synth_id,
+                                SelectedInstructionKind::PackedMaterializeZero256,
+                                z_key,
+                                z_row,
+                                &[vreg],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            vreg
+                        } else {
+                            let vreg = alloc_scratch_vreg(
+                                next_vreg_id,
+                                added_vregs,
+                                packed_vec256_scalar_type(),
+                                vk.vec256_class,
+                                synth_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                synth_id,
+                                SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes },
+                                vk.load_256_key,
+                                vk.load_256_row,
+                                &[val, vreg],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            vreg
+                        };
+                        sorted_map_insert(slot_vec256, (slot, base_off), ymm);
+                    }
+                } else {
+                    invalidate_overlapping(
+                        slot,
+                        total_off,
+                        u32::from(lane_bytes),
+                        slot_vec256,
+                        slot_qwords,
+                        slot_splats,
+                        pending_flush,
+                    );
+                    if (total_off as usize) + 32 <= slot_sizes.get(&slot).copied().unwrap_or(0)
+                        && (is_zero || !multi_def_vregs.contains(&val))
+                    {
+                        sorted_map_insert(
+                            slot_splats,
+                            (slot, total_off),
+                            SlotSplatRun {
+                                lane_bytes,
+                                value: if is_zero { None } else { Some(val) },
+                                const_lane,
+                                written_mask: 1,
+                            },
+                        );
+                    }
+                }
             };
 
         for mut inst in std::mem::take(&mut function.blocks[block_idx].instructions) {
@@ -1258,6 +1448,7 @@ pub(super) fn promote_vec256(
                                 32,
                                 &mut slot_vec256,
                                 &mut slot_qwords,
+                                &mut slot_splats,
                                 &mut pending_flush,
                             );
                             if !multi_def_vregs.contains(&val) {
@@ -1310,8 +1501,8 @@ pub(super) fn promote_vec256(
                     }
                     SelectedInstructionKind::Store {
                         byte_offset,
-                        byte_size: 8,
-                    } if inst.operands.len() == 2 => {
+                        byte_size,
+                    } if matches!(byte_size, 1 | 2 | 4 | 8) && inst.operands.len() == 2 => {
                         let ptr = inst.operands[0].virtual_register;
                         let val = inst.operands[1].virtual_register;
                         if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr)
@@ -1320,7 +1511,7 @@ pub(super) fn promote_vec256(
                             flush_overlapping(
                                 slot,
                                 total_off,
-                                8,
+                                u32::from(byte_size),
                                 &mut out,
                                 &slot_vec256,
                                 &mut pending_flush,
@@ -1329,13 +1520,18 @@ pub(super) fn promote_vec256(
                                 next_vreg_id,
                                 &mut added_vregs,
                             );
-                            if let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
+                            out.push(inst);
+                            if byte_size == 8
+                                && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = total_off.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + 32
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = total_off.saturating_add(8);
                                 slot_vec256.retain(|&((s, off), _)| {
+                                    !(s == slot && off < end && total_off < off.saturating_add(32))
+                                });
+                                slot_splats.retain(|&((s, off), _)| {
                                     !(s == slot && off < end && total_off < off.saturating_add(32))
                                 });
                                 slot_qwords.retain(|&((s, off), _)| {
@@ -1354,31 +1550,55 @@ pub(super) fn promote_vec256(
                                     sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
-                                invalidate_overlapping(
+                                record_splat_store(
                                     slot,
                                     total_off,
-                                    8,
+                                    byte_size,
+                                    val,
+                                    &mut out,
                                     &mut slot_vec256,
                                     &mut slot_qwords,
+                                    &mut slot_splats,
                                     &mut pending_flush,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
                                 );
                             }
                         } else {
                             ext_vec256.clear();
+                            out.push(inst);
                         }
-                        out.push(inst);
                         continue;
                     }
-                    SelectedInstructionKind::Store64 {
+                    SelectedInstructionKind::Store8Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    }
+                    | SelectedInstructionKind::Store16Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    }
+                    | SelectedInstructionKind::Store32Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    }
+                    | SelectedInstructionKind::Store64 {
                         slot: FrameStorageSlotId::Local(slot),
                         byte_offset,
                     } if !inst.operands.is_empty() => {
+                        let byte_size: u8 = match inst.kind {
+                            SelectedInstructionKind::Store8Frame { .. } => 1,
+                            SelectedInstructionKind::Store16Frame { .. } => 2,
+                            SelectedInstructionKind::Store32Frame { .. } => 4,
+                            _ => 8,
+                        };
                         let val = inst.operands[0].virtual_register;
                         if sorted_set_contains(&analysis.non_escaping_slots, slot) {
                             flush_overlapping(
                                 slot,
                                 byte_offset,
-                                8,
+                                u32::from(byte_size),
                                 &mut out,
                                 &slot_vec256,
                                 &mut pending_flush,
@@ -1387,13 +1607,20 @@ pub(super) fn promote_vec256(
                                 next_vreg_id,
                                 &mut added_vregs,
                             );
-                            if let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
+                            out.push(inst);
+                            if byte_size == 8
+                                && let Some(&(ymm, q)) = sorted_map_get(&gpr_qword, val)
                                 && let Some(chunk_off) = byte_offset.checked_sub(u32::from(q) * 8)
                                 && (chunk_off as usize) + 32
                                     <= slot_sizes.get(&slot).copied().unwrap_or(0)
                             {
                                 let end = byte_offset.saturating_add(8);
                                 slot_vec256.retain(|&((s, off), _)| {
+                                    !(s == slot
+                                        && off < end
+                                        && byte_offset < off.saturating_add(32))
+                                });
+                                slot_splats.retain(|&((s, off), _)| {
                                     !(s == slot
                                         && off < end
                                         && byte_offset < off.saturating_add(32))
@@ -1414,17 +1641,24 @@ pub(super) fn promote_vec256(
                                     sorted_map_insert(&mut slot_vec256, (slot, chunk_off), ymm);
                                 }
                             } else {
-                                invalidate_overlapping(
+                                record_splat_store(
                                     slot,
                                     byte_offset,
-                                    8,
+                                    byte_size,
+                                    val,
+                                    &mut out,
                                     &mut slot_vec256,
                                     &mut slot_qwords,
+                                    &mut slot_splats,
                                     &mut pending_flush,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
                                 );
                             }
+                        } else {
+                            out.push(inst);
                         }
-                        out.push(inst);
                         continue;
                     }
                     // Fall through to the general exhaustive fallback below.
@@ -1456,6 +1690,7 @@ pub(super) fn promote_vec256(
                             width as u32,
                             &mut slot_vec256,
                             &mut slot_qwords,
+                            &mut slot_splats,
                             &mut pending_flush,
                         );
                     }
@@ -1485,6 +1720,7 @@ pub(super) fn promote_vec256(
                             width as u32,
                             &mut slot_vec256,
                             &mut slot_qwords,
+                            &mut slot_splats,
                             &mut pending_flush,
                         );
                     }
@@ -1517,6 +1753,7 @@ pub(super) fn promote_vec256(
                 }
                 slot_vec256.clear();
                 slot_qwords.clear();
+                slot_splats.clear();
                 gpr_qword.clear();
                 ext_vec256.clear();
             } else if register_op_purity(&inst.kind).is_none() {
@@ -1546,6 +1783,7 @@ pub(super) fn promote_vec256(
                             sz,
                             &mut slot_vec256,
                             &mut slot_qwords,
+                            &mut slot_splats,
                             &mut pending_flush,
                         );
                     }
@@ -1577,6 +1815,7 @@ pub(super) fn promote_vec256(
             let saved = SavedVec256State {
                 slot_vec256,
                 slot_qwords,
+                slot_splats,
                 gpr_qword,
                 pending_flush,
                 ptr_origin,
@@ -1820,6 +2059,7 @@ pub(super) fn promote_vec256(
                 let saved = SavedVec256State {
                     slot_vec256,
                     slot_qwords,
+                    slot_splats,
                     gpr_qword,
                     pending_flush,
                     ptr_origin,

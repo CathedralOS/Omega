@@ -338,6 +338,30 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0x41, 0x3d, 0xef, 0xc0],
         ),
         (
+            Kind::PackedBroadcastGpr256 { lane_bytes: 1 },
+            Family::PackedBroadcastGpr256,
+            &["rdi", "ymm0"],
+            &[0xc4, 0xe1, 0xf9, 0x6e, 0xc7, 0xc4, 0xe2, 0x7d, 0x78, 0xc0],
+        ),
+        (
+            Kind::PackedBroadcastGpr256 { lane_bytes: 2 },
+            Family::PackedBroadcastGpr256,
+            &["rdx", "ymm3"],
+            &[0xc4, 0xe1, 0xf9, 0x6e, 0xda, 0xc4, 0xe2, 0x7d, 0x79, 0xdb],
+        ),
+        (
+            Kind::PackedBroadcastGpr256 { lane_bytes: 4 },
+            Family::PackedBroadcastGpr256,
+            &["rax", "ymm10"],
+            &[0xc4, 0x61, 0xf9, 0x6e, 0xd0, 0xc4, 0x42, 0x7d, 0x58, 0xd2],
+        ),
+        (
+            Kind::PackedBroadcastGpr256 { lane_bytes: 8 },
+            Family::PackedBroadcastGpr256,
+            &["r15", "ymm15"],
+            &[0xc4, 0x41, 0xf9, 0x6e, 0xff, 0xc4, 0x42, 0x7d, 0x59, 0xff],
+        ),
+        (
             Kind::PackedAddI16x8Reg,
             Family::PackedAddI16x8Reg,
             &["xmm1", "xmm2", "xmm0"],

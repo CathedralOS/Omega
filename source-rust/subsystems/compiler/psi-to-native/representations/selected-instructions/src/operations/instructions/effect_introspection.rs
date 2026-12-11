@@ -682,6 +682,7 @@ impl SelectedInstructionKind {
             },
             Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }
+            | Self::PackedBroadcastGpr256 { .. }
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
@@ -1307,6 +1308,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore128Indexed { .. }
             | Self::PackedMaterializeZero
             | Self::PackedMaterializeZero256
+            | Self::PackedBroadcastGpr256 { .. }
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }
             | Self::PackedToGpr64

@@ -1211,6 +1211,22 @@ pub enum Instruction {
         right_ymm: u8,
         imm: u8,
     },
+    VpbroadcastbYmmXmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
+    VpbroadcastwYmmXmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
+    VpbroadcastdYmmXmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
+    VpbroadcastqYmmXmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
     VpbroadcastqYmmLoad {
         destination_ymm: u8,
         base: u8,

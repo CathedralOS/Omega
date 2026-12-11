@@ -130,6 +130,34 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x78) if vvvv == 0 => (
+                        Self::VpbroadcastbYmmXmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x79) if vvvv == 0 => (
+                        Self::VpbroadcastwYmmXmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x58) if vvvv == 0 => (
+                        Self::VpbroadcastdYmmXmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x59) if vvvv == 0 => (
+                        Self::VpbroadcastqYmmXmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (2, 1, false, 0xb8) => (
                         Self::Vfmadd231psYmm {
                             destination_ymm: reg,

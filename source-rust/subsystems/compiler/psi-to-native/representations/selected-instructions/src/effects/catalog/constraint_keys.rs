@@ -900,7 +900,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::VZeroUpper => return self.rows.vzeroupper,
             MachineSemanticKind::PackedLoad256
             | MachineSemanticKind::PackedBroadcastLoad64To256
-            | MachineSemanticKind::PackedBroadcastLoad128To256 => return self.rows.packed_load_256,
+            | MachineSemanticKind::PackedBroadcastLoad128To256
+            | MachineSemanticKind::PackedBroadcastGpr256 => return self.rows.packed_load_256,
             MachineSemanticKind::PackedStore256 => return self.rows.packed_store_256,
             MachineSemanticKind::PackedExtractLow128Of256Reg
             | MachineSemanticKind::PackedExtractHigh128Of256Reg => {

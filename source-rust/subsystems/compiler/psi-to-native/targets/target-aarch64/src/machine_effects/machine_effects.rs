@@ -1995,6 +1995,7 @@ fn encoded_effects(
         | S::PackedWidenHighInLanesU8x32Reg
         | S::PackedCopy256Reg
         | S::PackedMaterializeZero256
+        | S::PackedBroadcastGpr256
         | S::PackedSplatF32x8Reg
         | S::PackedAddF32x8Reg
         | S::PackedSubF32x8Reg

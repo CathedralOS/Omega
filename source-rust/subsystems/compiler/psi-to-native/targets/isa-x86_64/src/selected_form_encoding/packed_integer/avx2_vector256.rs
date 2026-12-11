@@ -70,6 +70,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedLoad256 { .. }
             | Kind::PackedStore256 { .. }
             | Kind::PackedMaterializeZero256
+            | Kind::PackedBroadcastGpr256 { .. }
             | Kind::PackedCopy256Reg
             | Kind::PackedSplatF32x8Reg
             | Kind::PackedAddF32x8Reg
@@ -266,6 +267,49 @@ fn spec(
                 writes: vec![dst_id],
                 ext_reads: Vec::new(),
                 ext_writes: vec![0],
+                clobbers: Vec::new(),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
+        }
+        Kind::PackedBroadcastGpr256 { lane_bytes } => {
+            check_alt(physical, alternative, Family::PackedBroadcastGpr256)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let src = resolve_gpr(physical, src_id)?;
+            let dst = resolve_ymm(physical, dst_id)?;
+            let broadcast = match lane_bytes {
+                1 => Insn::VpbroadcastbYmmXmm {
+                    destination_ymm: dst,
+                    source_xmm: dst,
+                },
+                2 => Insn::VpbroadcastwYmmXmm {
+                    destination_ymm: dst,
+                    source_xmm: dst,
+                },
+                4 => Insn::VpbroadcastdYmmXmm {
+                    destination_ymm: dst,
+                    source_xmm: dst,
+                },
+                8 => Insn::VpbroadcastqYmmXmm {
+                    destination_ymm: dst,
+                    source_xmm: dst,
+                },
+                _ => return Err(Error::EncodedFormMismatch),
+            };
+            Ok(Vector256Spec {
+                instructions: vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: src,
+                    },
+                    broadcast,
+                ],
+                reads: vec![src_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
                 clobbers: Vec::new(),
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,

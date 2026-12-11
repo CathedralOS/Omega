@@ -416,6 +416,7 @@ machine_semantic_kinds! {
     { fixed PackedStore256 },
     { fixed PackedCopy256Reg },
     { fixed PackedMaterializeZero256 },
+    { fixed PackedBroadcastGpr256 },
     { fixed PackedSplatF32x8Reg },
     { fixed PackedAddF32x8Reg },
     { fixed PackedSubF32x8Reg },
@@ -1122,6 +1123,7 @@ pub enum MachineAlternativeFamily {
     PackedStore256,
     PackedCopy256Reg,
     PackedMaterializeZero256,
+    PackedBroadcastGpr256,
     PackedSplatF32x8Reg,
     PackedAddF32x8Reg,
     PackedSubF32x8Reg,
@@ -1811,6 +1813,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             }
             MachineSemanticKind::PackedCopy256Reg => Self::PackedCopy256Reg,
             MachineSemanticKind::PackedMaterializeZero256 => Self::PackedMaterializeZero256,
+            MachineSemanticKind::PackedBroadcastGpr256 => Self::PackedBroadcastGpr256,
             MachineSemanticKind::PackedSplatF32x8Reg => Self::PackedSplatF32x8Reg,
             MachineSemanticKind::PackedAddF32x8Reg => Self::PackedAddF32x8Reg,
             MachineSemanticKind::PackedSubF32x8Reg => Self::PackedSubF32x8Reg,

@@ -770,6 +770,11 @@ pub enum SelectedInstructionKind {
     },
     /// `vpxor ymm, ymm, ymm`: zero-input 256-bit all-zero vector materialization.
     PackedMaterializeZero256,
+    /// `vmovq xmm, gpr` + `vpbroadcast{b,w,d,q} ymm, xmm`: broadcast a GPR lane
+    /// (`lane_bytes` in `{1, 2, 4, 8}`) across all 32 bytes of a 256-bit vector.
+    PackedBroadcastGpr256 {
+        lane_bytes: u8,
+    },
     /// `vpbroadcastq ymm, m64`: one eight-byte load repeated into all four quadwords.
     PackedBroadcastLoad64To256 {
         byte_offset: u32,
@@ -1670,6 +1675,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedLoad256 { .. }
             | $crate::SelectedInstructionKind::PackedStore256 { .. }
             | $crate::SelectedInstructionKind::PackedMaterializeZero256
+            | $crate::SelectedInstructionKind::PackedBroadcastGpr256 { .. }
             | $crate::SelectedInstructionKind::PackedBroadcastLoad64To256 { .. }
             | $crate::SelectedInstructionKind::PackedBroadcastLoad128To256 { .. }
             | $crate::SelectedInstructionKind::PackedCopy256Reg
