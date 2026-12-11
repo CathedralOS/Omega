@@ -63,16 +63,15 @@ pub fn accepts_graph(
         {
             return false;
         }
-        let shape = if private
-            && matches!(
+        let shape = if private {
+            let Ok(ty) = structural_types.declaration(semantic.structural_type) else {
+                return false;
+            };
+            calling_conventions::terminal_layout::private_input_shape(
+                shape,
+                &ty.shape,
                 semantic.access,
-                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
             )
-            && structural_types
-                .declaration(semantic.structural_type)
-                .is_ok_and(|ty| ty.shape.is_borrowed_view_byte_sequence())
-        {
-            calling_conventions::ValueShape::integer(16, 8)
         } else {
             shape
         };

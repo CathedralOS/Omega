@@ -1388,6 +1388,55 @@ mod tests {
     }
 
     #[test]
+    fn mixed_simd_call_argument_setup_includes_the_private_integer_inputs() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let model = env.physical().model();
+        let views: Vec<_> = [
+            "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x9", "x10", "q0", "q1",
+        ]
+        .iter()
+        .map(|name| Some(model.view_named(name).unwrap().id))
+        .collect();
+        let key = *env
+            .selected_keys()
+            .call_unit_mixed
+            .iter()
+            .find(|key| {
+                env.constraint(**key)
+                    .unwrap()
+                    .operands
+                    .iter()
+                    .map(|operand| operand.fixed_view)
+                    .eq(views.iter().copied())
+            })
+            .unwrap();
+        let inputs: Vec<_> = (0..12).map(VirtualRegisterId).collect();
+        let inst = make_inst(
+            0,
+            &env,
+            key,
+            SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(1).unwrap()),
+            },
+            &inputs,
+        );
+        let mut writes = UnitBitSet::default();
+        extended_argument_writes(&mut writes, &inst, env.physical());
+        for name in ["x8", "x9", "x10", "x11", "q0", "q1"] {
+            let expected = matches!(name, "x9" | "x10");
+            assert!(
+                model
+                    .view_named(name)
+                    .unwrap()
+                    .units
+                    .iter()
+                    .all(|unit| writes.contains(*unit) == expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn private_argument_setup_writes_only_the_extra_inputs_in_use() {
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
         let inputs: Vec<_> = (0..13).map(VirtualRegisterId).collect();

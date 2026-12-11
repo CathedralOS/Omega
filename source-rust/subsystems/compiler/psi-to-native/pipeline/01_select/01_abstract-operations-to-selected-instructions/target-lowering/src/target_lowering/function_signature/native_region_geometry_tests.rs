@@ -45,6 +45,72 @@ fn an_opaque_formal_transports_only_its_borrowed_pointer() {
     );
 }
 
+#[test]
+fn direct_byte_view_calls_split_only_the_descriptor_and_keep_public_borrows_indirect() {
+    use super::structural_signature::StructuralCallSignature;
+    use calling_conventions::{
+        CallingPolicy, MachineRegister, ValueLocation, ValueShape,
+        terminal_layout::StructuralLayouts,
+    };
+
+    let views = [
+        StructuralAccess::SharedBorrow,
+        StructuralAccess::MutableBorrow,
+    ]
+    .map(|access| {
+        declaration(
+            if access == StructuralAccess::SharedBorrow {
+                1
+            } else {
+                2
+            },
+            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(access),
+            }),
+        )
+    });
+    let layouts = StructuralLayouts::new(&views).unwrap();
+    let word = ValueShape::integer(8, 8);
+    let target = target::NativeTarget::linux_arm64();
+    let signature = StructuralCallSignature::derive(
+        &[word; 6],
+        [
+            (id(1), StructuralAccess::SharedBorrow),
+            (id(1), StructuralAccess::SharedBorrow),
+            (id(2), StructuralAccess::MutableBorrow),
+        ],
+        Some(word),
+        &layouts,
+        CallingPolicy::Aapcs64,
+    )
+    .unwrap();
+    let ordinary = signature.plan(target, false).unwrap();
+    let private = signature.plan(target, true).unwrap();
+    assert_eq!(ordinary.parameters[..6], private.parameters[..6]);
+    for (view, registers) in private.parameters[6..]
+        .iter()
+        .zip([[6, 7], [9, 10], [11, 12]])
+    {
+        assert_eq!(
+            view.locations,
+            [
+                ValueLocation::register(MachineRegister::Aarch64X(registers[0]), 0, 8),
+                ValueLocation::register(MachineRegister::Aarch64X(registers[1]), 8, 8),
+            ]
+        );
+    }
+    assert!(matches!(
+        ordinary.parameters[8].locations.as_slice(),
+        [ValueLocation::Indirect {
+            pointer: calling_conventions::IndirectPointerLocation::Stack {
+                stack_byte_offset: 0,
+                ..
+            },
+            ..
+        }]
+    ));
+}
+
 fn id(raw: u64) -> StructuralTypeId {
     StructuralTypeId::new(raw).unwrap()
 }

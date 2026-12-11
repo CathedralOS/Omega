@@ -74,7 +74,7 @@ fn prepare(
                 access: target.access,
                 shape: target.shape,
             });
-            if inline_owned_placement(target.access, &target.placement) {
+            if inline_placement(target.access, target.shape, &target.placement) {
                 continue;
             }
             homes.push(UnitParameterHomeRecord {
@@ -283,7 +283,7 @@ fn published_call(
             let LegalizedScalarArgument::Structural { target, .. } = argument else {
                 return false;
             };
-            if inline_owned_placement(target.access, &target.destination) {
+            if inline_placement(target.access, target.shape, &target.destination) {
                 return true;
             }
             use target_vocabulary::TargetStructuralArgumentSource;
@@ -293,7 +293,11 @@ fn published_call(
                         signature.parameters.iter().any(|parameter| {
                             parameter.target.place == target.place
                                 && parameter.target.placement == *placement
-                                && inline_owned_placement(parameter.target.access, placement)
+                                && inline_placement(
+                                    parameter.target.access,
+                                    parameter.target.shape,
+                                    placement,
+                                )
                         })
                     })
                 }
@@ -333,11 +337,19 @@ fn published_call(
                 .any(|argument| matches!(argument, LegalizedScalarArgument::Structural { .. })))
 }
 
-fn inline_owned_placement(
+fn inline_placement(
     access: terminal_psi::StructuralAccess,
+    semantic_shape: calling_conventions::ValueShape,
     placement: &ValuePlacement,
 ) -> bool {
-    access == terminal_psi::StructuralAccess::Owned
+    let inline_descriptor = matches!(
+        access,
+        terminal_psi::StructuralAccess::SharedBorrow
+            | terminal_psi::StructuralAccess::MutableBorrow
+    ) && semantic_shape
+        == calling_conventions::ValueShape::borrowed_reference(16, 8)
+        && placement.shape == calling_conventions::ValueShape::integer(16, 8);
+    (access == terminal_psi::StructuralAccess::Owned || inline_descriptor)
         && ((placement.shape == calling_conventions::ValueShape::integer(0, 1)
             && placement.locations.is_empty())
             || !placement.locations.is_empty()

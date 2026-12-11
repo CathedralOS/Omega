@@ -910,6 +910,27 @@ pub fn opaque_borrow_transport(
     .then_some(ValueShape::integer(8, 8))
 }
 
+/// A private direct call can carry a byte view's descriptor inline. Other
+/// borrows preserve the address of their referent, even at the same size.
+pub fn private_input_shape(
+    shape: ValueShape,
+    ty: &StructuralTypeShape,
+    access: terminal_psi::StructuralAccess,
+) -> ValueShape {
+    if shape == ValueShape::borrowed_reference(16, 8)
+        && ty.is_borrowed_view_byte_sequence()
+        && matches!(
+            access,
+            terminal_psi::StructuralAccess::SharedBorrow
+                | terminal_psi::StructuralAccess::MutableBorrow
+        )
+    {
+        ValueShape::integer(16, 8)
+    } else {
+        shape
+    }
+}
+
 /// Physical value shape for an internal borrow of `structural_type`.
 pub fn internal_borrow_shape(
     structural_type: StructuralTypeId,

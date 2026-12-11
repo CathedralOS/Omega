@@ -93,14 +93,11 @@ impl StructuralCallSignature {
                 shape
             };
             if policy.is_aapcs64()
-                && matches!(
-                    access,
-                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                )
-                && shape == ValueShape::borrowed_reference(16, 8)
-                && declarations
-                    .get(structural_type)
-                    .is_some_and(|ty| ty.shape.is_borrowed_view_byte_sequence())
+                && declarations.get(structural_type).is_some_and(|ty| {
+                    calling_conventions::terminal_layout::private_input_shape(
+                        shape, &ty.shape, access,
+                    ) != shape
+                })
             {
                 slice_parameters.push(shapes.len());
             }
