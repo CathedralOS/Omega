@@ -112,4 +112,14 @@ impl BoundedProcessCompletion {
     pub const fn resource_usage(&self) -> Option<&ProcessResourceUsage> {
         self.resource_usage.as_ref()
     }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        BoundedProcessExitStatus,
+        Option<ProcessResourceUsage>,
+        Vec<ProcessLimit>,
+    ) {
+        (self.status, self.resource_usage, self.limits_reached)
+    }
 }

@@ -72,6 +72,13 @@ impl BoundedProcessStream {
             Self::Stderr => "stderr",
         }
     }
+
+    pub(crate) const fn worker_thread_name(self) -> &'static str {
+        match self {
+            Self::Stdout => "omega-bounded-stdout",
+            Self::Stderr => "omega-bounded-stderr",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
