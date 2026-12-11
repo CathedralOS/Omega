@@ -1,0 +1,124 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as tables;
+use {compiler_psi}/psi.omg;
+
+public const PATH_DEPENDENCY: u8 = 1;
+public const VALIDATE_DEPENDENCY: u8 = 2;
+
+public machine selected_prelude(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    captured_bytes: @[u8],
+    installed_prelude: @|custody|::SourceFile
+) -> u64
+    terminates?
+{
+    let row: |custody|::TextSpan = installed_prelude.path;
+    let text: |custody|::TextSpan = installed_prelude.source;
+    let root: bool = |tables|::canon_span_eq_lit(captured_bytes, row.start, row.len, @|custody|::BUILD_PRELUDE_ROOT[..]);
+    let owned: bool = installed_prelude.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && installed_prelude.dependency_scope == |provenance|::DEP_SCOPE_BUILD
+        && !installed_prelude.has_package_identity && installed_prelude.resolution_stratum == |custody|::STRATUM_BASE;
+    match declarations.ok && declarations.file_count < |arena|::MAX_FILES && owned && root && text.len > 0 && text.start <= captured_bytes.length
+            && text.len <= captured_bytes.length - text.start {
+        true -> indexed_prelude(source, declarations, @captured_bytes[text.start..text.start + text.len], 1, 0),
+        _ -> 0
+    }
+}
+
+// SourceId belongs to the frozen capture. The index has its own file numbering.
+// The host and parser may also store their bytes at different offsets.
+machine indexed_prelude(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    captured_text: @[u8],
+    i: u64,
+    found: u64
+) -> u64
+    terminates?
+{
+    transition i <= declarations.file_count && i < |arena|::MAX_FILES {
+        true -> {
+            let file: |tables|::SourceFile = declarations.files[i];
+            let root: bool = declarations.mods.file_pkg_id[i] == |arena|::PKG_OMEGA && |tables|::canon_span_eq_lit(
+                source,
+                file.path_start,
+                file.path_len,
+                @|custody|::BUILD_PRELUDE_ROOT[..]
+            );
+            transition {
+                root && (found > 0 || !|tables|::canon_span_eq_lit(source, file.src_start, file.src_len, captured_text)) -> 0,
+                root -> indexed_prelude(source, declarations, captured_text, i + 1, i),
+                _ -> indexed_prelude(source, declarations, captured_text, i + 1, found)
+            }
+        },
+        _ -> found
+    }
+}
+
+public machine request_kind(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    prelude: u64,
+    requirement: u64,
+    callee: u64,
+    arguments: u64,
+    result_type: u16,
+    destination: u64
+) -> u8
+    terminates?
+{
+    transition requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= declarations.decl_count && callee == requirement {
+        true -> classify(source, declarations, prelude, requirement, arguments, result_type, destination),
+        _ -> 0
+    }
+}
+
+machine classify(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    prelude: u64,
+    requirement: u64,
+    arguments: u64,
+    result_type: u16,
+    destination: u64
+) -> u8
+    requires requirement < |arena|::MAX_DECLS
+    terminates?
+{
+    let operation: |tables|::Decl = declarations.decls[requirement];
+    let parent: u64 = operation.parent_decl;
+    transition operation.file_id == prelude && operation.kind == |arena|::DECL_MACHINE && operation.param_count == arguments && parent > 0 && parent <= declarations.decl_count
+            && parent < |arena|::MAX_DECLS {
+        true -> {
+            let owner: |tables|::Decl = declarations.decls[parent];
+            let issued: bool = owner.file_id == prelude && owner.kind == |arena|::DECL_BOUNDARY && owner.parent_decl == 0 && |tables|::canon_span_eq_lit(
+                source,
+                owner.name_start,
+                owner.name_len,
+                "BuildRequestOperations"
+            );
+            let record: u64 = |psi|::data_decl_id(result_type);
+            transition {
+                issued && arguments == 6 && destination > 0 && |tables|::canon_span_eq_lit(source, operation.name_start, operation.name_len, "register_path_dependency") && record > 0 && record <= declarations.decl_count && record < |arena|::MAX_DECLS -> {
+                    let registration: |tables|::Decl = declarations.decls[record];
+                    match registration.file_id == prelude && registration.kind == |arena|::DECL_DATA && registration.parent_decl == 0 && |tables|::canon_span_eq_lit(
+                            source,
+                            registration.name_start,
+                            registration.name_len,
+                            "DependencyRegistration"
+                        ) {
+                        true -> PATH_DEPENDENCY,
+                        _ -> 0
+                    }
+                },
+                issued && arguments == 2 && destination == 0 && result_type == |psi|::TY_UNIT && |tables|::canon_span_eq_lit(source, operation.name_start, operation.name_len, "validate_dependency") ->
+                    VALIDATE_DEPENDENCY,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}

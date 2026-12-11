@@ -44,7 +44,7 @@ public machine with_psi_parity_arenas<const Test: PsiParityTestFn>()
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable m, @mutable st);
 }
 
-machine require_true(
+public machine require_true(
     ok: bool
 )
     crashes? Trap
@@ -62,7 +62,7 @@ machine require_true(
     }
 }
 
-machine reset_clean(
+public machine reset_clean(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
@@ -83,7 +83,7 @@ machine reset_clean(
     cs.err_pos = 0;
 }
 
-machine add_c(
+public machine add_c(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16,
     imm: u64
@@ -99,7 +99,7 @@ machine add_c(
     v
 }
 
-machine add_v(
+public machine add_v(
     ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     ty: u16

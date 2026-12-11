@@ -130,8 +130,9 @@ public machine append_checked_ir_to_psi(
 ) -> bool
     terminates?
 {
-    transition ir.ok && cs.ok {
-        true -> check_cap(prog, ir, cs, m),
+    transition {
+        m.build_invocation -> false,
+        ir.ok && cs.ok -> check_cap(prog, ir, cs, m),
         _ -> fail_m(m, |pw_cod|::PSI_ERR_LIMIT)
     }
     machine check_cap(
@@ -455,7 +456,40 @@ public machine append_checked_ir_to_psi(
         let flags: u8 = ir.inst_flags[idx];
         transition (flags & |psi|::INST_ERASED) != 0 {
             true -> true,
-            _ -> handle_inst(prog, ir, cs, m, bslot, ir.insts[idx])
+            _ -> {
+                let previous: u64 = m.op_count;
+                let ok: bool = handle_inst(prog, ir, cs, m, bslot, ir.insts[idx]);
+                let emitted: u64 = m.op_count;
+                match ok && emitted > previous && emitted < |pw_cod|::PSI_MAX_OPS {
+                    true -> {
+                        m.op_source_boundary[emitted] = source_boundary(prog, ir, idx);
+                        m.op_build_request[emitted] = 0;
+                    },
+                    _ -> {
+                    }
+                };
+                ok
+            }
+        }
+    }
+    machine source_boundary(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        idx: u64
+    ) -> u16
+        requires idx < |psi|::MAX_INSTS
+    {
+        let requirement: u64 = match ir.inst_contract[idx] > 0 {
+            true -> ir.inst_contract[idx],
+            _ -> ir.insts[idx].arg0
+        };
+        match ir.insts[idx].op == |psi|::OP_CALL && requirement > 0 && requirement <= prog.decl_count && requirement < |arena|::MAX_DECLS {
+            true ->
+                match (prog.decls[requirement].flags & |arena|::FLAG_BOUNDARY_OP) != 0 {
+                    true -> requirement as u16,
+                    _ -> 0
+                },
+            _ -> 0
         }
     }
     machine handle_inst(
@@ -2219,6 +2253,9 @@ public machine decode_op_row(
     {
         let oslot: u64 = m.op_count + 1;
         m.op_tag[oslot] = tag;
+        // A decoded operation has no checked source occurrence, even when this arena is reused.
+        m.op_source_boundary[oslot] = 0;
+        m.op_build_request[oslot] = 0;
         m.op_res_ty[oslot] = rty;
         m.op_dst[oslot] = dst;
         m.op_arg0[oslot] = a0;
@@ -3503,7 +3540,8 @@ public machine psi_exec_init_host(
     |pw_cod|::reset_act_pool(@mutable st.act_pool);
     st.work_budget = budget;
     st.steps = 0;
-    transition m.ok && m.entry_machine_id > 0 {
+    // Entry RAM cannot supply the checked structural receiver of a Build.
+    transition m.ok && m.entry_machine_id > 0 && !(m.build_invocation && has_ram) {
         true -> start_entry(m, has_ram, ram_slot, ram_pos, ram_val, st),
         _ -> false
     }
