@@ -1,0 +1,378 @@
+/*
+    Source selection, visibility strata, checked-instance package equality,
+    source rejoins, sorted toolchain-identity maintenance, and core-reuse root
+    bijection rules matching `symbol-table/source_inputs.rs`.
+*/
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 2u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 3u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_CURRENT_ACTIVATION: u8 = 1u8;
+public const STRATUM_DEPENDENCY_ACTIVATION: u8 = 2u8;
+
+public data SourceFileMeta [copy] {
+    source_id: u64;
+    dependency_scope: u8;
+    origin: u8;
+    resolution_stratum: u8;
+    has_package_identity: bool;
+    package_identity: u64;
+    package_root_id: u64;
+}
+
+public data SourceRejoin [copy] {
+    original: u64;
+    selected: u64;
+}
+
+public data RejoinLookup [copy] {
+    found: bool;
+    source_id: u64;
+}
+
+public data ToolchainIdentityRow [copy] {
+    source_id: u64;
+    digest_tag: u64;
+}
+
+public data RootPair [copy] {
+    left_root: u64;
+    right_root: u64;
+}
+
+public data BijectionUpdate [copy] {
+    compatible: bool;
+    new_len: u64;
+}
+
+public machine source_is_selected(
+    file_count: u64,
+    select_all: bool,
+    explicit_flags: @[bool],
+    source_id: u64
+) -> bool {
+    match source_id < file_count {
+        false -> false,
+        true ->
+            match select_all {
+                true -> true,
+                false ->
+                    match source_id < explicit_flags.length {
+                        true -> explicit_flags[source_id],
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine same_package_files(
+    left: SourceFileMeta,
+    right: SourceFileMeta
+) -> bool {
+    match left.source_id == right.source_id {
+        true -> true,
+        false ->
+            match left.has_package_identity && right.has_package_identity {
+                true -> left.package_identity == right.package_identity,
+                false ->
+                    !left.has_package_identity && !right.has_package_identity && left.origin == right.origin && left.package_root_id == right.package_root_id
+            }
+    }
+}
+
+public machine same_checked_instance_files(
+    left: SourceFileMeta,
+    right: SourceFileMeta
+) -> bool {
+    match left.source_id == right.source_id {
+        true -> true,
+        false -> left.dependency_scope == right.dependency_scope && same_package_files(left, right)
+    }
+}
+
+public machine reference_can_see_stratum_at(
+    reference_scope: u8,
+    declaration_stratum: u8
+) -> bool {
+    match declaration_stratum {
+        0u8 -> true,
+        1u8 -> reference_scope == SCOPE_PRODUCT,
+        _ -> true
+    }
+}
+
+public machine reference_can_see_declaration(
+    files: @[SourceFileMeta],
+    select_all: bool,
+    explicit_flags: @[bool],
+    reference_source_id: u64,
+    reference_span_nonempty: bool,
+    declaration_source_id: u64
+) -> bool {
+    let selection_ok: bool = match select_all {
+        true -> true,
+        false ->
+            source_is_selected(files.length, false, explicit_flags, declaration_source_id) && (!reference_span_nonempty || source_is_selected(
+                files.length,
+                false,
+                explicit_flags,
+                reference_source_id
+            ))
+    };
+    match selection_ok {
+        false -> false,
+        true ->
+            match !reference_span_nonempty {
+                true -> true,
+                false ->
+                    match reference_source_id < files.length && declaration_source_id < files.length {
+                        false -> true,
+                        true -> {
+                            let ref_file: SourceFileMeta = files[reference_source_id];
+                            let decl_file: SourceFileMeta = files[declaration_source_id];
+                            ref_file.dependency_scope == decl_file.dependency_scope && reference_can_see_stratum_at(
+                                ref_file.dependency_scope,
+                                decl_file.resolution_stratum
+                            )
+                        }
+                    }
+            }
+    }
+}
+
+machine contains_u64_loop(
+    values: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= values.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match values[idx] == target {
+                true -> true,
+                false -> contains_u64_loop(values, len, target, idx + 1u64)
+            }
+    }
+}
+
+public machine product_description_visible(
+    supplier: u64,
+    declaration: SourceFileMeta,
+    declaration_selected: bool,
+    is_public: bool,
+    supplier_dependency_targets: @[u64],
+    target_count: u64
+) -> bool
+    requires target_count <= supplier_dependency_targets.length
+{
+    match declaration.dependency_scope == SCOPE_PRODUCT && declaration_selected {
+        false -> false,
+        true -> {
+            let own_package: bool = declaration.has_package_identity && declaration.package_identity == supplier;
+            let public_toolchain: bool = is_public && declaration.origin == ORIGIN_TOOLCHAIN && declaration.resolution_stratum == STRATUM_BASE;
+            let public_dependency: bool = is_public && declaration.has_package_identity && contains_u64_loop(
+                supplier_dependency_targets,
+                target_count,
+                declaration.package_identity,
+                0u64
+            );
+            own_package || public_toolchain || public_dependency
+        }
+    }
+}
+
+machine lookup_rejoin_loop(
+    rejoins: @[SourceRejoin],
+    len: u64,
+    file_count: u64,
+    select_all: bool,
+    explicit_flags: @[bool],
+    original: u64,
+    idx: u64
+) -> RejoinLookup
+    requires len <= rejoins.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> RejoinLookup { found: false, source_id: 0u64 },
+        true -> {
+            let row: SourceRejoin = rejoins[idx];
+            match row.original == original && source_is_selected(file_count, select_all, explicit_flags, row.selected) {
+                true -> RejoinLookup { found: true, source_id: row.selected },
+                false -> lookup_rejoin_loop(rejoins, len, file_count, select_all, explicit_flags, original, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine rejoined_source_id(
+    file_count: u64,
+    select_all: bool,
+    explicit_flags: @[bool],
+    rejoins: @[SourceRejoin],
+    rejoin_len: u64,
+    original: u64
+) -> RejoinLookup
+    requires rejoin_len <= rejoins.length
+{
+    match source_is_selected(file_count, select_all, explicit_flags, original) {
+        true -> RejoinLookup { found: true, source_id: original },
+        false -> lookup_rejoin_loop(rejoins, rejoin_len, file_count, select_all, explicit_flags, original, 0u64)
+    }
+}
+
+machine lower_bound_identity_step(
+    entries: @[ToolchainIdentityRow],
+    limit: u64,
+    target_source: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires limit <= entries.length
+    requires lo <= hi
+    requires hi <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match entries[mid].source_id < target_source {
+                        true -> lower_bound_identity_step(entries, limit, target_source, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_identity_step(entries, limit, target_source, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_identities_right(
+    entries: @mutable [ToolchainIdentityRow],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor
+    requires cursor < entries.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {
+        },
+        true -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_identities_right(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+/*
+    Maintain `(source_id, digest_tag)` in ascending `source_id` order with O(1)
+    tail-append fast path matching `SourceMap::insert_selected_toolchain_identity`.
+*/
+public machine insert_selected_toolchain_identity(
+    entries: @mutable [ToolchainIdentityRow],
+    len: u64,
+    row: ToolchainIdentityRow
+) -> u64
+    requires len < entries.length
+    ensures result <= len + 1u64
+    ensures result <= entries.length
+{
+    let append_at_end: bool = match len == 0u64 {
+        true -> true,
+        false -> entries[len - 1u64].source_id < row.source_id
+    };
+    match append_at_end {
+        true -> {
+            entries[len] = row;
+            len + 1u64
+        },
+        false -> {
+            let pos: u64 = lower_bound_identity_step(entries, len, row.source_id, 0u64, len, len);
+            match pos < len && entries[pos].source_id == row.source_id {
+                true -> {
+                    entries[pos] = row;
+                    len
+                },
+                false -> {
+                    shift_identities_right(entries, pos, len);
+                    entries[pos] = row;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+/*
+    Strict root-pair bijection check matching `SourceMap::equivalent_for_core_reuse`.
+*/
+machine record_root_bijection_loop(
+    pairs: @[RootPair],
+    len: u64,
+    left_root: u64,
+    right_root: u64,
+    idx: u64
+) -> u8
+    requires len <= pairs.length
+    requires idx <= len
+    terminates by len - idx
+{
+    // Returns: 0 = absent (insert), 1 = already matched, 2 = conflict.
+    match idx < len {
+        false -> 0u8,
+        true -> {
+            let pair: RootPair = pairs[idx];
+            match pair.left_root == left_root {
+                true ->
+                    match pair.right_root == right_root {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                false ->
+                    match pair.right_root == right_root {
+                        true -> 2u8,
+                        false -> record_root_bijection_loop(pairs, len, left_root, right_root, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine record_root_bijection(
+    pairs: @mutable [RootPair],
+    len: u64,
+    left_root: u64,
+    right_root: u64
+) -> BijectionUpdate
+    requires len < pairs.length
+    ensures result.new_len <= len + 1u64
+    ensures result.new_len <= pairs.length
+{
+    let status: u8 = record_root_bijection_loop(pairs, len, left_root, right_root, 0u64);
+    match status {
+        1u8 -> BijectionUpdate { compatible: true, new_len: len },
+        2u8 -> BijectionUpdate { compatible: false, new_len: len },
+        _ -> {
+            pairs[len] = RootPair { left_root: left_root, right_root: right_root };
+            BijectionUpdate { compatible: true, new_len: len + 1u64 }
+        }
+    }
+}
