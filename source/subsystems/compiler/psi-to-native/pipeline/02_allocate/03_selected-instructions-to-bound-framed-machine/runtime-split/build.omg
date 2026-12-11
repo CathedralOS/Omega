@@ -1,0 +1,11 @@
+// Build plan for Native Stage 03 runtime split admission, rewriting, and
+// before-fixed-use splitting.
+
+use runtime_split_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_runtime_split" };
+    _ = builder.tests.group::<|test_mod|::Stage03RuntimeSplitTests::run>();
+}

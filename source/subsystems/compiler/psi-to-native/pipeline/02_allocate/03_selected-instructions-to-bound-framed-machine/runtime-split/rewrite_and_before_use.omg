@@ -1,0 +1,329 @@
+// Native Stage 03 runtime split rewriting and before-fixed-use splitting.
+//
+// 1:1 port of source-rust/.../03_selected-instructions-to-bound-framed-machine/
+// src/allocation/recovery/runtime_spill_and_split/runtime_split/{rewrite.rs, before_use.rs}.
+
+use admission.omg as ad;
+
+public data SettlementRow [copy] {
+    block_idx: u64;
+    instruction_index: u64;
+}
+
+public data RewriteSummary [copy] {
+    rewritten_operands: u64;
+    rewritten_edges: u64;
+    copy_insert_index: u64;
+    shifted_settlements: u64;
+}
+
+public data BeforeUseResult [copy] {
+    status: u64;
+    block_idx: u64;
+    instruction_idx: u64;
+    operand_slot: u64;
+    copy_kind: u64;
+    fresh_instr_id: u64;
+    fresh_vreg_id: u64;
+    shifted_settlements: u64;
+}
+
+machine in_use_blocks_step(
+    use_blocks: @[u64],
+    use_blocks_len: u64,
+    block_idx: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < use_blocks_len && idx < use_blocks.length {
+        false -> false,
+        true ->
+            match use_blocks[idx] == block_idx {
+                true -> true,
+                false -> in_use_blocks_step(use_blocks, use_blocks_len, block_idx, idx + 1u64)
+            }
+    }
+}
+
+machine rewrite_split_operands_step(
+    operands: @mutable [|ad|::SplitOperandRow],
+    idx: u64,
+    victim_vreg: u64,
+    fresh_vreg: u64,
+    def_block: u64,
+    def_instr: u64,
+    use_blocks: @[u64],
+    use_blocks_len: u64,
+    rewritten: u64
+) -> u64
+    terminates?
+{
+    match idx < operands.length {
+        false -> rewritten,
+        true -> {
+            let op: |ad|::SplitOperandRow = operands[idx];
+            let in_ub: bool = in_use_blocks_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
+            let after_def: bool = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
+            match in_ub && after_def && op.vreg == victim_vreg {
+                true -> {
+                    operands[idx] = |ad|::SplitOperandRow {
+                        block_idx: op.block_idx,
+                        instr_idx: op.instr_idx,
+                        is_terminator: op.is_terminator,
+                        operand_slot: op.operand_slot,
+                        vreg: fresh_vreg,
+                        access: op.access,
+                        has_fixed_view: op.has_fixed_view,
+                        has_tied_to: op.has_tied_to,
+                        tied_to_slot: op.tied_to_slot,
+                        early_clobber: op.early_clobber,
+                        reg_class: op.reg_class
+                    };
+                    rewrite_split_operands_step(
+                        operands,
+                        idx + 1u64,
+                        victim_vreg,
+                        fresh_vreg,
+                        def_block,
+                        def_instr,
+                        use_blocks,
+                        use_blocks_len,
+                        |ad|::sat_add_u64(rewritten, 1u64)
+                    )
+                },
+                false -> rewrite_split_operands_step(operands, idx + 1u64, victim_vreg, fresh_vreg, def_block, def_instr, use_blocks, use_blocks_len, rewritten)
+            }
+        }
+    }
+}
+
+machine rewrite_split_edges_step(
+    edges: @mutable [|ad|::EdgeBindingRow],
+    idx: u64,
+    victim_vreg: u64,
+    fresh_vreg: u64,
+    use_blocks: @[u64],
+    use_blocks_len: u64,
+    rewritten: u64
+) -> u64
+    terminates?
+{
+    match idx < edges.length {
+        false -> rewritten,
+        true -> {
+            let e: |ad|::EdgeBindingRow = edges[idx];
+            let in_ub: bool = in_use_blocks_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
+            match in_ub && e.argument_vreg == victim_vreg {
+                true -> {
+                    edges[idx] = |ad|::EdgeBindingRow {
+                        block_idx: e.block_idx,
+                        argument_vreg: fresh_vreg,
+                        parameter_vreg: e.parameter_vreg,
+                        semantic_value: e.semantic_value,
+                        semantic_scalar_kind: e.semantic_scalar_kind
+                    };
+                    rewrite_split_edges_step(edges, idx + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, |ad|::sat_add_u64(rewritten, 1u64))
+                },
+                false -> rewrite_split_edges_step(edges, idx + 1u64, victim_vreg, fresh_vreg, use_blocks, use_blocks_len, rewritten)
+            }
+        }
+    }
+}
+
+// Shifts settlements in `block_idx` either strictly after (`strict == true`,
+// for post-def copy insertion at `def + 1`) or at-or-after (`strict == false`,
+// for before-use copy insertion at `insertion`).
+machine shift_settlements_step(
+    settlements: @mutable [SettlementRow],
+    idx: u64,
+    block_idx: u64,
+    anchor: u64,
+    strict: bool,
+    shifted: u64
+) -> u64
+    terminates?
+{
+    match idx < settlements.length {
+        false -> shifted,
+        true -> {
+            let s: SettlementRow = settlements[idx];
+            let should_shift: bool = s.block_idx == block_idx && match strict {
+                true -> s.instruction_index > anchor,
+                false -> s.instruction_index >= anchor
+            };
+            match should_shift {
+                true -> {
+                    settlements[idx] = SettlementRow {
+                        block_idx: s.block_idx,
+                        instruction_index: |ad|::sat_add_u64(s.instruction_index, 1u64)
+                    };
+                    shift_settlements_step(settlements, idx + 1u64, block_idx, anchor, strict, |ad|::sat_add_u64(shifted, 1u64))
+                },
+                false -> shift_settlements_step(settlements, idx + 1u64, block_idx, anchor, strict, shifted)
+            }
+        }
+    }
+}
+
+// Rewrites all dominated uses and edge bindings after `def_instr` to `fresh_vreg`
+// and shifts boundary settlements strictly after `def_instr`.
+public machine apply_def_split_rewrite(
+    admitted: |ad|::SplitAdmissionResult,
+    victim_vreg: u64,
+    use_blocks: @[u64],
+    operands: @mutable [|ad|::SplitOperandRow],
+    edges: @mutable [|ad|::EdgeBindingRow],
+    settlements: @mutable [SettlementRow]
+) -> RewriteSummary
+    terminates?
+{
+    let rw_ops: u64 = rewrite_split_operands_step(
+        operands,
+        0u64,
+        victim_vreg,
+        admitted.fresh_vreg_id,
+        admitted.def_block_idx,
+        admitted.def_instr_idx,
+        use_blocks,
+        admitted.use_blocks_len,
+        0u64
+    );
+    let rw_edges: u64 = rewrite_split_edges_step(edges, 0u64, victim_vreg, admitted.fresh_vreg_id, use_blocks, admitted.use_blocks_len, 0u64);
+    let shifted: u64 = shift_settlements_step(settlements, 0u64, admitted.def_block_idx, admitted.def_instr_idx, true, 0u64);
+    RewriteSummary {
+        rewritten_operands: rw_ops,
+        rewritten_edges: rw_edges,
+        copy_insert_index: |ad|::sat_add_u64(admitted.def_instr_idx, 1u64),
+        shifted_settlements: shifted
+    }
+}
+
+// --- Before-fixed-use split (`before_use.rs`) ---
+
+machine find_fixed_use_step(
+    operands: @[|ad|::SplitOperandRow],
+    block_is_source_or_op: @[bool],
+    victim_vreg: u64,
+    victim_class: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < operands.length {
+        false -> operands.length,
+        true -> {
+            let op: |ad|::SplitOperandRow = operands[idx];
+            let block_ok: bool = op.block_idx < block_is_source_or_op.length && block_is_source_or_op[op.block_idx];
+            match block_ok && !op.is_terminator && op.vreg == victim_vreg && op.has_fixed_view && |ad|::rebindable_use(op, victim_class) {
+                true -> idx,
+                false -> find_fixed_use_step(operands, block_is_source_or_op, victim_vreg, victim_class, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine any_operand_tied_to_step(
+    operands: @[|ad|::SplitOperandRow],
+    block_idx: u64,
+    instr_idx: u64,
+    target_slot: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < operands.length {
+        false -> false,
+        true -> {
+            let op: |ad|::SplitOperandRow = operands[idx];
+            match !op.is_terminator && op.block_idx == block_idx && op.instr_idx == instr_idx && op.has_tied_to && op.tied_to_slot == target_slot {
+                true -> true,
+                false -> any_operand_tied_to_step(operands, block_idx, instr_idx, target_slot, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine before_use_err(
+    status: u64
+) -> BeforeUseResult {
+    BeforeUseResult {
+        status: status,
+        block_idx: 0u64,
+        instruction_idx: 0u64,
+        operand_slot: 0u64,
+        copy_kind: 0u64,
+        fresh_instr_id: 0u64,
+        fresh_vreg_id: 0u64,
+        shifted_settlements: 0u64
+    }
+}
+
+// Admits and applies a single-use copy inserted immediately before a fixed-view use.
+public machine split_before_fixed_use(
+    victim: |ad|::VictimSpec,
+    copy_i64: |ad|::CopyRowSpec,
+    copy_f64: |ad|::CopyRowSpec,
+    block_is_source_or_op: @[bool],
+    operands: @mutable [|ad|::SplitOperandRow],
+    settlements: @mutable [SettlementRow],
+    next_instr_id: u64,
+    next_vreg_id: u64
+) -> BeforeUseResult
+    terminates?
+{
+    let supported: bool = match victim.scalar_kind == |ad|::SCALAR_FLOAT {
+        true -> |ad|::copy_row_supports_class(copy_f64, victim.reg_class),
+        false ->
+            match victim.scalar_kind == |ad|::SCALAR_INT {
+                true ->
+                    !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && |ad|::copy_row_supports_class(copy_i64, victim.reg_class),
+                false -> false
+            }
+    };
+    let copy_kind: u64 = match victim.scalar_kind == |ad|::SCALAR_FLOAT {
+        true -> |ad|::COPY_FLOAT64,
+        false -> |ad|::COPY_I64
+    };
+    match !supported || !victim.valid_def_site {
+        true -> before_use_err(|ad|::ERR_UNSUPPORTED_VALUE),
+        false -> {
+            let op_idx: u64 = find_fixed_use_step(operands, block_is_source_or_op, victim.vreg, victim.reg_class, 0u64);
+            match op_idx < operands.length {
+                false -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
+                true -> {
+                    let chosen: |ad|::SplitOperandRow = operands[op_idx];
+                    match chosen.access != |ad|::ACCESS_USE || any_operand_tied_to_step(operands, chosen.block_idx, chosen.instr_idx, chosen.operand_slot, 0u64) {
+                        true -> before_use_err(|ad|::ERR_UNSUPPORTED_USE),
+                        false -> {
+                            operands[op_idx] = |ad|::SplitOperandRow {
+                                block_idx: chosen.block_idx,
+                                instr_idx: chosen.instr_idx,
+                                is_terminator: chosen.is_terminator,
+                                operand_slot: chosen.operand_slot,
+                                vreg: next_vreg_id,
+                                access: chosen.access,
+                                has_fixed_view: chosen.has_fixed_view,
+                                has_tied_to: chosen.has_tied_to,
+                                tied_to_slot: chosen.tied_to_slot,
+                                early_clobber: chosen.early_clobber,
+                                reg_class: chosen.reg_class
+                            };
+                            let shifted: u64 = shift_settlements_step(settlements, 0u64, chosen.block_idx, chosen.instr_idx, false, 0u64);
+                            BeforeUseResult {
+                                status: |ad|::SPLIT_OK,
+                                block_idx: chosen.block_idx,
+                                instruction_idx: chosen.instr_idx,
+                                operand_slot: chosen.operand_slot,
+                                copy_kind: copy_kind,
+                                fresh_instr_id: next_instr_id,
+                                fresh_vreg_id: next_vreg_id,
+                                shifted_settlements: shifted
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
