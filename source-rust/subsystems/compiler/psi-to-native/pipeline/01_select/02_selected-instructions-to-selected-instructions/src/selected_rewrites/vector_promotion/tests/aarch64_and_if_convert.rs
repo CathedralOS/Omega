@@ -2508,6 +2508,165 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
 }
 
 #[test]
+fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_redef() {
+    use selected_instructions::{SelectI64Condition, SelectedBlocks};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+    let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let mat_row = env.constraint(keys.materialize_boolean).unwrap();
+    let sub_row = env.constraint(keys.subtract_i64).unwrap();
+    let sel_key = keys.select_i64.unwrap();
+    let sel_row = env.constraint(sel_key).unwrap();
+    let ret_row = env.constraint(keys.return_i64).unwrap();
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let build = |redefine_cmp_operand: bool| {
+        let v0 = VirtualRegisterId(0);
+        let v1 = VirtualRegisterId(1);
+        let v2 = VirtualRegisterId(2);
+        let v_bool = VirtualRegisterId(3);
+        let v_alu = if redefine_cmp_operand {
+            v0
+        } else {
+            VirtualRegisterId(4)
+        };
+        let v_out = VirtualRegisterId(5);
+        let mut func = base_function(
+            vec![],
+            (0..6)
+                .map(|i| VirtualRegister {
+                    id: VirtualRegisterId(i),
+                    scalar_type: u64_ty,
+                    class: gpr_class,
+                    origin: if i < 3 {
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(u64::from(i) + 1).unwrap(),
+                            parameter_index: i as usize,
+                        }
+                    } else {
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(i + 1),
+                            operand: 0,
+                        }
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                })
+                .collect(),
+            vec![],
+            SelectedInstructionId(6),
+            keys.return_i64,
+        );
+        func.blocks = SelectedBlocks::from(vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(1),
+                    },
+                    keys.compare_i64_immediate,
+                    cmp_imm_row,
+                    &[v0],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::MaterializeBooleanEqual,
+                    keys.materialize_boolean,
+                    mat_row,
+                    &[v_bool],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::WrappingSubtractI64,
+                    keys.subtract_i64,
+                    sub_row,
+                    &[v1, v2, v_alu],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::CompareI64Zero,
+                    keys.compare_i64_zero,
+                    cmp0_row,
+                    &[v_bool],
+                ),
+                mk_inst(
+                    5,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::Equal,
+                    },
+                    sel_key,
+                    sel_row,
+                    &[v_alu, v2, v_out],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    6,
+                    SelectedInstructionKind::ReturnScalar,
+                    keys.return_i64,
+                    ret_row,
+                    &[v_out],
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]);
+        func
+    };
+
+    // Positive: x86-64 WrappingSubtractI64 clobbers RFLAGS, but v0 is unchanged -> sink compare & drop setcc/test.
+    let mut pos = build(false);
+    assert!(
+        super::if_convert::fold_select_flag_reuse(&mut pos, &env, &keys),
+        "must sink compare across flag-clobbering ALU and eliminate MaterializeBooleanEqual + CompareI64Zero"
+    );
+    let kinds: Vec<_> = pos.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::WrappingSubtractI64,
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(1),
+            },
+            SelectedInstructionKind::SelectI64 {
+                condition: SelectI64Condition::NotEqual,
+            },
+        ]
+    );
+
+    // Negative control: intervening ALU redefines v0 -> must NOT sink compare.
+    let mut neg = build(true);
+    assert!(
+        !super::if_convert::fold_select_flag_reuse(&mut neg, &env, &keys),
+        "must not sink compare when its operand is redefined before the select"
+    );
+}
+
+#[test]
 fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() {
     use selected_instructions::{
         SelectedBlock, SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,

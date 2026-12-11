@@ -221,9 +221,56 @@ fn inst_has_other_live_origin(
 
 use selected_instructions::scratch::{StampMap, StampSet};
 
+#[derive(Clone, Copy)]
+struct SavedBoolCompare {
+    cmp_idx: usize,
+    cmp: LiveCompare,
+    cond: SelectI64Condition,
+}
+
+fn swap_compare_pair_operands(inst: &mut SelectedInstruction) {
+    debug_assert_eq!(inst.kind, SelectedInstructionKind::CompareI64);
+    debug_assert_eq!(inst.operands.len(), 2);
+    let lhs = inst.operands[0].virtual_register;
+    let rhs = inst.operands[1].virtual_register;
+    inst.operands[0].virtual_register = rhs;
+    inst.operands[1].virtual_register = lhs;
+}
+
+fn can_swap_live_compare_for_branch(
+    instructions: &[SelectedInstruction],
+    cmp_idx: usize,
+    fold_idx: usize,
+    cond_vreg: VirtualRegisterId,
+    use_counts: &[usize],
+    is_multi_def: &[bool],
+    nzcv_units: &[register_model::RegisterUnitId],
+) -> bool {
+    if use_counts.get(cond_vreg.0 as usize).copied().unwrap_or(0) != 1
+        || is_multi_def
+            .get(cond_vreg.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        return false;
+    }
+    (cmp_idx + 1..fold_idx).all(|k| {
+        let mid = &instructions[k];
+        if !inst_reads_nzcv(mid, nzcv_units) {
+            return true;
+        }
+        SelectI64Condition::from_materialize_boolean(mid.kind).is_some()
+            && mid.operands.len() == 1
+            && mid.operands[0].access == RegisterOperandAccess::Def
+            && mid.operands[0].virtual_register == cond_vreg
+    })
+}
+
 /// Folds `MaterializeBoolean*` / boolean `SelectI64` + `CompareI64Zero` /
-/// `CompareI64Immediate(0|1)` + `SelectI64` sharing live NZCV flags, and elides
-/// duplicate consecutive compares with identical live operands.
+/// `CompareI64Immediate(0|1)` + `SelectI64` / `ConditionalBranch*` sharing live
+/// NZCV flags (or re-sinking the producing compare when flags were clobbered
+/// across intervening ALU ops), and elides duplicate consecutive compares with
+/// identical live operands.
 ///
 /// For example, two selects on `off_s >= rng1` collapse from
 /// `cmp; cset b, hs; sub; cmp b, #0; csel; cmp b, #0; csel`
@@ -279,6 +326,8 @@ pub(super) fn fold_select_flag_reuse(
     // Reusable per-block O(1) scratch maps/buffers hoisted out of the block loop.
     let mut const_01: StampMap<u8> = StampMap::new();
     let mut bool_producers: StampMap<SelectI64Condition> = StampMap::new();
+    let mut saved_bool_compares: StampMap<SavedBoolCompare> = StampMap::new();
+    let mut saved_bool_keys: Vec<VirtualRegisterId> = Vec::new();
     let mut delete: Vec<bool> = Vec::new();
     let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
 
@@ -291,7 +340,10 @@ pub(super) fn fold_select_flag_reuse(
             inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units);
         const_01.clear();
         bool_producers.clear();
+        saved_bool_compares.clear();
+        saved_bool_keys.clear();
         let mut live_cmp: Option<(usize, LiveCompare)> = None;
+        let mut live_negated_bool: Option<SavedBoolCompare> = None;
         delete.clear();
         delete.resize(len, false);
         let mut block_changed = false;
@@ -301,12 +353,25 @@ pub(super) fn fold_select_flag_reuse(
                 continue;
             }
             // 1. Fold `CompareI64Zero(b)` / `CompareI64Immediate(0|1)(b)` when `b`
-            //    was materialized from the currently live NZCV flags and every
-            //    flag consumer before the next flag write is `SelectI64(NE|EQ)`.
+            //    was materialized from either the currently live NZCV flags or an
+            //    earlier compare whose operands are still live and unchanged.
             if (!has_mem_accesses || !mem_access_insts.contains(block.instructions[i].id.0))
                 && let Some((cond_vreg, nonzero_is_true)) =
                     extract_bool_compare_operand(&block.instructions[i])
-                && let Some(&orig_cond) = bool_producers.get(cond_vreg.0)
+                && let Some((orig_cond, resink_cmp)) = bool_producers
+                    .get(cond_vreg.0)
+                    .copied()
+                    .map(|c| (c, None))
+                    .or_else(|| {
+                        let saved = *saved_bool_compares.get(cond_vreg.0)?;
+                        let cmp_ok = !delete[saved.cmp_idx]
+                            && extract_live_compare(&block.instructions[saved.cmp_idx])
+                                == Some(saved.cmp);
+                        let uses = use_counts.get(cond_vreg.0 as usize).copied().unwrap_or(0);
+                        let worth_resinking =
+                            uses <= 2 || !matches!(saved.cmp, LiveCompare::Pair(..));
+                        (cmp_ok && worth_resinking).then_some((saved.cond, Some(saved)))
+                    })
             {
                 select_targets.clear();
                 let mut can_fold = true;
@@ -348,6 +413,7 @@ pub(super) fn fold_select_flag_reuse(
                     }
                 }
                 let mut term_new_cond: Option<SelectI64Condition> = None;
+                let mut swap_cmp_for_term: Option<usize> = None;
                 if !hit_flag_write && term_reads_nzcv {
                     let (candidate_cond, edges_pair) = match &block.terminator {
                         SelectedTerminator::ConditionalBranch {
@@ -418,9 +484,18 @@ pub(super) fn fold_select_flag_reuse(
                         ),
                         None => (false, false),
                     };
+                    let live_cmp_host = live_cmp
+                        .map(|(cmp_idx, _)| cmp_idx)
+                        .filter(|&cmp_idx| !delete[cmp_idx]);
+                    let op_cont_ok = !has_op_cont
+                        || resink_cmp.is_some()
+                        || !select_targets.is_empty()
+                        || live_cmp_host.is_some()
+                        || (block.instructions[i].provenance.work.is_empty()
+                            && block.instructions[i].provenance.edges.is_empty());
                     match candidate_cond {
                         Some(c @ (SelectI64Condition::NotEqual | SelectI64Condition::Equal))
-                            if !has_op_cont =>
+                            if op_cont_ok =>
                         {
                             term_new_cond = Some(c);
                         }
@@ -431,8 +506,41 @@ pub(super) fn fold_select_flag_reuse(
                             | SelectI64Condition::I64GreaterOrEqual
                             | SelectI64Condition::U64LessOrEqual
                             | SelectI64Condition::U64GreaterThan),
-                        ) if !has_op_cont && !has_case_dispatch_cont => {
+                        ) if op_cont_ok && !has_case_dispatch_cont => {
                             term_new_cond = Some(c);
+                        }
+                        Some(
+                            c @ (SelectI64Condition::I64LessOrEqual
+                            | SelectI64Condition::I64GreaterThan),
+                        ) if op_cont_ok && !has_case_dispatch_cont && select_targets.is_empty() => {
+                            let swapped_cond = if c == SelectI64Condition::I64LessOrEqual {
+                                SelectI64Condition::I64GreaterOrEqual
+                            } else {
+                                SelectI64Condition::I64LessThan
+                            };
+                            if let Some(saved) = resink_cmp {
+                                if matches!(saved.cmp, LiveCompare::Pair(..)) {
+                                    term_new_cond = Some(swapped_cond);
+                                    swap_cmp_for_term = Some(i);
+                                } else {
+                                    can_fold = false;
+                                }
+                            } else if let Some((cmp_idx, LiveCompare::Pair(..))) = live_cmp
+                                && can_swap_live_compare_for_branch(
+                                    &block.instructions,
+                                    cmp_idx,
+                                    i,
+                                    cond_vreg,
+                                    &use_counts,
+                                    &is_multi_def,
+                                    nzcv_units,
+                                )
+                            {
+                                term_new_cond = Some(swapped_cond);
+                                swap_cmp_for_term = Some(cmp_idx);
+                            } else {
+                                can_fold = false;
+                            }
                         }
                         _ => {
                             can_fold = false;
@@ -445,7 +553,59 @@ pub(super) fn fold_select_flag_reuse(
                             condition: new_cond,
                         };
                     }
-                    let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
+                    if let Some(saved) = resink_cmp {
+                        // Replace `CompareI64Zero(b)` in place with the earlier compare.
+                        let src_cmp = block.instructions[saved.cmp_idx].clone();
+                        let dst_inst = &mut block.instructions[i];
+                        dst_inst.kind = src_cmp.kind;
+                        dst_inst.constraint = src_cmp.constraint;
+                        dst_inst.operands = src_cmp.operands;
+                        dst_inst.implicit_uses = src_cmp.implicit_uses;
+                        dst_inst.implicit_defs = src_cmp.implicit_defs;
+                        dst_inst.clobbers = src_cmp.clobbers;
+                        if swap_cmp_for_term == Some(i) {
+                            swap_compare_pair_operands(dst_inst);
+                        }
+                        dec_vreg_use(&mut use_counts, cond_vreg);
+                        for op in &dst_inst.operands {
+                            bump_vreg_use(&mut use_counts, op.virtual_register);
+                        }
+                        bool_producers.clear();
+                        live_negated_bool = None;
+                        live_cmp = extract_live_compare(dst_inst).map(|c| (i, c));
+                    } else {
+                        if let Some(cmp_idx) = swap_cmp_for_term {
+                            swap_compare_pair_operands(&mut block.instructions[cmp_idx]);
+                            live_cmp = extract_live_compare(&block.instructions[cmp_idx])
+                                .map(|c| (cmp_idx, c));
+                        }
+                        let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
+                        if term_new_cond.is_some() && select_targets.is_empty() {
+                            if let Some((cmp_idx, _)) = live_cmp
+                                && !delete[cmp_idx]
+                            {
+                                merge_provenance_data(
+                                    &mut block.instructions[cmp_idx].provenance,
+                                    folded_prov,
+                                );
+                            } else {
+                                merge_provenance_data(
+                                    &mut selected_instructions::terminator_instruction_mut(
+                                        &mut block.terminator,
+                                    )
+                                    .provenance,
+                                    folded_prov,
+                                );
+                            }
+                        } else {
+                            merge_provenance_data(
+                                &mut block.instructions[select_targets[0].0].provenance,
+                                folded_prov,
+                            );
+                        }
+                        delete[i] = true;
+                        dec_vreg_use(&mut use_counts, cond_vreg);
+                    }
                     if let Some(new_cond) = term_new_cond {
                         let (mut term_inst, taken, fallthrough) = match block.terminator.clone() {
                             SelectedTerminator::ConditionalBranch {
@@ -477,14 +637,6 @@ pub(super) fn fold_select_flag_reuse(
                                 unreachable!("checked above")
                             }
                         };
-                        if select_targets.is_empty() {
-                            merge_provenance_data(&mut term_inst.provenance, folded_prov);
-                        } else {
-                            merge_provenance_data(
-                                &mut block.instructions[select_targets[0].0].provenance,
-                                folded_prov,
-                            );
-                        }
                         block.terminator = match new_cond {
                             SelectI64Condition::NotEqual => {
                                 term_inst.kind = SelectedInstructionKind::ConditionalBranchNonZero;
@@ -561,14 +713,7 @@ pub(super) fn fold_select_flag_reuse(
                                 unreachable!("filtered above")
                             }
                         };
-                    } else {
-                        merge_provenance_data(
-                            &mut block.instructions[select_targets[0].0].provenance,
-                            folded_prov,
-                        );
                     }
-                    delete[i] = true;
-                    dec_vreg_use(&mut use_counts, cond_vreg);
                     block_changed = true;
                     continue;
                 }
@@ -594,13 +739,45 @@ pub(super) fn fold_select_flag_reuse(
             let inst = &block.instructions[i];
             if inst_writes_nzcv(inst, nzcv_units) {
                 bool_producers.clear();
+                live_negated_bool =
+                    extract_bool_compare_operand(inst).and_then(|(b_vreg, nonzero_is_true)| {
+                        let saved = *saved_bool_compares.get(b_vreg.0)?;
+                        Some(SavedBoolCompare {
+                            cmp_idx: saved.cmp_idx,
+                            cmp: saved.cmp,
+                            cond: if nonzero_is_true {
+                                saved.cond.invert()
+                            } else {
+                                saved.cond
+                            },
+                        })
+                    });
                 live_cmp = extract_live_compare(inst).map(|c| (i, c));
             }
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Use) {
-                    const_01.remove(op.virtual_register.0);
-                    bool_producers.remove(op.virtual_register.0);
-                    if live_cmp.is_some_and(|(_, c)| c.uses_vreg(op.virtual_register)) {
+                    let def_vreg = op.virtual_register;
+                    const_01.remove(def_vreg.0);
+                    bool_producers.remove(def_vreg.0);
+                    saved_bool_compares.remove(def_vreg.0);
+                    if !saved_bool_keys.is_empty() {
+                        saved_bool_keys.retain(|&key| {
+                            if key == def_vreg {
+                                return false;
+                            }
+                            if let Some(saved) = saved_bool_compares.get(key.0)
+                                && saved.cmp.uses_vreg(def_vreg)
+                            {
+                                saved_bool_compares.remove(key.0);
+                                return false;
+                            }
+                            saved_bool_compares.contains_key(key.0)
+                        });
+                    }
+                    if live_negated_bool.is_some_and(|s| s.cmp.uses_vreg(def_vreg)) {
+                        live_negated_bool = None;
+                    }
+                    if live_cmp.is_some_and(|(_, c)| c.uses_vreg(def_vreg)) {
                         live_cmp = None;
                     }
                 }
@@ -610,6 +787,16 @@ pub(super) fn fold_select_flag_reuse(
                 .iter()
                 .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
             if no_fixed && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0)) {
+                let record_saved =
+                    |dst: VirtualRegisterId,
+                     saved: SavedBoolCompare,
+                     map: &mut StampMap<SavedBoolCompare>,
+                     keys_vec: &mut Vec<VirtualRegisterId>| {
+                        if !map.contains_key(dst.0) {
+                            keys_vec.push(dst);
+                        }
+                        map.insert(dst.0, saved);
+                    };
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Only tracks boolean/constant producers; unrelated instructions are already invalidated above.
                 match inst.kind {
@@ -632,7 +819,25 @@ pub(super) fn fold_select_flag_reuse(
                         && inst_reads_nzcv(inst, nzcv_units) =>
                     {
                         if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
-                            bool_producers.insert(inst.operands[0].virtual_register.0, cond);
+                            let dst = inst.operands[0].virtual_register;
+                            bool_producers.insert(dst.0, cond);
+                            if kind == SelectedInstructionKind::MaterializeBooleanEqual
+                                && let Some(neg_saved) = live_negated_bool
+                            {
+                                record_saved(
+                                    dst,
+                                    neg_saved,
+                                    &mut saved_bool_compares,
+                                    &mut saved_bool_keys,
+                                );
+                            } else if let Some((cmp_idx, cmp)) = live_cmp {
+                                record_saved(
+                                    dst,
+                                    SavedBoolCompare { cmp_idx, cmp, cond },
+                                    &mut saved_bool_compares,
+                                    &mut saved_bool_keys,
+                                );
+                            }
                         }
                     }
                     SelectedInstructionKind::SelectI64 { condition }
@@ -644,16 +849,38 @@ pub(super) fn fold_select_flag_reuse(
                     {
                         let t = const_01.get(inst.operands[0].virtual_register.0).copied();
                         let f = const_01.get(inst.operands[1].virtual_register.0).copied();
+                        let dst = inst.operands[2].virtual_register;
                         match (t, f) {
                             (Some(1), Some(0)) => {
-                                bool_producers
-                                    .insert(inst.operands[2].virtual_register.0, condition);
+                                bool_producers.insert(dst.0, condition);
+                                if let Some((cmp_idx, cmp)) = live_cmp {
+                                    record_saved(
+                                        dst,
+                                        SavedBoolCompare {
+                                            cmp_idx,
+                                            cmp,
+                                            cond: condition,
+                                        },
+                                        &mut saved_bool_compares,
+                                        &mut saved_bool_keys,
+                                    );
+                                }
                             }
                             (Some(0), Some(1)) => {
-                                bool_producers.insert(
-                                    inst.operands[2].virtual_register.0,
-                                    condition.invert(),
-                                );
+                                let inv = condition.invert();
+                                bool_producers.insert(dst.0, inv);
+                                if let Some((cmp_idx, cmp)) = live_cmp {
+                                    record_saved(
+                                        dst,
+                                        SavedBoolCompare {
+                                            cmp_idx,
+                                            cmp,
+                                            cond: inv,
+                                        },
+                                        &mut saved_bool_compares,
+                                        &mut saved_bool_keys,
+                                    );
+                                }
                             }
                             _ => {}
                         }
@@ -667,6 +894,14 @@ pub(super) fn fold_select_flag_reuse(
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&cond) = bool_producers.get(src.0) {
                             bool_producers.insert(dst.0, cond);
+                        }
+                        if let Some(&saved) = saved_bool_compares.get(src.0) {
+                            record_saved(
+                                dst,
+                                saved,
+                                &mut saved_bool_compares,
+                                &mut saved_bool_keys,
+                            );
                         }
                         if let Some(&c) = const_01.get(src.0) {
                             const_01.insert(dst.0, c);
@@ -733,7 +968,20 @@ pub(super) fn fold_select_flag_reuse(
                     continue;
                 }
                 let later_host = (i + 1..len).find(|&k| !delete[k]);
-                if later_host.is_none() {
+                let earlier_host = if later_host.is_none() {
+                    (0..i).rev().find(|&k| {
+                        !delete[k]
+                            && block.instructions[k].kind.call_target().is_none()
+                            && !matches!(
+                                block.instructions[k].kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                            )
+                    })
+                } else {
+                    None
+                };
+                let body_host = later_host.or(earlier_host);
+                if body_host.is_none() {
                     let can_transfer_to_term = !matches!(
                         block.terminator,
                         SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -758,7 +1006,7 @@ pub(super) fn fold_select_flag_reuse(
                     }
                 }
                 let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
-                if let Some(host_idx) = later_host {
+                if let Some(host_idx) = body_host {
                     merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
                 } else {
                     let term_prov = &mut selected_instructions::terminator_instruction_mut(
@@ -768,6 +1016,66 @@ pub(super) fn fold_select_flag_reuse(
                     merge_provenance_data(term_prov, dead_prov);
                 }
                 delete[i] = true;
+            }
+
+            // Also delete any scalar compares left flag-dead after dead MaterializeBoolean*
+            // removal (e.g., when a compare was sunk past flag-clobbering ALU ops).
+            let mut flags_live =
+                inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units);
+            for i in (0..len).rev() {
+                if delete[i] {
+                    continue;
+                }
+                let inst = &block.instructions[i];
+                if extract_live_compare(inst).is_some()
+                    && !flags_live
+                    && (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
+                {
+                    let later_host = (i + 1..len).find(|&k| !delete[k]);
+                    let can_transfer = if later_host.is_some() {
+                        true
+                    } else {
+                        let can_transfer_to_term = !matches!(
+                            block.terminator,
+                            SelectedTerminator::OperationInvokeNoNormal { .. }
+                                | SelectedTerminator::OperationTrap { .. }
+                        ) && !selected_instructions::terminator_successors(&block.terminator)
+                            .iter()
+                            .any(|s| {
+                                matches!(
+                                    s.role,
+                                    selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+                                )
+                            });
+                        (can_transfer_to_term || inst.provenance.work.is_empty())
+                            && inst.provenance.edges.is_empty()
+                    };
+                    if can_transfer {
+                        for op in &inst.operands {
+                            dec_vreg_use(&mut use_counts, op.virtual_register);
+                        }
+                        let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+                        if let Some(host_idx) = later_host {
+                            merge_provenance_data(
+                                &mut block.instructions[host_idx].provenance,
+                                dead_prov,
+                            );
+                        } else {
+                            let term_prov = &mut selected_instructions::terminator_instruction_mut(
+                                &mut block.terminator,
+                            )
+                            .provenance;
+                            merge_provenance_data(term_prov, dead_prov);
+                        }
+                        delete[i] = true;
+                        continue;
+                    }
+                }
+                if inst_reads_nzcv(inst, nzcv_units) {
+                    flags_live = true;
+                } else if inst_writes_nzcv(inst, nzcv_units) {
+                    flags_live = false;
+                }
             }
 
             let mut idx = 0usize;
