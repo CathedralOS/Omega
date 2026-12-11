@@ -105,9 +105,7 @@ machine find_required_domain(
     module: @DomainModuleView,
     carrier: u32,
     semantic_domain: u32
-) -> FindResult
-    terminates?
-{
+) -> FindResult {
     let count: u64 = match module.domain_count <= MAX_DOMAINS {
         true -> module.domain_count,
         _ -> MAX_DOMAINS
@@ -124,7 +122,7 @@ machine find_required_domain(
         found_idx: u64
     ) -> FindResult
         requires count <= MAX_DOMAINS && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -151,7 +149,6 @@ public machine has_valid_required_closure(
     root_idx: u64
 ) -> bool
     requires root_idx < MAX_DOMAINS
-    terminates?
 {
     let root: StructuralDomainEntry = module.domains[root_idx];
     match !root.has_required_memberships || root.required_count > MAX_REQUIRED_PARENTS {
@@ -176,7 +173,7 @@ public machine has_valid_required_closure(
         steps: u64
     ) -> bool
         requires visited.length >= MAX_DOMAINS && stack_idx.length >= MAX_DOMAINS && stack_child.length >= MAX_DOMAINS && top <= MAX_DOMAINS && steps <= 128u64
-        terminates?
+        terminates by 128u64 - steps
     {
         transition top > 0u64 {
             true ->
@@ -234,9 +231,7 @@ public machine has_valid_required_closure(
 machine route_is_valid(
     ids: @|prov|::IdentityTable,
     route: EstablishmentRouteEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     match route.declaration_is_invocation_local || route.route_is_invocation_local {
         true -> false,
         _ ->
@@ -254,9 +249,7 @@ machine routes_equal_entry(
     a: EstablishmentRouteEntry,
     right_ids: @|prov|::IdentityTable,
     b: EstablishmentRouteEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     a.kind == b.kind && |prov|::identity_tables_same_nonempty(left_ids, a.declaration_identity, right_ids, b.declaration_identity) && |prov|::identity_tables_same_nonempty(
         left_ids,
         a.route_identity,
@@ -272,9 +265,7 @@ machine same_establishment_routes(
     source: StructuralDomainEntry,
     right_ids: @|prov|::IdentityTable,
     target: StructuralDomainEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     match source.has_establishment_routes != target.has_establishment_routes {
         true -> false,
         _ ->
@@ -300,7 +291,7 @@ machine same_establishment_routes(
         i: u64
     ) -> bool
         requires source.route_count <= MAX_ROUTES && target.route_count == source.route_count && i <= source.route_count && used.length >= MAX_ROUTES
-        terminates?
+        terminates by source.route_count - i
     {
         transition i < source.route_count {
             true -> {
@@ -327,7 +318,7 @@ machine same_establishment_routes(
         j: u64
     ) -> bool
         requires target.route_count <= MAX_ROUTES && j <= target.route_count && used.length >= MAX_ROUTES
-        terminates?
+        terminates by target.route_count - j
     {
         transition j < target.route_count {
             true -> {
@@ -350,9 +341,7 @@ public machine same_domain_definition(
     source: StructuralDomainEntry,
     right: @DomainModuleView,
     target: StructuralDomainEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     let basic_ok: bool = source.has_establishment_routes == target.has_establishment_routes && source.has_access_policy == target.has_access_policy
         && (!source.has_access_policy || source.access_policy_hash == target.access_policy_hash) && source.complete_predicate_theory && target.complete_predicate_theory
         && source.has_predicate && target.has_predicate && source.predicate_observes_no_storage && target.predicate_observes_no_storage && source.predicate_hash == target.predicate_hash
@@ -380,7 +369,6 @@ public machine same_domain(
     target_idx: u64
 ) -> bool
     requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS
-    terminates?
 {
     let s_root: StructuralDomainEntry = left.domains[source_idx];
     let t_root: StructuralDomainEntry = right.domains[target_idx];
@@ -398,47 +386,35 @@ public machine same_domain(
             }
     }
 
-    machine pair_conflict(
+    // Single-pass status over `paired`: 0 = absent, 1 = already paired, 2 = conflict.
+    machine pair_status(
         paired: @[DomainPair],
         paired_count: u64,
         s_id: u32,
         t_id: u32,
-        i: u64
-    ) -> bool
+        i: u64,
+        found_exact: bool
+    ) -> u8
         requires paired_count <= paired.length && i <= paired_count
-        terminates?
+        terminates by paired_count - i
     {
         transition i < paired_count {
             true -> {
                 let p: DomainPair = paired[i];
-                match (p.source_id == s_id || p.target_id == t_id) && (p.source_id != s_id || p.target_id != t_id) {
-                    true -> true,
-                    _ -> pair_conflict(paired, paired_count, s_id, t_id, i + 1u64)
+                match p.source_id == s_id || p.target_id == t_id {
+                    true ->
+                        match p.source_id != s_id || p.target_id != t_id {
+                            true -> 2u8,
+                            _ -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, true)
+                        },
+                    _ -> pair_status(paired, paired_count, s_id, t_id, i + 1u64, found_exact)
                 }
             },
-            _ -> false
-        }
-    }
-
-    machine pair_contains(
-        paired: @[DomainPair],
-        paired_count: u64,
-        s_id: u32,
-        t_id: u32,
-        i: u64
-    ) -> bool
-        requires paired_count <= paired.length && i <= paired_count
-        terminates?
-    {
-        transition i < paired_count {
-            true -> {
-                let p: DomainPair = paired[i];
-                match p.source_id == s_id && p.target_id == t_id {
-                    true -> true,
-                    _ -> pair_contains(paired, paired_count, s_id, t_id, i + 1u64)
+            _ ->
+                match found_exact {
+                    true -> 1u8,
+                    _ -> 0u8
                 }
-            },
-            _ -> false
         }
     }
 
@@ -452,7 +428,7 @@ public machine same_domain(
         found_idx: u64
     ) -> FindResult
         requires target.required_count <= MAX_REQUIRED_PARENTS && j <= target.required_count
-        terminates?
+        terminates by target.required_count - j
     {
         transition j < target.required_count {
             true -> {
@@ -490,7 +466,7 @@ public machine same_domain(
             && target.required_count == source.required_count
             && p <= source.required_count
             && pending_count <= pending.length
-        terminates?
+        terminates by source.required_count - p
     {
         transition p < source.required_count {
             true -> {
@@ -524,7 +500,7 @@ public machine same_domain(
         steps: u64
     ) -> bool
         requires pending_count <= pending.length && paired_count <= paired.length && steps <= 64u64
-        terminates?
+        terminates by 64u64 - steps
     {
         transition pending_count > 0u64 {
             true ->
@@ -538,10 +514,11 @@ public machine same_domain(
                             _ -> {
                                 let s: StructuralDomainEntry = left.domains[item.source_idx];
                                 let t: StructuralDomainEntry = right.domains[item.target_idx];
-                                match pair_conflict(@paired[..], paired_count, s.id, t.id, 0u64) {
+                                let status: u8 = pair_status(@paired[..], paired_count, s.id, t.id, 0u64, false);
+                                match status == 2u8 {
                                     true -> false,
                                     _ ->
-                                        match pair_contains(@paired[..], paired_count, s.id, t.id, 0u64) {
+                                        match status == 1u8 {
                                             true -> work_loop(left, right, pending, next_pending, paired, paired_count, steps + 1u64),
                                             _ ->
                                                 match !same_domain_definition(left, s, right, t) || !s.has_required_memberships || !t.has_required_memberships
@@ -579,7 +556,6 @@ public machine admit_memberships(
     out_offset: u64
 ) -> AdmitMembershipsResult
     requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS
-    terminates?
 {
     let src_count: u64 = match source_module.domain_count <= MAX_DOMAINS {
         true -> source_module.domain_count,
@@ -640,7 +616,7 @@ public machine admit_memberships(
         found_idx: u64
     ) -> FindResult
         requires source_idx < MAX_DOMAINS && dst_count <= MAX_DOMAINS && j <= dst_count
-        terminates?
+        terminates by dst_count - j
     {
         transition j < dst_count {
             true -> {
@@ -672,7 +648,7 @@ public machine admit_memberships(
     ) -> AdmitMembershipsResult
         requires src_count <= MAX_DOMAINS && dst_count <= MAX_DOMAINS && i <= src_count && written <= dst.length
         ensures result.binding_count <= dst.length
-        terminates?
+        terminates by src_count - i
     {
         transition i < src_count {
             true -> {
@@ -736,7 +712,7 @@ public machine admit_memberships(
         i: u64
     ) -> |comp|::OptDomainId
         requires i <= bindings.length
-        terminates?
+        terminates by bindings.length - i
     {
         transition i < bindings.length {
             true ->
@@ -755,7 +731,7 @@ public machine admit_memberships(
         i: u64
     ) -> bool
         requires source_required.length <= mapped.length && i <= source_required.length
-        terminates?
+        terminates by source_required.length - i
     {
         transition i < source_required.length {
             true -> {
@@ -777,8 +753,8 @@ public machine admit_memberships(
         n: u64,
         i: u64
     )
-        requires n <= xs.length && (i <= n || n == 0u64)
-        terminates?
+        requires n <= xs.length && i <= n
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -797,7 +773,7 @@ public machine admit_memberships(
         j: u64
     )
         requires j < xs.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -824,7 +800,7 @@ public machine admit_memberships(
         i: u64
     ) -> bool
         requires i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         match a.length != b.length {
             true -> false,
@@ -848,9 +824,7 @@ public machine admit_input_memberships(
     provider: @DomainModuleView,
     supplied_params: @[StructuralParamSpec],
     out: @mutable [|comp|::MembershipMapEntry]
-) -> AdmitMembershipsResult
-    terminates?
-{
+) -> AdmitMembershipsResult {
     match required_params.length != supplied_params.length {
         true -> AdmitMembershipsResult { status: MEM_ERR_INPUT_ARITY_MISMATCH, binding_count: 0u64 },
         _ -> loop_params(receiver, required_params, provider, supplied_params, out, 0u64, 0u64)
@@ -866,7 +840,7 @@ public machine admit_input_memberships(
         total: u64
     ) -> AdmitMembershipsResult
         requires required_params.length == supplied_params.length && idx <= required_params.length && total <= out.length
-        terminates?
+        terminates by required_params.length - idx
     {
         transition idx < required_params.length {
             true -> {
@@ -915,9 +889,7 @@ public machine admit_result_memberships(
     provider: @DomainModuleView,
     supplied: BoundaryResultSpec,
     out: @mutable [|comp|::MembershipMapEntry]
-) -> AdmitMembershipsResult
-    terminates?
-{
+) -> AdmitMembershipsResult {
     match supplied.kind == RESULT_UNIT && required.kind == RESULT_UNIT {
         true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
         _ ->

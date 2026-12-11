@@ -74,9 +74,7 @@ public machine component_input_membership(
     comp: @AdmittedComponentProvider,
     input_index: u32,
     domain: u32
-) -> OptDomainId
-    terminates?
-{
+) -> OptDomainId {
     match comp.input_membership_count <= MAX_MEMBERSHIPS {
         true -> scan(comp, comp.input_membership_count, input_index, domain, 0u64),
         _ -> OptDomainId { found: false, domain: 0u32 }
@@ -90,9 +88,9 @@ public machine component_input_membership(
         i: u64
     ) -> OptDomainId
         requires count <= MAX_MEMBERSHIPS && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let entry: MembershipMapEntry = comp.input_memberships[i];
                 match entry.input_index == input_index && entry.source_domain == domain {
@@ -108,9 +106,7 @@ public machine component_input_membership(
 public machine component_result_membership(
     comp: @AdmittedComponentProvider,
     domain: u32
-) -> OptDomainId
-    terminates?
-{
+) -> OptDomainId {
     match comp.result_membership_count <= MAX_MEMBERSHIPS {
         true -> scan(comp, comp.result_membership_count, domain, 0u64),
         _ -> OptDomainId { found: false, domain: 0u32 }
@@ -123,9 +119,9 @@ public machine component_result_membership(
         i: u64
     ) -> OptDomainId
         requires count <= MAX_MEMBERSHIPS && i <= count
-        terminates?
+        terminates by count - i
     {
-        match i < count {
+        transition i < count {
             true -> {
                 let entry: MembershipMapEntry = comp.result_memberships[i];
                 match entry.source_domain == domain {
@@ -146,9 +142,7 @@ public machine admit_component_provider(
     provider_id: |prov|::TerminalExecutionIdentity,
     selected: |prov|::ProviderInstallationSelection,
     out: @mutable AdmittedComponentProvider
-) -> u8
-    terminates?
-{
+) -> u8 {
     let r_idx: u64 = |prov|::find_boundary_in_module(receiver_mod, receiving_boundary);
     match r_idx < |prov|::MAX_BOUNDARIES {
         false -> COMP_ERR_NO_RECEIVING_BOUNDARY,
@@ -182,9 +176,7 @@ public machine admit_component_provider(
         supplying: |prov|::BoundaryMachineDecl,
         selected: |prov|::ProviderInstallationSelection,
         out: @mutable AdmittedComponentProvider
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let same_req: bool = |prov|::identity_tables_same_nonempty(@receiver_mod.identities, receiving.identity, @provider_mod.identities, supplying.identity);
         let same_owner: bool = |prov|::identity_tables_same_nonempty(@receiver_mod.identities, receiving.owner, @provider_mod.identities, supplying.owner);
         match same_req && same_owner {
@@ -206,9 +198,7 @@ public machine admit_component_provider(
         supplying: |prov|::BoundaryMachineDecl,
         selected: |prov|::ProviderInstallationSelection,
         out: @mutable AdmittedComponentProvider
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let contract_same: bool = receiving.completion == supplying.completion && receiving.unconditional_termination == supplying.unconditional_termination
             && receiving.contract_hash == supplying.contract_hash;
         match contract_same {
