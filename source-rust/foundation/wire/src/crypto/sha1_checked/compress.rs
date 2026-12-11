@@ -667,16 +667,16 @@ fn xor(a: &[u32; 5], b: &[u32; 5]) -> u32 {
 #[inline]
 pub(super) fn compress(
     state: &mut [u32; 5],
-    ctx: &mut DetectionState,
+    detection: &mut DetectionState,
     blocks: &[[u8; BLOCK_SIZE]],
 ) {
-    let mut block_u32 = [0u32; BLOCK_SIZE / 4];
+    let mut block_words = [0u32; BLOCK_SIZE / 4];
 
     for block in blocks.iter() {
-        ctx.ihv1.copy_from_slice(&*state);
+        detection.ihv1.copy_from_slice(&*state);
 
-        for (o, chunk) in block_u32.iter_mut().zip(block.as_chunks::<4>().0) {
-            *o = u32::from_be_bytes(*chunk);
+        for (block_word, word_bytes) in block_words.iter_mut().zip(block.as_chunks::<4>().0) {
+            *block_word = u32::from_be_bytes(*word_bytes);
         }
 
         let DetectionState {
@@ -684,26 +684,27 @@ pub(super) fn compress(
             state_58,
             state_65,
             ..
-        } = ctx;
+        } = detection;
 
-        compression_states(state, &block_u32, m1, state_58, state_65);
+        compression_states(state, &block_words, m1, state_58, state_65);
 
-        let ubc_mask = if ctx.ubc_check {
-            super::ubc_check::ubc_check(&ctx.m1)
+        let ubc_mask = if detection.ubc_check {
+            super::ubc_check::ubc_check(&detection.m1)
         } else {
             0xFFFFFFFF
         };
 
         if ubc_mask != 0 {
-            let mut ihvtmp = [0u32; 5];
-            let mut pending = ubc_mask;
-            while pending != 0 {
-                let idx = pending.trailing_zeros() as usize;
-                pending &= pending - 1;
-                let dv_type = &super::ubc_check::SHA1_DVS[idx];
-                debug_assert_eq!(dv_type.maskb as usize, idx);
-                for i in 0..80 {
-                    ctx.m2[i] = ctx.m1[i] ^ dv_type.dm[i];
+            let mut recompressed_state = [0u32; 5];
+            let mut remaining_candidate_mask = ubc_mask;
+            while remaining_candidate_mask != 0 {
+                let disturbance_vector_index = remaining_candidate_mask.trailing_zeros() as usize;
+                remaining_candidate_mask &= remaining_candidate_mask - 1;
+                let disturbance_vector = &super::ubc_check::SHA1_DVS[disturbance_vector_index];
+                debug_assert_eq!(disturbance_vector.maskb as usize, disturbance_vector_index);
+                for schedule_word_index in 0..80 {
+                    detection.m2[schedule_word_index] = detection.m1[schedule_word_index]
+                        ^ disturbance_vector.dm[schedule_word_index];
                 }
                 let DetectionState {
                     ihv2,
@@ -711,28 +712,29 @@ pub(super) fn compress(
                     state_58,
                     state_65,
                     ..
-                } = ctx;
+                } = detection;
 
                 recompression_step(
-                    dv_type.testt,
+                    disturbance_vector.testt,
                     ihv2,
-                    &mut ihvtmp,
+                    &mut recompressed_state,
                     m2,
-                    match dv_type.testt {
+                    match disturbance_vector.testt {
                         Testt::T58 => state_58,
                         Testt::T65 => state_65,
                     },
                 );
 
                 // to verify SHA-1 collision detection code with collisions for reduced-step SHA-1
-                if (0 == xor(&ihvtmp, &*state))
-                    || (ctx.reduced_round_collision && 0 == xor(&ctx.ihv1, &ctx.ihv2))
+                if (0 == xor(&recompressed_state, &*state))
+                    || (detection.reduced_round_collision
+                        && 0 == xor(&detection.ihv1, &detection.ihv2))
                 {
-                    ctx.found_collision = true;
+                    detection.found_collision = true;
 
-                    if ctx.safe_hash {
-                        compression_w(state, &ctx.m1);
-                        compression_w(state, &ctx.m1);
+                    if detection.safe_hash {
+                        compression_w(state, &detection.m1);
+                        compression_w(state, &detection.m1);
                     }
                     break;
                 }
@@ -744,22 +746,22 @@ pub(super) fn compress(
 #[inline]
 pub(super) fn finalize(
     state: &mut [u32; 5],
-    total: u64,
-    last_block: &[u8],
-    ctx: &mut DetectionState,
+    compressed_byte_count: u64,
+    remaining_bytes: &[u8],
+    detection: &mut DetectionState,
 ) {
-    let total_bits = (total + last_block.len() as u64) << 3;
-    let last = last_block.len();
+    let message_bit_count = (compressed_byte_count + remaining_bytes.len() as u64) << 3;
+    let remaining_byte_count = remaining_bytes.len();
 
-    let mut buffer = [0u8; BLOCK_SIZE];
-    buffer[..last].copy_from_slice(last_block);
-    buffer[last] = 0x80;
+    let mut padded_block = [0u8; BLOCK_SIZE];
+    padded_block[..remaining_byte_count].copy_from_slice(remaining_bytes);
+    padded_block[remaining_byte_count] = 0x80;
 
-    if last >= 56 {
-        compress(state, ctx, &[buffer]);
-        buffer.fill(0);
+    if remaining_byte_count >= 56 {
+        compress(state, detection, &[padded_block]);
+        padded_block.fill(0);
     }
 
-    buffer[56..64].copy_from_slice(&total_bits.to_be_bytes());
-    compress(state, ctx, &[buffer]);
+    padded_block[56..64].copy_from_slice(&message_bit_count.to_be_bytes());
+    compress(state, detection, &[padded_block]);
 }
