@@ -466,7 +466,229 @@ impl record_storage::Record for SpanSlot {
     }
 }
 
-type SpanPositions = std::collections::HashMap<SourceSpan, SpanSlot, arena::BuildIndexHasher>;
+const SPAN_POSITIONS_INLINE_LIMIT: usize = 8;
+const SPAN_BUCKET_EMPTY: u32 = u32::MAX;
+
+#[derive(Clone, Default)]
+struct SpanPositions {
+    entries: Vec<(SourceSpan, SpanSlot)>,
+    buckets: Vec<u32>,
+}
+
+impl<'a> IntoIterator for &'a SpanPositions {
+    type Item = &'a (SourceSpan, SpanSlot);
+    type IntoIter = std::slice::Iter<'a, (SourceSpan, SpanSlot)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+impl SpanPositions {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &SourceSpan> {
+        self.entries.iter().map(|(span, _)| span)
+    }
+
+    #[inline]
+    fn bucket_count_for(entry_count: usize) -> usize {
+        entry_count.saturating_mul(2).max(16).next_power_of_two()
+    }
+
+    #[inline]
+    fn hash_span(span: SourceSpan) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(span) as usize
+    }
+
+    fn rebuild_buckets(&mut self, bucket_count: usize) {
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, SPAN_BUCKET_EMPTY);
+        let mask = bucket_count - 1;
+        for (index, &(span, _)) in self.entries.iter().enumerate() {
+            let entry_index = u32::try_from(index).expect("selection span index overflow");
+            assert!(
+                entry_index != SPAN_BUCKET_EMPTY,
+                "selection span index sentinel overflow"
+            );
+            let mut slot = Self::hash_span(span) & mask;
+            while self.buckets[slot] != SPAN_BUCKET_EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn get(&self, source_span: &SourceSpan) -> Option<&SpanSlot> {
+        if self.buckets.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|(span, _)| span == source_span)
+                .map(|(_, slot)| slot);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_span(*source_span) & mask;
+        loop {
+            let entry_index = self.buckets[slot];
+            if entry_index == SPAN_BUCKET_EMPTY {
+                return None;
+            }
+            let (span, value) = &self.entries[entry_index as usize];
+            if span == source_span {
+                return Some(value);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn push_position(&mut self, source_span: SourceSpan, position: u32) {
+        if self.buckets.is_empty() {
+            if let Some((_, slot)) = self
+                .entries
+                .iter_mut()
+                .find(|(span, _)| *span == source_span)
+            {
+                slot.push(position);
+                return;
+            }
+            self.entries.push((source_span, SpanSlot::Single(position)));
+            if self.entries.len() > SPAN_POSITIONS_INLINE_LIMIT {
+                let bucket_count = Self::bucket_count_for(self.entries.len());
+                self.rebuild_buckets(bucket_count);
+            }
+            return;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_span(source_span) & mask;
+        loop {
+            let entry_index = self.buckets[slot];
+            if entry_index == SPAN_BUCKET_EMPTY {
+                let next_len = self.entries.len() + 1;
+                let new_index =
+                    u32::try_from(self.entries.len()).expect("selection span index overflow");
+                assert!(
+                    new_index != SPAN_BUCKET_EMPTY,
+                    "selection span index sentinel overflow"
+                );
+                self.entries.push((source_span, SpanSlot::Single(position)));
+                if next_len.saturating_mul(10) > self.buckets.len().saturating_mul(7) {
+                    let bucket_count = self.buckets.len().saturating_mul(2);
+                    self.rebuild_buckets(bucket_count);
+                } else {
+                    self.buckets[slot] = new_index;
+                }
+                return;
+            }
+            if self.entries[entry_index as usize].0 == source_span {
+                self.entries[entry_index as usize].1.push(position);
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert_unique(&mut self, source_span: SourceSpan, value: SpanSlot) -> bool {
+        if self.buckets.is_empty() {
+            if self.entries.iter().any(|(span, _)| *span == source_span) {
+                return false;
+            }
+            self.entries.push((source_span, value));
+            if self.entries.len() > SPAN_POSITIONS_INLINE_LIMIT {
+                let bucket_count = Self::bucket_count_for(self.entries.len());
+                self.rebuild_buckets(bucket_count);
+            }
+            return true;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_span(source_span) & mask;
+        loop {
+            let entry_index = self.buckets[slot];
+            if entry_index == SPAN_BUCKET_EMPTY {
+                let next_len = self.entries.len() + 1;
+                let new_index =
+                    u32::try_from(self.entries.len()).expect("selection span index overflow");
+                assert!(
+                    new_index != SPAN_BUCKET_EMPTY,
+                    "selection span index sentinel overflow"
+                );
+                self.entries.push((source_span, value));
+                if next_len.saturating_mul(10) > self.buckets.len().saturating_mul(7) {
+                    let bucket_count = self.buckets.len().saturating_mul(2);
+                    self.rebuild_buckets(bucket_count);
+                } else {
+                    self.buckets[slot] = new_index;
+                }
+                return true;
+            }
+            if self.entries[entry_index as usize].0 == source_span {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+impl record_storage::Record for SpanPositions {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        let mut entries: Vec<(SourceSpan, &[u32])> = self
+            .entries
+            .iter()
+            .map(|(key, slot)| (*key, slot.as_slice()))
+            .collect();
+        entries.sort_unstable_by(|(a, _), (b, _)| cmp_source_span_wire(*a, *b));
+        output.sequence(entries.len())?;
+        for (key, positions) in entries {
+            key.write(output)?;
+            output.record(|output| {
+                output.sequence(positions.len())?;
+                for position in positions {
+                    position.write(output)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let length = input.sequence::<(SourceSpan, SpanSlot)>()?;
+        let bucket_count = if length > SPAN_POSITIONS_INLINE_LIMIT {
+            let count = Self::bucket_count_for(length);
+            let bucket_bytes = count
+                .checked_mul(std::mem::size_of::<u32>())
+                .ok_or_else(|| input.error("selection span bucket allocation overflow"))?;
+            input.allocate(bucket_bytes)?;
+            count
+        } else {
+            0
+        };
+        let mut values = Self {
+            entries: Vec::with_capacity(length),
+            buckets: vec![SPAN_BUCKET_EMPTY; bucket_count],
+        };
+        for _ in 0..length {
+            let key = SourceSpan::read(input)?;
+            let value = SpanSlot::read(input)?;
+            if !values.insert_unique(key, value) {
+                return Err(input.error("duplicate map key"));
+            }
+        }
+        Ok(values)
+    }
+}
 
 // A continuation freezes the existing span index and appends to its own map.
 // Queries visit these immutable batches in insertion order, so repeated source
@@ -506,17 +728,9 @@ impl SpanIndex {
         let output = self
             .output
             .get_or_insert_with(|| std::sync::Arc::new(SpanPositions::default()));
-        match std::sync::Arc::get_mut(output)
+        std::sync::Arc::get_mut(output)
             .expect("selection index output is private")
-            .entry(source_span)
-        {
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(SpanSlot::Single(position));
-            }
-            std::collections::hash_map::Entry::Occupied(mut slot) => {
-                slot.get_mut().push(position);
-            }
-        }
+            .push_position(source_span, position);
     }
 }
 
@@ -553,23 +767,7 @@ impl record_storage::Record for SpanIndex {
                 let Some(map) = self.output.as_deref() else {
                     return output.sequence(0);
                 };
-                let mut entries: Vec<(SourceSpan, &[u32])> = map
-                    .iter()
-                    .map(|(&key, slot)| (key, slot.as_slice()))
-                    .collect();
-                entries.sort_unstable_by(|(a, _), (b, _)| cmp_source_span_wire(*a, *b));
-                output.sequence(entries.len())?;
-                for (key, positions) in entries {
-                    key.write(output)?;
-                    output.record(|output| {
-                        output.sequence(positions.len())?;
-                        for position in positions {
-                            position.write(output)?;
-                        }
-                        Ok(())
-                    })?;
-                }
-                return Ok(());
+                return map.write(output);
             }
             let total_keys: usize = self.maps().map(SpanPositions::len).sum();
             let mut sorted_keys: Vec<SourceSpan> = Vec::with_capacity(total_keys);
@@ -1536,5 +1734,75 @@ mod tests {
             ),
             Err(AuthoredDeclarationSelectionFinalizationError::AlreadyResolved)
         );
+    }
+
+    #[test]
+    fn flat_span_positions_inline_spill_rehash_and_duplicate_key_wire_rejection() {
+        let mut map = super::SpanPositions::default();
+        for index in 0..super::SPAN_POSITIONS_INLINE_LIMIT {
+            map.push_position(source_span(index * 4, index * 4 + 2), index as u32);
+        }
+        assert!(map.buckets.is_empty(), "small batches stay inline");
+        assert_eq!(map.len(), super::SPAN_POSITIONS_INLINE_LIMIT);
+
+        // Append duplicate position in inline mode (Single -> Many).
+        map.push_position(source_span(4, 6), 100);
+        assert_eq!(
+            map.get(&source_span(4, 6)).map(super::SpanSlot::as_slice),
+            Some(&[1u32, 100][..])
+        );
+
+        // Spill past inline limit and grow across multiple bucket doublings.
+        for index in super::SPAN_POSITIONS_INLINE_LIMIT..28 {
+            map.push_position(source_span(index * 4, index * 4 + 2), index as u32);
+        }
+        assert!(
+            map.buckets.len() >= 64 && map.buckets.len().is_power_of_two(),
+            "spilled map uses power-of-two open-addressed buckets"
+        );
+        // Append duplicate position in hashed mode.
+        map.push_position(source_span(80, 82), 200);
+        for index in 0..28 {
+            let span = source_span(index * 4, index * 4 + 2);
+            let expected: Vec<u32> = match index {
+                1 => vec![1, 100],
+                20 => vec![20, 200],
+                _ => vec![index as u32],
+            };
+            assert_eq!(
+                map.get(&span).map(super::SpanSlot::as_slice),
+                Some(expected.as_slice())
+            );
+        }
+        assert!(map.get(&source_span(999, 1000)).is_none());
+
+        // Record roundtrip preserves exact entries & spilled buckets.
+        let limits = record_storage::RecordLimits::default();
+        let bytes = record_storage::encode(&map, limits).expect("encode flat span positions");
+        let decoded: super::SpanPositions =
+            record_storage::decode(&bytes, limits).expect("decode flat span positions");
+        assert_eq!(decoded.len(), map.len());
+        assert_eq!(
+            decoded
+                .get(&source_span(80, 82))
+                .map(super::SpanSlot::as_slice),
+            Some(&[20u32, 200][..])
+        );
+
+        // Negative twin: duplicate key on wire fails closed.
+        #[derive(record_storage::Record)]
+        struct RawPairs(Vec<(SourceSpan, Vec<u32>)>);
+        let dup_bytes = record_storage::encode(
+            &RawPairs(vec![
+                (source_span(10, 12), vec![0]),
+                (source_span(10, 12), vec![1]),
+            ]),
+            limits,
+        )
+        .expect("encode duplicate pairs");
+        let err = record_storage::decode::<super::SpanPositions>(&dup_bytes, limits)
+            .err()
+            .expect("duplicate wire keys must be rejected");
+        assert!(err.to_string().contains("duplicate map key"));
     }
 }
