@@ -29,8 +29,11 @@ pub struct PreparedRetainedNativeProviders<'input> {
 impl PreparedRetainedNativeProviders<'_> {
     pub fn program_settlements(&self) -> Vec<NativeProviderSettlement<'_>> {
         let demands = self.execution.demands();
-        self.bindings
-            .settlements()
+        let settlements = self.bindings.settlements();
+        if demands.is_empty() || settlements.is_empty() {
+            return Vec::new();
+        }
+        settlements
             .iter()
             .filter(|settlement| {
                 let requirement = settlement.provider_execution.requirement_identity();
@@ -181,47 +184,54 @@ pub fn admit_prepared_native_realization<'execution>(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
             ]
         })?;
-    let mut executed_boundaries: Vec<BoundaryMachineId> = input
-        .plan()
-        .boundary_machines
-        .iter()
-        .map(|boundary| boundary.id)
-        .collect();
-    executed_boundaries.sort_unstable();
-    let settlements = request
-        .providers
-        .settlements
-        .iter()
-        .copied()
-        .filter(|settlement| {
-            let mut matching = input
-                .context()
-                .module()
-                .interfaces
-                .boundary_machines
-                .iter()
-                .filter(|boundary| {
-                    request
-                        .providers
-                        .selected_provider_plans
-                        .selected_row_matches_requirement(
-                            input
-                                .context()
-                                .module()
-                                .identities
-                                .text(boundary.identity)
-                                .unwrap_or_default(),
-                            settlement.provider_execution.requirement_identity(),
-                            settlement
-                                .provider_execution
-                                .provider_plan_report_identity(),
-                        )
-                })
-                .peekable();
-            matching.peek().is_none()
-                || matching.any(|boundary| executed_boundaries.binary_search(&boundary.id).is_ok())
-        })
-        .collect::<Vec<_>>();
+    let settlements = if request.providers.settlements.is_empty() {
+        Vec::new()
+    } else {
+        let mut executed_boundaries: Vec<BoundaryMachineId> = input
+            .plan()
+            .boundary_machines
+            .iter()
+            .map(|boundary| boundary.id)
+            .collect();
+        if executed_boundaries.len() > 1 {
+            executed_boundaries.sort_unstable();
+        }
+        request
+            .providers
+            .settlements
+            .iter()
+            .copied()
+            .filter(|settlement| {
+                let mut matching = input
+                    .context()
+                    .module()
+                    .interfaces
+                    .boundary_machines
+                    .iter()
+                    .filter(|boundary| {
+                        request
+                            .providers
+                            .selected_provider_plans
+                            .selected_row_matches_requirement(
+                                input
+                                    .context()
+                                    .module()
+                                    .identities
+                                    .text(boundary.identity)
+                                    .unwrap_or_default(),
+                                settlement.provider_execution.requirement_identity(),
+                                settlement
+                                    .provider_execution
+                                    .provider_plan_report_identity(),
+                            )
+                    })
+                    .peekable();
+                matching.peek().is_none()
+                    || matching
+                        .any(|boundary| executed_boundaries.binary_search(&boundary.id).is_ok())
+            })
+            .collect::<Vec<_>>()
+    };
     let (native_callbacks, installed_interrupts) = if request.providers.native_callbacks.is_empty()
         && request.providers.installed_interrupts.is_empty()
     {
@@ -243,30 +253,39 @@ pub fn admit_prepared_native_realization<'execution>(
                     })
             })
             .collect();
-        plan_boundary_call_ops.sort_unstable();
-        let mut module_boundary_call_ops: Vec<_> = input
-            .context()
-            .module()
-            .machines
-            .iter()
-            .flat_map(|machine| {
-                machine.operations().filter_map(move |operation| {
-                    matches!(
-                        operation.kind,
-                        terminal_psi::OperationKind::BoundaryCall { .. }
-                    )
-                    .then_some((machine.id, operation.id))
-                })
-            })
-            .collect();
-        module_boundary_call_ops.sort_unstable();
+        if plan_boundary_call_ops.len() > 1 {
+            plan_boundary_call_ops.sort_unstable();
+        }
+        let module_boundary_call_ops = std::cell::OnceCell::new();
         let in_scope = |machine, operation| {
-            plan_boundary_call_ops
+            if plan_boundary_call_ops
                 .binary_search(&(machine, operation))
                 .is_ok()
-                || module_boundary_call_ops
-                    .binary_search(&(machine, operation))
-                    .is_err()
+            {
+                return true;
+            }
+            let module_ops = module_boundary_call_ops.get_or_init(|| {
+                let mut ops: Vec<_> = input
+                    .context()
+                    .module()
+                    .machines
+                    .iter()
+                    .flat_map(|machine| {
+                        machine.operations().filter_map(move |operation| {
+                            matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::BoundaryCall { .. }
+                            )
+                            .then_some((machine.id, operation.id))
+                        })
+                    })
+                    .collect();
+                if ops.len() > 1 {
+                    ops.sort_unstable();
+                }
+                ops
+            });
+            module_ops.binary_search(&(machine, operation)).is_err()
         };
         let native_callbacks = request
             .providers

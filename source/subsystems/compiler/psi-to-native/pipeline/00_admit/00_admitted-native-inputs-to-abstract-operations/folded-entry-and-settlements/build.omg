@@ -1,0 +1,8 @@
+use folded_entry_and_settlements_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_folded_entry_and_settlements" };
+    _ = builder.tests.group::<|folded_entry_and_settlements_test|::AdmitFoldedEntryAndSettlementsTests::run>();
+}

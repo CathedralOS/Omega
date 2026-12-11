@@ -378,7 +378,9 @@ pub(super) fn selected_boundary_implementations(
             machine: candidate.candidate,
         });
     }
-    bindings.sort_unstable();
-    bindings.dedup();
+    if bindings.len() > 1 {
+        bindings.sort_unstable();
+        bindings.dedup();
+    }
     Ok(bindings)
 }
