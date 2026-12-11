@@ -1,0 +1,8 @@
+use assembly_exit_test.omg as aetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_assembly_exit" };
+    _ = builder.tests.group::<|aetest|::AssemblyExitTests::run>();
+}

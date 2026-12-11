@@ -1,0 +1,147 @@
+use assembly_exit.omg as ae;
+
+public trait AssemblyExitTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wire_tags_scalar_return_and_adjacent()
+    satisfies AssemblyExitTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|ae|::validate_exit_wire_tag(|ae|::TAG_ADJACENT), |ae|::OK);
+    assert_eq_u32(|ae|::validate_exit_wire_tag(4u8), |ae|::ERR_INVALID_TAG);
+    assert_eq_u32(|ae|::validate_register_slot(0u8, 4u8), |ae|::OK);
+    assert_eq_u32(|ae|::validate_register_slot(4u8, 4u8), |ae|::ERR_INVALID_TAG);
+    assert_eq_u32(|ae|::validate_hardware_entry_tag(|ae|::HW_SYSCALL), |ae|::OK);
+    assert_eq_u32(|ae|::validate_hardware_entry_tag(0u8), |ae|::ERR_INVALID_TAG);
+
+    // Scalar return exit.
+    assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 0u64, |ae|::TARGET_X86_64, |ae|::TARGET_X86_64, true), |ae|::OK);
+    assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 1u64, |ae|::TARGET_X86_64, |ae|::TARGET_X86_64, true), |ae|::ERR_SCALAR_RETURN_CLEANUP);
+    assert_eq_u32(|ae|::validate_scalar_return(|ae|::TERM_RETURN, 0u64, |ae|::TARGET_X86_64, |ae|::TARGET_AARCH64, true), |ae|::ERR_REGISTER_TARGET);
+
+    // Adjacent exit: valid, duplicate register, and type mismatch.
+    let bindings_ok: [|ae|::RegisterEdgeBinding; 2] = [
+        |ae|::RegisterEdgeBinding {
+            slot: 0u8,
+            reg_target: |ae|::TARGET_X86_64,
+            value_live_32bit_non_addr: true,
+            value_scalar_type: 32u64,
+            successor_param_scalar_type: 32u64
+        },
+        |ae|::RegisterEdgeBinding {
+            slot: 1u8,
+            reg_target: |ae|::TARGET_X86_64,
+            value_live_32bit_non_addr: true,
+            value_scalar_type: 32u64,
+            successor_param_scalar_type: 32u64
+        }
+    ];
+    let bindings_dup: [|ae|::RegisterEdgeBinding; 2] = [
+        |ae|::RegisterEdgeBinding {
+            slot: 2u8,
+            reg_target: |ae|::TARGET_X86_64,
+            value_live_32bit_non_addr: true,
+            value_scalar_type: 32u64,
+            successor_param_scalar_type: 32u64
+        },
+        |ae|::RegisterEdgeBinding {
+            slot: 2u8,
+            reg_target: |ae|::TARGET_X86_64,
+            value_live_32bit_non_addr: true,
+            value_scalar_type: 32u64,
+            successor_param_scalar_type: 32u64
+        }
+    ];
+    assert_eq_u32(|ae|::validate_adjacent(|ae|::TERM_JUMP, 1u64, 2u64, 2u64, 0u64, true, 2u64, 2u64, |ae|::TARGET_X86_64, @bindings_ok[..]), |ae|::OK);
+    assert_eq_u32(
+        |ae|::validate_adjacent(|ae|::TERM_JUMP, 1u64, 2u64, 2u64, 0u64, true, 2u64, 2u64, |ae|::TARGET_X86_64, @bindings_dup[..]),
+        |ae|::ERR_ADJACENT_DUPLICATE_REG
+    );
+    // Self-loop rejects.
+    assert_eq_u32(
+        |ae|::validate_adjacent(|ae|::TERM_JUMP, 2u64, 2u64, 2u64, 0u64, true, 2u64, 2u64, |ae|::TARGET_X86_64, @bindings_ok[..]),
+        |ae|::ERR_ADJACENT_DISTINCT_CLEANUP
+    );
+}
+
+public machine test_hardware_entry_idt_and_syscall()
+    satisfies AssemblyExitTests::run
+    crashes? Trap
+{
+    let blocks_ok: [|ae|::MachineBlockSummary; 1] = [|ae|::MachineBlockSummary { is_ordinary_return: false, has_hw_exit: true, hw_entry: |ae|::HW_IDT_ERROR_CODE }];
+    let idt6_params: [|ae|::HwStructParam; 2] = [
+        |ae|::HwStructParam {
+            access: |ae|::ACCESS_SHARED_BORROW,
+            multiplicity: |ae|::MULT_UNRESTRICTED,
+            is_u64_fixed_array: true,
+            array_len: 6u64,
+            is_opaque: false
+        },
+        |ae|::HwStructParam {
+            access: |ae|::ACCESS_OWNED,
+            multiplicity: |ae|::MULT_LINEAR,
+            is_u64_fixed_array: false,
+            array_len: 0u64,
+            is_opaque: true
+        }
+    ];
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(
+            |ae|::TERM_PRIVILEGE_EXIT,
+            |ae|::TARGET_X86_64,
+            true,
+            |ae|::HW_IDT_ERROR_CODE,
+            @blocks_ok[..],
+            0u64,
+            true,
+            @idt6_params[..]
+        ),
+        |ae|::OK
+    );
+
+    // IDT error-code without frame rejects.
+    let empty_params: [|ae|::HwStructParam; 0] = [];
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(
+            |ae|::TERM_PRIVILEGE_EXIT,
+            |ae|::TARGET_X86_64,
+            true,
+            |ae|::HW_IDT_ERROR_CODE,
+            @blocks_ok[..],
+            0u64,
+            true,
+            @empty_params[..]
+        ),
+        |ae|::ERR_HW_IDT_ERROR_FRAME_REQUIRED
+    );
+
+    // SYSCALL with 3 u64 scalar params + 1 linear opaque ack -> OK.
+    let syscall_blocks: [|ae|::MachineBlockSummary; 1] = [|ae|::MachineBlockSummary { is_ordinary_return: false, has_hw_exit: true, hw_entry: |ae|::HW_SYSCALL }];
+    let ack_only: [|ae|::HwStructParam; 1] = [|ae|::HwStructParam { access: |ae|::ACCESS_OWNED, multiplicity: |ae|::MULT_LINEAR, is_u64_fixed_array: false, array_len: 0u64, is_opaque: true }];
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(|ae|::TERM_PRIVILEGE_EXIT, |ae|::TARGET_X86_64, true, |ae|::HW_SYSCALL, @syscall_blocks[..], 3u64, true, @ack_only[..]),
+        |ae|::OK
+    );
+    // SYSCALL with 2 scalar params rejects.
+    assert_eq_u32(
+        |ae|::validate_hardware_entry(|ae|::TERM_PRIVILEGE_EXIT, |ae|::TARGET_X86_64, true, |ae|::HW_SYSCALL, @syscall_blocks[..], 2u64, true, @ack_only[..]),
+        |ae|::ERR_HW_SYSCALL_SCALAR_PARAMS
+    );
+}
