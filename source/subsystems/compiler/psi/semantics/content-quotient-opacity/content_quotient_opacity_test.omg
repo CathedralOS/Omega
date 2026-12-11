@@ -1,0 +1,240 @@
+use content_quotient_opacity.omg as cqo;
+
+public trait ContentQuotientOpacityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_contains_quotient_storage_and_paths()
+    satisfies ContentQuotientOpacityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Graph:
+    // 0: plain scalar leaf
+    // 1: opaque quotient type
+    // 2: Record { field0: 0, field1: 1 } -> contains quotient
+    // 3: FixedArray<[0; 4]> -> does NOT contain quotient
+    // 4: Record { self-cycle -> 4, field: 0 } -> does NOT contain quotient (must terminate via visited!)
+    // 5: TypeParameter -> conservatively treated as containing quotient storage
+    let nodes: [|cqo|::QuotientTypeNode; 6] = [
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |cqo|::SHAPE_LEAF,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: true,
+            shape_kind: |cqo|::SHAPE_LEAF,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |cqo|::SHAPE_AGGREGATE,
+            child_start: 0u64,
+            child_end: 2u64
+        },
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |cqo|::SHAPE_FIXED_ARRAY,
+            child_start: 2u64,
+            child_end: 3u64
+        },
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |cqo|::SHAPE_AGGREGATE,
+            child_start: 3u64,
+            child_end: 5u64
+        },
+        |cqo|::QuotientTypeNode {
+            present: true,
+            is_opaque_quotient: false,
+            shape_kind: |cqo|::SHAPE_TYPE_PARAMETER,
+            child_start: 0u64,
+            child_end: 0u64
+        }
+    ];
+    let edges: [u64; 5] = [0u64, 1u64, 0u64, 4u64, 0u64];
+    mutable visited: [bool; 6] = [false, false, false, false, false, false];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    assert_true(!|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 0u64, @mutable visited[..], @mutable stack[..], 32u64));
+    assert_true(|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 1u64, @mutable visited[..], @mutable stack[..], 32u64));
+    assert_true(|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 2u64, @mutable visited[..], @mutable stack[..], 32u64));
+    assert_true(!|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 3u64, @mutable visited[..], @mutable stack[..], 32u64));
+    assert_true(!|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 4u64, @mutable visited[..], @mutable stack[..], 32u64));
+    assert_true(|cqo|::contains_quotient_storage(@nodes[..], @edges[..], 5u64, @mutable visited[..], @mutable stack[..], 32u64));
+
+    // Projection crossing opaque quotient node 1 is forbidden.
+    assert_true(!|cqo|::quotient_projection_segment_allowed(
+        @nodes[..],
+        @edges[..],
+        true,
+        1u64,
+        |cqo|::SEG_ORDINARY,
+        0u64,
+        @mutable visited[..],
+        @mutable stack[..],
+        32u64
+    ));
+    // RepresentationView from quotient-containing aggregate 2 to plain 0 is forbidden; 3 -> 0 is allowed.
+    assert_true(!|cqo|::quotient_projection_segment_allowed(
+        @nodes[..],
+        @edges[..],
+        true,
+        2u64,
+        |cqo|::SEG_REPRESENTATION_VIEW,
+        0u64,
+        @mutable visited[..],
+        @mutable stack[..],
+        32u64
+    ));
+    assert_true(|cqo|::quotient_projection_segment_allowed(
+        @nodes[..],
+        @edges[..],
+        true,
+        3u64,
+        |cqo|::SEG_REPRESENTATION_VIEW,
+        0u64,
+        @mutable visited[..],
+        @mutable stack[..],
+        32u64
+    ));
+
+    // FixedRange window requires non-opaque FixedArray (node 3 ok, node 1/2 rejected).
+    assert_true(|cqo|::quotient_window_valid(@nodes[..], true, 3u64));
+    assert_true(!|cqo|::quotient_window_valid(@nodes[..], true, 1u64));
+    assert_true(!|cqo|::quotient_window_valid(@nodes[..], true, 2u64));
+}
+
+public machine test_quotient_operation_and_case_validation()
+    satisfies ContentQuotientOpacityTests::run
+    crashes? Trap
+    terminates?
+{
+    // Producing an opaque quotient from a non-transport operation fails.
+    let bad_prod: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_ESTABLISH_AGGREGATE,
+        has_result: true,
+        result_type_id: 1u64,
+        result_is_opaque: true,
+        has_tip: false,
+        tip_type_id: 0u64,
+        tip_is_opaque: false,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: false
+    };
+    assert_true(|cqo|::validate_quotient_operation(bad_prod) == |cqo|::ERR_PRODUCE_NON_TRANSPORT);
+
+    // Unlicensed copy changing between carrier (0) and quotient (1) fails; licensed passes.
+    let unlicensed_copy: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_LEAF_COPY,
+        has_result: true,
+        result_type_id: 1u64,
+        result_is_opaque: true,
+        has_tip: true,
+        tip_type_id: 0u64,
+        tip_is_opaque: false,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: false
+    };
+    assert_true(|cqo|::validate_quotient_operation(unlicensed_copy) == |cqo|::ERR_UNLICENSED_COPY);
+
+    let licensed_copy: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_LEAF_COPY,
+        has_result: true,
+        result_type_id: 1u64,
+        result_is_opaque: true,
+        has_tip: true,
+        tip_type_id: 0u64,
+        tip_is_opaque: false,
+        has_copy_adaptation: true,
+        projection_tip_is_representation_quotient: false
+    };
+    assert_true(|cqo|::validate_quotient_operation(licensed_copy) == |cqo|::ERR_OK);
+
+    // MoveStructuralValue cannot change nominal quotient identity.
+    let bad_move: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_MOVE_VALUE,
+        has_result: true,
+        result_type_id: 1u64,
+        result_is_opaque: true,
+        has_tip: true,
+        tip_type_id: 0u64,
+        tip_is_opaque: false,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: false
+    };
+    assert_true(|cqo|::validate_quotient_operation(bad_move) == |cqo|::ERR_MOVE_CHANGES_IDENTITY);
+
+    // Non-transport projection observing a representation quotient fails; EstablishAggregate transport passes.
+    let bad_proj: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_OTHER,
+        has_result: false,
+        result_type_id: 0u64,
+        result_is_opaque: false,
+        has_tip: true,
+        tip_type_id: 1u64,
+        tip_is_opaque: true,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: true
+    };
+    assert_true(|cqo|::validate_quotient_operation(bad_proj) == |cqo|::ERR_PROJECTION_OBSERVES_QUOTIENT);
+
+    let ok_proj: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
+        op_kind: |cqo|::OP_ESTABLISH_AGGREGATE,
+        has_result: false,
+        result_type_id: 0u64,
+        result_is_opaque: false,
+        has_tip: true,
+        tip_type_id: 1u64,
+        tip_is_opaque: true,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: true
+    };
+    assert_true(|cqo|::validate_quotient_operation(ok_proj) == |cqo|::ERR_OK);
+
+    // StructuralCase terminator observing opaque quotient fails.
+    assert_true(|cqo|::validate_quotient_case_terminator(true, true) == |cqo|::ERR_CASE_OBSERVES_QUOTIENT);
+    assert_true(|cqo|::validate_quotient_case_terminator(true, false) == |cqo|::ERR_OK);
+}
