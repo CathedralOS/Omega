@@ -1009,23 +1009,37 @@ impl BatchFunctionIndex {
             let end = self.neighbor_offsets[idx + 1] as usize;
             return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
         }
-        let mut cache = self.extra_neighbors.borrow_mut();
-        let pos = match cache.binary_search_by_key(&register, |(id, _)| *id) {
-            Ok(pos) => pos,
-            Err(pos) => {
-                let mut list = Vec::with_capacity(self.register_degree(register));
-                for pair in &ranges.interference {
-                    if pair.lower == register {
-                        list.push(pair.higher);
-                    } else if pair.higher == register {
-                        list.push(pair.lower);
-                    }
+        let mut neighbor_rows = self.extra_neighbors.borrow_mut();
+        let build_neighbors = || {
+            let mut list = Vec::with_capacity(self.register_degree(register));
+            for pair in &ranges.interference {
+                if pair.lower == register {
+                    list.push(pair.higher);
+                } else if pair.higher == register {
+                    list.push(pair.lower);
                 }
+            }
+            if !list.is_sorted() {
                 list.sort_unstable();
-                cache.insert(pos, (register, list));
-                pos
+            }
+            list
+        };
+        let row_index = if neighbor_rows
+            .last()
+            .is_none_or(|&(last_register, _)| last_register < register)
+        {
+            let row_index = neighbor_rows.len();
+            neighbor_rows.push((register, build_neighbors()));
+            row_index
+        } else {
+            match neighbor_rows.binary_search_by_key(&register, |(id, _)| *id) {
+                Ok(existing_index) => existing_index,
+                Err(insert_index) => {
+                    neighbor_rows.insert(insert_index, (register, build_neighbors()));
+                    insert_index
+                }
             }
         };
-        std::borrow::Cow::Owned(cache[pos].1.clone())
+        std::borrow::Cow::Owned(neighbor_rows[row_index].1.clone())
     }
 }
