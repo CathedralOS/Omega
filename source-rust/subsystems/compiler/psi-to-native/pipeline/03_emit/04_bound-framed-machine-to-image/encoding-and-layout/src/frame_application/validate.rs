@@ -93,7 +93,11 @@ fn validate_function(
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let (reordered, resolved_controls) =
         crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?;
-    let source = crate::post_alloc_opt::replay_optimized_source(&reordered, architecture)?;
+    let source = crate::post_alloc_opt::replay_optimized_source(
+        &reordered,
+        architecture,
+        Some(&resolved_controls),
+    )?;
     let source = &source;
     let controls = &resolved_controls;
     validate_widths(source, candidate, prologue.len(), epilogue.len(), controls)?;

@@ -344,7 +344,7 @@ fn x86_64_optimize_function_fragment_pins_trailing_flag_setter_before_branch() {
             instructions,
         }],
     };
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
     assert_eq!(fragment.bytes, bytes);
 }
 
@@ -432,8 +432,8 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
         byte_count: epilogue.len() as u64,
     }];
 
-    optimize_function_fragment(&mut framed, &mut epilogues, Architecture::Aarch64).unwrap();
-    let replayed = replay_optimized_source(&unframed, Architecture::Aarch64).unwrap();
+    optimize_function_fragment(&mut framed, &mut epilogues, Architecture::Aarch64, None).unwrap();
+    let replayed = replay_optimized_source(&unframed, Architecture::Aarch64, None).unwrap();
 
     // 4 bytes saved by pairing `ldr x0` + `ldr x2` into `ldp x0, x2`!
     assert_eq!(framed.byte_count, 24);
@@ -524,8 +524,8 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
         }],
     };
     let original_unframed = fragment.clone();
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64).unwrap();
-    let replayed = replay_optimized_source(&original_unframed, Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
+    let replayed = replay_optimized_source(&original_unframed, Architecture::X86_64, None).unwrap();
 
     // Rows 1 (`lea`) and 2 (`mov [rax], r8d`) must stay strictly adjacent and
     // contiguous so `place_foreign_call` finds an exact contiguous span.
@@ -580,23 +580,23 @@ fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
     // 1. `and r12, 1; test r12, r12` -> elides `test r12, r12`.
     let mut f1 = make_frag(&[&[0x49, 0x83, 0xe4, 0x01], &[0x4d, 0x85, 0xe4]]);
     let f1_orig = f1.clone();
-    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
     assert_eq!(f1.bytes, vec![0x49, 0x83, 0xe4, 0x01]);
     assert_eq!(
         f1.bytes,
-        replay_optimized_source(&f1_orig, Architecture::X86_64)
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
             .unwrap()
             .bytes
     );
 
     // 2. `mov eax, 0; add rcx, 1` -> `xor eax, eax; add rcx, 1` (flags dead).
     let mut f2 = make_frag(&[&[0xb8, 0, 0, 0, 0], &[0x48, 0x83, 0xc1, 0x01]]);
-    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
     assert_eq!(f2.bytes, vec![0x31, 0xc0, 0x48, 0x83, 0xc1, 0x01]);
 
     // 3. `mov eax, 0` at end of region (flags may be live into branch) -> unchanged.
     let mut f3 = make_frag(&[&[0xb8, 0, 0, 0, 0]]);
-    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
     assert_eq!(f3.bytes, vec![0xb8, 0, 0, 0, 0]);
 
     // 4. `sete r8b; movzbl r8b, r8d; test r8, r8; sete r8b; movzbl r8b, r8d; add rax, 1`
@@ -609,7 +609,7 @@ fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
         &[0x45, 0x0f, 0xb6, 0xc0],
         &[0x48, 0x83, 0xc0, 0x01],
     ]);
-    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64).unwrap();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
     assert_eq!(
         f4.bytes,
         vec![

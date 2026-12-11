@@ -135,13 +135,14 @@ pub(super) fn emit_functions(
                 controls,
                 &pgo_profile,
             )?;
-            let branch_origins = check_branches
-                .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
             crate::post_alloc_opt::optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
                 selected.target.architecture,
+                Some(&resolved_controls),
             )?;
+            let branch_origins = check_branches
+                .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
             crate::frame_application::patch_branches(
                 &mut fragment,
                 &mut frame.epilogues,
