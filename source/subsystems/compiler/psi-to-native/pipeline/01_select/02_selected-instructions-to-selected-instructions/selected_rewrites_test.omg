@@ -5,8 +5,7 @@ use progress_measure.omg as pm;
 
 public trait SelectedRewritesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -32,7 +31,6 @@ machine require_ok(
 public machine test_window_hazards_and_place_storage()
     satisfies SelectedRewritesTests::run
     crashes? Trap
-    terminates?
 {
     // Window hazards classification.
     require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
@@ -104,7 +102,6 @@ public machine test_window_hazards_and_place_storage()
 public machine test_condition_state_and_progress_measure()
     satisfies SelectedRewritesTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
     require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));

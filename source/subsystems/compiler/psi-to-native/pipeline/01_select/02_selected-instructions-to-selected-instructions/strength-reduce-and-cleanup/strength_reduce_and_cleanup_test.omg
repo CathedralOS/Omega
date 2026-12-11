@@ -4,8 +4,7 @@ use strength_reduce.omg as sr;
 
 public trait StrengthReduceAndCleanupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 public machine test_mul_decomposition_unsigned_magic_and_range_fold()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Constant multiply decompositions across AArch64 (max_add_shift=63) and x86-64 (max_add_shift=3)
     let d0: |sr|::MulDecomp = |sr|::decompose_mul_constant(0u64, 63u8, 63u8);
@@ -85,7 +83,6 @@ public machine test_mul_decomposition_unsigned_magic_and_range_fold()
 public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // 1. AArch64 packed register fusion over O(1) stamp-indexed producer table:
     //   [0] PackedWidenU8x8(v1) -> v10
@@ -287,7 +284,6 @@ machine bitop(
 public machine test_packed_bsl_and_bic()
     satisfies StrengthReduceAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     mutable producers: [|cp|::ProducerEntry; 16];
     _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 2u32, 1u32, 4u32, true, false), 0u32, @mutable producers[..], 1u32);

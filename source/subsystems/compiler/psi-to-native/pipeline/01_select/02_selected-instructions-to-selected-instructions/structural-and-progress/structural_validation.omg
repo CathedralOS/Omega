@@ -35,7 +35,7 @@ machine check_operands_in_range(
 ) -> bool
     requires idx <= end
     requires end <= operand_vregs.length
-    terminates?
+    terminates by end - idx
 {
     transition idx >= end {
         true -> true,
@@ -55,7 +55,8 @@ machine mark_instructions_loop(
     idx: u64,
     defined: @mutable [bool]
 ) -> u8
-    terminates?
+    requires idx <= insts.length
+    terminates by insts.length - idx
 {
     transition idx >= insts.length {
         true -> REF_OK,
@@ -93,7 +94,8 @@ machine all_u32_lt(
     idx: u64,
     limit: u64
 ) -> bool
-    terminates?
+    requires idx <= values.length
+    terminates by values.length - idx
 {
     transition idx >= values.length {
         true -> true,
@@ -122,7 +124,8 @@ machine all_inst_ids_defined(
     idx: u64,
     defined: @[bool]
 ) -> bool
-    terminates?
+    requires idx <= ids.length
+    terminates by ids.length - idx
 {
     transition idx >= ids.length {
         true -> true,
@@ -142,7 +145,8 @@ machine check_origins_loop(
     reg_count: u64,
     defined: @[bool]
 ) -> bool
-    terminates?
+    requires idx <= origins.length
+    terminates by origins.length - idx
 {
     transition idx >= origins.length {
         true -> true,
@@ -185,9 +189,7 @@ public machine references_resolve(
     origins: @[VregOriginInfo],
     call_and_mem_inst_ids: @[u32],
     defined: @mutable [bool]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !ids_are_positions {
         true -> REF_ERR_IDS_NOT_POSITIONS,
         _ -> {
@@ -233,7 +235,7 @@ machine expand_callees_loop(
 ) -> u64
     requires t_idx <= t_end
     requires t_end <= targets.length
-    terminates?
+    terminates by t_end - t_idx
 {
     transition t_idx >= t_end {
         true -> p_len,
@@ -264,28 +266,34 @@ machine call_graph_dfs(
     reached: @mutable [bool],
     expanded: @mutable [bool],
     pending: @mutable [u32],
-    p_len: u64
+    p_len: u64,
+    fuel: u64
 ) -> bool
     requires p_len <= pending.length
-    terminates?
+    terminates by fuel
 {
     transition p_len == 0u64 {
         true -> true,
         _ -> {
-            let next_len: u64 = p_len - 1u64;
-            let caller: u64 = pending[next_len] as u64;
-            transition caller >= target_starts.length || caller >= target_lens.length {
+            transition fuel == 0u64 {
                 true -> false,
                 _ -> {
-                    let s: u64 = target_starts[caller] as u64;
-                    let e: u64 = s + (target_lens[caller] as u64);
-                    transition s > targets.length || e > targets.length {
+                    let next_len: u64 = p_len - 1u64;
+                    let caller: u64 = pending[next_len] as u64;
+                    transition caller >= target_starts.length || caller >= target_lens.length {
                         true -> false,
                         _ -> {
-                            let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
-                            transition pushed > pending.length {
+                            let s: u64 = target_starts[caller] as u64;
+                            let e: u64 = s + (target_lens[caller] as u64);
+                            transition s > targets.length || e > targets.length {
                                 true -> false,
-                                _ -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed)
+                                _ -> {
+                                    let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                                    transition pushed > pending.length {
+                                        true -> false,
+                                        _ -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, fuel - 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -300,7 +308,8 @@ machine all_after_calls_reached(
     idx: u64,
     reached: @[bool]
 ) -> bool
-    terminates?
+    requires idx <= after_calls.length
+    terminates by after_calls.length - idx
 {
     transition idx >= after_calls.length {
         true -> true,
@@ -323,9 +332,7 @@ public machine calls_stay_within_reach(
     reached: @mutable [bool],
     expanded: @mutable [bool],
     pending: @mutable [u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     // Zero-work fast path when `after` makes no calls (mirrors backported Rust fast path).
     transition after_calls.length == 0u64 {
         true -> true,
@@ -336,7 +343,8 @@ public machine calls_stay_within_reach(
                 _ -> {
                     expanded[s] = true;
                     pending[0u64] = start_fn;
-                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64);
+                    let max_steps: u64 = expanded.length;
+                    let ok: bool = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, max_steps);
                     transition !ok {
                         true -> false,
                         _ -> all_after_calls_reached(after_calls, 0u64, reached)
@@ -354,7 +362,8 @@ machine slices_equal_u32(
     idx: u64
 ) -> bool
     requires a.length == b.length
-    terminates?
+    requires idx <= a.length
+    terminates by a.length - idx
 {
     transition idx >= a.length {
         true -> true,
@@ -374,7 +383,8 @@ machine mark_first_unmatched(
     used: @mutable [bool]
 ) -> bool
     requires after_calls.length <= used.length
-    terminates?
+    requires idx <= after_calls.length
+    terminates by after_calls.length - idx
 {
     transition idx >= after_calls.length {
         true -> false,
@@ -397,7 +407,8 @@ machine multiset_match_loop(
     used: @mutable [bool]
 ) -> bool
     requires after_calls.length <= used.length
-    terminates?
+    requires idx <= before_calls.length
+    terminates by before_calls.length - idx
 {
     transition idx >= before_calls.length {
         true -> true,
@@ -416,9 +427,7 @@ public machine calls_and_entry_unchanged(
     before_calls: @[u32],
     after_calls: @[u32],
     used: @mutable [bool]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition before_entry != after_entry || before_calls.length != after_calls.length {
         true -> false,
         _ -> {

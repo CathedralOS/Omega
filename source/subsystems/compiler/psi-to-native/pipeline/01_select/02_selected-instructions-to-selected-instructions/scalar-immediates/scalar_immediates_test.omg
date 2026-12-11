@@ -4,8 +4,7 @@ use scalar_immediates.omg as si;
 
 public trait ScalarImmediatesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_stamp_table_and_scalar_folding()
     satisfies ScalarImmediatesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|si|::bit_width_u64(0u64) == 0u8);
     require_true(|si|::bit_width_u64(255u64) == 8u8);

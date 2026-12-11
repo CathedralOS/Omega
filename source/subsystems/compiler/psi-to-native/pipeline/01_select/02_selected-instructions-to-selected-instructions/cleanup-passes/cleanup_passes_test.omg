@@ -2,8 +2,7 @@ use cleanup_passes.omg as cp;
 
 public trait CleanupPassesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -47,7 +46,6 @@ machine assert_eq_u8(
 public machine test_select_conditions_tbl_bytes_and_range_overlap()
     satisfies CleanupPassesTests::run
     crashes? Trap
-    terminates?
 {
     // Signed vs unsigned comparisons around -1 (u64::MAX) vs 1.
     let neg1: u64 = |cp|::ALL_BITS_U64;
@@ -73,7 +71,6 @@ public machine test_select_conditions_tbl_bytes_and_range_overlap()
 public machine test_redundant_extension_widths_and_protected_reachability()
     satisfies CleanupPassesTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u8(|cp|::unsigned_bits_of_u64(0u64), 1u8);
     assert_eq_u8(|cp|::unsigned_bits_of_u64(15u64), 4u8);

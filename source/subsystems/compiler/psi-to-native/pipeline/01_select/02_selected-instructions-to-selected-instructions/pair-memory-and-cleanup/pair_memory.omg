@@ -147,9 +147,7 @@ machine check_window_safe(
     c1: PairInst,
     c2: PairInst,
     stride: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let is_load: bool = pair_kind_is_load(c1.kind);
     let start_k: u64 = match i1 < i2 {
         true -> i1 + 1u64,
@@ -167,7 +165,8 @@ machine check_window_safe(
         stride: u32,
         is_load: bool
     ) -> bool
-        terminates?
+        requires k <= i2
+        terminates by i2 - k
     {
         transition k < i2 && k < insts.length && k < removed.length {
             false -> true,
@@ -219,7 +218,6 @@ machine find_pair_partner(
     max_off: u32
 ) -> MatchResult
     requires i1 < insts.length
-    terminates?
 {
     let remaining: u64 = insts.length - i1;
     let limit: u64 = match remaining > 17u64 {
@@ -240,7 +238,8 @@ machine find_pair_partner(
         max_off: u32,
         is_load: bool
     ) -> MatchResult
-        terminates?
+        requires i2 <= limit
+        terminates by limit - i2
     {
         let none: MatchResult = MatchResult {
             found: false,
@@ -316,9 +315,7 @@ public machine pair_adjacent_block_instructions(
     removed: @mutable [bool],
     origin_remaps: @mutable [OriginRemap],
     mem_remaps: @mutable [MemRemap]
-) -> PairOutcome
-    terminates?
-{
+) -> PairOutcome {
     walk(insts, removed, origin_remaps, mem_remaps, 0u64, 0u64)
 
     machine walk(
@@ -329,8 +326,8 @@ public machine pair_adjacent_block_instructions(
         i1: u64,
         paired_count: u64
     ) -> PairOutcome
-        requires paired_count <= i1
-        terminates?
+        requires i1 <= insts.length && paired_count <= i1
+        terminates by insts.length - i1
     {
         transition i1 < insts.length && i1 < removed.length {
             false -> PairOutcome { paired_count: paired_count, changed: paired_count > 0u64 },
@@ -468,9 +465,7 @@ public machine apply_mem_remaps(
     access_insts: @mutable [u32],
     access_is_write: @[bool],
     mem_remaps: @[MemRemap]
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(access_insts, access_is_write, mem_remaps, 0u64, 0u64)
 
     machine walk(
@@ -480,8 +475,8 @@ public machine apply_mem_remaps(
         idx: u64,
         updated: u64
     ) -> u64
-        requires updated <= idx
-        terminates?
+        requires idx <= access_insts.length && updated <= idx
+        terminates by access_insts.length - idx
     {
         transition idx < access_insts.length && idx < access_is_write.length {
             false -> updated,

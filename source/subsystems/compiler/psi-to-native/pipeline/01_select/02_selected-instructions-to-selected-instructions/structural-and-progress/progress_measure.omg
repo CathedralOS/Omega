@@ -57,7 +57,7 @@ machine inst_defines_vreg(
 ) -> bool
     requires op_idx <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_idx
 {
     transition op_idx >= op_end {
         true -> false,
@@ -81,23 +81,29 @@ machine fallback_last_def_rank(
 ) -> u64
     requires block_start <= insts.length
     requires cursor <= insts.length - block_start
-    terminates?
+    terminates by cursor
 {
-    transition cursor == 0u64 {
-        true -> 0u64,
-        _ -> {
+    transition cursor > 0u64 {
+        false -> 0u64,
+        true -> {
             let pos: u64 = cursor - 1u64;
-            let inst: PmInstruction = insts[block_start + pos];
-            let s: u64 = inst.operands_start as u64;
-            let e: u64 = s + (inst.operands_len as u64);
-            transition s > operands.length || e > operands.length {
-                true -> 0u64,
-                _ -> {
-                    transition inst_defines_vreg(operands, s, e, vreg) {
-                        true -> {
-                            pos + 1u64
-                        },
-                        _ -> fallback_last_def_rank(insts, operands, block_start, pos, vreg)
+            let inst_idx: u64 = block_start + pos;
+            transition inst_idx < insts.length {
+                false -> 0u64,
+                true -> {
+                    let inst: PmInstruction = insts[inst_idx];
+                    let s: u64 = inst.operands_start as u64;
+                    let e: u64 = s + (inst.operands_len as u64);
+                    transition s > operands.length || e > operands.length {
+                        true -> 0u64,
+                        _ -> {
+                            transition inst_defines_vreg(operands, s, e, vreg) {
+                                true -> {
+                                    pos + 1u64
+                                },
+                                _ -> fallback_last_def_rank(insts, operands, block_start, pos, vreg)
+                            }
+                        }
                     }
                 }
             }
@@ -122,7 +128,7 @@ machine add_ranked_operands_loop(
     requires op_idx <= op_end
     requires op_end <= operands.length
     requires last_def_stamp.length == last_def_rank.length
-    terminates?
+    terminates by op_end - op_idx
 {
     transition op_idx >= op_end {
         true -> CheckedU64 { ok: true, value: acc },
@@ -170,7 +176,6 @@ machine lookup_rank(
     requires block_start <= insts.length
     requires position <= insts.length - block_start
     requires last_def_stamp.length == last_def_rank.length
-    terminates?
 {
     transition v_idx < last_def_stamp.length {
         true -> {
@@ -195,7 +200,7 @@ machine record_defs_loop(
     requires op_idx <= op_end
     requires op_end <= operands.length
     requires last_def_stamp.length == last_def_rank.length
-    terminates?
+    terminates by op_end - op_idx
 {
     transition op_idx >= op_end {
         true -> 0u8,
@@ -229,7 +234,7 @@ machine score_block_insts(
     requires block_len <= insts.length - block_start
     requires pos <= block_len
     requires last_def_stamp.length == last_def_rank.length
-    terminates?
+    terminates by block_len - pos
 {
     transition pos >= block_len {
         true -> CheckedU64 { ok: true, value: acc },
@@ -352,8 +357,11 @@ machine score_blocks_loop(
     last_def_rank: @mutable [u64],
     acc: u64
 ) -> ContributionResult
+    requires b_idx <=
+    blocks.length
     requires last_def_stamp.length == last_def_rank.length
-    terminates?
+    terminates by
+    blocks.length - b_idx
 {
     transition b_idx >= blocks.length {
         true -> ContributionResult { ok: true, total: acc, next_stamp: stamp },
@@ -396,9 +404,7 @@ public machine function_contribution(
     start_stamp: u64,
     last_def_stamp: @mutable [u64],
     last_def_rank: @mutable [u64]
-) -> ContributionResult
-    terminates?
-{
+) -> ContributionResult {
     transition last_def_stamp.length != last_def_rank.length {
         true -> ContributionResult { ok: false, total: 0u64, next_stamp: start_stamp },
         _ -> score_blocks_loop(blocks, insts, operands, 0u64, start_stamp, last_def_stamp, last_def_rank, memory_accesses_len)

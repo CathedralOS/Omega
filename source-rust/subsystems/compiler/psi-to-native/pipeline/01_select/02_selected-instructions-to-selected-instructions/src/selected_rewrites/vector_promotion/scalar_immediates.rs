@@ -113,7 +113,9 @@ impl FirstFoldMap {
     }
 
     fn into_sorted(mut self) -> Vec<(VirtualRegisterId, (usize, usize))> {
-        self.entries.sort_unstable_by_key(|&(v, _)| v);
+        if !self.entries.is_sorted_by_key(|&(vreg, _)| vreg) {
+            self.entries.sort_unstable_by_key(|&(vreg, _)| vreg);
+        }
         self.entries
     }
 }

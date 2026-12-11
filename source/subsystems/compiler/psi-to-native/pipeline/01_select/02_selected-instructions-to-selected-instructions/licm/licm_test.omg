@@ -2,8 +2,7 @@ use licm.omg;
 
 public trait LicmTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_budgets_dominators_and_natural_loops()
     satisfies LicmTests::run
     crashes? Trap
-    terminates?
 {
     // Register pressure budgets: AArch64 (27 GPRs) vs x86-64 (14 GPRs).
     require_true(|licm|::compute_vec_headroom(32u64, 10u64) == 16u64);
@@ -63,7 +61,6 @@ public machine test_budgets_dominators_and_natural_loops()
 public machine test_load_safety_and_bitset_liveness()
     satisfies LicmTests::run
     crashes? Trap
-    terminates?
 {
     // ReadOnlyStatic hoists even under unknown writes.
     require_true(|licm|::is_load_safe_to_hoist(|licm|::ROOT_READ_ONLY_STATIC, 0u32, 16u32, 16u32, 0u64, false, false, true, true, true, true, true, false));

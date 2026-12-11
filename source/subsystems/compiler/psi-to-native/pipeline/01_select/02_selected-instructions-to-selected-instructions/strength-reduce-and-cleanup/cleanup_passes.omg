@@ -50,7 +50,6 @@ public machine fuse_packed_reg_ops_in_block(
     gen: u32
 ) -> PackedFusionStats
     requires gen > 0u32
-    terminates?
 {
     walk(is_aarch64, insts, producers, gen, 0u64, 0u32, 0u32)
 
@@ -65,7 +64,7 @@ public machine fuse_packed_reg_ops_in_block(
     ) -> PackedFusionStats
         requires gen > 0u32
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {

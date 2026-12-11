@@ -45,9 +45,7 @@ public machine function_contribution(
     operands: @[InstOperandRow],
     slots: @mutable [RankSlot],
     stamp_in: u64
-) -> MeasureResult
-    terminates?
-{
+) -> MeasureResult {
     transition vreg_count > slots.length {
         true -> MeasureResult { ok: false, total: 0u64, next_stamp: stamp_in },
         _ -> walk_blocks(blocks, insts, operands, slots, vreg_count, 0u64, memory_accesses_len, stamp_in)
@@ -59,7 +57,7 @@ public machine function_contribution(
         i: u64
     )
         requires n <= slots.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -83,7 +81,8 @@ public machine function_contribution(
     ) -> MeasureResult
         requires bi <=
         blocks.length && vreg_count <= slots.length
-        terminates?
+        terminates by
+        blocks.length - bi
     {
         transition bi < blocks.length {
             true -> {
@@ -132,7 +131,6 @@ public machine function_contribution(
         candidate: u64
     ) -> u64
         requires vreg_count <= slots.length
-        terminates?
     {
         transition candidate == 0u64 {
             true -> {
@@ -153,7 +151,7 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires pos <= insts.length && vreg_count <= slots.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -230,7 +228,7 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires limit <= ops.length && i <= limit && vreg_count <= slots.length
-        terminates?
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -267,7 +265,7 @@ public machine function_contribution(
         i: u64
     )
         requires i <= ops.length && vreg_count <= slots.length
-        terminates?
+        terminates by ops.length - i
     {
         transition i < ops.length {
             true -> {

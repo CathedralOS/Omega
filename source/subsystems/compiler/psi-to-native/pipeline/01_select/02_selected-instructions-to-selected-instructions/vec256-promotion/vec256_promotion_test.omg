@@ -2,8 +2,7 @@ use vec256_promotion.omg as vp;
 
 public trait Vec256PromotionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -97,9 +97,7 @@ public machine compute_backward_cone(
     target: u64,
     cone: @mutable [bool],
     stack: @mutable [u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition block_count == 0u64 || target >= block_count || block_count > cone.length || block_count > stack.length || pred_offsets.length <= block_count {
         true -> false,
         _ -> {
@@ -116,7 +114,7 @@ public machine compute_backward_cone(
         i: u64
     )
         requires n <= cone.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -138,7 +136,7 @@ public machine compute_backward_cone(
         fuel: u64
     ) -> bool
         requires n <= cone.length && n <= stack.length && pred_offsets.length > n && sp <= n
-        terminates?
+        terminates by fuel
     {
         transition sp == 0u64 {
             true -> true,
@@ -181,7 +179,7 @@ public machine compute_backward_cone(
         sp: u64
     ) -> u64
         requires n <= cone.length && n <= stack.length && pi <= p_end && p_end <= pred_sources.length && sp <= n
-        terminates?
+        terminates by p_end - pi
     {
         transition pi < p_end {
             true -> {
@@ -216,9 +214,7 @@ public machine solve_reaching_event(
     cone: @[bool],
     last_writes: @[BlockLastWrite],
     entry_events: @mutable [LatticeEvent]
-) -> ReachingEventResult
-    terminates?
-{
+) -> ReachingEventResult {
     transition block_count == 0u64 || block_count > 1048576u64 || entry >= block_count || target >= block_count || block_count > cone.length || block_count > last_writes.length
             || block_count > entry_events.length || succ_offsets.length <= block_count {
         true -> ReachingEventResult { ok: false, block_idx: 0u64, inst_pos: 0u64 },
@@ -241,7 +237,7 @@ public machine solve_reaching_event(
         i: u64
     )
         requires n <= events.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -270,7 +266,7 @@ public machine solve_reaching_event(
         fuel: u64
     )
         requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u64 {
             true -> {
@@ -297,7 +293,7 @@ public machine solve_reaching_event(
         any_changed: bool
     ) -> bool
         requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n && b <= n
-        terminates?
+        terminates by n - b
     {
         transition b < n {
             true -> {
@@ -341,7 +337,7 @@ public machine solve_reaching_event(
         any_changed: bool
     ) -> bool
         requires n <= cone.length && n <= events.length && si <= s_end && s_end <= succ_targets.length
-        terminates?
+        terminates by s_end - si
     {
         transition si < s_end {
             true -> {

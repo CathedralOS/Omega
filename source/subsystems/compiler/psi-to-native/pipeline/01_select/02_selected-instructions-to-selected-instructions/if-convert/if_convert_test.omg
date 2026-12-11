@@ -2,8 +2,7 @@ use if_convert.omg as ic;
 
 public trait IfConvertTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 public machine test_arm_safety_chains_and_mdefs()
     satisfies IfConvertTests::run
     crashes? Trap
-    terminates?
 {
     // Condition inversion round-trip & local-frame load matching.
     require_true(|ic|::invert_select_condition(|ic|::COND_LT) == |ic|::COND_GE);

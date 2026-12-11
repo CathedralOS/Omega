@@ -2,8 +2,7 @@ use external_coalescing.omg as ec;
 
 public trait ExternalCoalescingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -56,7 +55,6 @@ machine assert_eq_bool(
 public machine test_8byte_and_4x4_external_store_coalescing()
     satisfies ExternalCoalescingTests::run
     crashes? Trap
-    terminates?
 {
     // 1. 2x8-byte descending VecSlice pair on ARM64 at 16-byte aligned base.
     let a: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
@@ -191,7 +189,6 @@ public machine test_8byte_and_4x4_external_store_coalescing()
 public machine test_16byte_copy_quad_matching_and_slot_propagation()
     satisfies ExternalCoalescingTests::run
     crashes? Trap
-    terminates?
 {
     // 16-byte copy from local slot 1 to external ptr 20 (interleaved load0, store0, load1, store1).
     let ha: |ec|::CopyHalf = |ec|::CopyHalf {

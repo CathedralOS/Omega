@@ -3,8 +3,7 @@ use pair_memory.omg as pm;
 
 public trait PairMemoryAndCleanupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_pair_memory_load_store_and_remaps()
     satisfies PairMemoryAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pm|::intervals_disjoint(0u32, 8u32, 8u32, 8u32));
     require_true(!|pm|::intervals_disjoint(0u32, 16u32, 8u32, 8u32));
@@ -195,7 +193,6 @@ public machine test_pair_memory_load_store_and_remaps()
 public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     satisfies PairMemoryAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Dead CompareI64 + MaterializeEqual elimination with NZCV liveness.
     let insts: [|cl|::CleanupInst; 4] = [
