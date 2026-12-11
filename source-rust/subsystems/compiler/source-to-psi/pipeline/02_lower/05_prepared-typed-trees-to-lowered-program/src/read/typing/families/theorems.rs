@@ -1,8 +1,8 @@
 //! Reading inductive theorem machines over value-indexed data families.
 
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, ContentPlaceVersion, MachineId, Proposition, ScalarTerm,
-    ScalarType, StructuralCaseSubject, ValueId,
+    CanonicalStructuralPathSegment, ContentPlaceVersion, MachineId, ScalarTerm, ScalarType,
+    StructuralCaseSubject, ValueId,
 };
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
@@ -63,7 +63,7 @@ impl Program<'_> {
         // value for each index and a type for each type of the family.
         let parameters = typed.machine_type_parameters(machine);
         let at = self.family_arguments(id, &family, &[], evidence.type_reference)?;
-        let mut values = Vec::new();
+        let mut values = Vec::with_capacity(family.indices.len());
         let mut own = parameters.len() == family.arity();
         for (position, parameter) in parameters.iter().enumerate() {
             match (family.type_at(position), &parameter.kind) {
@@ -103,7 +103,7 @@ impl Program<'_> {
             );
         }
         let saved = std::mem::take(&mut self.data_indices);
-        let mut indices = Vec::new();
+        let mut indices = Vec::with_capacity(values.len());
         self.bind(bindings, &mut indices);
         let read = self.family_theorem_body(id, machine, state, &family, &values, &indices);
         self.data_indices = saved;
@@ -151,77 +151,50 @@ impl Program<'_> {
             .iter()
             .next()
             .ok_or_else(|| reject("theorem over indexed data without its evidence"))?;
-        let clauses = |program: &mut Self,
-                       contracts,
-                       bound: &[(SymbolHandle, ScalarTerm)],
-                       want: SignatureContractKind,
-                       other: &'static str|
-         -> Checked<Vec<Proposition>> {
-            let scope = ClauseScope {
-                slots: &[],
-                values: &[],
-                bound,
-                // The clause's operators are selected under the state that
-                // declares it.
-                owner: state.symbol,
-                result: ResultTerm::Absent("result in a theorem over indexed data"),
-                formal_fields: false,
-                logical: None,
-                subject: None,
-            };
-            let mut read = Vec::new();
-            for contract in crate::read::span(
-                |span| typed.signature_contracts.span(span),
-                contracts,
-                id,
-                "contract span",
-            )?
-            .iter()
-            {
-                if contract.kind != want {
-                    return Err(reject(other));
-                }
-                for fact in crate::read::span(
-                    |span| typed.proof_facts.span(span),
-                    contract.facts,
-                    id,
-                    "contract fact span",
-                )?
-                .iter()
-                {
-                    let fact = program.fact(id, fact)?;
-                    read.push(program.clause(id, &scope, fact)?);
-                }
-            }
-            Ok(read)
+        let scope = ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: indices,
+            // The clause's operators are selected under the state that
+            // declares it.
+            owner: state.symbol,
+            result: ResultTerm::Absent("result in a theorem over indexed data"),
+            formal_fields: false,
+            logical: None,
+            subject: None,
         };
-        let ensures = clauses(
-            self,
-            machine.contracts,
-            indices,
-            SignatureContractKind::Ensures,
-            "theorem over indexed data with a clause other than `ensures`",
-        )?;
-        if ensures.is_empty() {
-            return Err(reject("theorem over indexed data that guarantees nothing"));
-        }
-        let mut ensures_text = Vec::with_capacity(ensures.len());
+        let mut ensures = Vec::new();
+        let mut ensures_text = Vec::new();
         for contract in crate::read::span(
             |span| typed.signature_contracts.span(span),
             machine.contracts,
             id,
             "contract span",
-        )? {
+        )?
+        .iter()
+        {
+            if contract.kind != SignatureContractKind::Ensures {
+                return Err(reject(
+                    "theorem over indexed data with a clause other than `ensures`",
+                ));
+            }
             for fact in crate::read::span(
                 |span| typed.proof_facts.span(span),
                 contract.facts,
                 id,
                 "contract fact span",
-            )? {
+            )?
+            .iter()
+            {
+                let expr = self.fact(id, fact)?;
+                ensures.push(self.clause(id, &scope, expr)?);
                 if let crate::source_state::domain::ProofFact::Expression(expression) = fact {
                     ensures_text.push(self.clause_text(&[], *expression));
                 }
             }
+        }
+        if ensures.is_empty() {
+            return Err(reject("theorem over indexed data that guarantees nothing"));
         }
         // The body: the evidence held as the dispatch's subject, then one
         // arm per case.
