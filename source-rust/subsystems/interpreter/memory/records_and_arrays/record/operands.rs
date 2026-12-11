@@ -251,9 +251,12 @@ impl TerminalExecution<'_> {
             });
         if affine {
             if argument.path.is_empty() {
-                let before = frontier.len();
-                frontier.retain(|entry| entry.place != argument.place);
-                if frontier.len() == before {
+                if crate::engine::custody::remove_frontier_entries_for_place(
+                    frontier,
+                    argument.place,
+                    |_| true,
+                ) == 0
+                {
                     return Err(TerminalInterpretError::AffineFrontierMismatch);
                 }
             } else if !crate::engine::custody::consume_projected_affine_complement(

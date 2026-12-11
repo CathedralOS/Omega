@@ -286,6 +286,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         pub(crate) fn contains_key(&self, key: &Key) -> bool;
         pub(crate) fn len(&self) -> usize;
     }
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.0.keys()
     }

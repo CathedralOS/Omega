@@ -192,3 +192,68 @@ public machine prepare_retirement_vacancy(
         false -> VacancyResult { has_vacancy: false, value_kind: 0u64, structural_type: 0u64 }
     }
 }
+
+public data FixedArrayIndexCoverage [copy] {
+    malformed: bool;
+    covered: bool;
+}
+
+machine fixed_array_indices_cover_extent_step(
+    observed_indices: @[u64],
+    entry_count: u64,
+    array_length: u64,
+    entry_index: u64,
+    seen_mask: u64,
+    seen_count: u64
+) -> FixedArrayIndexCoverage
+    requires entry_count <= observed_indices.length
+    requires entry_index <= entry_count
+    requires seen_count <= entry_index
+    requires array_length >= 1u64
+    requires array_length <= 64u64
+    terminates by entry_count - entry_index
+{
+    transition (entry_index >= entry_count) {
+        true -> FixedArrayIndexCoverage { malformed: false, covered: seen_count == array_length },
+        false -> {
+            let element_index: u64 = observed_indices[entry_index];
+            transition (element_index >= array_length) {
+                true -> FixedArrayIndexCoverage { malformed: true, covered: false },
+                false -> {
+                    let bit: u64 = 1u64 << element_index;
+                    let already_seen: bool = (seen_mask & bit) != 0u64;
+                    let next_seen_mask: u64 = seen_mask | bit;
+                    transition (already_seen) {
+                        true ->
+                            fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, entry_index + 1u64, next_seen_mask, seen_count),
+                        false ->
+                            fixed_array_indices_cover_extent_step(
+                                observed_indices,
+                                entry_count,
+                                array_length,
+                                entry_index + 1u64,
+                                next_seen_mask,
+                                seen_count + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the zero-alloc `u64` bitmask coverage fast path in
+// `ArrayInitialization::initialized` for fixed arrays of length <= 64.
+public machine fixed_array_indices_cover_extent(
+    observed_indices: @[u64],
+    entry_count: u64,
+    array_length: u64
+) -> FixedArrayIndexCoverage
+    requires entry_count <= observed_indices.length
+    requires array_length <= 64u64
+{
+    transition (array_length == 0u64) {
+        true -> FixedArrayIndexCoverage { malformed: false, covered: false },
+        false -> fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, 0u64, 0u64, 0u64)
+    }
+}

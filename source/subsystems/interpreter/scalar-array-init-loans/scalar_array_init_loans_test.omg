@@ -323,3 +323,27 @@ machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     assert_true(|f16|::ieee_min_num_f32_bits(neg_one, one) == neg_one);
     assert_true(|f16|::ieee_max_num_f32_bits(neg_one, one) == one);
 }
+
+machine test_fixed_array_index_bitmask_coverage()
+    satisfies ScalarArrayInitLoansTests::run
+    crashes? Trap
+{
+    // Out-of-order with duplicates covers all 4 elements.
+    let full_with_dups: [u64; 6] = [2u64, 0u64, 3u64, 2u64, 1u64, 0u64];
+    let full_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@full_with_dups[..], 6u64, 4u64);
+    assert_true(!full_result.malformed && full_result.covered);
+
+    // Missing element index 1 is not covered.
+    let missing_one: [u64; 4] = [0u64, 2u64, 3u64, 2u64];
+    let missing_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@missing_one[..], 4u64, 4u64);
+    assert_true(!missing_result.malformed && !missing_result.covered);
+
+    // Index equal to array_length is malformed.
+    let out_of_bounds: [u64; 3] = [0u64, 4u64, 1u64];
+    let oob_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@out_of_bounds[..], 3u64, 4u64);
+    assert_true(oob_result.malformed && !oob_result.covered);
+
+    // Zero-length array is never covered by element rows.
+    let empty_result: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@full_with_dups[..], 0u64, 0u64);
+    assert_true(!empty_result.malformed && !empty_result.covered);
+}

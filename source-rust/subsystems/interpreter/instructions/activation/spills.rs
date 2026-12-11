@@ -84,7 +84,9 @@ impl ScalarSpills {
                 }
             }
             if live.len() > 1 {
-                live.sort_unstable();
+                if !live.is_sorted() {
+                    live.sort_unstable();
+                }
                 live.dedup();
             }
             for &id in &live {
