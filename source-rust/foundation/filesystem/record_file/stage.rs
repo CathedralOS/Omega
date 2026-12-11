@@ -54,46 +54,61 @@ pub(super) fn prepare(
     permissions: Option<Permissions>,
 ) -> Result<PendingCapabilityRecord, RecordFileError> {
     enforce_byte_limit(bytes.len(), limits)?;
-    let mut stage = create_exclusive_capability_stage(&root.directory, &root.display_path)?;
-    io_at(stage.file.write_all(bytes), &stage.display_path)?;
+    let mut staged_record = create_exclusive_capability_stage(&root.directory, &root.display_path)?;
+    io_at(
+        staged_record.file.write_all(bytes),
+        &staged_record.display_path,
+    )?;
     if let Some(permissions) = permissions {
-        io_at(stage.file.set_permissions(permissions), &stage.display_path)?;
+        io_at(
+            staged_record.file.set_permissions(permissions),
+            &staged_record.display_path,
+        )?;
     }
-    io_at(stage.file.sync_all(), &stage.display_path)?;
-    replay_exact(&mut stage.file, &stage.display_path, bytes, limits)?;
-    root.verify_regular(&stage.file_name, &stage.file)?;
-    Ok(stage)
+    io_at(staged_record.file.sync_all(), &staged_record.display_path)?;
+    replay_exact(
+        &mut staged_record.file,
+        &staged_record.display_path,
+        bytes,
+        limits,
+    )?;
+    root.verify_regular(&staged_record.file_name, &staged_record.file)?;
+    Ok(staged_record)
 }
 
 pub(super) fn replace(
     root: &RecordFileRoot,
-    mut stage: PendingCapabilityRecord,
-    file_name: &OsStr,
+    mut staged_record: PendingCapabilityRecord,
+    destination_file_name: &OsStr,
     display_path: &Path,
     bytes: &[u8],
     limits: RecordFileLimits,
 ) -> Result<(), RecordFileError> {
-    stage
+    staged_record
         .directory
-        .rename(&stage.file_name, &root.directory, file_name)
+        .rename(
+            &staged_record.file_name,
+            &root.directory,
+            destination_file_name,
+        )
         .map_err(|error| io_error(display_path, error))?;
-    stage.removed = true;
+    staged_record.removed = true;
 
-    let confirmation = (|| {
-        root.verify_regular(file_name, &stage.file)?;
+    let replacement_verification = (|| {
+        root.verify_regular(destination_file_name, &staged_record.file)?;
         synchronize_directory(&root.directory, &root.display_path)?;
         synchronize_directory(
-            &stage.directory,
-            stage
+            &staged_record.directory,
+            staged_record
                 .display_path
                 .parent()
                 .expect("stage has a parent directory"),
         )?;
-        replay_exact(&mut stage.file, display_path, bytes, limits)?;
-        root.verify_regular(file_name, &stage.file)
+        replay_exact(&mut staged_record.file, display_path, bytes, limits)?;
+        root.verify_regular(destination_file_name, &staged_record.file)
     })();
 
-    confirmation.map_err(unconfirmed_at(display_path))
+    replacement_verification.map_err(unconfirmed_at(display_path))
 }
 
 fn create_exclusive_capability_stage(
