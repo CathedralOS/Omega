@@ -1,3 +1,4 @@
+use boundary_results.omg as br;
 use crash_and_loans.omg as cal;
 use processor_state_and_supplies.omg as pss;
 
@@ -199,4 +200,263 @@ public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
     require_true(|pss|::validate_compiler_evaluation_supplies(bad_scalars) == |pss|::STATE_ERR_SCALAR_MISMATCH);
     require_true(|pss|::validate_component_provider_slot(true, false) == |pss|::STATE_OK);
     require_true(|pss|::validate_component_provider_slot(true, true) == |pss|::STATE_ERR_COMPONENT_CONFLICT);
+}
+
+public machine test_boundary_result_custody_preflight_and_commit()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Boundary crash admission checks site identity, arguments, and crash permission.
+    let valid_crash: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
+        effect_is_boundary_call: true,
+        program_matches: true,
+        machine_matches: true,
+        block_matches: true,
+        boundary_matches: true,
+        scalar_arguments_valid: true,
+        crash_outcome_permitted: true
+    };
+    require_true(|br|::validate_boundary_crash_admission(valid_crash) == |br|::RESULT_OK);
+    let unpermitted_crash: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
+        effect_is_boundary_call: true,
+        program_matches: true,
+        machine_matches: true,
+        block_matches: true,
+        boundary_matches: true,
+        scalar_arguments_valid: true,
+        crash_outcome_permitted: false
+    };
+    require_true(|br|::validate_boundary_crash_admission(unpermitted_crash) == |br|::RESULT_ERR_CRASH_NOT_PERMITTED);
+    let mismatched_crash: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
+        effect_is_boundary_call: true,
+        program_matches: true,
+        machine_matches: false,
+        block_matches: true,
+        boundary_matches: true,
+        scalar_arguments_valid: true,
+        crash_outcome_permitted: true
+    };
+    require_true(|br|::validate_boundary_crash_admission(mismatched_crash) == |br|::RESULT_ERR_MALFORMED);
+
+    // 2. Materialized host custody walk + literal scalar-array detection:
+    // Type 0: PrimitiveScalar
+    // Type 1: FixedArray(literal 4, element=0) -> literal scalar array (custody = true)
+    // Type 2: Opaque (custody = false)
+    // Type 3: Record { scalar, opaque(2) } -> flat/nested without custody (custody = false)
+    // Type 4: Record { scalar, byte_sequence } -> field requires custody (custody = true)
+    // Type 5: ByteSequence(SharedBorrow) (custody = true)
+    // Type 6: Reference(SharedBorrow) (custody = true)
+    let types: [|br|::StructuralTypeEntry; 7] = [
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_PRIMITIVE_SCALAR,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_index: 0u64,
+            literal_array_length: 4u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_OPAQUE,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_RECORD,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 2u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_RECORD,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 2u64,
+            field_count: 2u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_BYTE_SEQUENCE_SHARED_VIEW,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_SHARED_BORROW,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_REFERENCE,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_SHARED_BORROW,
+            field_start_index: 0u64,
+            field_count: 0u64
+        }
+    ];
+    let fields: [|br|::StructuralFieldEntry; 4] = [
+        |br|::StructuralFieldEntry { field_kind: |br|::FIELD_SCALAR, child_type_index: 0u64 },
+        |br|::StructuralFieldEntry { field_kind: |br|::FIELD_STRUCTURAL, child_type_index: 2u64 },
+        |br|::StructuralFieldEntry { field_kind: |br|::FIELD_SCALAR, child_type_index: 0u64 },
+        |br|::StructuralFieldEntry {
+            field_kind: |br|::FIELD_BYTE_SEQUENCE,
+            child_type_index: 0u64
+        }
+    ];
+    mutable pending_stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited_flags: [bool; 8] = [false, false, false, false, false, false, false, false];
+
+    require_true(|br|::is_literal_scalar_array(@types[..], 1u64));
+    require_true(!|br|::is_literal_scalar_array(@types[..], 2u64));
+    require_true(|br|::requires_materialized_host_custody(@types[..], @fields[..], 1u64, @mutable pending_stack[..], @mutable visited_flags[..], 16u64));
+    require_true(!|br|::requires_materialized_host_custody(@types[..], @fields[..], 2u64, @mutable pending_stack[..], @mutable visited_flags[..], 16u64));
+    require_true(!|br|::requires_materialized_host_custody(@types[..], @fields[..], 3u64, @mutable pending_stack[..], @mutable visited_flags[..], 16u64));
+    require_true(|br|::requires_materialized_host_custody(@types[..], @fields[..], 4u64, @mutable pending_stack[..], @mutable visited_flags[..], 16u64));
+
+    // 3. Preflight: checked provenance rejection, byte-sequence view, and provider reference slot.
+    let no_regions: [|br|::ResultReferenceRegionEntry; 1] = [|br|::ResultReferenceRegionEntry { path_is_empty: true, origin_kind: |br|::REGION_ORIGIN_PARAMETER }];
+    let byte_facts: |br|::StructuralResultFacts = |br|::StructuralResultFacts {
+        structural_type_index: 5u64,
+        multiplicity: |br|::MULTIPLICITY_UNRESTRICTED,
+        qualifications_count: 0u64,
+        projected_qualifications_count: 0u64,
+        claims_count: 0u64,
+        place_already_bound: false,
+        place_in_live_affine_frontier: false,
+        byte_sequence_place_already_bound: false,
+        referent_is_scalar_aggregate: false,
+        referent_is_zeroed_modulo_references: false,
+        aggregate_supports_host_result: false,
+        declared_result_lifetimes_valid: false,
+        has_single_provider_borrowed_result_slot: false
+    };
+    require_true(|br|::preflight_boundary_result(
+        true,
+        |br|::OPERATION_RESULT_STRUCTURAL,
+        @types[..],
+        @fields[..],
+        @no_regions[..],
+        0u64,
+        byte_facts,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    ) == |br|::RESULT_ERR_CHECKED_PROVENANCE_REJECTED);
+    require_true(|br|::preflight_boundary_result(
+        false,
+        |br|::OPERATION_RESULT_STRUCTURAL,
+        @types[..],
+        @fields[..],
+        @no_regions[..],
+        0u64,
+        byte_facts,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    ) == |br|::RESULT_OK);
+
+    let provider_ref_facts: |br|::StructuralResultFacts = |br|::StructuralResultFacts {
+        structural_type_index: 6u64,
+        multiplicity: |br|::MULTIPLICITY_UNRESTRICTED,
+        qualifications_count: 0u64,
+        projected_qualifications_count: 0u64,
+        claims_count: 0u64,
+        place_already_bound: false,
+        place_in_live_affine_frontier: false,
+        byte_sequence_place_already_bound: false,
+        referent_is_scalar_aggregate: true,
+        referent_is_zeroed_modulo_references: false,
+        aggregate_supports_host_result: false,
+        declared_result_lifetimes_valid: false,
+        has_single_provider_borrowed_result_slot: true
+    };
+    require_true(|br|::preflight_boundary_result(
+        false,
+        |br|::OPERATION_RESULT_STRUCTURAL,
+        @types[..],
+        @fields[..],
+        @no_regions[..],
+        0u64,
+        provider_ref_facts,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    ) == |br|::RESULT_OK);
+
+    // 4. Commit validation: resident reference requires provider slot; opaque structural rejects materialized custody type.
+    let commit_resident: |br|::BoundaryResultCommitRequest = |br|::BoundaryResultCommitRequest {
+        operation_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        expected_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        effect_result_kind: |br|::EFFECT_RESULT_REFERENCE_RESIDENT,
+        scalar_type_matches_expected: false,
+        scalar_value_type_matches_expected: false,
+        structural_type_matches_expected: true,
+        multiplicity_matches_expected: true,
+        qualifications_match_expected: true,
+        expected_qualifications_empty: true,
+        expected_projected_qualifications_empty: true,
+        returned_structural_type_matches: true,
+        returned_qualifications_match: true,
+        returned_path_is_empty: true
+    };
+    require_true(|br|::validate_commit_host_boundary_result(
+        @types[..],
+        @fields[..],
+        provider_ref_facts,
+        commit_resident,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    ) == |br|::RESULT_OK);
+
+    let commit_opaque_on_custody_record: |br|::BoundaryResultCommitRequest = |br|::BoundaryResultCommitRequest {
+        operation_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        expected_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        effect_result_kind: |br|::EFFECT_RESULT_STRUCTURAL,
+        scalar_type_matches_expected: false,
+        scalar_value_type_matches_expected: false,
+        structural_type_matches_expected: true,
+        multiplicity_matches_expected: true,
+        qualifications_match_expected: true,
+        expected_qualifications_empty: true,
+        expected_projected_qualifications_empty: true,
+        returned_structural_type_matches: true,
+        returned_qualifications_match: true,
+        returned_path_is_empty: true
+    };
+    let custody_record_facts: |br|::StructuralResultFacts = |br|::StructuralResultFacts {
+        structural_type_index: 4u64,
+        multiplicity: |br|::MULTIPLICITY_UNRESTRICTED,
+        qualifications_count: 0u64,
+        projected_qualifications_count: 0u64,
+        claims_count: 0u64,
+        place_already_bound: false,
+        place_in_live_affine_frontier: false,
+        byte_sequence_place_already_bound: false,
+        referent_is_scalar_aggregate: false,
+        referent_is_zeroed_modulo_references: false,
+        aggregate_supports_host_result: true,
+        declared_result_lifetimes_valid: true,
+        has_single_provider_borrowed_result_slot: false
+    };
+    require_true(|br|::validate_commit_host_boundary_result(
+        @types[..],
+        @fields[..],
+        custody_record_facts,
+        commit_opaque_on_custody_record,
+        @mutable pending_stack[..],
+        @mutable visited_flags[..],
+        16u64
+    ) == |br|::RESULT_ERR_MALFORMED);
 }
