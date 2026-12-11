@@ -5989,10 +5989,19 @@ public machine lower_field_assign(
             is_sl_idx && fp.next_tok < 4092 -> do_sl_fld_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, is_deref, fp, n_pos, base, ir),
             is_dyn_arr && fp.next_tok < 4092 -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
             is_mut == 1 && is_bits && plan_id > 0 && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
-                let field_ty: u16 = packed_field_type(src, prog, fp);
+                let field_ty: u16 = qualified_field_type(src, prog, fp);
                 do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, field_ty, is_deref, n_pos, base, ir)
             },
-            is_mut == 1 && !is_bits && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
+            is_mut == 1 && !is_bits && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
+                // A path ending at a member uses its declared domains. An
+                // indexed path uses the element type recovered by path resolution.
+                let field_ty: u16 = match fp.next_tok > 0 && |lcor|::tok_kind(ts, fp.next_tok - 1) != |lex|::TOK_RBRACKET && (|lcor|::is_int_type_p(
+                        prog,
+                        fp.type_id
+                    ) || |fir|::strip_domains(prog, fp.type_id) == |fir|::TY_BOOL) {
+                    true -> qualified_field_type(src, prog, fp),
+                    _ -> fp.type_id
+                };
                 do_rhs(
                     src,
                     prog,
@@ -6005,7 +6014,7 @@ public machine lower_field_assign(
                     rec_ty,
                     fp.leaf_slot,
                     fp.byte_off,
-                    fp.type_id,
+                    field_ty,
                     fp.owner_did,
                     fp.member_slot,
                     fidx,
@@ -6013,7 +6022,8 @@ public machine lower_field_assign(
                     n_pos,
                     base,
                     ir
-                ),
+                )
+            },
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
     }
@@ -6069,7 +6079,7 @@ public machine lower_field_assign(
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
         }
     }
-    machine packed_field_type(
+    machine qualified_field_type(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         fp: |lcor|::FieldPathResult
