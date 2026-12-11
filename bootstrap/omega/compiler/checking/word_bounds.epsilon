@@ -431,10 +431,22 @@ machine OmegaScalarCompiler::prove_signed_range(
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::MatchExpr -> return self.match_meets_bound(source, state_index, before,
                 self.parser.expressions[expression], OmegaMatchBound::Signed(has_min, minimum, has_max, maximum))
+            OmegaCheckedValueKind::JoinedMatchValue -> return self.joined_match_meets_bound(source, state_index,
+                self.value_payloads[expression], OmegaMatchBound::Signed(has_min, minimum, has_max, maximum))
+            OmegaCheckedValueKind::SignedNegation -> signed_neg(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::Call -> return self.result_signed_bound_satisfies(self.value_payloads[expression], has_min, minimum, has_max, maximum)
             OmegaCheckedValueKind::ExactSignedArithmetic -> arith(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
+        }
+    }
+    // For checked exact `-inner`, `-inner >= min` iff `inner <= -min` and `-inner <= max` iff `inner >= -max`.
+    machine signed_neg(inner: i32) {
+        transition has_min == 1 {
+            true -> return (minimum >= -2147483647) &&
+                (self.prove_signed_range(source, state_index, before, inner, 0, 0, 1, 0 - minimum, guard, truth) == 1)
+            _ -> return (maximum >= -2147483647) &&
+                (self.prove_signed_range(source, state_index, before, inner, 1, 0 - maximum, 0, 0, guard, truth) == 1)
         }
     }
     machine lit() {
@@ -1158,5 +1170,65 @@ machine OmegaScalarCompiler::prove_subword_product_fits(
             true -> return 1
             _ -> return self.prove_bound(source, state_index, before, left, 0, ceiling / upper, guard, truth)
         }
+    }
+}
+
+// Prove `operand > MIN(expected)` so unary `-operand` cannot overflow in `expected`.
+machine OmegaScalarCompiler::prove_signed_negate_safe(
+    @mutable self, source: @[u8], state_index: i32, before: i32, operand: i32, expected: i32
+) -> i32 {
+    transition expected {
+        9 -> return self.prove_signed_range(source, state_index, before, operand, 1, -127, 0, 0,
+            self.value_guard.condition, self.value_guard.truth)
+        17 -> return self.prove_signed_range(source, state_index, before, operand, 1, -32767, 0, 0,
+            self.value_guard.condition, self.value_guard.truth)
+        33 -> return self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
+            self.value_guard.condition, self.value_guard.truth)
+        65 -> return (self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
+            self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.place_not_i64_min(state_index, before, operand) == 1)
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::place_not_i64_min(
+    @mutable self, state_index: i32, before: i32, expression: i32
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> direct(expression)
+        _ -> return 0
+    }
+    machine direct(expr: i32) {
+        let root: i32 = self.place_roots[expr];
+        let off: i32 = self.place_offsets[expr];
+        transition (root >= 0) && (off >= 0) && (self.place_extent[expr] == 8) &&
+            ((self.guard_implies(OmegaGuardGoal::PlaceNotSignedMin(root, off),
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+             (self.statement_arm_goal(state_index, before, root, off,
+                self.place_fields[expr], self.place_types[expr],
+                OmegaGuardGoal::PlaceNotSignedMin(root, off)) == 1)) {
+            true -> return 1
+            _ -> snapshot(self.immutable_value_source(expr))
+        }
+    }
+    machine snapshot(origin: i32) {
+        transition (origin != expression) && (self.value_states[origin] == state_index) {
+            true -> snap_kind(origin)
+            _ -> return 0
+        }
+    }
+    machine snap_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> snap_place(origin, self.value_befores[origin])
+            _ -> return 0
+        }
+    }
+    machine snap_place(origin: i32, origin_before: i32) {
+        let root: i32 = self.place_roots[origin];
+        let off: i32 = self.place_offsets[origin];
+        return (root >= 0) && (off >= 0) && (self.place_extent[origin] == 8) &&
+            (self.statement_arm_goal(state_index, origin_before, root, off,
+                self.place_fields[origin], self.place_types[origin],
+                OmegaGuardGoal::PlaceNotSignedMin(root, off)) == 1);
     }
 }
