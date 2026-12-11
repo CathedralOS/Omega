@@ -1,0 +1,233 @@
+public data TypeReferenceKind [copy] {
+    case Reference;
+    case Constrained;
+    case FixedArray;
+    case Slice;
+    case Generic;
+    case ConstExpression;
+    case Callable;
+    case Named;
+    case Unit;
+    case AliasUse;
+}
+
+public data FixedArrayLengthKind [copy] {
+    case Literal;
+    case Expression;
+    case ConstParameter;
+    case ConstCall;
+}
+
+public data TypeConstraintKind [copy] {
+    case Named;
+    case ArithmeticDomain;
+    case Domain;
+}
+
+public data OpeningSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data TypeReferenceRecord [copy] {
+    kind: TypeReferenceKind;
+    child_index: u64;
+    symbol: u64;
+    supplied_operand_owner: u64;
+    lexical_owner: u64;
+    argument_count: u64;
+    lifetime_argument_count: u64;
+    opening_start: u64;
+    opening_count: u64;
+}
+
+public data SuppliedOperandOwnerRow [copy] {
+    reference_index: u64;
+    owner: u64;
+    lexical_owner: u64;
+}
+
+public machine empty_opening_span(
+) -> OpeningSpan {
+    OpeningSpan { start: 0u64, count: 0u64 }
+}
+
+public machine generic_opens_bare_package(
+    record: TypeReferenceRecord
+) -> bool {
+    match record.kind {
+        TypeReferenceKind::Generic -> {
+            record.opening_count > 0u64 && record.argument_count == 0u64 && record.lifetime_argument_count == 0u64
+        },
+        _ -> false
+    }
+}
+
+public machine lowered_node_kind(
+    record: TypeReferenceRecord
+) -> TypeReferenceKind {
+    match generic_opens_bare_package(record) {
+        true -> TypeReferenceKind::Named,
+        false -> record.kind
+    }
+}
+
+public machine span_reservation_is_empty(
+    count: u64
+) -> bool {
+    count == 0u64
+}
+
+public machine needs_supplied_operand_owner_row(
+    owner: u64,
+    lexical_owner: u64
+) -> bool {
+    owner != 0u64 || lexical_owner != 0u64
+}
+
+machine annotation_opening_span_step(
+    records: @[TypeReferenceRecord],
+    current: u64,
+    remaining: u64
+) -> OpeningSpan
+    terminates by remaining
+{
+    match remaining == 0u64 || current >= records.length {
+        true -> empty_opening_span(),
+        false -> {
+            let record: TypeReferenceRecord = records[current];
+            match record.kind {
+                TypeReferenceKind::Generic -> {
+                    OpeningSpan { start: record.opening_start, count: record.opening_count }
+                },
+                TypeReferenceKind::Reference -> {
+                    annotation_opening_span_step(records, record.child_index, remaining - 1u64)
+                },
+                TypeReferenceKind::Constrained -> {
+                    annotation_opening_span_step(records, record.child_index, remaining - 1u64)
+                },
+                TypeReferenceKind::AliasUse -> {
+                    annotation_opening_span_step(records, record.child_index, remaining - 1u64)
+                },
+                _ -> empty_opening_span()
+            }
+        }
+    }
+}
+
+public machine annotation_opening_span(
+    records: @[TypeReferenceRecord],
+    package_opening_count: u64,
+    root: u64
+) -> OpeningSpan {
+    match package_opening_count == 0u64 || root >= records.length {
+        true -> empty_opening_span(),
+        false -> annotation_opening_span_step(records, root, records.length)
+    }
+}
+
+machine operand_lexical_owner_step(
+    records: @[TypeReferenceRecord],
+    current: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 || current >= records.length {
+        true -> 0u64,
+        false -> {
+            let record: TypeReferenceRecord = records[current];
+            match record.kind {
+                TypeReferenceKind::ConstExpression -> record.lexical_owner,
+                TypeReferenceKind::AliasUse -> {
+                    operand_lexical_owner_step(records, record.child_index, remaining - 1u64)
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+public machine operand_lexical_owner_for_tree(
+    records: @[TypeReferenceRecord],
+    root: u64
+) -> u64 {
+    match root >= records.length {
+        true -> 0u64,
+        false -> operand_lexical_owner_step(records, root, records.length)
+    }
+}
+
+machine lower_bound_owner_step(
+    rows: @[SuppliedOperandOwnerRow],
+    target_reference: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires lo <= hi && hi <= rows.length
+    ensures result <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true -> {
+                    match rows[mid].reference_index < target_reference {
+                        true -> {
+                            lower_bound_owner_step(rows, target_reference, mid + 1u64, hi, remaining - 1u64)
+                        },
+                        false -> {
+                            lower_bound_owner_step(rows, target_reference, lo, mid, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_supplied_operand_owner(
+    rows: @[SuppliedOperandOwnerRow],
+    target_reference: u64
+) -> u64 {
+    match target_reference == 0u64 || rows.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = lower_bound_owner_step(rows, target_reference, 0u64, rows.length, rows.length);
+            match slot < rows.length {
+                false -> 0u64,
+                true -> {
+                    match rows[slot].reference_index == target_reference {
+                        true -> rows[slot].owner,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_operand_lexical_owner(
+    rows: @[SuppliedOperandOwnerRow],
+    target_reference: u64
+) -> u64 {
+    match target_reference == 0u64 || rows.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = lower_bound_owner_step(rows, target_reference, 0u64, rows.length, rows.length);
+            match slot < rows.length {
+                false -> 0u64,
+                true -> {
+                    match rows[slot].reference_index == target_reference {
+                        true -> rows[slot].lexical_owner,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}

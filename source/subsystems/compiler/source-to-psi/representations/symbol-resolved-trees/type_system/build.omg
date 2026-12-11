@@ -1,0 +1,8 @@
+use type_system_test.omg as tstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_type_system" };
+    _ = builder.tests.group::<|tstest|::TypeSystemTests::run>();
+}
