@@ -1,0 +1,91 @@
+use main.omg as app;
+use {dungeon_core}/configuration/configuration.omg;
+
+public trait HeadlessTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+const SPAWN_X: i32 = 128;
+const MOVED_X: i32 = 144;
+const PLAYER_Y: i32 = 112;
+const PLAYER_ROW: u64 = (PLAYER_Y as u64) + (|configuration|::HUD_HEIGHT as u64);
+const PLAYER_ROW_START: u64 = PLAYER_ROW * (|configuration|::FRAME_WIDTH as u64);
+const SPAWN_PIXEL: u64 = PLAYER_ROW_START + (SPAWN_X as u64);
+const MOVED_PIXEL: u64 = PLAYER_ROW_START + (MOVED_X as u64);
+const HERO_COLOR: i32 = 9297344;
+const LIGHT_FLOOR_COLOR: i32 = 2242608;
+const DARK_FLOOR_COLOR: i32 = 1979180;
+
+public machine test_east_input_moves_rendered_hero()
+    satisfies HeadlessTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable state: |app|::Main;
+    let ready: bool = |app|::prepare(@mutable state);
+    require_true(ready);
+
+    |app|::render_frame(@mutable state);
+    require_true(state.cursor == |configuration|::FRAME_PIXELS);
+    require_true(state.pixels[0] == 1119769);
+    require_true(state.pixels[SPAWN_PIXEL] == HERO_COLOR);
+    require_true(state.pixels[MOVED_PIXEL] == DARK_FLOOR_COLOR);
+
+    hold_east(@mutable state, 8);
+    require_true(state.game.actors.items[0].position.x == MOVED_X);
+    require_true(state.game.actors.items[0].position.y == PLAYER_Y);
+    require_true(state.game.actors.items[0].facing == 1);
+
+    |app|::update_controls(@mutable state, false, false, false, false, false);
+    |app|::tick_game(@mutable state);
+    require_true(state.game.actors.items[0].position.x == MOVED_X);
+    require_true(state.game.actors.items[0].position.y == PLAYER_Y);
+
+    |app|::render_frame(@mutable state);
+    require_true(state.cursor == |configuration|::FRAME_PIXELS);
+    require_true(state.pixels[0] == 1119769);
+    require_true(state.pixels[SPAWN_PIXEL] == LIGHT_FLOOR_COLOR);
+    require_true(state.pixels[MOVED_PIXEL] == HERO_COLOR);
+}
+
+machine hold_east(
+    state: @mutable |app|::Main,
+    ticks: u32
+)
+    terminates by ticks -> Nat::Descending
+{
+    transition ticks > 0 {
+        true -> step(state, ticks),
+        _ -> done()
+    }
+    machine step(
+        state: @mutable |app|::Main,
+        ticks: u32
+    )
+        requires ticks > 0
+    {
+        |app|::update_controls(state, false, true, false, false, false);
+        |app|::tick_game(state);
+        transition {
+            _ -> hold_east(state, ticks - 1)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
