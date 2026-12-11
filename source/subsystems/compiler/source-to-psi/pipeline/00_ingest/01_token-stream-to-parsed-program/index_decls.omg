@@ -4616,6 +4616,9 @@ public machine scan_trait_op(
     }
 }
 
+// Temporary field-layout bit folded across all members alongside the physical layout flags.
+const FIELD_LAYOUT_FIXED: u8 = 4;
+
 // Standalone acyclic helper for laying out one record/variant field (keeps layout loops 2-state).
 machine layout_one_field(
     src: @[u8],
@@ -4629,9 +4632,20 @@ machine layout_one_field(
     terminates?
 {
     let m: |ptab|::Member = prog.members[slot];
-    let fty: u16 = |ilay|::resolve_field_tid(src, prog, m.type_start, m.type_len, did);
+    mutable wrappers: |icor|::FieldWrapStack;
+    let fty: u16 = |ilay|::resolve_indexed_field(src, prog, m.type_start, m.type_len, did, @mutable wrappers);
     transition fty > 0 && (fty as u64) < |arena|::MAX_TYPES && cur_off <= 4000000 {
-        true -> place_f(prog, slot, fty, cur_off, max_al),
+        true -> {
+            mutable field: |icor|::FieldLayoutStep = place_f(prog, slot, fty, cur_off, max_al);
+            match wrappers.fixed_layout || (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0 {
+                true -> {
+                    field.layout_flags = field.layout_flags | FIELD_LAYOUT_FIXED;
+                },
+                _ -> {
+                }
+            };
+            field
+        },
         _ -> fail_f(prog, m.type_start)
     }
     machine fail_f(
@@ -5086,7 +5100,8 @@ public machine layout_one_data(
     terminates?
 {
     let d: |ptab|::Decl = prog.decls[did];
-    let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
+    prog.fixed_data_layout[did] = false;
+    let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID | FIELD_LAYOUT_FIXED;
     let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0) || |icor|::has_stub_members(prog, d);
     transition {
         d.mono_origin_decl > 0 || is_stub_data -> true,
@@ -5244,6 +5259,7 @@ public machine layout_one_data(
                 align: max_al
             }
         );
+        prog.fixed_data_layout[did] = tid > 0 && (acc_lfl & FIELD_LAYOUT_FIXED) != 0;
         tid > 0
     }
 }

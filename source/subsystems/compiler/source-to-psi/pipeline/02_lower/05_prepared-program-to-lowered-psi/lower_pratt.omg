@@ -3594,13 +3594,14 @@ machine layout_geometry(
         _ -> ty
     };
     let nominal: bool = rt.ok && |psi|::is_data_type(layout_subject);
-    let refreshed: bool = match nominal {
-        true -> |ldin|::refresh_data_layout_with_prov(src, prog, prov, |psi|::data_decl_id(layout_subject)),
+    let did: u64 = |psi|::data_decl_id(layout_subject);
+    let layout_ready: bool = match nominal && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> prog.fixed_data_layout[did] || |ldin|::refresh_data_layout_with_prov(src, prog, prov, did),
         _ -> false
     };
     let array: bool = ty == |psi|::TY_ARRAY;
     transition {
-        !rt.ok || (require_selected_layout && nominal && !refreshed) || |psi|::is_erased_type(prog, rt.type_id) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
+        !rt.ok || (require_selected_layout && nominal && !layout_ready) || |psi|::is_erased_type(prog, rt.type_id) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
         array && (elem == |psi|::TY_ARRAY || elem == |psi|::TY_NONE || |psi|::is_erased_type(prog, rt.elem_type)) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
         _ -> {
             let qv: u64 = match is_sz {

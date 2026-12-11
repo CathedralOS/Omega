@@ -643,8 +643,22 @@ public machine resolve_field_tid(
     terminates?
 {
     mutable st: |icor|::FieldWrapStack;
+    resolve_indexed_field(src, prog, start, len, max_did, @mutable st)
+}
+
+public machine resolve_indexed_field(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    start: u64,
+    len: u64,
+    max_did: u64,
+    st: @mutable |icor|::FieldWrapStack
+) -> u16
+    terminates?
+{
     st.depth = 0;
-    peel(src, prog, start, len, max_did, @mutable st)
+    st.fixed_layout = true;
+    peel(src, prog, start, len, max_did, st)
 
     machine peel(
         src: @[u8],
@@ -820,9 +834,11 @@ public machine resolve_field_tid(
     {
         let np: |lex|::ParsedInt = |lex|::parse_int_span(src, ns, nl);
         let ce: |icor|::ConstExtentRes = match np.ok {
-            true -> |icor|::ConstExtentRes { ok: true, val: np.val },
+            true -> |icor|::ConstExtentRes { ok: true, fixed: true, val: np.val },
             _ -> |icor|::lookup_const_extent(src, prog, ns, nl)
         };
+        // An extent awaiting selection may have an index-time placeholder of one.
+        st.fixed_layout = st.fixed_layout && ce.fixed;
         let d: u64 = st.depth;
         transition ce.ok && ce.val <= 1048576 {
             true -> do_push_arr(src, prog, es, el, ce.val, d, max_did, st),
@@ -949,12 +965,23 @@ public machine resolve_field_tid(
         start: u64,
         len: u64,
         max_did: u64,
-        st: @|icor|::FieldWrapStack
+        st: @mutable |icor|::FieldWrapStack
     ) -> u16
         terminates?
     {
         let indexed: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
         let bty: u16 = concrete_field_type(src, prog, indexed, start, len);
+        let concrete: bool = match bty > 0 && (bty as u64) < |arena|::MAX_TYPES {
+            true -> {
+                let ty: |ptab|::TypeEntry = prog.types[bty as u64];
+                match (ty.kind == |ptab|::TYK_RECORD || ty.kind == |ptab|::TYK_SUM) && ty.decl_id > 0 && ty.decl_id < |arena|::MAX_DECLS {
+                    true -> prog.fixed_data_layout[ty.decl_id] && ty.byte_size == prog.decls[ty.decl_id].byte_size && ty.align == prog.decls[ty.decl_id].align,
+                    _ -> ty.kind == |ptab|::TYK_PRIM
+                }
+            },
+            _ -> false
+        };
+        st.fixed_layout = st.fixed_layout && concrete;
         transition bty > 0 && st.depth <= 8 {
             true -> unwrap_loop(src, prog, bty, st.depth, max_did, st),
             _ -> 0

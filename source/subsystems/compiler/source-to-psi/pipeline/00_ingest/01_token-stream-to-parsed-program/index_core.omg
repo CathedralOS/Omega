@@ -2418,6 +2418,7 @@ public data ConstTokRes [copy] {
 }
 
 public data ConstExtentRes [copy] {
+    fixed: bool;
     ok: bool;
     val: u64;
 }
@@ -2430,11 +2431,11 @@ public machine lookup_const_extent(
 ) -> ConstExtentRes
     terminates?
 {
-    let cdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CONST, false, ns, nl);
+    let cdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_CONST, false, ns, nl);
     transition {
         cdid > 0 && cdid < |arena|::MAX_DECLS -> read_c(prog, cdid),
         nl >= 3 && ns < 1000000000 && nl < 1000000000 && ns <= src.length && nl <= src.length - ns -> try_call_extent(src, prog, ns, ns + nl),
-        _ -> ConstExtentRes { ok: false, val: 0 }
+        _ -> ConstExtentRes { ok: false, fixed: false, val: 0 }
     }
     machine read_c(
         prog: @|pops|::ProgramArena,
@@ -2444,11 +2445,12 @@ public machine lookup_const_extent(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[cdid];
-        let v: u64 = match d.const_val > 0 {
+        let literal: bool = d.alias_type_len == 0;
+        let v: u64 = match literal || d.const_val > 0 {
             true -> d.const_val,
             _ -> 1
         };
-        ConstExtentRes { ok: true, val: v }
+        ConstExtentRes { ok: true, fixed: literal, val: v }
     }
     machine try_call_extent(
         src: @[u8],
@@ -2462,14 +2464,15 @@ public machine lookup_const_extent(
         let lp: u64 = find_byte_in_span(src, s, end, 40);
         let has_call: bool = lp > s && lp < end && src[end - 1] == 41;
         let mdid: u64 = match has_call {
-            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, s, lp - s),
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_MACHINE, false, s, lp - s),
             _ -> 0
         };
-        ConstExtentRes { ok: mdid > 0, val: 1 }
+        ConstExtentRes { ok: mdid > 0, fixed: false, val: 1 }
     }
 }
 
 public data FieldWrapStack [copy] {
+    fixed_layout: bool; // Every by-value extent on this field was resolved without a provider.
     kind: [u8; 8]; // 1 = array (arg=len), 2 = slice (arg=flags), 3 = borrow (arg=flags)
     arg: [u64; 8];
     depth: u64;
