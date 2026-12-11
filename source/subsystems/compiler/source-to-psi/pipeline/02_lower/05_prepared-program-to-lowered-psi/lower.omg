@@ -8,6 +8,7 @@ use representations/mono_core.omg as mcor;
 use representations/mono_fields.omg as mfld;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
@@ -66,6 +67,126 @@ public machine lifecycle_example(
 }
 
 // --- Span & builtin type helpers ---
+
+// Parameter and result spans can retain the source file of an imported signature.
+machine resolve_signature_type(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    start: u64,
+    len: u64
+) -> |lcor|::ParamTypeInfo
+    terminates?
+{
+    let fast_ty: u16 = |mono|::resolve_fast_builtin(src, start, len);
+    transition fast_ty != |fir|::TY_NONE {
+        true -> |lcor|::ParamTypeInfo { type_id: fast_ty, elem_type: |fir|::TY_NONE, is_mut: 0 },
+        _ -> resolve_owned(src, prog, mono, start, len)
+    }
+    machine resolve_owned(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        start: u64,
+        len: u64
+    ) -> |lcor|::ParamTypeInfo
+        terminates?
+    {
+        let saved_fid: u64 = prog.mods.active_fid;
+        let authored_fid: u64 = |lali|::find_file_id_for_pos(prog, start);
+        let sub: |mcor|::TypeSubst = mono.cur_subst;
+        let depth: u64 = mono.cur_depth;
+        prog.mods.active_fid = match authored_fid > 0 {
+            true -> authored_fid,
+            _ -> saved_fid
+        };
+        let resolved: |lcor|::ParamTypeInfo = |lcor|::resolve_type_subst(src, prog, mono, start, len, @sub, depth);
+        prog.mods.active_fid = saved_fid;
+        resolved
+    }
+}
+
+// An empty array borrow has a descriptor and an element type, but no indexable elements.
+machine empty_shared_array_elem(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    start: u64,
+    len: u64
+) -> u16
+    terminates?
+{
+    transition start <= src.length && len <= src.length - start && len >= 5 {
+        true -> check_span(src, prog, mono, start, start + len),
+        _ -> |fir|::TY_NONE
+    }
+    machine check_span(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let at: u64 = |mcor|::trim_start(src, start, end);
+        let last: u64 = |mcor|::trim_end(src, at, end);
+        transition at < last && last <= src.length && src[at] == 64 {
+            true -> find_array(src, prog, mono, at + 1, last),
+            _ -> |fir|::TY_NONE
+        }
+    }
+    machine find_array(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let lb: u64 = |mcor|::trim_start(src, start, end);
+        transition lb < end && end - lb >= 4 && lb + 1 <= end - 1 && src[lb] == 91 && src[end - 1] == 93 {
+            true -> resolve_elem(src, prog, mono, lb + 1, end - 1),
+            _ -> |fir|::TY_NONE
+        }
+    }
+    machine resolve_elem(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        start: u64,
+        end: u64
+    ) -> u16
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let semi: u64 = |mcor|::find_top_byte(src, start, end, 59);
+        let elem_start: u64 = |mcor|::trim_start(src, start, semi);
+        let sub: |mcor|::TypeSubst = mono.cur_subst;
+        let saved_fid: u64 = prog.mods.active_fid;
+        let authored_fid: u64 = |lali|::find_file_id_for_pos(prog, start);
+        prog.mods.active_fid = match authored_fid > 0 {
+            true -> authored_fid,
+            _ -> saved_fid
+        };
+        let semi_next: u64 = match semi < end {
+            true -> semi + 1,
+            _ -> end
+        };
+        let extent: |mcor|::ConstEvalRes = match elem_start < semi && semi < end && semi_next <= end {
+            true -> |mcor|::eval_const_u64(src, prog, semi_next, end - semi_next, @sub),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        prog.mods.active_fid = saved_fid;
+        transition extent.ok && extent.val == 0 && elem_start < semi && semi < end {
+            true -> resolve_signature_type(src, prog, mono, elem_start, semi - elem_start).type_id,
+            _ -> |fir|::TY_NONE
+        }
+    }
+}
 
 machine seed_params(
     src: @[u8],
@@ -150,13 +271,31 @@ machine seed_params(
         terminates?
     {
         let p: |ptab|::Param = prog.params[slot];
-        let fast_ty: u16 = |mono|::resolve_fast_builtin(src, p.type_start, p.type_len);
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let raw_pti: |lcor|::ParamTypeInfo = match fast_ty != |fir|::TY_NONE {
-            true -> |lcor|::ParamTypeInfo { type_id: fast_ty, elem_type: 0, is_mut: 0 },
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, p.type_start, p.type_len, @cur_s, cur_d)
+        let is_er_p: bool = (prog.param_flags[slot] & |arena|::PARAM_ERASED) != 0;
+        let empty_elem: u16 = match !is_er_p {
+            true -> empty_shared_array_elem(src, prog, mono, p.type_start, p.type_len),
+            _ -> |fir|::TY_NONE
         };
+        transition empty_elem != |fir|::TY_NONE && idx < 254 {
+            true -> push_empty_array_borrow(src, prog, mono, first_p, p_count, idx, p, empty_elem, ir),
+            _ -> resolve_param(src, prog, mono, first_p, p_count, idx, p, is_er_p, ir)
+        }
+    }
+    machine resolve_param(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        first_p: u64,
+        p_count: u64,
+        idx: u64,
+        p: |ptab|::Param,
+        is_er_p: bool,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires idx < |fir|::MAX_INSTS
+        terminates?
+    {
+        let raw_pti: |lcor|::ParamTypeInfo = resolve_signature_type(src, prog, mono, p.type_start, p.type_len);
         let eff_mut: u8 = match raw_pti.is_mut == 1 || is_param_mut_in_src(src, p.name_start) {
             true -> 1,
             _ -> 0
@@ -166,10 +305,51 @@ machine seed_params(
             elem_type: raw_pti.elem_type,
             is_mut: eff_mut
         };
-        let is_er_p: bool = (prog.param_flags[slot] & |arena|::PARAM_ERASED) != 0;
         transition pti.type_id != |fir|::TY_NONE {
             true -> push_p(src, prog, mono, first_p, p_count, idx, p, pti, is_er_p, ir),
             _ -> |fir|::fail_ir_diag(ir, 198, p.type_start)
+        }
+    }
+    machine push_empty_array_borrow(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        first_p: u64,
+        p_count: u64,
+        idx: u64,
+        p: |ptab|::Param,
+        elem: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> bool
+        requires idx < 254
+        terminates?
+    {
+        let pid: u64 = |llfp|::push_named_place_typed(
+            src,
+            prog,
+            ir,
+            |fir|::Place {
+                kind: |fir|::PLACE_PARAM,
+                mutable_flag: 0,
+                copy_kind: |arena|::COPY_COPY,
+                lifetime_origin: (idx + 1) as u8,
+                type_id: |fir|::TY_BORROW,
+                elem_type: elem,
+                name_start: p.name_start,
+                name_len: p.name_len,
+                byte_offset: 0,
+                check_slot: 0,
+                field_count: 1
+            },
+            p.name_start
+        );
+        transition pid > 0 && pid < |fir|::MAX_PLACES {
+            true -> {
+                ir.places[pid].field_count = 0;
+                ir.borrowed_array_params[pid] = true;
+                walk(src, prog, mono, first_p, p_count, idx + 1, ir)
+            },
+            _ -> false
         }
     }
     machine push_p(
@@ -796,12 +976,35 @@ machine lower_machine_core(
     terminates?
 {
     |fir|::reset_flat_ir(ir);
-    mono.cur_subst = subst;
+    let stored: |mcor|::TypeSubst = match subst.template_decl == 0 && decl_id > 0 && decl_id <= prog.decl_count && decl_id < |arena|::MAX_DECLS {
+        true -> stored_machine_subst(prog, mono, decl_id),
+        _ -> |mono|::empty_subst()
+    };
+    mono.cur_subst = match stored.template_decl > 0 {
+        true -> stored,
+        _ -> subst
+    };
     mono.cur_depth = depth;
     |llfp|::ensure_data_field_qual_types(src, prog);
     transition decl_id > 0 && decl_id <= prog.decl_count && decl_id < |arena|::MAX_DECLS {
         true -> check_decl(src, prog, mono, prov, decl_id, ts, ir),
         _ -> |fir|::fail_ir_diag(ir, 190, 0)
+    }
+
+    machine stored_machine_subst(
+        prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
+        did: u64
+    ) -> |mcor|::TypeSubst
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let decl: |ptab|::Decl = prog.decls[did];
+        let stored: |mcor|::TypeSubst = |mono|::load_subst(mono, decl.mono_id);
+        match decl.mono_origin_decl > 0 && stored.template_decl == decl.mono_origin_decl {
+            true -> stored,
+            _ -> |mono|::empty_subst()
+        }
     }
 
     machine check_decl(
@@ -817,20 +1020,15 @@ machine lower_machine_core(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[decl_id];
-        prog.mods.active_fid = d.file_id;
-        let fast_rty: u16 = |mono|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len);
-        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-        let cur_d: u64 = mono.cur_depth;
-        let ret_pti: |lcor|::ParamTypeInfo = match fast_rty != |fir|::TY_NONE {
-            true -> |lcor|::ParamTypeInfo { type_id: fast_rty, elem_type: |fir|::TY_NONE, is_mut: 0 },
-            _ -> |lcor|::resolve_type_subst(src, prog, mono, d.ret_type_start, d.ret_type_len, @cur_s, cur_d)
-        };
+        let saved_fid: u64 = prog.mods.active_fid;
+        prog.mods.active_fid = |lali|::effective_decl_fid(prog, decl_id, saved_fid);
+        let ret_pti: |lcor|::ParamTypeInfo = resolve_signature_type(src, prog, mono, d.ret_type_start, d.ret_type_len);
         let rty: u16 = ret_pti.type_id;
         let ok: bool = match d.kind == |arena|::DECL_MACHINE && rty != |fir|::TY_NONE && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
             true -> setup(src, prog, mono, prov, decl_id, d, rty, ret_pti.elem_type, ts, ir),
             _ -> |fir|::fail_ir_diag(ir, 191, d.name_start)
         };
-        prog.mods.active_fid = 0;
+        prog.mods.active_fid = saved_fid;
         ok
     }
 

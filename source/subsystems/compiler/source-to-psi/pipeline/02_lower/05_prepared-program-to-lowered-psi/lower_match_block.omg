@@ -10,6 +10,7 @@ use representations/mono_fields.omg as mfld;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
@@ -7089,9 +7090,10 @@ public machine lower_sum_init(
 {
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let is_q: bool = i < 4087 && |ldin|::is_qual_ident_prefix(ts, i);
-    let cur_fid: u64 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS {
-        true -> prog.decls[ir.decl_id].file_id,
-        _ -> prog.mods.active_fid
+    let authored_fid: u64 = |lali|::find_file_id_for_pos(prog, pos);
+    let cur_fid: u64 = match authored_fid > 0 {
+        true -> authored_fid,
+        _ -> |lali|::effective_decl_fid(prog, ir.decl_id, prog.mods.active_fid)
     };
     let named_did: u64 = match is_q && i < 4087 {
         true ->
@@ -7105,7 +7107,7 @@ public machine lower_sum_init(
                 |lcor|::tok_len(ts, i + 4),
                 |arena|::DECL_DATA
             ),
-        _ -> |lcor|::lookup_data_decl(src, prog, pos, |lcor|::tok_len(ts, i))
+        _ -> |lali|::lookup_data_or_alias_unqual(src, prog, cur_fid, pos, |lcor|::tok_len(ts, i))
     };
     let head_i: u64 = match is_q && i < 4087 {
         true -> i + 4,
