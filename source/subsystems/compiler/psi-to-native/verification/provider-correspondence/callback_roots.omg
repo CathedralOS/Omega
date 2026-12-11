@@ -78,7 +78,7 @@ machine find_helper_app_iter(
     first_idx: u64
 ) -> FindOneOutcome
     requires idx <= applications.length
-    terminates?
+    terminates by applications.length - idx
 {
     transition (idx >= applications.length) {
         true -> FindOneOutcome { found_count: found_count, first_idx: first_idx },
@@ -106,7 +106,7 @@ machine find_helper_body_iter(
     first_idx: u64
 ) -> FindOneOutcome
     requires idx <= machines.length
-    terminates?
+    terminates by machines.length - idx
 {
     transition (idx >= machines.length) {
         true -> FindOneOutcome { found_count: found_count, first_idx: first_idx },
@@ -137,9 +137,7 @@ machine resolve_one_helper(
     machine_id: u32,
     operation_id: u32,
     ordinal: u32
-) -> SingleHelperOutcome
-    terminates?
-{
+) -> SingleHelperOutcome {
     let app_res: FindOneOutcome = find_helper_app_iter(applications, machine_id, operation_id, ordinal, 0u64, 0u64, 0u64);
     transition (app_res.found_count != 1u64 || app_res.first_idx >= applications.length) {
         true -> SingleHelperOutcome { status: CBROOT_ERR_NO_UNIQUE_HELPER_APP, machine_id: 0u32 },
@@ -170,7 +168,7 @@ machine insert_helper_entry_iter(
     key: InstalledHelperRootsEntry
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -197,7 +195,7 @@ machine sort_helper_entries_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -217,7 +215,7 @@ machine dedup_and_mark_duplicates_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates?
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -254,7 +252,7 @@ machine build_helper_roots_iter(
     out_entries: @mutable [InstalledHelperRootsEntry]
 ) -> u32
     requires idx <= registrations.length && registrations.length <= out_entries.length
-    terminates?
+    terminates by registrations.length - idx
 {
     transition (idx >= registrations.length) {
         true -> CBROOT_OK,
@@ -326,9 +324,7 @@ public machine installed_helper_roots(
     applications: @[|cb|::CallbackApplicationRecord],
     machines: @[|cb|::CallbackMachineRecord],
     out_entries: @mutable [InstalledHelperRootsEntry]
-) -> InstalledHelperRootsOutcome
-    terminates?
-{
+) -> InstalledHelperRootsOutcome {
     transition (registrations.length == 0u64) {
         true -> InstalledHelperRootsOutcome { status: CBROOT_OK, count: 0u64 },
         false -> {
@@ -364,7 +360,7 @@ machine find_prepared_row_iter(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx >= rows.length) {
         true -> 18446744073709551615u64,
@@ -384,7 +380,7 @@ machine count_calling_matches_iter(
     acc: u64
 ) -> u64
     requires idx <= calling_requirements.length && acc <= idx
-    terminates?
+    terminates by calling_requirements.length - idx
 {
     transition (idx >= calling_requirements.length) {
         true -> acc,
@@ -407,9 +403,7 @@ data ForeignEvalOutcome [copy] {
 machine evaluate_registration_foreign(
     usage: CallbackUseRecord,
     prepared_rows: @[PreparedCallbackProviderRow]
-) -> ForeignEvalOutcome
-    terminates?
-{
+) -> ForeignEvalOutcome {
     transition (usage.registration_kind == CBREG_ERROR) {
         true -> ForeignEvalOutcome {
                 has_error: true,
@@ -457,7 +451,7 @@ machine select_callbacks_iter(
     diags_len: u64
 ) -> SelectCallbacksOutcome
     requires idx <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
-    terminates?
+    terminates by uses.length - idx
 {
     transition (idx >= uses.length) {
         true -> {
@@ -631,9 +625,7 @@ public machine select_callback_declarations(
     prepared_rows: @[PreparedCallbackProviderRow],
     out_roots: @mutable [u32],
     out_diags: @mutable [u32]
-) -> SelectCallbacksOutcome
-    terminates?
-{
+) -> SelectCallbacksOutcome {
     transition (uses.length == 0u64) {
         true -> SelectCallbacksOutcome { status: CBROOT_OK, roots_len: 0u64, diagnostics_len: 0u64 },
         false -> {

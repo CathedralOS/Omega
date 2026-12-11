@@ -25,9 +25,7 @@ machine resolve_dep_target(
     rows: @[InstallationRowSpec],
     dep_req: u32,
     owner_plan: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let own_idx: u64 = find_own(rows, dep_req, owner_plan, 0);
     match own_idx < rows.length && own_idx < |reach|::REACH_MAX_ROWS {
         true -> own_idx as u32,
@@ -41,7 +39,7 @@ machine resolve_dep_target(
         i: u64
     ) -> u64
         requires i <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true ->
@@ -63,7 +61,7 @@ machine resolve_dep_target(
     ) -> u32
         requires i <= rs.length
         requires first_idx <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true ->
@@ -94,9 +92,7 @@ public machine resolve_installation_reach(
     fixed_pool: @[u32],
     dep_reqs: @[u32],
     scratch_deps: @mutable [u32]
-) -> |reach|::ReachResult
-    terminates?
-{
+) -> |reach|::ReachResult {
     |reach|::reach_init(ws);
     match rows.length > |reach|::REACH_MAX_ROWS {
         true -> |reach|::ReachResult {
@@ -117,7 +113,7 @@ public machine resolve_installation_reach(
         i: u64
     ) -> |reach|::ReachResult
         requires i <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true -> {
@@ -163,7 +159,7 @@ public machine resolve_installation_reach(
         requires d_start <= U64_MAX - d_len
         requires d_len <= out.length
         requires k <= d_len
-        terminates?
+        terminates by d_len - k
     {
         transition k < d_len {
             true -> {

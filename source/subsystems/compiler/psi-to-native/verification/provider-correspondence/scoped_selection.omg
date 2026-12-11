@@ -11,9 +11,7 @@ public const NOMINEE_EXCEEDS_OR_REPEATS: u8 = 2;
 public machine check_nominees(
     nominees: @[u64],
     matches: @[bool]
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(nominees, matches, 0, 0)
 
     machine walk(
@@ -24,7 +22,7 @@ public machine check_nominees(
     ) -> u8
         requires pos <= ms.length
         requires ni <= noms.length
-        terminates?
+        terminates by ms.length - pos
     {
         transition pos < ms.length {
             true -> {

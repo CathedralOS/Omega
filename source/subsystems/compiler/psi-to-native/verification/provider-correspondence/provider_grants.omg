@@ -29,9 +29,7 @@ machine cmp_plan_key(
     p: SelectedPlanKey,
     type_id: u32,
     app_id: u32
-) -> i8
-    terminates?
-{
+) -> i8 {
     match p.provider_type_id < type_id {
         true -> -1i8,
         _ ->
@@ -55,13 +53,11 @@ public machine lookup_plan_range(
     plans: @[SelectedPlanKey],
     type_id: u32,
     app_id: u32
-) -> PlanRange
-    terminates?
-{
-    let first: u64 = lower_bound(plans, type_id, app_id, 0, plans.length);
+) -> PlanRange {
+    let first: u64 = lower_bound(plans, type_id, app_id, 0, plans.length, plans.length);
     match first <= plans.length {
         true -> {
-            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length);
+            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length, plans.length);
             PlanRange { start: first, end: last }
         },
         _ -> PlanRange { start: 0, end: 0 }
@@ -72,18 +68,19 @@ public machine lookup_plan_range(
         tid: u32,
         aid: u32,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= ps.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2;
                 match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
-                    true -> lower_bound(ps, tid, aid, mid + 1, hi),
-                    _ -> lower_bound(ps, tid, aid, lo, mid)
+                    true -> lower_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
+                    _ -> lower_bound(ps, tid, aid, lo, mid, remaining - 1)
                 }
             },
             _ -> lo
@@ -95,18 +92,19 @@ public machine lookup_plan_range(
         tid: u32,
         aid: u32,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= ps.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2;
                 match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
-                    true -> upper_bound(ps, tid, aid, mid + 1, hi),
-                    _ -> upper_bound(ps, tid, aid, lo, mid)
+                    true -> upper_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
+                    _ -> upper_bound(ps, tid, aid, lo, mid, remaining - 1)
                 }
             },
             _ -> lo
@@ -123,9 +121,7 @@ public machine match_provider_grant(
     target_matches: bool,
     subject_has_pkg: bool,
     subject_pkg_id: u32
-) -> GrantMatchResult
-    terminates?
-{
+) -> GrantMatchResult {
     let primary_app: u32 = match has_app {
         true -> app_id,
         _ -> 0u32

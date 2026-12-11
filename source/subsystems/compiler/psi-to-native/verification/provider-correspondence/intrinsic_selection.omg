@@ -59,7 +59,7 @@ machine verify_intrinsic_provenance_iter(
     idx: u64
 ) -> u32
     requires idx <= plans.length && plans.length == provenance.length
-    terminates?
+    terminates by plans.length - idx
 {
     transition (idx >= plans.length) {
         true -> ISEL_OK,
@@ -88,7 +88,7 @@ machine find_intrinsic_row_iter(
     matched_idx: u64
 ) -> MatchIntrinsicOutcome
     requires idx <= rows.length && match_count <= idx
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx >= rows.length) {
         true -> MatchIntrinsicOutcome { match_count: match_count, matched_idx: matched_idx },
@@ -112,7 +112,7 @@ machine find_unique_boundary_iter(
     first_idx: u64
 ) -> MatchIntrinsicOutcome
     requires idx <= boundaries.length
-    terminates?
+    terminates by boundaries.length - idx
 {
     transition (idx >= boundaries.length) {
         true -> MatchIntrinsicOutcome { match_count: found_count, matched_idx: first_idx },
@@ -141,7 +141,7 @@ machine visit_demanded_iter(
     diags_len: u64
 ) -> VisitIntrinsicsOutcome
     requires idx <= demanded.length && visits_len <= out_visits.length && diags_len <= out_diags.length
-    terminates?
+    terminates by demanded.length - idx
 {
     transition (idx >= demanded.length) {
         true -> {
@@ -266,9 +266,7 @@ public machine visit_selected_intrinsics(
     boundaries: @[TerminalBoundaryDeclaration],
     out_visits: @mutable [MatchedIntrinsicVisit],
     out_diags: @mutable [u32]
-) -> VisitIntrinsicsOutcome
-    terminates?
-{
+) -> VisitIntrinsicsOutcome {
     transition (plans.length != provenance.length) {
         true -> VisitIntrinsicsOutcome {
                 status: ISEL_ERR_MISALIGNED_PROVENANCE,

@@ -13,15 +13,13 @@ public trait DirectBoundariesTests {
     machine run(
         bufs: @mutable DirectBoundariesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data DirectBoundariesTestFn = machine(bufs: @mutable DirectBoundariesTestBufs) crashes? Trap terminates?;
+public data DirectBoundariesTestFn = machine(bufs: @mutable DirectBoundariesTestBufs) crashes? Trap;
 
 public machine with_direct_boundaries_bufs<const Test: DirectBoundariesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: DirectBoundariesTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ machine test_direct_binding_source_refuses_compiler_operations(
 )
     satisfies DirectBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_PROVIDER) == |bnd|::SOURCE_PROVIDER);
     require_true(|bnd|::direct_binding_source_from_execution(|sch|::EXEC_HOSTED_PRIMITIVE) == |bnd|::SOURCE_COMPILER_CATALOG);
@@ -63,7 +60,6 @@ machine test_scoped_selection_nominees_and_receipt_custody(
 )
     satisfies DirectBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let matches: [bool; 4] = [false, true, false, true];
     let ok_nom: [u64; 2] = [1u64, 3u64];
@@ -165,7 +161,6 @@ machine test_compiler_primitive_schemas(
 )
     satisfies DirectBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let services: [|sch|::ServiceDeclInput; 2] = [
         |sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 },
@@ -338,7 +333,6 @@ machine test_direct_leaf_custody_binding_and_plain_execution(
 )
     satisfies DirectBoundariesTests::run
     crashes? Trap
-    terminates?
 {
     let services: [|sch|::ServiceDeclInput; 1] = [|sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 }];
     let param_types: [u64; 1] = [601u64];

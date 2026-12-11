@@ -38,15 +38,13 @@ public trait CorrespondenceModulesTests {
     machine run(
         bufs: @mutable CorrespondenceModulesBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CorrespondenceModulesTestFn = machine(bufs: @mutable CorrespondenceModulesBufs) crashes? Trap terminates?;
+public data CorrespondenceModulesTestFn = machine(bufs: @mutable CorrespondenceModulesBufs) crashes? Trap;
 
 public machine with_correspondence_modules_bufs<const Test: CorrespondenceModulesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CorrespondenceModulesBufs;
     Test(@mutable bufs);
@@ -73,7 +71,6 @@ public machine test_sealed_and_numeric_external_execution(
 )
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.out_cb_roots[0u64] = 0u32;
 
@@ -124,7 +121,6 @@ public machine test_boundary_application_selection_and_bodies(
 )
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
-    terminates?
 {
     let plan0: |ep|::PlanSummary = |ep|::PlanSummary {
         plan_digest: 1111u64,
@@ -301,7 +297,6 @@ public machine test_callbacks_and_callback_roots(
 )
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
-    terminates?
 {
     let id1: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
         callable_id: 10u32,
@@ -474,7 +469,6 @@ public machine test_visit_selected_intrinsics(
 )
     satisfies CorrespondenceModulesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.plans[0u64] = |ep|::PlanSummary {
         plan_digest: 3333u64,

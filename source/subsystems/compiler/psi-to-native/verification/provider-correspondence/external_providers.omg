@@ -225,7 +225,7 @@ machine find_numeric_iter(
     first_idx: u64
 ) -> ExternalSelectionOutcome
     requires idx <= providers.length
-    terminates?
+    terminates by providers.length - idx
 {
     transition (idx >= providers.length) {
         true -> {
@@ -301,9 +301,7 @@ public machine selected_numeric_provider(
     realization_id: u32,
     plan: PlanSummary,
     row: PlanRowSummary
-) -> ExternalSelectionOutcome
-    terminates?
-{
+) -> ExternalSelectionOutcome {
     transition (row.binding_kind != BINDING_COMPILER_INTRINSIC) {
         true -> ExternalSelectionOutcome {
                 status: EXT_ERR_NOT_COMPILER_INTRINSIC,
@@ -527,7 +525,7 @@ machine find_sealed_iter(
     first_idx: u64
 ) -> ExternalSelectionOutcome
     requires idx <= providers.length
-    terminates?
+    terminates by providers.length - idx
 {
     transition (idx >= providers.length) {
         true -> {
@@ -598,9 +596,7 @@ public machine selected_sealed_native_provider(
     realization_id: u32,
     plan: PlanSummary,
     row: PlanRowSummary
-) -> ExternalSelectionOutcome
-    terminates?
-{
+) -> ExternalSelectionOutcome {
     transition (row.binding_kind != BINDING_COMPILER_INTRINSIC) {
         true -> ExternalSelectionOutcome {
                 status: EXT_ERR_NOT_COMPILER_INTRINSIC,
