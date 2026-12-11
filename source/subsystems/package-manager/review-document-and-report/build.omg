@@ -1,0 +1,8 @@
+use review_document_and_report_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_review_document_and_report" };
+    _ = builder.tests.group::<|test|::ReviewDocumentAndReportTests::run, |test|::with_doc_bufs>();
+}

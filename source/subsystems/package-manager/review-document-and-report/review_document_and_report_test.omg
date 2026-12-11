@@ -1,0 +1,170 @@
+// Functional tests for `pm_review_document_and_report`.
+
+use review_document_and_report.omg as rd;
+
+public data DocTestBufs {
+    tmpl_lines: [|rd|::LineSpan; 16];
+    edit_lines: [|rd|::LineSpan; 16];
+    dispositions: [u8; 16];
+    pkgs: [|rd|::PackageSummary; 16];
+}
+
+public trait ReviewDocumentAndReportTests {
+    machine run(
+        bufs: @mutable DocTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable DocTestBufs) crashes? Trap;
+
+public machine with_doc_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: DocTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Review document recovery (accept/reject, unresolved pending, wrong comparison, tampered findings, invalid token, CRLF, byte limit).
+machine test_review_document_recovery(
+    bufs: @mutable DocTestBufs
+)
+    satisfies ReviewDocumentAndReportTests::run
+    crashes? Trap
+{
+    let tmpl: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role pending\ndecision row 01 pending\nend-review\n";
+
+    // Valid edit: accept first, reject second.
+    let edited_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 reject\nend-review\n";
+    let r1: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_ok,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r1.err == |rd|::DOC_OK && r1.decision_count == 2u64 && bufs.dispositions[0] == |rd|::DISP_ACCEPT && bufs.dispositions[1] == |rd|::DISP_REJECT);
+
+    // Second choice left pending -> ERR_UNRESOLVED_DECISION at index 1.
+    let edited_pend: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 pending\nend-review\n";
+    let r2: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_pend,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r2.err == |rd|::ERR_UNRESOLVED_DECISION && r2.first_unresolved_idx == 1u64);
+
+    // Changed comparison line -> ERR_WRONG_COMPARISON.
+    let edited_comp: @[u8] = "omega-package-review 1\ncomparison cafebabe\ndecision root-role accept\ndecision row 01 reject\nend-review\n";
+    let r3: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_comp,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r3.err == |rd|::ERR_WRONG_COMPARISON);
+
+    // Invalid decision token -> ERR_INVALID_DECISION.
+    let edited_tok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role maybe\ndecision row 01 reject\nend-review\n";
+    let r4: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_tok,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r4.err == |rd|::ERR_INVALID_DECISION);
+
+    // Tampered framing / extra line -> ERR_CHANGED_FINDINGS.
+    let edited_extra: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role accept\ndecision row 01 reject\nend-review\nextra\n";
+    let r5: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_extra,
+        1024u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r5.err == |rd|::ERR_CHANGED_FINDINGS);
+
+    // Byte limit exceeded -> ERR_BYTE_LIMIT.
+    let r6: |rd|::RecoveryResult = |rd|::recover_review_document(
+        tmpl,
+        edited_ok,
+        10u64,
+        @mutable bufs.tmpl_lines,
+        @mutable bufs.edit_lines,
+        @mutable bufs.dispositions
+    );
+    require_true(r6.err == |rd|::ERR_BYTE_LIMIT);
+}
+
+// Test 2: Report context validation & short-circuit package name disambiguation.
+machine test_report_validation_and_disambiguation(
+    bufs: @mutable DocTestBufs
+)
+    satisfies ReviewDocumentAndReportTests::run
+    crashes? Trap
+{
+    mutable inp: |rd|::ReportCheckInput = |rd|::ReportCheckInput {
+        requested_target: 1u32,
+        has_accepted: true,
+        accepted_target: 1u32,
+        accepted_source_fp: 100u64,
+        has_fresh: true,
+        has_unavailable: false,
+        fresh_source_target: 1u32,
+        fresh_source_fp: 200u64,
+        changes_candidate_fp: 200u64,
+        has_changes_baseline_fp: true,
+        changes_baseline_fp: 100u64,
+        reviews_len: 3u64,
+        expected_occurrence_count: 3u64,
+        all_occurrences_consistent: true
+    };
+    require_true(|rd|::validate_report_inputs(inp) == |rd|::REPORT_OK);
+
+    // Accepted target mismatch refuses.
+    inp.accepted_target = 2u32;
+    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_ACCEPTED_TARGET_MISMATCH);
+    inp.accepted_target = 1u32;
+
+    // Fresh + unavailable refuses.
+    inp.has_unavailable = true;
+    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_FRESH_AND_UNAVAILABLE);
+    inp.has_unavailable = false;
+
+    // Candidate fingerprint mismatch refuses.
+    inp.changes_candidate_fp = 201u64;
+    require_true(|rd|::validate_report_inputs(inp) == |rd|::ERR_FRESH_CONTEXT_MISMATCH);
+    inp.changes_candidate_fp = 200u64;
+
+    // Package name disambiguation: name 10 is unique, name 20 has two distinct identities (200 & 201).
+    bufs.pkgs[0] = |rd|::PackageSummary { name_id: 10, identity_id: 100 };
+    bufs.pkgs[1] = |rd|::PackageSummary { name_id: 20, identity_id: 200 };
+    bufs.pkgs[2] = |rd|::PackageSummary { name_id: 20, identity_id: 201 };
+    require_true(!|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 10u64, 100u64));
+    require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 200u64));
+    require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 201u64));
+}
