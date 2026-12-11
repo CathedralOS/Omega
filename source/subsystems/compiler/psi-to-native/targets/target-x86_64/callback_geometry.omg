@@ -13,9 +13,7 @@ public data OptU16 [copy] {
 public machine callback_field_bytes(
     root: |na|::MachineRegister,
     placements: @[|sf|::LayoutPlacementReport]
-) -> OptU16
-    terminates?
-{
+) -> OptU16 {
     transition placements.length == 0u64 {
         true -> OptU16 { some: false, value: 0u16 },
         _ -> {
@@ -39,15 +37,15 @@ public machine callback_field_bytes(
     machine walk(
         placements: @[|sf|::LayoutPlacementReport],
         memory: u16,
-        i: u64,
+        placement_index: u64,
         total: u16
     ) -> OptU16
-        requires i <= placements.length && memory <= 8u16
-        terminates?
+        requires placement_index <= placements.length && memory <= 8u16
+        terminates by placements.length - placement_index
     {
-        transition i < placements.length {
+        transition placement_index < placements.length {
             true -> {
-                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[i], 2147483647u64);
+                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 2147483647u64);
                 transition !res.ok {
                     true -> OptU16 { some: false, value: 0u16 },
                     _ -> {
@@ -104,7 +102,7 @@ public machine callback_field_bytes(
                                 let rem: u32 = 65535u32 - (total as u32);
                                 transition step > rem {
                                     true -> OptU16 { some: false, value: 0u16 },
-                                    _ -> walk(placements, memory, i + 1u64, total + (step as u16))
+                                    _ -> walk(placements, memory, placement_index + 1u64, total + (step as u16))
                                 }
                             }
                         }

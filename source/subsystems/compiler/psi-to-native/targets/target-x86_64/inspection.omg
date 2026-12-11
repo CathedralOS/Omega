@@ -58,42 +58,10 @@ machine gpr_from_code(
     |na|::reg_x86_gpr(code & 15u8)
 }
 
-machine slice_eq_bytes(
-    a: @[u8],
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    transition a.length != b.length {
-        true -> false,
-        _ -> walk(a, b, 0u64)
-    }
-
-    machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires a.length == b.length && i <= a.length
-        terminates?
-    {
-        transition i < a.length {
-            true -> {
-                transition a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
 machine decode_read_byte_prefix(
     bytes: @[u8]
 ) -> OptU32
     requires bytes.length >= 26u64
-    terminates?
 {
     let home: u32 = |cb|::u32_from_le_bytes(bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64]);
     transition home > 4294967291u32 {
@@ -105,7 +73,7 @@ machine decode_read_byte_prefix(
             let p2: [u8; 6] = [49u8, 255u8, 72u8, 141u8, 180u8, 36u8];
             let w12: u32 = |cb|::u32_from_le_bytes(bytes[12u64], bytes[13u64], bytes[14u64], bytes[15u64]);
             let w22: u32 = |cb|::u32_from_le_bytes(bytes[22u64], bytes[23u64], bytes[24u64], bytes[25u64]);
-            let ok: bool = slice_eq_bytes(bytes[0u64..5u64], @p0[..]) && slice_eq_bytes(bytes[9u64..12u64], @p1[..]) && w12 == payload && slice_eq_bytes(
+            let ok: bool = |tp|::bytes_eq(bytes[0u64..5u64], @p0[..]) && |tp|::bytes_eq(bytes[9u64..12u64], @p1[..]) && w12 == payload && |tp|::bytes_eq(
                 bytes[16u64..22u64],
                 @p2[..]
             ) && w22 == payload;
@@ -116,9 +84,7 @@ machine decode_read_byte_prefix(
 
 machine decode_darwin_read_byte(
     bytes: @[u8]
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     transition bytes.length != |hk|::DARWIN_READ_BYTE_LEAF_BYTES {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {
@@ -159,7 +125,7 @@ machine decode_darwin_read_byte(
                     ];
                     let tail: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 235u8, 2u8, 15u8, 11u8];
                     let w55: u32 = |cb|::u32_from_le_bytes(bytes[55u64], bytes[56u64], bytes[57u64], bytes[58u64]);
-                    let ok: bool = slice_eq_bytes(bytes[26u64..55u64], @mid[..]) && w55 == pre.value && slice_eq_bytes(bytes[59u64..67u64], @tail[..]);
+                    let ok: bool = |tp|::bytes_eq(bytes[26u64..55u64], @mid[..]) && w55 == pre.value && |tp|::bytes_eq(bytes[59u64..67u64], @tail[..]);
                     OptU32 { some: ok, value: pre.value }
                 }
             }
@@ -169,9 +135,7 @@ machine decode_darwin_read_byte(
 
 machine decode_linux_read_byte(
     bytes: @[u8]
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     transition bytes.length != 62u64 {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {
@@ -207,7 +171,7 @@ machine decode_linux_read_byte(
                     ];
                     let tail: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 235u8, 2u8, 15u8, 11u8];
                     let w50: u32 = |cb|::u32_from_le_bytes(bytes[50u64], bytes[51u64], bytes[52u64], bytes[53u64]);
-                    let ok: bool = slice_eq_bytes(bytes[26u64..50u64], @mid[..]) && w50 == pre.value && slice_eq_bytes(bytes[54u64..62u64], @tail[..]);
+                    let ok: bool = |tp|::bytes_eq(bytes[26u64..50u64], @mid[..]) && w50 == pre.value && |tp|::bytes_eq(bytes[54u64..62u64], @tail[..]);
                     OptU32 { some: ok, value: pre.value }
                 }
             }
@@ -218,9 +182,7 @@ machine decode_linux_read_byte(
 public machine decode_hosted_read_byte_operand(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     transition |tp|::native_target_eq(target, |tp|::target_macos_x64()) {
         true -> decode_darwin_read_byte(bytes),
         _ -> {
@@ -235,9 +197,7 @@ public machine decode_hosted_read_byte_operand(
 public machine decode_x86_64_selected_hosted_read_byte(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     let r: OptU32 = decode_hosted_read_byte_operand(target, bytes);
     transition r.some && (r.value % 4u32) == 0u32 && r.value <= 2147483640u32 {
         true -> r,
@@ -373,9 +333,7 @@ public machine decode_x86_64_selected_hosted_exit_process_i32(
 public machine decode_hosted_write_byte_register(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> WriteByteRegDecode
-    terminates?
-{
+) -> WriteByteRegDecode {
     let is_linux: bool = |tp|::native_target_eq(target, |tp|::target_linux_x64());
     let is_macos: bool = |tp|::native_target_eq(target, |tp|::target_macos_x64());
     transition !is_linux && !is_macos {
@@ -393,7 +351,7 @@ public machine decode_hosted_write_byte_register(
                     let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
                     let mid: [u8; 9] = [191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 180u8, 36u8];
                     let head_ok: bool = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 136u8 && (bytes[2u64] & 199u8) == 132u8 && bytes[3u64] == 36u8
-                        && reg != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && slice_eq_bytes(bytes[8u64..17u64], @mid[..]);
+                        && reg != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && |tp|::bytes_eq(bytes[8u64..17u64], @mid[..]);
                     let tail_ok: bool = check_tail(is_linux, bytes[21u64..bytes.length]);
                     WriteByteRegDecode {
                         some: head_ok && tail_ok,
@@ -408,9 +366,7 @@ public machine decode_hosted_write_byte_register(
     machine check_tail(
         is_linux: bool,
         tail: @[u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition is_linux {
             true -> {
                 let lt: [u8; 19] = [
@@ -434,7 +390,7 @@ public machine decode_hosted_write_byte_register(
                     15u8,
                     11u8
                 ];
-                slice_eq_bytes(tail, @lt[..])
+                |tp|::bytes_eq(tail, @lt[..])
             },
             _ -> {
                 let mt: [u8; 21] = [
@@ -460,7 +416,7 @@ public machine decode_hosted_write_byte_register(
                     15u8,
                     11u8
                 ];
-                slice_eq_bytes(tail, @mt[..])
+                |tp|::bytes_eq(tail, @mt[..])
             }
         }
     }
@@ -469,9 +425,7 @@ public machine decode_hosted_write_byte_register(
 public machine decode_x86_64_selected_hosted_write_byte_i32(
     target: |tp|::NativeTarget,
     bytes: @[u8]
-) -> WriteByteMachineDecode
-    terminates?
-{
+) -> WriteByteMachineDecode {
     let r: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
     transition r.some {
         true -> WriteByteMachineDecode {

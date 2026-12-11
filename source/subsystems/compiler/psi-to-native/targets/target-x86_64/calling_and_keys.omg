@@ -484,9 +484,7 @@ public machine append_system_v_mixed_unit_call_rows(
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     cur: CallRowPoolCursor,
     base: |cc|::RegisterInstructionConstraint
-) -> CallRowPoolCursor
-    terminates?
-{
+) -> CallRowPoolCursor {
     transition !cur.ok {
         true -> cur,
         _ -> outer(rows, op_pool, cur, base, 0u64, 0u32)
@@ -497,17 +495,17 @@ public machine append_system_v_mixed_unit_call_rows(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         cur: CallRowPoolCursor,
         base: |cc|::RegisterInstructionConstraint,
-        g: u64,
+        gpr_count: u64,
         ord: u32
     ) -> CallRowPoolCursor
-        requires g <= 7u64 && ord <= 56u32
-        terminates?
+        requires gpr_count <= 7u64 && ord <= 56u32
+        terminates by 7u64 - gpr_count
     {
-        transition g < 7u64 && cur.ok {
+        transition gpr_count < 7u64 && cur.ok {
             true -> {
-                let next: CallRowPoolCursor = inner(rows, op_pool, cur, base, g, 1u64, ord);
+                let next: CallRowPoolCursor = inner(rows, op_pool, cur, base, gpr_count, 1u64, ord);
                 transition ord <= 48u32 {
-                    true -> outer(rows, op_pool, next, base, g + 1u64, ord + 8u32),
+                    true -> outer(rows, op_pool, next, base, gpr_count + 1u64, ord + 8u32),
                     _ -> next
                 }
             },
@@ -520,16 +518,16 @@ public machine append_system_v_mixed_unit_call_rows(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         cur: CallRowPoolCursor,
         base: |cc|::RegisterInstructionConstraint,
-        g: u64,
-        f: u64,
+        gpr_count: u64,
+        float_count: u64,
         ord: u32
     ) -> CallRowPoolCursor
-        requires g <= 6u64 && f >= 1u64 && f <= 9u64 && ord <= 56u32
-        terminates?
+        requires gpr_count <= 6u64 && float_count >= 1u64 && float_count <= 9u64 && ord <= 56u32
+        terminates by 9u64 - float_count
     {
-        transition f <= 8u64 && cur.ok && ord < 56u32 {
+        transition float_count <= 8u64 && cur.ok && ord < 56u32 {
             true -> {
-                let needed: u64 = g + f;
+                let needed: u64 = gpr_count + float_count;
                 transition cur.row_len >= rows.length || cur.row_len > 65535u64 || cur.op_len > 1000000000u64 || cur.op_len + needed > op_pool.length {
                     true -> CallRowPoolCursor {
                             ok: false,
@@ -539,8 +537,8 @@ public machine append_system_v_mixed_unit_call_rows(
                         },
                     _ -> {
                         let start: u64 = cur.op_len;
-                        write_gprs(op_pool, start, 0u64, g);
-                        write_xmms(op_pool, start + g, g, 0u64, f);
+                        write_gprs(op_pool, start, 0u64, gpr_count);
+                        write_xmms(op_pool, start + gpr_count, gpr_count, 0u64, float_count);
                         let end: u64 = start + needed;
                         rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
                             id: cur.row_len as u16,
@@ -556,7 +554,7 @@ public machine append_system_v_mixed_unit_call_rows(
                             op_len: end,
                             unit_len: cur.unit_len
                         };
-                        inner(rows, op_pool, next_cur, base, g, f + 1u64, ord + 1u32)
+                        inner(rows, op_pool, next_cur, base, gpr_count, float_count + 1u64, ord + 1u32)
                     }
                 }
             },
@@ -567,16 +565,16 @@ public machine append_system_v_mixed_unit_call_rows(
     machine write_gprs(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         base: u64,
-        i: u64,
+        gpr_index: u64,
         count: u64
     )
-        requires i <= count && count <= 6u64 && base <= 1000000000u64 && base + count <= op_pool.length
-        terminates?
+        requires gpr_index <= count && count <= 6u64 && base <= 1000000000u64 && base + count <= op_pool.length
+        terminates by count - gpr_index
     {
-        transition i < count {
+        transition gpr_index < count {
             true -> {
-                op_pool[base + i] = fixed_op(i as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, sysv_gpr_view(i));
-                write_gprs(op_pool, base, i + 1u64, count)
+                op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, sysv_gpr_view(gpr_index));
+                write_gprs(op_pool, base, gpr_index + 1u64, count)
             },
             _ -> {
             }
@@ -587,16 +585,16 @@ public machine append_system_v_mixed_unit_call_rows(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         base: u64,
         op_base: u64,
-        i: u64,
+        xmm_index: u64,
         count: u64
     )
-        requires i <= count && count <= 8u64 && op_base <= 6u64 && base <= 1000000006u64 && base + count <= op_pool.length
-        terminates?
+        requires xmm_index <= count && count <= 8u64 && op_base <= 6u64 && base <= 1000000006u64 && base + count <= op_pool.length
+        terminates by count - xmm_index
     {
-        transition i < count {
+        transition xmm_index < count {
             true -> {
-                op_pool[base + i] = fixed_op((op_base + i) as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, xmm_view(i));
-                write_xmms(op_pool, base, op_base, i + 1u64, count)
+                op_pool[base + xmm_index] = fixed_op((op_base + xmm_index) as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, xmm_view(xmm_index));
+                write_xmms(op_pool, base, op_base, xmm_index + 1u64, count)
             },
             _ -> {
             }
@@ -610,9 +608,7 @@ public machine append_microsoft_mixed_unit_call_rows(
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     cur: CallRowPoolCursor,
     base: |cc|::RegisterInstructionConstraint
-) -> CallRowPoolCursor
-    terminates?
-{
+) -> CallRowPoolCursor {
     transition !cur.ok {
         true -> cur,
         _ -> walk_arity(rows, op_pool, cur, base, 1u64, 0u32)
@@ -653,7 +649,7 @@ public machine append_microsoft_mixed_unit_call_rows(
         ord: u32
     ) -> CallRowPoolCursor
         requires arity >= 1u64 && arity <= 5u64 && ord <= 26u32
-        terminates?
+        terminates by 5u64 - arity
     {
         transition arity <= 4u64 && cur.ok {
             true -> {
@@ -680,7 +676,7 @@ public machine append_microsoft_mixed_unit_call_rows(
         ord: u32
     ) -> CallRowPoolCursor
         requires arity >= 1u64 && arity <= 4u64 && mask >= 1u32 && mask <= lim && lim <= 16u32 && ord <= 26u32
-        terminates?
+        terminates by lim - mask
     {
         transition mask < lim && cur.ok && ord < 26u32 {
             true -> {
@@ -729,7 +725,7 @@ public machine append_microsoft_mixed_unit_call_rows(
     ) -> u64
         requires arity <= 4u64 && pos <= arity && written <= arity && start <= 1000000000u64 && start + arity <= op_pool.length
         ensures result <= arity
-        terminates?
+        terminates by arity - pos
     {
         transition pos < arity {
             true -> {
@@ -771,9 +767,7 @@ public machine derive_call_row_with_result_defs(
     strip_hi0: u16,
     strip_lo1: u16,
     strip_hi1: u16
-) -> CallRowPoolCursor
-    terminates?
-{
+) -> CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let op_start: u64 = cur.op_len;
     let clob_start: u64 = cur.unit_len;
@@ -864,7 +858,6 @@ public machine derive_call_row_with_result_defs(
             && src_op_start + src_ops <= op_pool.length
             && src_clob_start <= src_clob_end
             && src_clob_end <= unit_pool.length
-        terminates?
     {
         let mid: u64 = op_start + src_ops;
         let op_end: u64 = mid + ec;
@@ -946,21 +939,21 @@ public machine derive_call_row_with_result_defs(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         src_base: u64,
         dst_base: u64,
-        i: u64,
+        operand_index: u64,
         count: u64
     )
-        requires i <= count
+        requires operand_index <= count
             && count <= 64u64
             && src_base <= 1000000000u64
             && src_base + count <= op_pool.length
             && dst_base <= 1000000000u64
             && dst_base + count <= op_pool.length
-        terminates?
+        terminates by count - operand_index
     {
-        transition i < count {
+        transition operand_index < count {
             true -> {
-                op_pool[dst_base + i] = op_pool[src_base + i];
-                copy_ops(op_pool, src_base, dst_base, i + 1u64, count)
+                op_pool[dst_base + operand_index] = op_pool[src_base + operand_index];
+                copy_ops(op_pool, src_base, dst_base, operand_index + 1u64, count)
             },
             _ -> {
             }
@@ -980,7 +973,7 @@ public machine derive_call_row_with_result_defs(
     ) -> u64
         requires src_pos <= src_end && src_end <= unit_pool.length && dst_pos <= dst_cap && dst_cap <= unit_pool.length
         ensures result <= dst_cap
-        terminates?
+        terminates by src_end - src_pos
     {
         transition src_pos < src_end {
             true -> {
@@ -1009,9 +1002,7 @@ public machine derive_indirect_aggregate_call_row(
     src: |cc|::RegisterInstructionConstraint,
     new_key: |cc|::RegisterConstraintKey,
     pointer_view: u16
-) -> CallRowPoolCursor
-    terminates?
-{
+) -> CallRowPoolCursor {
     let row_i: u64 = cur.row_len;
     let dst: u64 = cur.op_len;
     let src_start: u64 = src.operands.start;
@@ -1053,7 +1044,6 @@ public machine derive_indirect_aggregate_call_row(
             && n >= 1u64
             && n <= 64u64
             && src_start + n <= op_pool.length
-        terminates?
     {
         let fail: CallRowPoolCursor = CallRowPoolCursor { ok: false, row_len: row_i, op_len: dst, unit_len: unit_len };
         let op_end: u64 = dst + n;
@@ -1109,18 +1099,18 @@ public machine derive_indirect_aggregate_call_row(
         base: u64,
         n: u64,
         vid: u16,
-        i: u64
+        operand_index: u64
     ) -> u64
-        requires i <= n && n <= 64u64 && base <= 1000000000u64 && base + n <= op_pool.length
+        requires operand_index <= n && n <= 64u64 && base <= 1000000000u64 && base + n <= op_pool.length
         ensures result <= n
-        terminates?
+        terminates by n - operand_index
     {
-        transition i < n {
+        transition operand_index < n {
             true -> {
-                let op: |cc|::RegisterOperandConstraint = op_pool[base + i];
+                let op: |cc|::RegisterOperandConstraint = op_pool[base + operand_index];
                 transition op.has_fixed_view && op.fixed_view == vid {
-                    true -> i,
-                    _ -> find_view(op_pool, base, n, vid, i + 1u64)
+                    true -> operand_index,
+                    _ -> find_view(op_pool, base, n, vid, operand_index + 1u64)
                 }
             },
             _ -> n
@@ -1133,25 +1123,25 @@ public machine derive_indirect_aggregate_call_row(
         dst_base: u64,
         n: u64,
         skip: u64,
-        i: u64,
-        out_i: u64
+        operand_index: u64,
+        out_index: u64
     )
-        requires i <= n
-            && out_i <= n
+        requires operand_index <= n
+            && out_index <= n
             && n <= 64u64
             && src_base <= 1000000000u64
             && src_base + n <= op_pool.length
             && dst_base <= 1000000000u64
             && dst_base + n <= op_pool.length
-        terminates?
+        terminates by n - operand_index
     {
-        transition i < n {
+        transition operand_index < n {
             true -> {
-                transition i != skip && out_i < n {
+                transition operand_index != skip && out_index < n {
                     true -> {
-                        let o: |cc|::RegisterOperandConstraint = op_pool[src_base + i];
-                        op_pool[dst_base + out_i] = |cc|::RegisterOperandConstraint {
-                            operand: out_i as u16,
+                        let o: |cc|::RegisterOperandConstraint = op_pool[src_base + operand_index];
+                        op_pool[dst_base + out_index] = |cc|::RegisterOperandConstraint {
+                            operand: out_index as u16,
                             access: o.access,
                             class_id: o.class_id,
                             has_fixed_view: o.has_fixed_view,
@@ -1160,9 +1150,9 @@ public machine derive_indirect_aggregate_call_row(
                             tied_to: o.tied_to,
                             early_clobber: o.early_clobber
                         };
-                        emit_rotated(op_pool, src_base, dst_base, n, skip, i + 1u64, out_i + 1u64)
+                        emit_rotated(op_pool, src_base, dst_base, n, skip, operand_index + 1u64, out_index + 1u64)
                     },
-                    _ -> emit_rotated(op_pool, src_base, dst_base, n, skip, i + 1u64, out_i)
+                    _ -> emit_rotated(op_pool, src_base, dst_base, n, skip, operand_index + 1u64, out_index)
                 }
             },
             _ -> {
@@ -1178,9 +1168,7 @@ public machine append_linux_system_call_rows(
     op_pool: @mutable [|cc|::RegisterOperandConstraint],
     unit_pool: @mutable [u16],
     cur: CallRowPoolCursor
-) -> CallRowPoolCursor
-    terminates?
-{
+) -> CallRowPoolCursor {
     transition !cur.ok {
         true -> cur,
         _ -> walk(rows, op_pool, unit_pool, cur, 0u64)
@@ -1191,19 +1179,19 @@ public machine append_linux_system_call_rows(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         unit_pool: @mutable [u16],
         cur: CallRowPoolCursor,
-        idx: u64
+        row_offset: u64
     ) -> CallRowPoolCursor
-        requires idx <= 14u64
-        terminates?
+        requires row_offset <= 14u64
+        terminates by 14u64 - row_offset
     {
-        transition idx < 14u64 && cur.ok {
+        transition row_offset < 14u64 && cur.ok {
             true -> {
-                let has_res: bool = idx >= 7u64;
+                let has_res: bool = row_offset >= 7u64;
                 let argc: u64 = match has_res {
                     true -> {
-                        idx - 7u64
+                        row_offset - 7u64
                     },
-                    _ -> idx
+                    _ -> row_offset
                 };
                 let n_ops: u64 = match has_res {
                     true -> {
@@ -1238,7 +1226,7 @@ public machine append_linux_system_call_rows(
                         let clob_end: u64 = write_syscall_clobs(unit_pool, clob_start, has_res);
                         rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
                             id: cur.row_len as u16,
-                            key: key_syscall(100u32 + (idx as u32)),
+                            key: key_syscall(100u32 + (row_offset as u32)),
                             operands: |rv|::SliceRange { start: op_start, end: op_end },
                             implicit_uses: |rv|::SliceRange { start: u_start, end: u_start + 1u64 },
                             implicit_defs: |rv|::SliceRange { start: u_start + 1u64, end: clob_start },
@@ -1250,7 +1238,7 @@ public machine append_linux_system_call_rows(
                             op_len: op_end,
                             unit_len: clob_end
                         };
-                        walk(rows, op_pool, unit_pool, next_cur, idx + 1u64)
+                        walk(rows, op_pool, unit_pool, next_cur, row_offset + 1u64)
                     }
                 }
             },
@@ -1278,16 +1266,16 @@ public machine append_linux_system_call_rows(
     machine write_args(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         base: u64,
-        i: u64,
+        arg_index: u64,
         argc: u64
     )
-        requires i <= argc && argc <= 6u64 && base <= 1000000000u64 && base + argc <= op_pool.length
-        terminates?
+        requires arg_index <= argc && argc <= 6u64 && base <= 1000000000u64 && base + argc <= op_pool.length
+        terminates by argc - arg_index
     {
-        transition i < argc {
+        transition arg_index < argc {
             true -> {
-                op_pool[base + i] = fixed_op(i as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, syscall_arg_view(i));
-                write_args(op_pool, base, i + 1u64, argc)
+                op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, syscall_arg_view(arg_index));
+                write_args(op_pool, base, arg_index + 1u64, argc)
             },
             _ -> {
             }
