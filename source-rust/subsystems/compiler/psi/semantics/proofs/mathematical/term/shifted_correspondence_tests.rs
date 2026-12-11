@@ -39,3 +39,48 @@ fn a_binder_cycle_is_not_correspondence_at_any_offset() {
         assert!(!arena.structurally_equal_shifted(cyclic, cyclic, amount));
     }
 }
+
+#[test]
+fn shifted_and_dag_equality_spill_beyond_inline_limit() {
+    let mut arena = TermArena::new();
+    let two = arena.insert(Term::Two);
+    let mut left_chain = arena.insert(Term::Variable(30));
+    // Build a 24-binder chain exceeding FLAT_SMALL_SET_INLINE (16) so both
+    // `active` (with LIFO backward-shift pops) and `complete` spill and rehash.
+    for depth in 0..24u32 {
+        // Alternate locally bound (`0`) and free (`30 + depth`) variables.
+        let arg = arena.insert(Term::Variable(if depth % 2 == 0 { 0 } else { 30 + depth }));
+        left_chain = arena.insert(Term::Apply {
+            function: left_chain,
+            argument: arg,
+        });
+        left_chain = arena.insert(Term::Lambda {
+            domain: two,
+            body: left_chain,
+        });
+    }
+    let right_chain = crate::shift(&mut arena, left_chain, 0, 2);
+    // Disable interning short-circuit so both DAG and shifted traversals walk every pair.
+    let _dummy = arena.insert(Term::Dummy);
+    assert!(arena.structurally_equal_shifted(left_chain, right_chain, 2));
+    assert!(!arena.structurally_equal_shifted(left_chain, right_chain, 3));
+    let left_clone = crate::shift(&mut arena, left_chain, 0, 0);
+    assert!(arena.structurally_equal_dag(left_chain, left_clone));
+    assert!(!arena.structurally_equal_dag(left_chain, right_chain));
+
+    // A cycle reachable past depth 20 must also be rejected cleanly after spilling `active`.
+    let cyclic = arena.insert(Term::Dummy);
+    let mut deep_cycle = cyclic;
+    for _ in 0..20 {
+        deep_cycle = arena.insert(Term::Lambda {
+            domain: two,
+            body: deep_cycle,
+        });
+    }
+    *arena.terms.get_mut(cyclic) = Term::Lambda {
+        domain: two,
+        body: deep_cycle,
+    };
+    assert!(!arena.structurally_equal_shifted(deep_cycle, deep_cycle, 0));
+    assert!(!arena.structurally_equal_shifted(deep_cycle, deep_cycle, 1));
+}

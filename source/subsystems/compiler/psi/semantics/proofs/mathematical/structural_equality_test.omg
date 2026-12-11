@@ -1,0 +1,435 @@
+// Unit & parity tests for `structural_equality.omg`.
+
+use levels.omg as lv;
+use terms_and_whnf.omg as tw;
+use structural_equality.omg as seq;
+
+public data SeqTestBufs {
+    terms: [|tw|::TermNode; 128];
+    levels: [|lv|::LevelNode; 32];
+    scratch: |seq|::StructuralEqScratch;
+}
+
+public trait StructuralEqualityTests {
+    machine run(
+        bufs: @mutable SeqTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SeqTestFn = machine(bufs: @mutable SeqTestBufs) crashes? Trap terminates?;
+
+public machine with_seq_bufs<const Test: SeqTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SeqTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_term(
+    terms: @mutable [|tw|::TermNode],
+    len: u32,
+    node: |tw|::TermNode
+) -> |tw|::TermOpResult
+    crashes? Trap
+{
+    let res: |tw|::TermOpResult = |tw|::term_push(terms, len, node);
+    assert_check(res.status == |tw|::KERNEL_OK);
+    res
+}
+
+// Mirrors `shifted_comparison_matches_capture_avoiding_shift_on_shared_scopes` 1:1.
+public machine test_shifted_correspondence_shared_scopes(
+    bufs: @mutable SeqTestBufs
+)
+    satisfies StructuralEqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_two: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        0u32,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_v0: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_two.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_v1: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_v0.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_VARIABLE,
+            payload: 1u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_rel: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_v1.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_ID,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_v0.handle,
+            c2: r_v1.handle,
+            c3: 0u32
+        }
+    );
+    let r_lam: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_rel.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_LAMBDA,
+            payload: 0u32,
+            c0: r_two.handle,
+            c1: r_rel.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_src: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_lam.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SIGMA,
+            payload: 0u32,
+            c0: r_rel.handle,
+            c1: r_lam.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+
+    // Shift by 0, 1, 3 via `term_shift` and verify positive & negative correspondence.
+    let s0: |tw|::TermOpResult = |tw|::term_shift(@mutable bufs.terms[..], r_src.next_len, r_src.handle, 0u32, 0u32);
+    assert_check(s0.status == |tw|::KERNEL_OK);
+    assert_check(|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s0.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s0.handle,
+        0u32,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s0.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s0.handle,
+        1u32,
+        @mutable bufs.scratch
+    ));
+
+    let s1: |tw|::TermOpResult = |tw|::term_shift(@mutable bufs.terms[..], s0.next_len, r_src.handle, 0u32, 1u32);
+    assert_check(s1.status == |tw|::KERNEL_OK);
+    assert_check(|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s1.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s1.handle,
+        1u32,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s1.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s1.handle,
+        2u32,
+        @mutable bufs.scratch
+    ));
+
+    let s3: |tw|::TermOpResult = |tw|::term_shift(@mutable bufs.terms[..], s1.next_len, r_src.handle, 0u32, 3u32);
+    assert_check(s3.status == |tw|::KERNEL_OK);
+    assert_check(|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s3.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s3.handle,
+        3u32,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        s3.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_src.handle,
+        s3.handle,
+        4u32,
+        @mutable bufs.scratch
+    ));
+}
+
+// Mirrors `a_binder_cycle_is_not_correspondence_at_any_offset` 1:1.
+public machine test_binder_cycle_rejected_at_any_offset(
+    bufs: @mutable SeqTestBufs
+)
+    satisfies StructuralEqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_two: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        0u32,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_cyc: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_two.next_len, |tw|::term_node_dummy());
+    let cyc_idx: u64 = r_cyc.handle as u64;
+    match cyc_idx < 128u64 {
+        true -> {
+            bufs.terms[cyc_idx] = |tw|::TermNode {
+                tag: |tw|::TERM_LAMBDA,
+                payload: 0u32,
+                c0: r_two.handle,
+                c1: r_cyc.handle,
+                c2: 0u32,
+                c3: 0u32
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_check(!|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        r_cyc.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_cyc.handle,
+        r_cyc.handle,
+        0u32,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_shifted(
+        @bufs.terms[..],
+        r_cyc.next_len,
+        @bufs.levels[..],
+        0u32,
+        r_cyc.handle,
+        r_cyc.handle,
+        1u32,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_cyc.next_len, @bufs.levels[..], 0u32, r_cyc.handle, r_cyc.handle, @mutable bufs.scratch));
+}
+
+// Negative twin: `TERM_DUMMY` is never structurally equal to itself, and out-of-bounds handles fail closed.
+public machine test_dummy_and_oob_fail_closed(
+    bufs: @mutable SeqTestBufs
+)
+    satisfies StructuralEqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
+    let r_d1: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |tw|::term_node_dummy());
+
+    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d0.handle, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d1.handle, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, 99u32, 99u32, @mutable bufs.scratch));
+}
+
+// Positive & negative twins for DAG memoization and sort/constant payload equality.
+public machine test_dag_memoization_and_sort_payloads(
+    bufs: @mutable SeqTestBufs
+)
+    satisfies StructuralEqualityTests::run
+    crashes? Trap
+    terminates?
+{
+    let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], 0u32, 0u32);
+    assert_check(l0.status == |lv|::LEVEL_OK);
+    let l1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable bufs.levels[..], l0.next_len, 1u32);
+    assert_check(l1.status == |lv|::LEVEL_OK);
+
+    let r_s0a: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        0u32,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_s0b: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_s0a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_s1: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_s0b.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: l1.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_strict0: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_s1.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 1u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+
+    // Build shared diamond DAGs on both sides with distinct handles.
+    let r_p1a: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_strict0.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_s0a.handle,
+            c1: r_s0a.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_p2a: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_p1a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_p1a.handle,
+            c1: r_p1a.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_p1b: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_p2a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_s0b.handle,
+            c1: r_s0b.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_p2b: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_p1b.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_p1b.handle,
+            c1: r_p1b.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+
+    assert_check(|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        r_p2b.next_len,
+        @bufs.levels[..],
+        l1.next_len,
+        r_p2a.handle,
+        r_p2b.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(|seq|::seq_structurally_equal(
+        @bufs.terms[..],
+        r_p2b.next_len,
+        @bufs.levels[..],
+        l1.next_len,
+        r_p2a.handle,
+        r_p2b.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        r_p2b.next_len,
+        @bufs.levels[..],
+        l1.next_len,
+        r_s0a.handle,
+        r_s1.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        r_p2b.next_len,
+        @bufs.levels[..],
+        l1.next_len,
+        r_s0a.handle,
+        r_strict0.handle,
+        @mutable bufs.scratch
+    ));
+}

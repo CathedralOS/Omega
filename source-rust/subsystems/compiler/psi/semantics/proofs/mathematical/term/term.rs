@@ -1606,7 +1606,7 @@ impl TermArena {
             return false;
         }
         let mut pending = vec![(left, right)];
-        let mut complete = crate::substitution::FastHashSet::default();
+        let mut complete = FlatSmallSet::<(TermHandle, TermHandle)>::new();
         while let Some((l, r)) = pending.pop() {
             if l == r || !complete.insert((l, r)) {
                 continue;
@@ -1648,15 +1648,15 @@ impl TermArena {
             return source == shifted;
         }
         let mut pending = vec![(false, (source, shifted, 0u32))];
-        let mut active = crate::substitution::FastHashSet::default();
-        let mut complete = crate::substitution::FastHashSet::default();
+        let mut active = FlatSmallSet::<(TermHandle, TermHandle)>::new();
+        let mut complete = FlatSmallSet::<(TermHandle, TermHandle, u32)>::new();
         while let Some((finish, pair)) = pending.pop() {
             if finish {
-                active.remove(&(pair.0, pair.1));
+                active.pop_expected((pair.0, pair.1));
                 complete.insert(pair);
                 continue;
             }
-            if complete.contains(&pair) {
+            if complete.contains(pair) {
                 continue;
             }
             // The local depth belongs to the key: a shared node may occur
@@ -1691,6 +1691,186 @@ impl TermArena {
             }
         }
         true
+    }
+}
+
+const FLAT_SMALL_SET_INLINE: usize = 16;
+
+trait FlatKey: Copy + Eq + std::fmt::Debug {
+    const SENTINEL: Self;
+    fn hash_slot(self) -> usize;
+}
+
+impl FlatKey for (TermHandle, TermHandle) {
+    const SENTINEL: Self = (TermHandle::invalid(), TermHandle::invalid());
+
+    #[inline]
+    fn hash_slot(self) -> usize {
+        let a = (self.0.arena_index() as u64) | ((self.0.generation() as u64) << 32);
+        let b = (self.1.arena_index() as u64) | ((self.1.generation() as u64) << 32);
+        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b.wrapping_mul(0x517c_c1b7_2722_0a95);
+        (h ^ (h >> 32)) as usize
+    }
+}
+
+impl FlatKey for (TermHandle, TermHandle, u32) {
+    const SENTINEL: Self = (TermHandle::invalid(), TermHandle::invalid(), 0);
+
+    #[inline]
+    fn hash_slot(self) -> usize {
+        let a = (self.0.arena_index() as u64) | ((self.0.generation() as u64) << 32);
+        let b = (self.1.arena_index() as u64) | ((self.1.generation() as u64) << 32);
+        let c = self.2 as u64;
+        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ b.wrapping_mul(0x517c_c1b7_2722_0a95)
+            ^ c.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (h ^ (h >> 32)) as usize
+    }
+}
+
+/// Inline-16 open-addressed key set avoiding heap allocations on small DAG
+/// comparisons and supporting O(1) LIFO removal via backward-shift deletion.
+enum FlatSmallSet<K: FlatKey> {
+    Inline {
+        items: [K; FLAT_SMALL_SET_INLINE],
+        len: u8,
+    },
+    Spilled {
+        items: Vec<K>,
+        buckets: Vec<u32>,
+    },
+}
+
+impl<K: FlatKey> FlatSmallSet<K> {
+    #[inline]
+    const fn new() -> Self {
+        Self::Inline {
+            items: [K::SENTINEL; FLAT_SMALL_SET_INLINE],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn contains(&self, key: K) -> bool {
+        match self {
+            Self::Inline { items, len } => items[..*len as usize].contains(&key),
+            Self::Spilled { items, buckets } => {
+                let mask = buckets.len() - 1;
+                let mut slot = key.hash_slot() & mask;
+                loop {
+                    let entry = buckets[slot];
+                    if entry == 0 {
+                        return false;
+                    }
+                    if items[(entry - 1) as usize] == key {
+                        return true;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: K) -> bool {
+        match self {
+            Self::Inline { items, len } => {
+                let count = *len as usize;
+                if items[..count].contains(&key) {
+                    return false;
+                }
+                if count < FLAT_SMALL_SET_INLINE {
+                    items[count] = key;
+                    *len += 1;
+                    return true;
+                }
+                let mut spilled = Vec::with_capacity(FLAT_SMALL_SET_INLINE * 2);
+                spilled.extend_from_slice(&items[..]);
+                let mut buckets = vec![0u32; 64];
+                Self::rehash_into(&spilled, &mut buckets);
+                *self = Self::Spilled {
+                    items: spilled,
+                    buckets,
+                };
+            }
+            Self::Spilled { .. } => {}
+        }
+        let Self::Spilled { items, buckets } = self else {
+            unreachable!()
+        };
+        if (items.len() + 1) * 2 > buckets.len() {
+            let new_len = (buckets.len() * 2).max(64);
+            buckets.clear();
+            buckets.resize(new_len, 0);
+            Self::rehash_into(items, buckets);
+        }
+        let mask = buckets.len() - 1;
+        let mut slot = key.hash_slot() & mask;
+        loop {
+            let entry = buckets[slot];
+            if entry == 0 {
+                items.push(key);
+                debug_assert!(items.len() <= u32::MAX as usize);
+                buckets[slot] = items.len() as u32;
+                return true;
+            }
+            if items[(entry - 1) as usize] == key {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn pop_expected(&mut self, key: K) {
+        match self {
+            Self::Inline { items, len } => {
+                debug_assert!(*len > 0);
+                *len -= 1;
+                debug_assert_eq!(items[*len as usize], key);
+            }
+            Self::Spilled { items, buckets } => {
+                let popped = items.pop();
+                debug_assert_eq!(popped, Some(key));
+                let expected_entry = (items.len() + 1) as u32;
+                let mask = buckets.len() - 1;
+                let mut slot = key.hash_slot() & mask;
+                loop {
+                    let entry = buckets[slot];
+                    debug_assert_ne!(entry, 0);
+                    if entry == expected_entry {
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+                let mut hole = slot;
+                let mut probe = (slot + 1) & mask;
+                loop {
+                    let entry = buckets[probe];
+                    if entry == 0 {
+                        buckets[hole] = 0;
+                        break;
+                    }
+                    let ideal = items[(entry - 1) as usize].hash_slot() & mask;
+                    if (hole.wrapping_sub(ideal) & mask) < (probe.wrapping_sub(ideal) & mask) {
+                        buckets[hole] = entry;
+                        hole = probe;
+                    }
+                    probe = (probe + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn rehash_into(items: &[K], buckets: &mut [u32]) {
+        let mask = buckets.len() - 1;
+        for (index, &item) in items.iter().enumerate() {
+            let mut slot = item.hash_slot() & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (index + 1) as u32;
+        }
     }
 }
 
