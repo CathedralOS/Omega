@@ -9,6 +9,7 @@ mod aarch64_decode;
 mod aarch64_ldpstp;
 mod scheduler;
 mod x86_decode;
+mod x86_peephole;
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
 use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
@@ -20,6 +21,7 @@ use machine_code::{
 use scheduler::{MAX_SCHED_REGION, schedule_region_into};
 use target::Architecture;
 use x86_decode::decode_x86_64;
+use x86_peephole::optimize_x86_64_region;
 
 /// Optimize a framed `FunctionFragment` in place (AArch64 `ldp`/`stp` pairing +
 /// post-index addressing, or local basic-block latency list scheduling on x86-64).
@@ -158,6 +160,12 @@ fn optimize_region(
     // flag producers adjacent to their conditional branches.
     if architecture == Architecture::Aarch64 {
         return changed;
+    }
+
+    // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
+    // and double-`sete` collapse.
+    if region.len() >= 2 && optimize_x86_64_region(region) {
+        changed = true;
     }
 
     let mut active_indices = [0usize; MAX_SCHED_REGION];
