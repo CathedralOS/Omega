@@ -513,7 +513,7 @@ impl SourcePublication {
                 stages::LOWER,
                 || {
                     Ok::<_, std::convert::Infallible>(
-                        closure.complete_with_mutable_stubs(synchronization_providers),
+                        closure.complete_with_settled_providers(synchronization_providers),
                     )
                 },
                 |result| match (closure_instructions, result) {

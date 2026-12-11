@@ -121,7 +121,12 @@ impl<'source> LoweredRosterClosure<'source> {
 
     /// The Product driver can retry this roster with concrete mutable callees
     /// when the conservative requirement lacks facts the witness needs.
-    pub fn complete_with_mutable_stubs(
+    pub fn complete_with_mutable_stubs(self) -> LoweredSourcePublication {
+        self.finish(crate::compilation::MutableStubMode::All, None)
+    }
+
+    /// Complete a product using the provider bodies chosen by target settlement.
+    pub fn complete_with_settled_providers(
         self,
         synchronization_providers: Vec<(
             semantic_vocabulary::BoundaryMachineId,
