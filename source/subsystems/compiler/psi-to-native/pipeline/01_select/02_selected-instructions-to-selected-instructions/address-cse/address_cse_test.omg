@@ -20,15 +20,13 @@ public trait AddressCseTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -50,30 +48,32 @@ machine require_true(
 
 machine reset_bools(
     buf: @mutable [bool],
-    idx: u64
+    pos: u64
 ) -> u64
-    terminates?
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition idx >= buf.length {
+    transition pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = false;
-            reset_bools(buf, idx + 1u64)
+            buf[pos] = false;
+            reset_bools(buf, pos + 1u64)
         }
     }
 }
 
 machine init_vreg_meta(
     buf: @mutable [|cse|::VregMeta],
-    idx: u64
+    pos: u64
 ) -> u64
-    terminates?
+    requires pos <= buf.length
+    terminates by buf.length - pos
 {
-    transition idx >= buf.length {
+    transition pos >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = |cse|::VregMeta { valid: true, reg_class: 0u8, scalar_type: 1u8 };
-            init_vreg_meta(buf, idx + 1u64)
+            buf[pos] = |cse|::VregMeta { valid: true, reg_class: 0u8, scalar_type: 1u8 };
+            init_vreg_meta(buf, pos + 1u64)
         }
     }
 }
@@ -171,7 +171,6 @@ public machine test_aarch64_large_offset_page_split(
 )
     satisfies AddressCseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
 
@@ -220,7 +219,6 @@ public machine test_same_block_cse_address_and_immediate(
 )
     satisfies AddressCseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
@@ -273,7 +271,6 @@ public machine test_same_block_cse_guards_nonlocal_and_multidef(
 )
     satisfies AddressCseTests::run
     crashes? Trap
-    terminates?
 {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);

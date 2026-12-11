@@ -143,16 +143,17 @@ machine branch_takes_primary(
 machine find_event_for_unit(
     events: @[|cb|::ReachingCompare],
     unit: u16,
-    idx: u64
+    event_index: u64
 ) -> u64
-    terminates?
+    requires event_index <= events.length
+    terminates by events.length - event_index
 {
-    transition idx >= events.length {
+    transition event_index >= events.length {
         true -> events.length,
         _ -> {
-            transition events[idx].unit == unit {
-                true -> idx,
-                _ -> find_event_for_unit(events, unit, idx + 1u64)
+            transition events[event_index].unit == unit {
+                true -> event_index,
+                _ -> find_event_for_unit(events, unit, event_index + 1u64)
             }
         }
     }
@@ -160,8 +161,8 @@ machine find_event_for_unit(
 
 machine scan_branch_implicit_uses(
     units_pool: @[u16],
-    u_idx: u64,
-    u_end: u64,
+    unit_index: u64,
+    unit_end: u64,
     flag_universe: @[u16],
     jump_uses_start: u64,
     jump_uses_end: u64,
@@ -170,13 +171,13 @@ machine scan_branch_implicit_uses(
     ev_block: u32,
     ev_pos: u32
 ) -> |cb|::FlagScanResult
-    requires u_idx <= u_end
-    requires u_end <= units_pool.length
+    requires unit_index <= unit_end
+    requires unit_end <= units_pool.length
     requires jump_uses_start <= jump_uses_end
     requires jump_uses_end <= units_pool.length
-    terminates?
+    terminates by unit_end - unit_index
 {
-    transition u_idx >= u_end {
+    transition unit_index >= unit_end {
         true -> |cb|::FlagScanResult {
                 ok: true,
                 has_flag_use: has_flag,
@@ -185,7 +186,7 @@ machine scan_branch_implicit_uses(
                 event_position: ev_pos
             },
         _ -> {
-            let u: u16 = units_pool[u_idx];
+            let u: u16 = units_pool[unit_index];
             let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
                 true -> {
@@ -202,8 +203,8 @@ machine scan_branch_implicit_uses(
                         _ ->
                             scan_branch_implicit_uses(
                                 units_pool,
-                                u_idx + 1u64,
-                                u_end,
+                                unit_index + 1u64,
+                                unit_end,
                                 flag_universe,
                                 jump_uses_start,
                                 jump_uses_end,
@@ -239,8 +240,8 @@ machine scan_branch_implicit_uses(
                                 _ ->
                                     scan_branch_implicit_uses(
                                         units_pool,
-                                        u_idx + 1u64,
-                                        u_end,
+                                        unit_index + 1u64,
+                                        unit_end,
                                         flag_universe,
                                         jump_uses_start,
                                         jump_uses_end,
@@ -260,30 +261,30 @@ machine scan_branch_implicit_uses(
 
 machine branch_flag_uses_defined(
     units_pool: @[u16],
-    u_idx: u64,
-    u_end: u64,
+    unit_index: u64,
+    unit_end: u64,
     flag_universe: @[u16],
     prod_defs_start: u64,
     prod_defs_end: u64
 ) -> bool
-    requires u_idx <= u_end
-    requires u_end <= units_pool.length
+    requires unit_index <= unit_end
+    requires unit_end <= units_pool.length
     requires prod_defs_start <= prod_defs_end
     requires prod_defs_end <= units_pool.length
-    terminates?
+    terminates by unit_end - unit_index
 {
-    transition u_idx >= u_end {
+    transition unit_index >= unit_end {
         true -> true,
         _ -> {
-            let u: u16 = units_pool[u_idx];
+            let u: u16 = units_pool[unit_index];
             let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
-                true -> branch_flag_uses_defined(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end),
+                true -> branch_flag_uses_defined(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end),
                 _ -> {
                     let defd: bool = |cb|::slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
                     transition !defd {
                         true -> false,
-                        _ -> branch_flag_uses_defined(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end)
+                        _ -> branch_flag_uses_defined(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end)
                     }
                 }
             }
@@ -293,27 +294,27 @@ machine branch_flag_uses_defined(
 
 machine jump_uses_covered_by_plain(
     units_pool: @[u16],
-    j_idx: u64,
-    j_end: u64,
+    jump_index: u64,
+    jump_end: u64,
     b_uses_start: u64,
     b_uses_end: u64,
     flag_universe: @[u16]
 ) -> bool
-    requires j_idx <= j_end
-    requires j_end <= units_pool.length
+    requires jump_index <= jump_end
+    requires jump_end <= units_pool.length
     requires b_uses_start <= b_uses_end
     requires b_uses_end <= units_pool.length
-    terminates?
+    terminates by jump_end - jump_index
 {
-    transition j_idx >= j_end {
+    transition jump_index >= jump_end {
         true -> true,
         _ -> {
-            let u: u16 = units_pool[j_idx];
+            let u: u16 = units_pool[jump_index];
             let is_flag: bool = |cb|::slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             let in_branch: bool = |cb|::slice_contains_u16(units_pool, b_uses_start, b_uses_end, u);
             transition is_flag || !in_branch {
                 true -> false,
-                _ -> jump_uses_covered_by_plain(units_pool, j_idx + 1u64, j_end, b_uses_start, b_uses_end, flag_universe)
+                _ -> jump_uses_covered_by_plain(units_pool, jump_index + 1u64, jump_end, b_uses_start, b_uses_end, flag_universe)
             }
         }
     }
@@ -339,9 +340,7 @@ public machine admit_constant_branch(
     producer: |cb|::ProducerInfo,
     step_cost: u64,
     budget_limit: u64
-) -> ConstantBranchAdmission
-    terminates?
-{
+) -> ConstantBranchAdmission {
     let shape_ok: bool = declared_branch_consumer(consumer.semantic_kind) && consumer.matches_terminator_variant && consumer.operand_count == 0u16
         && consumer.implicit_uses_len > 0u32;
     transition !shape_ok {
@@ -379,9 +378,7 @@ machine admit_branch_reaching(
     producer: |cb|::ProducerInfo,
     step_cost: u64,
     budget_limit: u64
-) -> ConstantBranchAdmission
-    terminates?
-{
+) -> ConstantBranchAdmission {
     let u_start: u64 = consumer.implicit_uses_start as u64;
     let u_len: u64 = consumer.implicit_uses_len as u64;
     let ju_start: u64 = consumer.jump_uses_start as u64;

@@ -95,17 +95,18 @@ public data CopyRemovalAdmission [copy] {
 machine find_inst_by_id(
     insts: @[SelectedInstruction],
     inst_id: u32,
-    idx: u64
+    inst_index: u64
 ) -> u64
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> insts.length,
         _ -> {
-            let inst: SelectedInstruction = insts[idx];
+            let inst: SelectedInstruction = insts[inst_index];
             transition !inst.is_terminator && inst.id == inst_id {
-                true -> idx,
-                _ -> find_inst_by_id(insts, inst_id, idx + 1u64)
+                true -> inst_index,
+                _ -> find_inst_by_id(insts, inst_id, inst_index + 1u64)
             }
         }
     }
@@ -114,16 +115,17 @@ machine find_inst_by_id(
 machine find_vreg_by_id(
     vregs: @[VirtualRegister],
     vreg_id: u32,
-    idx: u64
+    vreg_index: u64
 ) -> u64
-    terminates?
+    requires vreg_index <= vregs.length
+    terminates by vregs.length - vreg_index
 {
-    transition idx >= vregs.length {
+    transition vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
-            transition vregs[idx].id == vreg_id {
-                true -> idx,
-                _ -> find_vreg_by_id(vregs, vreg_id, idx + 1u64)
+            transition vregs[vreg_index].id == vreg_id {
+                true -> vreg_index,
+                _ -> find_vreg_by_id(vregs, vreg_id, vreg_index + 1u64)
             }
         }
     }
@@ -134,19 +136,20 @@ machine other_origin_mentions(
     skip_index: u64,
     copy_id: u32,
     output_vreg: u32,
-    idx: u64
+    vreg_index: u64
 ) -> bool
-    terminates?
+    requires vreg_index <= vregs.length
+    terminates by vregs.length - vreg_index
 {
-    transition idx >= vregs.length {
+    transition vreg_index >= vregs.length {
         true -> false,
         _ -> {
-            let r: VirtualRegister = vregs[idx];
-            let hit: bool = idx != skip_index && ((r.origin_kind == ORIGIN_INSTRUCTION_RESULT || r.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
+            let r: VirtualRegister = vregs[vreg_index];
+            let hit: bool = vreg_index != skip_index && ((r.origin_kind == ORIGIN_INSTRUCTION_RESULT || r.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
                 && r.origin_instruction == copy_id || r.origin_kind == ORIGIN_SPILL_ADDRESS && (r.origin_instruction == copy_id || r.origin_subject_vreg == output_vreg));
             transition hit {
                 true -> true,
-                _ -> other_origin_mentions(vregs, skip_index, copy_id, output_vreg, idx + 1u64)
+                _ -> other_origin_mentions(vregs, skip_index, copy_id, output_vreg, vreg_index + 1u64)
             }
         }
     }
@@ -155,16 +158,17 @@ machine other_origin_mentions(
 machine any_spill_slot_mentions(
     slots: @[u32],
     vreg: u32,
-    idx: u64
+    slot_index: u64
 ) -> bool
-    terminates?
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition idx >= slots.length {
+    transition slot_index >= slots.length {
         true -> false,
         _ -> {
-            transition slots[idx] == vreg {
+            transition slots[slot_index] == vreg {
                 true -> true,
-                _ -> any_spill_slot_mentions(slots, vreg, idx + 1u64)
+                _ -> any_spill_slot_mentions(slots, vreg, slot_index + 1u64)
             }
         }
     }
@@ -173,19 +177,20 @@ machine any_spill_slot_mentions(
 machine any_successor_mentions(
     bindings: @[SuccessorBinding],
     vreg: u32,
-    idx: u64
+    binding_index: u64
 ) -> bool
-    terminates?
+    requires binding_index <= bindings.length
+    terminates by bindings.length - binding_index
 {
-    transition idx >= bindings.length {
+    transition binding_index >= bindings.length {
         true -> false,
         _ -> {
-            let b: SuccessorBinding = bindings[idx];
+            let b: SuccessorBinding = bindings[binding_index];
             let hit: bool = (b.has_argument && b.argument_vreg == vreg) || (b.has_parameter && b.parameter_vreg == vreg) || (b.has_local_spill_vreg
                 && b.local_spill_vreg == vreg);
             transition hit {
                 true -> true,
-                _ -> any_successor_mentions(bindings, vreg, idx + 1u64)
+                _ -> any_successor_mentions(bindings, vreg, binding_index + 1u64)
             }
         }
     }
@@ -200,7 +205,7 @@ data CollectUsesResult [copy] {
 machine scan_inst_operands_for_output(
     operands: @[SelectedOperand],
     op_end: u64,
-    op_idx: u64,
+    op_index: u64,
     inst_idx: u64,
     same_block: bool,
     after_copy: bool,
@@ -211,19 +216,20 @@ machine scan_inst_operands_for_output(
     uses_len: u64,
     last_pos: u32
 ) -> CollectUsesResult
+    requires op_index <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_index
 {
-    transition op_idx >= op_end {
+    transition op_index >= op_end {
         true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
         _ -> {
-            let op: SelectedOperand = operands[op_idx];
+            let op: SelectedOperand = operands[op_index];
             transition op.virtual_register != output_vreg {
                 true ->
                     scan_inst_operands_for_output(
                         operands,
                         op_end,
-                        op_idx + 1u64,
+                        op_index + 1u64,
                         inst_idx,
                         same_block,
                         after_copy,
@@ -240,12 +246,12 @@ machine scan_inst_operands_for_output(
                     transition !valid || uses_len >= out_uses.length {
                         true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
                         _ -> {
-                            out_uses[uses_len] = CopyUse { inst_index: inst_idx, operand_index: op_idx };
+                            out_uses[uses_len] = CopyUse { inst_index: inst_idx, operand_index: op_index };
                             let next_last: u32 = max_u32(last_pos, inst_pos);
                             scan_inst_operands_for_output(
                                 operands,
                                 op_end,
-                                op_idx + 1u64,
+                                op_index + 1u64,
                                 inst_idx,
                                 same_block,
                                 after_copy,
@@ -282,17 +288,18 @@ machine collect_copy_uses(
     copy_position: u32,
     output_vreg: u32,
     input_class: u16,
-    idx: u64,
+    inst_index: u64,
     out_uses: @mutable [CopyUse],
     uses_len: u64,
     last_pos: u32
 ) -> CollectUsesResult
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
         _ -> {
-            let inst: SelectedInstruction = insts[idx];
+            let inst: SelectedInstruction = insts[inst_index];
             transition inst.has_local_spill_slot && inst.local_spill_vreg == output_vreg {
                 true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
                 _ -> {
@@ -306,7 +313,7 @@ machine collect_copy_uses(
                                 copy_position,
                                 output_vreg,
                                 input_class,
-                                idx + 1u64,
+                                inst_index + 1u64,
                                 out_uses,
                                 uses_len,
                                 last_pos
@@ -321,7 +328,7 @@ machine collect_copy_uses(
                                         operands,
                                         start + len,
                                         start,
-                                        idx,
+                                        inst_index,
                                         inst.block_index == copy_block_index,
                                         inst.position > copy_position,
                                         inst.position,
@@ -342,7 +349,7 @@ machine collect_copy_uses(
                                                 copy_position,
                                                 output_vreg,
                                                 input_class,
-                                                idx + 1u64,
+                                                inst_index + 1u64,
                                                 out_uses,
                                                 res.uses_len,
                                                 res.last_position
@@ -361,19 +368,20 @@ machine collect_copy_uses(
 machine operand_redefines_vreg(
     operands: @[SelectedOperand],
     op_end: u64,
-    op_idx: u64,
+    op_index: u64,
     vreg: u32
 ) -> bool
+    requires op_index <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_index
 {
-    transition op_idx >= op_end {
+    transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: SelectedOperand = operands[op_idx];
+            let op: SelectedOperand = operands[op_index];
             transition op.access != ACCESS_USE && op.virtual_register == vreg {
                 true -> true,
-                _ -> operand_redefines_vreg(operands, op_end, op_idx + 1u64, vreg)
+                _ -> operand_redefines_vreg(operands, op_end, op_index + 1u64, vreg)
             }
         }
     }
@@ -386,17 +394,18 @@ machine intervening_redefinition(
     after_pos: u32,
     before_pos: u32,
     vreg: u32,
-    idx: u64
+    inst_index: u64
 ) -> bool
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> false,
         _ -> {
-            let inst: SelectedInstruction = insts[idx];
+            let inst: SelectedInstruction = insts[inst_index];
             let in_window: bool = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
             transition !in_window {
-                true -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, idx + 1u64),
+                true -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
                     let len: u64 = inst.operands_len as u64;
@@ -405,7 +414,7 @@ machine intervening_redefinition(
                         _ -> {
                             transition operand_redefines_vreg(operands, start + len, start, vreg) {
                                 true -> true,
-                                _ -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, idx + 1u64)
+                                _ -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
                             }
                         }
                     }
@@ -482,9 +491,7 @@ public machine admit_copy_removal(
     base_scan_steps: u64,
     budget_limit: u64,
     out_uses: @mutable [CopyUse]
-) -> CopyRemovalAdmission
-    terminates?
-{
+) -> CopyRemovalAdmission {
     let copy_idx: u64 = find_inst_by_id(insts, copy_id, 0u64);
     transition copy_idx >= insts.length {
         true -> copy_err(COPY_ERR_SOURCE_MISMATCH),
@@ -541,9 +548,7 @@ machine admit_copy_after_pair(
     base_scan_steps: u64,
     budget_limit: u64,
     out_uses: @mutable [CopyUse]
-) -> CopyRemovalAdmission
-    terminates?
-{
+) -> CopyRemovalAdmission {
     transition input_vreg == output_vreg {
         true -> copy_err(COPY_ERR_UNSUPPORTED_REGISTER),
         _ -> {
@@ -611,9 +616,7 @@ machine admit_copy_uses_and_budget(
     base_scan_steps: u64,
     budget_limit: u64,
     out_uses: @mutable [CopyUse]
-) -> CopyRemovalAdmission
-    terminates?
-{
+) -> CopyRemovalAdmission {
     let forbidden_mention: bool = any_spill_slot_mentions(spill_slots, output_vreg, 0u64) || other_origin_mentions(
         vregs,
         out_reg_idx,
@@ -712,20 +715,21 @@ machine rewrite_copy_uses_loop(
     uses_len: u64,
     input_vreg: u32,
     operands: @mutable [SelectedOperand],
-    idx: u64
+    use_index: u64
 ) -> bool
     requires uses_len <= uses.length
-    terminates?
+    requires use_index <= uses_len
+    terminates by uses_len - use_index
 {
-    transition idx >= uses_len {
+    transition use_index >= uses_len {
         true -> true,
         _ -> {
-            let op_idx: u64 = uses[idx].operand_index;
-            transition op_idx >= operands.length {
+            let op_index: u64 = uses[use_index].operand_index;
+            transition op_index >= operands.length {
                 true -> false,
                 _ -> {
-                    operands[op_idx].virtual_register = input_vreg;
-                    rewrite_copy_uses_loop(uses, uses_len, input_vreg, operands, idx + 1u64)
+                    operands[op_index].virtual_register = input_vreg;
+                    rewrite_copy_uses_loop(uses, uses_len, input_vreg, operands, use_index + 1u64)
                 }
             }
         }
@@ -737,22 +741,23 @@ machine redensify_operands_loop(
     skip_start: u64,
     skip_end: u64,
     removed: u32,
-    idx: u64
+    op_index: u64
 ) -> bool
-    terminates?
+    requires op_index <= operands.length
+    terminates by operands.length - op_index
 {
-    transition idx >= operands.length {
+    transition op_index >= operands.length {
         true -> true,
         _ -> {
-            transition idx >= skip_start && idx < skip_end {
-                true -> redensify_operands_loop(operands, skip_start, skip_end, removed, idx + 1u64),
+            transition op_index >= skip_start && op_index < skip_end {
+                true -> redensify_operands_loop(operands, skip_start, skip_end, removed, op_index + 1u64),
                 _ -> {
-                    let lr: LowerRegResult = lower_register(operands[idx].virtual_register, removed);
+                    let lr: LowerRegResult = lower_register(operands[op_index].virtual_register, removed);
                     transition !lr.ok {
                         true -> false,
                         _ -> {
-                            operands[idx].virtual_register = lr.value;
-                            redensify_operands_loop(operands, skip_start, skip_end, removed, idx + 1u64)
+                            operands[op_index].virtual_register = lr.value;
+                            redensify_operands_loop(operands, skip_start, skip_end, removed, op_index + 1u64)
                         }
                     }
                 }
@@ -764,19 +769,20 @@ machine redensify_operands_loop(
 machine redensify_slots_loop(
     slots: @mutable [u32],
     removed: u32,
-    idx: u64
+    slot_index: u64
 ) -> bool
-    terminates?
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition idx >= slots.length {
+    transition slot_index >= slots.length {
         true -> true,
         _ -> {
-            let lr: LowerRegResult = lower_register(slots[idx], removed);
+            let lr: LowerRegResult = lower_register(slots[slot_index], removed);
             transition !lr.ok {
                 true -> false,
                 _ -> {
-                    slots[idx] = lr.value;
-                    redensify_slots_loop(slots, removed, idx + 1u64)
+                    slots[slot_index] = lr.value;
+                    redensify_slots_loop(slots, removed, slot_index + 1u64)
                 }
             }
         }
@@ -790,9 +796,7 @@ public machine apply_copy_removal(
     copy_op_len: u32,
     operands: @mutable [SelectedOperand],
     spill_slots: @mutable [u32]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let ulen: u64 = admitted.uses_len;
     transition admitted.status != COPY_OK || ulen > uses.length {
         true -> COPY_ERR_SOURCE_MISMATCH,

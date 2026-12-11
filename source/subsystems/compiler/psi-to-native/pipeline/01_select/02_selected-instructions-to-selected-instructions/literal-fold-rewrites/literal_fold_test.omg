@@ -18,15 +18,13 @@ public trait LiteralFoldTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_pair_predicates_and_equality_only_dfs(
 )
     satisfies LiteralFoldTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_EQ));
     require_true(|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_ZERO));
@@ -169,7 +166,6 @@ public machine test_reg_use_summaries_and_sole_use(
 )
     satisfies LiteralFoldTests::run
     crashes? Trap
-    terminates?
 {
     let zero_sum: |ar|::RegUseSummary = |ar|::RegUseSummary {
         defs: 0u32,
@@ -259,7 +255,6 @@ public machine test_sorted_lower_id_settlement_shift_and_usage(
 )
     satisfies LiteralFoldTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted removed IDs: [2, 5, 9, 12]
     bufs.removed[0u64] = 2u32;

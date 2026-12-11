@@ -853,7 +853,9 @@ pub(super) fn promote_scalar_floats(
                     all_reg.then_some((parameter_index, r.id, double))
                 })
                 .collect();
-            candidates.sort_by_key(|&(idx, _, _)| idx);
+            if !candidates.is_sorted_by_key(|&(param_index, _, _)| param_index) {
+                candidates.sort_unstable_by_key(|&(param_index, _, _)| param_index);
+            }
 
             for (param_idx, (orig_param_idx, param_gpr, double)) in (base_len..).zip(candidates) {
                 if block_float_params[b].len() >= MAX_FLOAT_PARAMS_PER_BLOCK {

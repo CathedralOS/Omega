@@ -188,7 +188,7 @@ public machine slice_contains_u16(
 ) -> bool
     requires start <= end
     requires end <= buf.length
-    terminates?
+    terminates by end - start
 {
     transition start >= end {
         true -> false,
@@ -203,25 +203,25 @@ public machine slice_contains_u16(
 
 machine subset_u16_loop(
     a: @[u16],
-    a_idx: u64,
+    a_index: u64,
     a_end: u64,
     b: @[u16],
     b_start: u64,
     b_end: u64
 ) -> bool
-    requires a_idx <= a_end
+    requires a_index <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
     requires b_end <= b.length
-    terminates?
+    terminates by a_end - a_index
 {
-    transition a_idx >= a_end {
+    transition a_index >= a_end {
         true -> true,
         _ -> {
-            let found: bool = slice_contains_u16(b, b_start, b_end, a[a_idx]);
+            let found: bool = slice_contains_u16(b, b_start, b_end, a[a_index]);
             transition !found {
                 true -> false,
-                _ -> subset_u16_loop(a, a_idx + 1u64, a_end, b, b_start, b_end)
+                _ -> subset_u16_loop(a, a_index + 1u64, a_end, b, b_start, b_end)
             }
         }
     }
@@ -235,9 +235,7 @@ public machine same_unit_set(
     b: @[u16],
     b_start: u64,
     b_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a_start > a.length || a_len > a.length - a_start || b_start > b.length || b_len > b.length - b_start {
         true -> false,
         _ -> {
@@ -253,16 +251,17 @@ public machine same_unit_set(
 machine find_reaching_for_unit(
     events: @[ReachingCompare],
     unit: u16,
-    idx: u64
+    event_index: u64
 ) -> u64
-    terminates?
+    requires event_index <= events.length
+    terminates by events.length - event_index
 {
-    transition idx >= events.length {
+    transition event_index >= events.length {
         true -> events.length,
         _ -> {
-            transition events[idx].unit == unit {
-                true -> idx,
-                _ -> find_reaching_for_unit(events, unit, idx + 1u64)
+            transition events[event_index].unit == unit {
+                true -> event_index,
+                _ -> find_reaching_for_unit(events, unit, event_index + 1u64)
             }
         }
     }
@@ -278,8 +277,8 @@ public data FlagScanResult [copy] {
 
 machine scan_bool_implicit_uses(
     units_pool: @[u16],
-    u_idx: u64,
-    u_end: u64,
+    unit_index: u64,
+    unit_end: u64,
     flag_universe: @[u16],
     events: @[ReachingCompare],
     has_flag: bool,
@@ -287,11 +286,11 @@ machine scan_bool_implicit_uses(
     ev_block: u32,
     ev_pos: u32
 ) -> FlagScanResult
-    requires u_idx <= u_end
-    requires u_end <= units_pool.length
-    terminates?
+    requires unit_index <= unit_end
+    requires unit_end <= units_pool.length
+    terminates by unit_end - unit_index
 {
-    transition u_idx >= u_end {
+    transition unit_index >= unit_end {
         true -> FlagScanResult {
                 ok: true,
                 has_flag_use: has_flag,
@@ -300,10 +299,10 @@ machine scan_bool_implicit_uses(
                 event_position: ev_pos
             },
         _ -> {
-            let u: u16 = units_pool[u_idx];
+            let u: u16 = units_pool[unit_index];
             let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
-                true -> scan_bool_implicit_uses(units_pool, u_idx + 1u64, u_end, flag_universe, events, has_flag, true, ev_block, ev_pos),
+                true -> scan_bool_implicit_uses(units_pool, unit_index + 1u64, unit_end, flag_universe, events, has_flag, true, ev_block, ev_pos),
                 _ -> {
                     let ev_i: u64 = find_reaching_for_unit(events, u, 0u64);
                     transition ev_i >= events.length {
@@ -328,8 +327,8 @@ machine scan_bool_implicit_uses(
                                 _ ->
                                     scan_bool_implicit_uses(
                                         units_pool,
-                                        u_idx + 1u64,
-                                        u_end,
+                                        unit_index + 1u64,
+                                        unit_end,
                                         flag_universe,
                                         events,
                                         true,
@@ -348,30 +347,30 @@ machine scan_bool_implicit_uses(
 
 machine all_flag_uses_defined_by_producer(
     units_pool: @[u16],
-    u_idx: u64,
-    u_end: u64,
+    unit_index: u64,
+    unit_end: u64,
     flag_universe: @[u16],
     prod_defs_start: u64,
     prod_defs_end: u64
 ) -> bool
-    requires u_idx <= u_end
-    requires u_end <= units_pool.length
+    requires unit_index <= unit_end
+    requires unit_end <= units_pool.length
     requires prod_defs_start <= prod_defs_end
     requires prod_defs_end <= units_pool.length
-    terminates?
+    terminates by unit_end - unit_index
 {
-    transition u_idx >= u_end {
+    transition unit_index >= unit_end {
         true -> true,
         _ -> {
-            let u: u16 = units_pool[u_idx];
+            let u: u16 = units_pool[unit_index];
             let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
-                true -> all_flag_uses_defined_by_producer(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end),
+                true -> all_flag_uses_defined_by_producer(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end),
                 _ -> {
                     let defd: bool = slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
                     transition !defd {
                         true -> false,
-                        _ -> all_flag_uses_defined_by_producer(units_pool, u_idx + 1u64, u_end, flag_universe, prod_defs_start, prod_defs_end)
+                        _ -> all_flag_uses_defined_by_producer(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end)
                     }
                 }
             }
@@ -436,9 +435,7 @@ public machine admit_constant_boolean(
     producer: ProducerInfo,
     step_cost: u64,
     budget_limit: u64
-) -> ConstantBooleanAdmission
-    terminates?
-{
+) -> ConstantBooleanAdmission {
     let shape_ok: bool = declared_bool_consumer(consumer.semantic_kind) && consumer.operand_count == 1u16 && consumer.implicit_uses_len > 0u32
         && consumer.implicit_defs_len == 0u32 && consumer.clobbers_len == 0u32 && consumer.operand0_index == 0u16 && consumer.operand0_is_def
         && consumer.operand0_plain;
@@ -468,9 +465,7 @@ machine admit_bool_reaching(
     producer: ProducerInfo,
     step_cost: u64,
     budget_limit: u64
-) -> ConstantBooleanAdmission
-    terminates?
-{
+) -> ConstantBooleanAdmission {
     let u_start: u64 = consumer.implicit_uses_start as u64;
     let u_len: u64 = consumer.implicit_uses_len as u64;
     let p_start: u64 = producer.implicit_defs_start as u64;

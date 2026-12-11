@@ -44,21 +44,21 @@ public data ReachingEventResult [copy] {
 
 machine inst_defines_reg(
     operands: @[|af|::AfOperand],
-    op_idx: u64,
+    op_index: u64,
     op_end: u64,
     vreg: u32
 ) -> bool
-    requires op_idx <= op_end
+    requires op_index <= op_end
     requires op_end <= operands.length
-    terminates?
+    terminates by op_end - op_index
 {
-    transition op_idx >= op_end {
+    transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: |af|::AfOperand = operands[op_idx];
+            let op: |af|::AfOperand = operands[op_index];
             transition op.access != |af|::ACCESS_USE && op.vreg == vreg {
                 true -> true,
-                _ -> inst_defines_reg(operands, op_idx + 1u64, op_end, vreg)
+                _ -> inst_defines_reg(operands, op_index + 1u64, op_end, vreg)
             }
         }
     }
@@ -73,16 +73,17 @@ machine find_unique_mat_producer(
     insts: @[CsInstruction],
     operands: @[|af|::AfOperand],
     vreg: u32,
-    idx: u64,
+    inst_index: u64,
     count: u8,
     found_idx: u64
 ) -> ProducerScan
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> ProducerScan { count: count, inst_idx: found_idx },
         _ -> {
-            let inst: CsInstruction = insts[idx];
+            let inst: CsInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
             let len: u64 = inst.operands_len as u64;
             transition start > operands.length || len > operands.length - start {
@@ -92,10 +93,10 @@ machine find_unique_mat_producer(
                         true -> {
                             transition count >= 1u8 {
                                 true -> ProducerScan { count: 2u8, inst_idx: 0u64 },
-                                _ -> find_unique_mat_producer(insts, operands, vreg, idx + 1u64, 1u8, idx)
+                                _ -> find_unique_mat_producer(insts, operands, vreg, inst_index + 1u64, 1u8, inst_index)
                             }
                         },
-                        _ -> find_unique_mat_producer(insts, operands, vreg, idx + 1u64, count, found_idx)
+                        _ -> find_unique_mat_producer(insts, operands, vreg, inst_index + 1u64, count, found_idx)
                     }
                 }
             }
@@ -107,9 +108,7 @@ public machine materialized_bits(
     insts: @[CsInstruction],
     operands: @[|af|::AfOperand],
     vreg: u32
-) -> MaterializedResult
-    terminates?
-{
+) -> MaterializedResult {
     let scan: ProducerScan = find_unique_mat_producer(insts, operands, vreg, 0u64, 0u8, 0u64);
     transition scan.count != 1u8 || scan.inst_idx >= insts.length {
         true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
@@ -141,9 +140,7 @@ public machine constant_operands(
     insts: @[CsInstruction],
     operands: @[|af|::AfOperand],
     compare_idx: u64
-) -> ConstantOperandsResult
-    terminates?
-{
+) -> ConstantOperandsResult {
     transition compare_idx >= insts.length {
         true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
         _ -> {
@@ -227,13 +224,14 @@ machine same_block_last_event_loop(
     block_index: u32,
     read_pos: u32,
     unit_mask: u64,
-    idx: u64,
+    inst_index: u64,
     found: bool,
     best_pos: u32
 ) -> ReachingEventResult
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= insts.length {
+    transition inst_index >= insts.length {
         true -> {
             transition found {
                 true -> ReachingEventResult { status: CS_OK, block_index: block_index, position: best_pos },
@@ -241,12 +239,12 @@ machine same_block_last_event_loop(
             }
         },
         _ -> {
-            let inst: CsInstruction = insts[idx];
+            let inst: CsInstruction = insts[inst_index];
             let hit: bool = inst.block_index == block_index && inst.position < read_pos && (inst.def_or_clobber_mask & unit_mask) != 0u64 && (!found
                 || inst.position >= best_pos);
             transition hit {
-                true -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, idx + 1u64, true, inst.position),
-                _ -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, idx + 1u64, found, best_pos)
+                true -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, inst_index + 1u64, true, inst.position),
+                _ -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, inst_index + 1u64, found, best_pos)
             }
         }
     }
@@ -257,35 +255,33 @@ public machine same_block_reaching_event(
     block_index: u32,
     read_position: u32,
     unit_mask: u64
-) -> ReachingEventResult
-    terminates?
-{
+) -> ReachingEventResult {
     same_block_last_event_loop(insts, block_index, read_position, unit_mask, 0u64, false, 0u32)
 }
 
 // Backward cone over CSR predecessor graph (pred_starts/pred_lens/preds).
 machine push_preds_loop(
     preds: @[u32],
-    p_idx: u64,
-    p_end: u64,
+    pred_index: u64,
+    pred_end: u64,
     cone: @mutable [bool],
     frontier: @mutable [u32],
     f_len: u64
 ) -> u64
-    requires p_idx <= p_end
-    requires p_end <= preds.length
-    terminates?
+    requires pred_index <= pred_end
+    requires pred_end <= preds.length
+    terminates by pred_end - pred_index
 {
-    transition p_idx >= p_end {
+    transition pred_index >= pred_end {
         true -> f_len,
         _ -> {
-            let pred: u64 = preds[p_idx] as u64;
+            let pred: u64 = preds[pred_index] as u64;
             transition pred >= cone.length || cone[pred] || f_len >= frontier.length {
-                true -> push_preds_loop(preds, p_idx + 1u64, p_end, cone, frontier, f_len),
+                true -> push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len),
                 _ -> {
                     cone[pred] = true;
                     frontier[f_len] = pred as u32;
-                    push_preds_loop(preds, p_idx + 1u64, p_end, cone, frontier, f_len + 1u64)
+                    push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len + 1u64)
                 }
             }
         }
@@ -298,29 +294,30 @@ machine cone_bfs_loop(
     preds: @[u32],
     cone: @mutable [bool],
     frontier: @mutable [u32],
-    f_len: u64
+    f_len: u64,
+    fuel: u64
 ) -> u8
     requires f_len <= frontier.length
-    terminates?
+    terminates by fuel
 {
-    transition f_len == 0u64 {
+    transition f_len == 0u64 || fuel == 0u64 {
         true -> CS_OK,
         _ -> {
             let next_len: u64 = f_len - 1u64;
             let cur: u64 = frontier[next_len] as u64;
             transition cur >= pred_starts.length || cur >= pred_lens.length {
-                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len),
+                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, fuel - 1u64),
                 _ -> {
                     let s: u64 = pred_starts[cur] as u64;
                     let l: u64 = pred_lens[cur] as u64;
                     let p_end: u64 = s + l;
                     transition s > preds.length || p_end > preds.length {
-                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len),
+                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, fuel - 1u64),
                         _ -> {
                             let pushed: u64 = push_preds_loop(preds, s, p_end, cone, frontier, next_len);
                             transition pushed > frontier.length {
                                 true -> CS_ERR_USE,
-                                _ -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed)
+                                _ -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed, fuel - 1u64)
                             }
                         }
                     }
@@ -337,16 +334,15 @@ public machine compute_backward_cone(
     target_block: u32,
     cone: @mutable [bool],
     frontier: @mutable [u32]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let t: u64 = target_block as u64;
+    let max_steps: u64 = cone.length;
     transition t >= cone.length || frontier.length == 0u64 {
         true -> CS_ERR_USE,
         _ -> {
             cone[t] = true;
             frontier[0u64] = target_block;
-            cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64)
+            cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64, max_steps)
         }
     }
 }

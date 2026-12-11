@@ -3,8 +3,7 @@ use common_base.omg as cb;
 
 public trait AddressModeFoldTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -30,7 +29,6 @@ machine require_true(
 public machine test_isa_offsets_frame_bounds_and_indexed_rules()
     satisfies AddressModeFoldTests::run
     crashes? Trap
-    terminates?
 {
     // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
     require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32760u32, 8u32, false));
@@ -72,7 +70,6 @@ public machine test_isa_offsets_frame_bounds_and_indexed_rules()
 public machine test_copy_propagation_and_x86_flag_scans()
     satisfies AddressModeFoldTests::run
     crashes? Trap
-    terminates?
 {
     // Two-hop CopyI64 alias propagation: v1 = (base=0, off=24) -> v2 -> v3.
     let copies: [|amf|::CopyEdge; 2] = [
@@ -180,7 +177,8 @@ machine index_uses(
     pos: u64,
     count: u64
 ) -> u64
-    terminates?
+    requires pos <= rows.length
+    terminates by rows.length - pos
 {
     transition pos < rows.length {
         true -> {
@@ -199,9 +197,7 @@ machine fold_fixture(
     rows: @[|cb|::Instruction],
     return_first_index: bool,
     out: @mutable [|cb|::Instruction]
-) -> |cb|::Result
-    terminates?
-{
+) -> |cb|::Result {
     let entry: |cb|::RegisterFacts = |cb|::RegisterFacts { multi_def: false, uses: 0u64 };
     let once: |cb|::RegisterFacts = |cb|::RegisterFacts { multi_def: false, uses: 1u64 };
     let return_uses: u64 = match return_first_index {
@@ -265,7 +261,6 @@ machine check_memory(
 public machine test_aarch64_common_base_folds_five_byte_loads()
     satisfies AddressModeFoldTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|cb|::Instruction; 10] = [
         index_add(0u32, 2u32, 1i64),
@@ -294,7 +289,6 @@ public machine test_aarch64_common_base_folds_five_byte_loads()
 public machine test_aarch64_common_base_checks_scaled_offset_range_and_alignment()
     satisfies AddressModeFoldTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|cb|::Instruction; 12] = [
         index_add(0u32, 2u32, 1i64),
@@ -327,7 +321,6 @@ public machine test_aarch64_common_base_checks_scaled_offset_range_and_alignment
 public machine test_aarch64_common_base_preserves_index_add_used_by_return()
     satisfies AddressModeFoldTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|cb|::Instruction; 4] = [
         index_add(0u32, 2u32, 1i64),

@@ -826,14 +826,35 @@ pub(super) fn split_x86_tbl_u8x16(
             }
         }
     }
-    for (b_idx, mut ins_list) in insertions.into_iter().enumerate() {
+    for (block_index, mut ins_list) in insertions.into_iter().enumerate() {
         if ins_list.is_empty() {
             continue;
         }
-        ins_list.sort_by_key(|a| std::cmp::Reverse(a.0));
-        for (pos, san_inst) in ins_list {
-            function.blocks[b_idx].instructions.insert(pos, san_inst);
+        let existing = &mut function.blocks[block_index].instructions;
+        if ins_list.len() == 1 {
+            let (pos, san_inst) = ins_list.pop().unwrap();
+            existing.insert(pos, san_inst);
+            continue;
         }
+        ins_list.reverse();
+        if !ins_list.is_sorted_by_key(|&(pos, _)| pos) {
+            ins_list.sort_by_key(|&(pos, _)| pos);
+        }
+        let old_insts = std::mem::take(existing);
+        let mut merged = Vec::with_capacity(old_insts.len() + ins_list.len());
+        let mut ins_iter = ins_list.into_iter().peekable();
+        for (inst_pos, old_inst) in old_insts.into_iter().enumerate() {
+            while ins_iter.peek().is_some_and(|&(pos, _)| pos == inst_pos) {
+                if let Some((_, san_inst)) = ins_iter.next() {
+                    merged.push(san_inst);
+                }
+            }
+            merged.push(old_inst);
+        }
+        for (_, san_inst) in ins_iter {
+            merged.push(san_inst);
+        }
+        *existing = merged;
     }
     function.virtual_registers.extend(added_vregs);
     changed
@@ -1320,6 +1341,36 @@ fn eval_select_condition(
 /// that would make a call-containing block (or a block ordered before `entry_block`)
 /// unreachable from `entry_block` is skipped so neither calls nor `entry_block` can
 /// change.
+fn lookup_block_pos(
+    blocks: &selected_instructions::SelectedBlocks,
+    blocks_sorted: bool,
+    by_id: &StampMap<usize>,
+    block_id: SelectedBlockId,
+) -> Option<usize> {
+    if blocks_sorted {
+        let candidate = block_id.0 as usize;
+        if blocks
+            .get(candidate)
+            .is_some_and(|block| block.id == block_id)
+        {
+            return Some(candidate);
+        }
+        let mut lo = 0usize;
+        let mut hi = blocks.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match blocks[mid].id.cmp(&block_id) {
+                std::cmp::Ordering::Equal => return Some(mid),
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+            }
+        }
+        None
+    } else {
+        by_id.get(block_id.0).copied()
+    }
+}
+
 fn all_protected_reachable_after_fold(
     blocks: &selected_instructions::SelectedBlocks,
     entry_block: SelectedBlockId,
@@ -1327,27 +1378,30 @@ fn all_protected_reachable_after_fold(
     live_target: SelectedBlockId,
     protected_blocks: &[usize],
 ) -> bool {
+    let blocks_sorted = blocks.iter().is_sorted_by_key(|block| block.id);
     let mut by_id: StampMap<usize> = StampMap::new();
-    for (i, b) in blocks.iter().enumerate() {
-        by_id.insert(b.id.0, i);
+    if !blocks_sorted {
+        for (block_index, block) in blocks.iter().enumerate() {
+            by_id.insert(block.id.0, block_index);
+        }
     }
-    let Some(&entry_idx) = by_id.get(entry_block.0) else {
+    let Some(entry_idx) = lookup_block_pos(blocks, blocks_sorted, &by_id, entry_block) else {
         return false;
     };
     let mut reachable = vec![false; blocks.len()];
     let mut stack = vec![entry_idx];
     reachable[entry_idx] = true;
-    while let Some(idx) = stack.pop() {
-        if idx == folded_idx {
-            if let Some(&next) = by_id.get(live_target.0)
+    while let Some(block_index) = stack.pop() {
+        if block_index == folded_idx {
+            if let Some(next) = lookup_block_pos(blocks, blocks_sorted, &by_id, live_target)
                 && !reachable[next]
             {
                 reachable[next] = true;
                 stack.push(next);
             }
         } else {
-            for succ in terminator_successors(&blocks[idx].terminator) {
-                if let Some(&next) = by_id.get(succ.block.0)
+            for succ in terminator_successors(&blocks[block_index].terminator) {
+                if let Some(next) = lookup_block_pos(blocks, blocks_sorted, &by_id, succ.block)
                     && !reachable[next]
                 {
                     reachable[next] = true;
@@ -1902,26 +1956,36 @@ pub(crate) fn fold_constant_branches(
 
     if any_branch_folded {
         // Prune blocks now unreachable from `entry_block`.
+        let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
         let mut by_id: StampMap<usize> = StampMap::new();
-        for (i, b) in function.blocks.iter().enumerate() {
-            by_id.insert(b.id.0, i);
+        if !blocks_sorted {
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                by_id.insert(block.id.0, block_index);
+            }
         }
         let mut reachable = vec![false; function.blocks.len()];
-        if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
+        if let Some(entry_idx) = lookup_block_pos(
+            &function.blocks,
+            blocks_sorted,
+            &by_id,
+            function.entry_block,
+        ) {
             let mut stack = vec![entry_idx];
             reachable[entry_idx] = true;
             // Also preserve any block named by boundary_settlements (and its successors).
-            for s in &function.boundary_settlements {
-                if let Some(&idx) = by_id.get(s.block.0)
-                    && !reachable[idx]
+            for settlement in &function.boundary_settlements {
+                if let Some(block_index) =
+                    lookup_block_pos(&function.blocks, blocks_sorted, &by_id, settlement.block)
+                    && !reachable[block_index]
                 {
-                    reachable[idx] = true;
-                    stack.push(idx);
+                    reachable[block_index] = true;
+                    stack.push(block_index);
                 }
             }
-            while let Some(idx) = stack.pop() {
-                for succ in terminator_successors(&function.blocks[idx].terminator) {
-                    if let Some(&next) = by_id.get(succ.block.0)
+            while let Some(block_index) = stack.pop() {
+                for succ in terminator_successors(&function.blocks[block_index].terminator) {
+                    if let Some(next) =
+                        lookup_block_pos(&function.blocks, blocks_sorted, &by_id, succ.block)
                         && !reachable[next]
                     {
                         reachable[next] = true;
