@@ -138,6 +138,75 @@ fn a_registered_group_runs_each_satisfier_as_a_test() {
 }
 
 #[test]
+fn recursive_test_plan_refusals_identify_the_non_tail_call() {
+    let build = "use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"cycle\" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Suite::test>();
+}";
+    let invoke = "let result: u64 = counted(2u64);";
+    for (termination, body, root, expected) in [
+        ("terminates?", "counted(n)", invoke, None),
+        (
+            "terminates?",
+            "counted(n) ^ 1u64",
+            invoke,
+            Some("call recursion outside a terminal position"),
+        ),
+        (
+            "terminates by n",
+            "counted(n) ^ 1u64",
+            invoke,
+            Some("call recursion outside a terminal position"),
+        ),
+        (
+            "terminates?",
+            "counted(n) ^ 1u64",
+            "",
+            Some("call unranked recursion outside a terminal position"),
+        ),
+    ] {
+        let source = format!(
+            "trait Suite {{ machine test() terminates?; }}
+machine main() {{}}
+machine cycle_test() satisfies Suite::test terminates? {{ {root} }}
+machine counted(n: u64) -> u64 {termination} {{
+    transition n > 0u64 {{ true -> indirect(n - 1u64), _ -> 0u64 }}
+}}
+machine indirect(n: u64) -> u64 {termination} {{
+    {body}
+}}"
+        );
+        let scratch = project::stage(
+            "non-tail-test",
+            &[("main.omg", &source), ("build.omg", build)],
+        );
+        let output = project::omega(
+            scratch.path(),
+            &["build", "--target", "linux_x86_64", "build.omg"],
+        );
+        let (ok, stderr) = project::status(&output);
+        if let Some(expected) = expected {
+            assert!(!ok, "{stderr}");
+            let plan = stderr
+                .split("test plan for `cycle_test`")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{stderr}"))
+                .split("test `cycle_test`")
+                .next()
+                .unwrap();
+            assert!(plan.contains(expected), "{plan}");
+            assert!(plan.contains("`indirect` calls `counted`"), "{plan}");
+            assert!(plan.contains("main.omg:8:5"), "{plan}");
+        } else {
+            assert!(ok, "{stderr}");
+            assert!(stderr.contains("test `cycle_test`"), "{stderr}");
+        }
+    }
+}
+
+#[test]
 fn a_test_that_crashes_refuses_the_build() {
     let (compiled, output) = build("failing", "6u32", GROUP);
     assert!(!compiled, "{output}");
