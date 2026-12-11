@@ -25,6 +25,24 @@ fn invalid(machine: MachineId, detail: impl Into<String>) -> Refusal {
     }
 }
 
+fn unique_field_slot(
+    fields: &[crate::body::RecordField],
+    name: &str,
+    machine: MachineId,
+    missing: &'static str,
+    duplicate: &'static str,
+) -> Checked<(usize, ValueType)> {
+    let mut matching = fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| field.identity == name);
+    let (position, field) = matching.next().ok_or_else(|| invalid(machine, missing))?;
+    if matching.next().is_some() {
+        return Err(invalid(machine, duplicate));
+    }
+    Ok((position, field.value_type))
+}
+
 impl Program<'_> {
     fn parameter_description(
         &mut self,
@@ -90,63 +108,73 @@ impl Program<'_> {
             expected,
             "a parameter description requires structured storage",
         )?;
-        let fields = self.data_type(machine, record)?.fields().to_vec();
-        if fields.len() != 6 || !self.data_type(machine, record)?.cases().is_empty() {
-            return Err(fail(
-                "a parameter description has another result field roster",
-            ));
-        }
-        let mut values = Vec::with_capacity(fields.len());
-        for (name, bytes) in [
-            ("requirement_identity", description.requirement_identity),
-            (
-                "requirement_application",
-                description.requirement_application,
-            ),
-            ("parameter_identity", description.parameter_identity),
-            ("qualified_type", description.qualified_type),
-            ("source_revision", description.source_revision),
-        ] {
-            let mut matching = fields
-                .iter()
-                .enumerate()
-                .filter(|(_, field)| field.identity == name);
-            let (position, field) = matching
-                .next()
-                .ok_or_else(|| fail("a parameter description lost a byte field"))?;
-            if matching.next().is_some() {
-                return Err(fail("a parameter description repeats a byte field"));
+        let byte_names = [
+            "requirement_identity",
+            "requirement_application",
+            "parameter_identity",
+            "qualified_type",
+            "source_revision",
+        ];
+        let (byte_slots, pos_slot) = {
+            let record_data = self.data_type(machine, record)?;
+            let fields = record_data.fields();
+            if fields.len() != 6 || !record_data.cases().is_empty() {
+                return Err(fail(
+                    "a parameter description has another result field roster",
+                ));
             }
-            let field_type = self.substitute(field.value_type, &regions);
+            let mut byte_slots = [(
+                0usize,
+                ValueType::plain(semantic_vocabulary::ScalarType::Boolean),
+            ); 5];
+            for (slot, name) in byte_slots.iter_mut().zip(byte_names) {
+                *slot = unique_field_slot(
+                    fields,
+                    name,
+                    machine,
+                    "a parameter description lost a byte field",
+                    "a parameter description repeats a byte field",
+                )?;
+            }
+            let (position, pos_type) = unique_field_slot(
+                fields,
+                "declaration_position",
+                machine,
+                "a parameter description lost its position field",
+                "a parameter description position has another declared type",
+            )?;
+            if !matches!(pos_type, ValueType::Scalar(semantic_vocabulary::ScalarType::Integer(integer), qualification)
+                if integer.bits() == Some(64) && !integer.is_address()
+                && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && qualification.is_none())
+            {
+                return Err(fail(
+                    "a parameter description position has another declared type",
+                ));
+            }
+            (byte_slots, (position, pos_type))
+        };
+        let mut values = Vec::with_capacity(6);
+        for ((position, raw_type), bytes) in byte_slots.into_iter().zip([
+            description.requirement_identity,
+            description.requirement_application,
+            description.parameter_identity,
+            description.qualified_type,
+            description.source_revision,
+        ]) {
+            let field_type = self.substitute(raw_type, &regions);
             values.push((
                 position,
                 self.byte_literal(machine, &bytes, Some(field_type), source)?,
             ));
         }
-        let mut matching = fields
-            .iter()
-            .enumerate()
-            .filter(|(_, field)| field.identity == "declaration_position");
-        let (position, field) = matching
-            .next()
-            .ok_or_else(|| fail("a parameter description lost its position field"))?;
-        if matching.next().is_some()
-            || !matches!(field.value_type, ValueType::Scalar(semantic_vocabulary::ScalarType::Integer(integer), qualification)
-                if integer.bits() == Some(64) && !integer.is_address()
-                && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && qualification.is_none())
-        {
-            return Err(fail(
-                "a parameter description position has another declared type",
-            ));
-        }
         values.push((
-            position,
+            pos_slot.0,
             Expression {
                 call_context: None,
                 kind: ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(
                     u128::from(description.declaration_position),
                 )),
-                result: Some(field.value_type),
+                result: Some(pos_slot.1),
                 source,
             },
         ));
@@ -267,78 +295,77 @@ impl Program<'_> {
             expected,
             "a member description requires structured storage",
         )?;
-        let fields = self.data_type(machine, record)?.fields().to_vec();
-        if fields.len() != bytes.len() + 3 + usize::from(erased.is_some())
-            || !self.data_type(machine, record)?.cases().is_empty()
-        {
-            return Err(fail("a member description has another result field roster"));
-        }
-        let mut values = Vec::with_capacity(fields.len());
-        for (name, bytes) in bytes {
-            let mut matches = fields
-                .iter()
-                .enumerate()
-                .filter(|(_, field)| field.identity == name);
-            let (position, field) = matches
-                .next()
-                .ok_or_else(|| fail("member description lost a byte field"))?;
-            if matches.next().is_some() {
-                return Err(fail("member description repeats a byte field"));
+        let expected_field_count = bytes.len() + 3 + usize::from(erased.is_some());
+        let (byte_slots, scalar_slots) = {
+            let record_data = self.data_type(machine, record)?;
+            let fields = record_data.fields();
+            if fields.len() != expected_field_count || !record_data.cases().is_empty() {
+                return Err(fail("a member description has another result field roster"));
             }
-            let field_type = self.substitute(field.value_type, &field_regions);
+            let mut byte_slots = Vec::with_capacity(bytes.len());
+            for (name, _) in &bytes {
+                byte_slots.push(unique_field_slot(
+                    fields,
+                    name,
+                    machine,
+                    "member description lost a byte field",
+                    "member description repeats a byte field",
+                )?);
+            }
+            let mut scalar_slots = Vec::with_capacity(3 + usize::from(erased.is_some()));
+            for (name, is_integer) in [
+                ("declaration_position", true),
+                ("stable_number", true),
+                ("has_stable_number", false),
+            ]
+            .into_iter()
+            .chain(erased.map(|_| ("is_erased", false)))
+            {
+                let (position, field_type) = unique_field_slot(
+                    fields,
+                    name,
+                    machine,
+                    "member description lost a scalar field",
+                    "member description repeats a scalar field",
+                )?;
+                let valid_type = if is_integer {
+                    matches!(field_type, ValueType::Scalar(ScalarType::Integer(integer), qualification) if integer.bits() == Some(64) && !integer.is_address() && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && qualification.is_none())
+                } else {
+                    field_type
+                        == ValueType::Scalar(ScalarType::Boolean, crate::body::Qualification::NONE)
+                };
+                if !valid_type {
+                    return Err(fail("member description scalar has another declared type"));
+                }
+                scalar_slots.push((position, field_type));
+            }
+            (byte_slots, scalar_slots)
+        };
+        let mut values = Vec::with_capacity(expected_field_count);
+        for ((position, raw_type), (_, bytes)) in byte_slots.into_iter().zip(bytes) {
+            let field_type = self.substitute(raw_type, &field_regions);
             values.push((
                 position,
                 self.byte_literal(machine, &bytes, Some(field_type), source)?,
             ));
         }
-        for (name, kind) in [
-            (
-                "declaration_position",
+        for ((position, field_type), kind) in scalar_slots.into_iter().zip(
+            [
                 ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(position))),
-            ),
-            (
-                "stable_number",
                 ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(
                     stable_number.unwrap_or(0),
                 ))),
-            ),
-            (
-                "has_stable_number",
                 ExpressionKind::Boolean(stable_number.is_some()),
-            ),
-        ]
-        .into_iter()
-        .chain(erased.map(|is_erased| ("is_erased", ExpressionKind::Boolean(is_erased))))
-        {
-            let mut matches = fields
-                .iter()
-                .enumerate()
-                .filter(|(_, field)| field.identity == name);
-            let (position, field) = matches
-                .next()
-                .ok_or_else(|| fail("member description lost a scalar field"))?;
-            if matches.next().is_some() {
-                return Err(fail("member description repeats a scalar field"));
-            }
-            let expected = match kind {
-                ExpressionKind::Integer(_) => {
-                    matches!(field.value_type, ValueType::Scalar(ScalarType::Integer(integer), qualification) if integer.bits() == Some(64) && !integer.is_address() && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && qualification.is_none())
-                }
-                ExpressionKind::Boolean(_) => {
-                    field.value_type
-                        == ValueType::Scalar(ScalarType::Boolean, crate::body::Qualification::NONE)
-                }
-                _ => false,
-            };
-            if !expected {
-                return Err(fail("member description scalar has another declared type"));
-            }
+            ]
+            .into_iter()
+            .chain(erased.map(ExpressionKind::Boolean)),
+        ) {
             values.push((
                 position,
                 Expression {
                     call_context: None,
                     kind,
-                    result: Some(field.value_type),
+                    result: Some(field_type),
                     source,
                 },
             ));
@@ -454,14 +481,16 @@ impl Program<'_> {
             expected,
             "a schema description requires structured storage",
         )?;
-        let fields = self.data_type(machine, record)?.fields();
-        let [field] = fields else {
-            return Err(fail("a schema result has another field list"));
+        let field_type = {
+            let record_data = self.data_type(machine, record)?;
+            let [field] = record_data.fields() else {
+                return Err(fail("a schema result has another field list"));
+            };
+            if field.identity != "storage" || !record_data.cases().is_empty() {
+                return Err(fail("a schema result lost its immutable byte storage"));
+            }
+            field.value_type
         };
-        if field.identity != "storage" || !self.data_type(machine, record)?.cases().is_empty() {
-            return Err(fail("a schema result lost its immutable byte storage"));
-        }
-        let field_type = field.value_type;
         let value_type = self.substitute(field_type, &field_regions);
         let value = self.byte_literal(machine, &bytes, Some(value_type), source)?;
         Ok(Expression {
@@ -612,47 +641,48 @@ impl Program<'_> {
         } else {
             "Machine"
         };
-        let mut cases = self
-            .data_type(machine, record)?
-            .cases()
-            .iter()
-            .enumerate()
-            .filter(|(_, case)| case.identity == alternative);
-        let (case_index, case) = cases
-            .next()
-            .ok_or_else(|| fail("callable description lost its result alternative"))?;
-        let case = case.clone();
-        if cases.next().is_some() {
-            return Err(fail("callable description repeats its result alternative"));
-        }
-        let mut fields = Vec::new();
-        for (name, bytes) in [
-            "declaration_identity",
-            "callable_identity",
-            "source_revision",
-        ]
-        .into_iter()
-        .zip(identities)
-        {
-            let mut matches = case
-                .fields
+        let (case_index, field_slots) = {
+            let record_data = self.data_type(machine, record)?;
+            let mut cases = record_data
+                .cases()
                 .iter()
                 .enumerate()
-                .filter(|(_, field)| field.identity == name);
-            let (position, field) = matches
+                .filter(|(_, case)| case.identity == alternative);
+            let (case_index, case) = cases
                 .next()
-                .ok_or_else(|| fail("callable description lost an identity field"))?;
-            if matches.next().is_some() {
-                return Err(fail("callable description repeats an identity field"));
+                .ok_or_else(|| fail("callable description lost its result alternative"))?;
+            if cases.next().is_some() {
+                return Err(fail("callable description repeats its result alternative"));
             }
-            let field_type = self.substitute(field.value_type, &field_regions);
+            let mut field_slots = [(
+                0usize,
+                ValueType::plain(semantic_vocabulary::ScalarType::Boolean),
+            ); 3];
+            for (slot, name) in field_slots.iter_mut().zip([
+                "declaration_identity",
+                "callable_identity",
+                "source_revision",
+            ]) {
+                *slot = unique_field_slot(
+                    &case.fields,
+                    name,
+                    machine,
+                    "callable description lost an identity field",
+                    "callable description repeats an identity field",
+                )?;
+            }
+            if field_slots.len() != case.fields.len() {
+                return Err(fail("callable description result has an unexpected field"));
+            }
+            (case_index, field_slots)
+        };
+        let mut fields = Vec::with_capacity(field_slots.len());
+        for ((position, raw_type), bytes) in field_slots.into_iter().zip(identities) {
+            let field_type = self.substitute(raw_type, &field_regions);
             fields.push((
                 position,
                 self.byte_literal(machine, &bytes, Some(field_type), source)?,
             ));
-        }
-        if fields.len() != case.fields.len() {
-            return Err(fail("callable description result has an unexpected field"));
         }
         Ok(Some(Expression {
             call_context: None,
