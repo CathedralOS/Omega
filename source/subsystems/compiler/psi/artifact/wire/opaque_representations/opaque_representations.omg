@@ -1,0 +1,286 @@
+// Pure Omega port of PSI wire opaque-representation foundation validators:
+// strictly-increasing opaque-relation checks, copy-disposition vs multiplicity
+// agreement, native-layout provenance matching, inert lifecycle verification
+// with binary search over opaque IDs, and zero-clone positional coordinate
+// comparison for target-layout record storage.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/declaration_foundations/opaque_representations.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_NOT_INCREASING: u32 = 1u32;
+public const ERR_MISSING_OPAQUE: u32 = 2u32;
+public const ERR_MISSING_CARRIER: u32 = 3u32;
+public const ERR_IDENTITY_SUBSTITUTED: u32 = 4u32;
+public const ERR_COPY_DISPOSITION: u32 = 5u32;
+public const ERR_CARRIER_CONTRACT: u32 = 6u32;
+public const ERR_NATIVE_LAYOUT_CHANGED: u32 = 7u32;
+public const ERR_NATIVE_LAYOUT_LOST: u32 = 8u32;
+public const ERR_LIFECYCLE_INERT: u32 = 9u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const DISP_PLACEMENT_ONLY: u32 = 0u32;
+public const DISP_CHECKED_SEMANTIC_COPY: u32 = 1u32;
+
+public data OpaqueRelationSpec [copy] {
+    opaque_id: u64;
+    carrier_id: u64;
+    has_opaque: bool;
+    has_carrier: bool;
+    opaque_identity_matches: bool;
+    carrier_identity_matches: bool;
+    identities_nonempty: bool;
+    copy_disposition: u32;
+    opaque_multiplicity: u32;
+    same_scalar_restriction: bool;
+    same_shape: bool;
+    opaque_has_native_layout: bool;
+    carrier_has_native_layout: bool;
+    native_layout_matches: bool;
+}
+
+public data CarrierLifecycleSpec [copy] {
+    type_id: u64;
+    owns_linear_claim: bool;
+    multiplicity: u32;
+    has_nominal_cleanup: bool;
+    no_code_affine_cleanup: bool;
+    is_dynamic_fixed_array: bool;
+    is_forbidden_shape: bool;
+}
+
+public data FieldCoordSpec [copy] {
+    field_id: u64;
+    decl_identity: u64;
+    identity: u64;
+    relevance: u32;
+    field_type_hash: u64;
+    storage_hash: u64;
+    inline_carrier: u64;
+}
+
+public data FieldStoragePlacement [copy] {
+    field_id: u64;
+    byte_offset: u64;
+    schema_field_id: u64;
+    key: u64;
+}
+
+public machine validate_opaque_relations(
+    relations: @[OpaqueRelationSpec]
+) -> u32 {
+    match relations.length == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match relations.length >= 2u64 && !is_strictly_increasing(relations, 1u64) {
+                true -> ERR_NOT_INCREASING,
+                false -> walk(relations, 0u64)
+            }
+    }
+
+    machine is_strictly_increasing(
+        relations: @[OpaqueRelationSpec],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64
+        requires idx <= relations.length
+        terminates by relations.length - idx
+    {
+        match idx >= relations.length {
+            true -> true,
+            false ->
+                match relations[idx - 1u64].opaque_id < relations[idx].opaque_id {
+                    false -> false,
+                    true -> is_strictly_increasing(relations, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        relations: @[OpaqueRelationSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= relations.length
+        terminates by relations.length - idx
+    {
+        match idx >= relations.length {
+            true -> ERR_OK,
+            false -> {
+                let r: OpaqueRelationSpec = relations[idx];
+                match !r.has_opaque {
+                    true -> ERR_MISSING_OPAQUE,
+                    false ->
+                        match !r.has_carrier {
+                            true -> ERR_MISSING_CARRIER,
+                            false ->
+                                match r.opaque_id == r.carrier_id || !r.opaque_identity_matches || !r.carrier_identity_matches || !r.identities_nonempty {
+                                    true -> ERR_IDENTITY_SUBSTITUTED,
+                                    false -> {
+                                        let checked_copy: bool = r.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
+                                        match checked_copy != (r.opaque_multiplicity == MULT_UNRESTRICTED) {
+                                            true -> ERR_COPY_DISPOSITION,
+                                            false ->
+                                                match !r.same_scalar_restriction || !r.same_shape {
+                                                    true -> ERR_CARRIER_CONTRACT,
+                                                    false ->
+                                                        match r.opaque_has_native_layout != r.carrier_has_native_layout {
+                                                            true -> ERR_NATIVE_LAYOUT_LOST,
+                                                            false ->
+                                                                match r.opaque_has_native_layout && !r.native_layout_matches {
+                                                                    true -> ERR_NATIVE_LAYOUT_CHANGED,
+                                                                    false -> walk(relations, idx + 1u64)
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine is_inert_carrier(
+    spec: CarrierLifecycleSpec,
+    disposition: u32,
+    sorted_opaque_ids: @[u64]
+) -> bool {
+    let basic_ok: bool = !spec.owns_linear_claim && spec.multiplicity != MULT_LINEAR && !spec.has_nominal_cleanup && spec.no_code_affine_cleanup
+        && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array && !spec.is_forbidden_shape;
+    match !basic_ok {
+        true -> false,
+        false -> !bsearch_u64(sorted_opaque_ids, spec.type_id, 0u64, sorted_opaque_ids.length, 64u64)
+    }
+
+    machine bsearch_u64(
+        sorted: @[u64],
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= sorted.length {
+                    true -> false,
+                    false -> {
+                        let cur: u64 = sorted[mid];
+                        match cur == needle {
+                            true -> true,
+                            false ->
+                                match cur < needle {
+                                    true -> bsearch_u64(sorted, needle, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch_u64(sorted, needle, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_fields(
+    left: @[FieldCoordSpec],
+    right: @[FieldCoordSpec]
+) -> bool {
+    match left.length != right.length {
+        true -> false,
+        false -> walk(left, right, 0u64)
+    }
+
+    machine walk(
+        left: @[FieldCoordSpec],
+        right: @[FieldCoordSpec],
+        idx: u64
+    ) -> bool
+        requires left.length == right.length
+        requires idx <= left.length
+        terminates by left.length - idx
+    {
+        match idx >= left.length {
+            true -> true,
+            false -> {
+                let l: FieldCoordSpec = left[idx];
+                let r: FieldCoordSpec = right[idx];
+                match l.decl_identity == r.decl_identity && l.identity == r.identity && l.relevance == r.relevance && l.field_type_hash == r.field_type_hash
+                        && l.storage_hash == r.storage_hash && l.inline_carrier == r.inline_carrier {
+                    false -> false,
+                    true -> walk(left, right, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Zero-clone in-place comparison of target-layout field placements under positional
+// coordinate translation (`left_fields[ord].field_id -> right_fields[ord].field_id`).
+public machine same_repositioned_placements(
+    left_fields: @[FieldCoordSpec],
+    right_fields: @[FieldCoordSpec],
+    left_placements: @[FieldStoragePlacement],
+    right_placements: @[FieldStoragePlacement]
+) -> bool {
+    match left_placements.length != right_placements.length {
+        true -> false,
+        false -> walk(left_fields, right_fields, left_placements, right_placements, 0u64)
+    }
+
+    machine find_ordinal(
+        fields: @[FieldCoordSpec],
+        field_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= fields.length
+        ensures result <= fields.length
+        terminates by fields.length - idx
+    {
+        match idx >= fields.length {
+            true -> fields.length,
+            false ->
+                match fields[idx].field_id == field_id {
+                    true -> idx,
+                    false -> find_ordinal(fields, field_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        left_fields: @[FieldCoordSpec],
+        right_fields: @[FieldCoordSpec],
+        left_placements: @[FieldStoragePlacement],
+        right_placements: @[FieldStoragePlacement],
+        idx: u64
+    ) -> bool
+        requires left_placements.length == right_placements.length
+        requires idx <= left_placements.length
+        terminates by left_placements.length - idx
+    {
+        match idx >= left_placements.length {
+            true -> true,
+            false -> {
+                let lp: FieldStoragePlacement = left_placements[idx];
+                let rp: FieldStoragePlacement = right_placements[idx];
+                let ord: u64 = find_ordinal(left_fields, lp.field_id, 0u64);
+                match ord >= left_fields.length || ord >= right_fields.length {
+                    true -> false,
+                    false -> {
+                        let mapped_id: u64 = right_fields[ord].field_id;
+                        match mapped_id == rp.field_id && lp.byte_offset == rp.byte_offset && lp.schema_field_id == rp.schema_field_id && lp.key == rp.key {
+                            false -> false,
+                            true -> walk(left_fields, right_fields, left_placements, right_placements, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

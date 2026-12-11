@@ -1,0 +1,8 @@
+use opaque_representations_test.omg as ortest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_opaque_representations" };
+    _ = builder.tests.group::<|ortest|::OpaqueRepresentationsTests::run>();
+}

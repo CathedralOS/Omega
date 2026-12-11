@@ -6,6 +6,9 @@ use terminal_psi::{
 };
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+    if module.types.opaque_representations.is_empty() {
+        return Ok(());
+    }
     super::super::super::super::wire::require_increasing(
         module
             .types
@@ -47,8 +50,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 "opaque representation copy disposition differs from nominal multiplicity",
             );
         }
-        if !same_shape(module, &opaque.shape, &carrier.shape)
-            || opaque.scalar_restriction != carrier.scalar_restriction
+        if opaque.scalar_restriction != carrier.scalar_restriction
+            || !same_shape(module, &opaque.shape, &carrier.shape)
         {
             return malformed(
                 "opaque representation changed its selected carrier storage contract",
@@ -116,6 +119,9 @@ pub(crate) fn validate_lifecycle(
     module: &TerminalModule,
     graph: &terminal_semantics::storage::type_graph::StorageTypeGraph<'_>,
 ) -> Result<(), CodecError> {
+    if module.types.opaque_representations.is_empty() {
+        return Ok(());
+    }
     use terminal_psi::{StructuralMultiplicity, StructuralTypeDeclaration};
     for disposition in [
         OpaqueRepresentationCopyDisposition::PlacementOnly,
@@ -161,7 +167,10 @@ pub(crate) fn validate_lifecycle(
         graph
             .reachability()
             .visit(roots, |declaration| {
-                valid &= inert(declaration)
+                if !valid {
+                    return;
+                }
+                valid = inert(declaration)
                     && declaration
                         .shape
                         .fields()
@@ -242,17 +251,21 @@ fn same_record_storage(
     right_fields: &[StructuralFieldDeclaration],
     right: StructuralRecordStorage,
 ) -> bool {
+    use terminal_psi::{
+        TargetLayoutApplication, TargetLayoutFieldStorage, TargetLayoutRealization,
+        TargetLayoutSchemaArgument, TargetLayoutSchemaField,
+    };
+
     let (StructuralRecordStorage::TargetLayout(left), StructuralRecordStorage::TargetLayout(right)) =
         (left, right)
     else {
         return left == right;
     };
-    let Some(mut normalized) = module
+    let Some(left_app) = module
         .layouts
         .target_layout_applications
         .iter()
         .find(|row| row.id == left)
-        .cloned()
     else {
         return false;
     };
@@ -264,27 +277,137 @@ fn same_record_storage(
     else {
         return false;
     };
-    normalized.id = expected.id;
-    normalized.record = expected.record;
-    let rebase = |identity| {
+    let TargetLayoutApplication {
+        id: _,
+        record: _,
+        schema: left_schema,
+        policy_identity: left_policy,
+        plan_identity: left_plan,
+        target_inputs: left_inputs,
+        realizations: left_realizations,
+    } = left_app;
+    let TargetLayoutApplication {
+        id: _,
+        record: _,
+        schema: right_schema,
+        policy_identity: right_policy,
+        plan_identity: right_plan,
+        target_inputs: right_inputs,
+        realizations: right_realizations,
+    } = expected;
+    if left_schema != right_schema
+        || left_policy != right_policy
+        || left_plan != right_plan
+        || left_inputs != right_inputs
+        || left_realizations.len() != right_realizations.len()
+    {
+        return false;
+    }
+    let map_field_id = |identity| {
         let ordinal = left_fields.iter().position(|field| field.id == identity)?;
         right_fields.get(ordinal).map(|field| field.id)
     };
-    for realization in &mut normalized.realizations {
-        for field in &mut realization.schema_argument.fields {
-            let Some(identity) = rebase(field.record_field) else {
-                return false;
-            };
-            field.record_field = identity;
-        }
-        for field in &mut realization.fields {
-            let Some(identity) = rebase(field.field) else {
-                return false;
-            };
-            field.field = identity;
-        }
-    }
-    normalized == *expected
+    left_realizations
+        .iter()
+        .zip(right_realizations)
+        .all(|(left_r, right_r)| {
+            let TargetLayoutRealization {
+                schema_argument:
+                    TargetLayoutSchemaArgument {
+                        abi_version: left_abi,
+                        fields: left_schema_fields,
+                        retired_field_identities: left_retired,
+                    },
+                target: left_target,
+                pointer_size: left_ptr_size,
+                pointer_alignment: left_ptr_align,
+                case_tag_size: left_tag_size,
+                case_tag_alignment: left_tag_align,
+                little_endian: left_le,
+                storage: left_storage,
+                fields: left_placements,
+                tagged: left_tagged,
+                overlay_members: left_overlays,
+            } = left_r;
+            let TargetLayoutRealization {
+                schema_argument:
+                    TargetLayoutSchemaArgument {
+                        abi_version: right_abi,
+                        fields: right_schema_fields,
+                        retired_field_identities: right_retired,
+                    },
+                target: right_target,
+                pointer_size: right_ptr_size,
+                pointer_alignment: right_ptr_align,
+                case_tag_size: right_tag_size,
+                case_tag_alignment: right_tag_align,
+                little_endian: right_le,
+                storage: right_storage,
+                fields: right_placements,
+                tagged: right_tagged,
+                overlay_members: right_overlays,
+            } = right_r;
+            left_abi == right_abi
+                && left_retired == right_retired
+                && left_target == right_target
+                && left_ptr_size == right_ptr_size
+                && left_ptr_align == right_ptr_align
+                && left_tag_size == right_tag_size
+                && left_tag_align == right_tag_align
+                && left_le == right_le
+                && left_storage == right_storage
+                && left_tagged == right_tagged
+                && left_overlays == right_overlays
+                && left_schema_fields.len() == right_schema_fields.len()
+                && left_placements.len() == right_placements.len()
+                && left_schema_fields
+                    .iter()
+                    .zip(right_schema_fields)
+                    .all(|(lf, rf)| {
+                        let TargetLayoutSchemaField {
+                            record_field: lr,
+                            schema_field: ls,
+                            key: lk,
+                            identity: li,
+                            byte_size: lbs,
+                            byte_alignment: lba,
+                            kind: lkind,
+                            layout_source: lsrc,
+                        } = lf;
+                        let TargetLayoutSchemaField {
+                            record_field: rr,
+                            schema_field: rs,
+                            key: rk,
+                            identity: ri,
+                            byte_size: rbs,
+                            byte_alignment: rba,
+                            kind: rkind,
+                            layout_source: rsrc,
+                        } = rf;
+                        map_field_id(*lr) == Some(*rr)
+                            && ls == rs
+                            && lk == rk
+                            && li == ri
+                            && lbs == rbs
+                            && lba == rba
+                            && lkind == rkind
+                            && lsrc == rsrc
+                    })
+                && left_placements
+                    .iter()
+                    .zip(right_placements)
+                    .all(|(lp, rp)| {
+                        let TargetLayoutFieldStorage {
+                            field: lf,
+                            storage: ls,
+                        } = lp;
+                        let TargetLayoutFieldStorage {
+                            field: rf,
+                            storage: rs,
+                        } = rp;
+                        map_field_id(*lf) == Some(*rf) && ls == rs
+                    })
+        })
 }
 
 #[cfg(test)]

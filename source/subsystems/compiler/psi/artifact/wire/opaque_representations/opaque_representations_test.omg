@@ -1,0 +1,193 @@
+use opaque_representations.omg as orp;
+
+public trait OpaqueRepresentationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_opaque_relations_and_inert_lifecycle()
+    satisfies OpaqueRepresentationsTests::run
+    crashes? Trap
+{
+    let rels_ok: [|orp|::OpaqueRelationSpec; 2] = [
+        |orp|::OpaqueRelationSpec {
+            opaque_id: 1u64,
+            carrier_id: 10u64,
+            has_opaque: true,
+            has_carrier: true,
+            opaque_identity_matches: true,
+            carrier_identity_matches: true,
+            identities_nonempty: true,
+            copy_disposition: |orp|::DISP_PLACEMENT_ONLY,
+            opaque_multiplicity: |orp|::MULT_AFFINE,
+            same_scalar_restriction: true,
+            same_shape: true,
+            opaque_has_native_layout: false,
+            carrier_has_native_layout: false,
+            native_layout_matches: true
+        },
+        |orp|::OpaqueRelationSpec {
+            opaque_id: 2u64,
+            carrier_id: 20u64,
+            has_opaque: true,
+            has_carrier: true,
+            opaque_identity_matches: true,
+            carrier_identity_matches: true,
+            identities_nonempty: true,
+            copy_disposition: |orp|::DISP_CHECKED_SEMANTIC_COPY,
+            opaque_multiplicity: |orp|::MULT_UNRESTRICTED,
+            same_scalar_restriction: true,
+            same_shape: true,
+            opaque_has_native_layout: true,
+            carrier_has_native_layout: true,
+            native_layout_matches: true
+        }
+    ];
+    let rels_bad_disp: [|orp|::OpaqueRelationSpec; 1] = [|orp|::OpaqueRelationSpec { opaque_id: 1u64, carrier_id: 10u64, has_opaque: true, has_carrier: true, opaque_identity_matches: true, carrier_identity_matches: true, identities_nonempty: true, copy_disposition: |orp|::DISP_CHECKED_SEMANTIC_COPY, opaque_multiplicity: |orp|::MULT_AFFINE, same_scalar_restriction: true, same_shape: true, opaque_has_native_layout: false, carrier_has_native_layout: false, native_layout_matches: true }];
+    require_true(|orp|::validate_opaque_relations(@rels_ok[..]) == |orp|::ERR_OK);
+    require_true(|orp|::validate_opaque_relations(@rels_bad_disp[..]) == |orp|::ERR_COPY_DISPOSITION);
+
+    let sorted_opaques: [u64; 2] = [1u64, 2u64];
+    let carrier_ok: |orp|::CarrierLifecycleSpec = |orp|::CarrierLifecycleSpec {
+        type_id: 10u64,
+        owns_linear_claim: false,
+        multiplicity: |orp|::MULT_UNRESTRICTED,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        is_dynamic_fixed_array: false,
+        is_forbidden_shape: false
+    };
+    let carrier_nested_opaque: |orp|::CarrierLifecycleSpec = |orp|::CarrierLifecycleSpec {
+        type_id: 2u64,
+        owns_linear_claim: false,
+        multiplicity: |orp|::MULT_UNRESTRICTED,
+        has_nominal_cleanup: false,
+        no_code_affine_cleanup: true,
+        is_dynamic_fixed_array: false,
+        is_forbidden_shape: false
+    };
+    require_true(|orp|::is_inert_carrier(carrier_ok, |orp|::DISP_CHECKED_SEMANTIC_COPY, @sorted_opaques[..]));
+    require_true(!|orp|::is_inert_carrier(carrier_nested_opaque, |orp|::DISP_PLACEMENT_ONLY, @sorted_opaques[..]));
+}
+
+public machine test_zero_clone_field_coordinate_placements()
+    satisfies OpaqueRepresentationsTests::run
+    crashes? Trap
+{
+    let left_fields: [|orp|::FieldCoordSpec; 2] = [
+        |orp|::FieldCoordSpec {
+            field_id: 1u64,
+            decl_identity: 10u64,
+            identity: 1u64,
+            relevance: 1u32,
+            field_type_hash: 100u64,
+            storage_hash: 0u64,
+            inline_carrier: 0u64
+        },
+        |orp|::FieldCoordSpec {
+            field_id: 2u64,
+            decl_identity: 20u64,
+            identity: 2u64,
+            relevance: 1u32,
+            field_type_hash: 100u64,
+            storage_hash: 0u64,
+            inline_carrier: 0u64
+        }
+    ];
+    let right_fields: [|orp|::FieldCoordSpec; 2] = [
+        |orp|::FieldCoordSpec {
+            field_id: 3u64,
+            decl_identity: 10u64,
+            identity: 1u64,
+            relevance: 1u32,
+            field_type_hash: 100u64,
+            storage_hash: 0u64,
+            inline_carrier: 0u64
+        },
+        |orp|::FieldCoordSpec {
+            field_id: 4u64,
+            decl_identity: 20u64,
+            identity: 2u64,
+            relevance: 1u32,
+            field_type_hash: 100u64,
+            storage_hash: 0u64,
+            inline_carrier: 0u64
+        }
+    ];
+    require_true(|orp|::same_fields(@left_fields[..], @right_fields[..]));
+
+    let left_pl: [|orp|::FieldStoragePlacement; 2] = [
+        |orp|::FieldStoragePlacement {
+            field_id: 1u64,
+            byte_offset: 0u64,
+            schema_field_id: 5u64,
+            key: 1u64
+        },
+        |orp|::FieldStoragePlacement {
+            field_id: 2u64,
+            byte_offset: 8u64,
+            schema_field_id: 6u64,
+            key: 2u64
+        }
+    ];
+    let right_pl_ok: [|orp|::FieldStoragePlacement; 2] = [
+        |orp|::FieldStoragePlacement {
+            field_id: 3u64,
+            byte_offset: 0u64,
+            schema_field_id: 5u64,
+            key: 1u64
+        },
+        |orp|::FieldStoragePlacement {
+            field_id: 4u64,
+            byte_offset: 8u64,
+            schema_field_id: 6u64,
+            key: 2u64
+        }
+    ];
+    let right_pl_swapped: [|orp|::FieldStoragePlacement; 2] = [
+        |orp|::FieldStoragePlacement {
+            field_id: 3u64,
+            byte_offset: 8u64,
+            schema_field_id: 5u64,
+            key: 1u64
+        },
+        |orp|::FieldStoragePlacement {
+            field_id: 4u64,
+            byte_offset: 0u64,
+            schema_field_id: 6u64,
+            key: 2u64
+        }
+    ];
+    let left_pl_unknown: [|orp|::FieldStoragePlacement; 2] = [
+        |orp|::FieldStoragePlacement {
+            field_id: 99u64,
+            byte_offset: 0u64,
+            schema_field_id: 5u64,
+            key: 1u64
+        },
+        |orp|::FieldStoragePlacement {
+            field_id: 2u64,
+            byte_offset: 8u64,
+            schema_field_id: 6u64,
+            key: 2u64
+        }
+    ];
+    require_true(|orp|::same_repositioned_placements(@left_fields[..], @right_fields[..], @left_pl[..], @right_pl_ok[..]));
+    require_true(!|orp|::same_repositioned_placements(@left_fields[..], @right_fields[..], @left_pl[..], @right_pl_swapped[..]));
+    require_true(!|orp|::same_repositioned_placements(@left_fields[..], @right_fields[..], @left_pl_unknown[..], @right_pl_ok[..]));
+}
