@@ -1,0 +1,80 @@
+use arithmetic_numerals.omg as an;
+
+public trait BoundedArithmeticNumeralsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_signed_magnitude_cmp_and_quotient()
+    satisfies BoundedArithmeticNumeralsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|an|::cmp_signed_mag(true, 5u64, true, 2u64) == |an|::CMP_LT);
+    assert_true(|an|::cmp_signed_mag(true, 2u64, true, 5u64) == |an|::CMP_GT);
+    assert_true(|an|::cmp_signed_mag(true, 0u64, false, 0u64) == |an|::CMP_EQ);
+    assert_true(|an|::cmp_signed_mag(true, 1u64, false, 0u64) == |an|::CMP_LT);
+    assert_true(|an|::cmp_signed_mag(false, 100u64, false, 100u64) == |an|::CMP_EQ);
+
+    // -7 / 2 == -3, -1 / 2 == 0, -7 / -2 == 3, x / 0 == false.
+    assert_true(|an|::verify_trunc_quotient_mag(true, 7u64, false, 2u64, true, 3u64));
+    assert_true(!|an|::verify_trunc_quotient_mag(true, 7u64, false, 2u64, false, 3u64));
+    assert_true(|an|::verify_trunc_quotient_mag(true, 1u64, false, 2u64, false, 0u64));
+    assert_true(|an|::verify_trunc_quotient_mag(true, 7u64, true, 2u64, false, 3u64));
+    assert_true(!|an|::verify_trunc_quotient_mag(false, 7u64, false, 0u64, false, 0u64));
+}
+
+public machine test_adopted_numeral_decoding()
+    satisfies BoundedArithmeticNumeralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Double(0) rejected; Double(3) == 6.
+    assert_true(!|an|::decode_adopted_numeral_step(|an|::CTOR_DOUBLE, 0i64).valid);
+    let d3: |an|::AdoptedNumeralResult = |an|::decode_adopted_numeral_step(|an|::CTOR_DOUBLE, 3i64);
+    assert_true(d3.valid && d3.value == 6i64);
+
+    // Odd(0) == 1; Odd(3) == 7; Odd(-1) rejected.
+    let o0: |an|::AdoptedNumeralResult = |an|::decode_adopted_numeral_step(|an|::CTOR_ODD, 0i64);
+    assert_true(o0.valid && o0.value == 1i64);
+    let o3: |an|::AdoptedNumeralResult = |an|::decode_adopted_numeral_step(|an|::CTOR_ODD, 3i64);
+    assert_true(o3.valid && o3.value == 7i64);
+    assert_true(!|an|::decode_adopted_numeral_step(|an|::CTOR_ODD, -1i64).valid);
+
+    // Negate(0) rejected; Negate(5) == -5.
+    assert_true(!|an|::decode_adopted_numeral_step(|an|::CTOR_NEGATE, 0i64).valid);
+    let n5: |an|::AdoptedNumeralResult = |an|::decode_adopted_numeral_step(|an|::CTOR_NEGATE, 5i64);
+    assert_true(n5.valid && n5.value == -5i64);
+}
+
+public machine test_positive_order_depth_and_pow2_plan()
+    satisfies BoundedArithmeticNumeralsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0 < 9 => base case 1 step; 4 < 5 => lo/2 == hi/2 => 1 step; 3 < 10 => (3,10)->(1,5)->(0,2) => 3 steps.
+    assert_true(|an|::positive_order_halving_depth(0u64, 9u64) == 1u64);
+    assert_true(|an|::positive_order_halving_depth(4u64, 5u64) == 1u64);
+    assert_true(|an|::positive_order_halving_depth(3u64, 10u64) == 3u64);
+
+    // exp = 0 or 1 => 0 squarings; exp = 13 (1101b): 13->6->3->1 => 3 squarings, 2 odd doubles.
+    let p1: |an|::Pow2Plan = |an|::plan_pow2_binary_steps(1u64);
+    assert_true(p1.squarings == 0u64 && p1.odd_doubles == 0u64);
+    let p13: |an|::Pow2Plan = |an|::plan_pow2_binary_steps(13u64);
+    assert_true(p13.squarings == 3u64 && p13.odd_doubles == 2u64);
+}
