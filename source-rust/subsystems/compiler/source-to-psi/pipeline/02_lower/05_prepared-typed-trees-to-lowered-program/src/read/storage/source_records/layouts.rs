@@ -44,19 +44,7 @@ impl Program<'_> {
                 "one storage application has multiple layouts",
             ));
         }
-        let mut schemas = self
-            .record_sources
-            .iter()
-            .filter_map(|(record, source)| {
-                source.application.as_ref().map(|application| {
-                    (
-                        typed.normalized_type_identity(application.reference),
-                        record,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        schemas.sort_unstable_by_key(|(identity, _)| *identity);
+        let mut schemas: Option<Vec<_>> = None;
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let previous = std::mem::take(&mut module.layouts.native_layouts);
         let mut native = NativeLayoutCatalog::default();
@@ -181,6 +169,22 @@ impl Program<'_> {
                     "layout changed its retained semantic owner",
                 ));
             }
+            let schemas = schemas.get_or_insert_with(|| {
+                let mut rows = self
+                    .record_sources
+                    .iter()
+                    .filter_map(|(record, source)| {
+                        source.application.as_ref().map(|application| {
+                            (
+                                typed.normalized_type_identity(application.reference),
+                                record,
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                rows.sort_unstable_by_key(|(identity, _)| *identity);
+                rows
+            });
             let semantic_application = typed.normalized_type_identity(storage.semantic_type);
             let first = schemas.partition_point(|(identity, _)| *identity < semantic_application);
             let last = schemas.partition_point(|(identity, _)| *identity <= semantic_application);
@@ -301,7 +305,7 @@ impl Program<'_> {
                 realizations: geometry.realizations,
             });
         }
-        applications.sort_unstable_by_key(|application| application.id);
+        debug_assert!(applications.windows(2).all(|pair| pair[0].id < pair[1].id));
         module.identities = identities.build();
         module.layouts.native_layouts = native;
         module.layouts.target_layout_applications = applications;
@@ -350,7 +354,9 @@ fn target_geometry(
         .ok_or_else(|| malformed(machine, "layout target members are unavailable"))?
         .iter()
         .collect::<Vec<_>>();
-    members.sort_unstable_by(|left, right| left.target.as_str().cmp(right.target.as_str()));
+    if members.len() > 1 {
+        members.sort_unstable_by(|left, right| left.target.as_str().cmp(right.target.as_str()));
+    }
     let mut inputs = plan
         .target_inputs
         .iter()
@@ -363,12 +369,15 @@ fn target_geometry(
             little_endian: facts.little_endian,
         })
         .collect::<Vec<_>>();
-    inputs.sort_unstable_by(|left, right| left.target.cmp(&right.target));
+    if inputs.len() > 1 {
+        inputs.sort_unstable_by(|left, right| left.target.cmp(&right.target));
+    }
     if inputs.is_empty()
         || inputs.len() != members.len()
-        || inputs
-            .windows(2)
-            .any(|pair| pair[0].target == pair[1].target)
+        || (inputs.len() > 1
+            && inputs
+                .windows(2)
+                .any(|pair| pair[0].target == pair[1].target))
     {
         return Err(malformed(
             machine,
@@ -376,7 +385,11 @@ fn target_geometry(
         ));
     }
     let mut realizations = Vec::with_capacity(members.len());
-    let mut reports = Vec::with_capacity(members.len());
+    let mut reports = if coordinates.represented.cases().is_empty() {
+        Vec::with_capacity(members.len())
+    } else {
+        Vec::new()
+    };
     for (input, member) in inputs.iter().zip(members) {
         if member.target.as_str() != input.target
             || member.target_facts.profile != input.target
