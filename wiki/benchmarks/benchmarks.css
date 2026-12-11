@@ -875,12 +875,11 @@ a:hover { text-decoration: underline; }
   color: var(--ink-soft);
 }
 
-/* App Carveout Cards */
+/* App Carveout Cards (Full-Row Per Project) */
 .app-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  align-items: start;
 }
 
 .app-card {
@@ -888,6 +887,13 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--rule);
   border-radius: 7px;
   padding: 12px 14px;
+}
+
+.app-title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .app-kpis {
