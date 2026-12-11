@@ -92,8 +92,12 @@ where
     T: 'item,
 {
     let items = items.into_iter();
+    let lower_bound = items.size_hint().0;
+    if items.size_hint() == (0, Some(0)) {
+        return "[]".to_owned();
+    }
     let mut bracketed_names =
-        String::with_capacity(items.size_hint().0.saturating_mul(8).saturating_add(2));
+        String::with_capacity(lower_bound.saturating_mul(8).saturating_add(2));
     bracketed_names.push('[');
     for (item_index, item) in items.enumerate() {
         if item_index > 0 {
@@ -108,6 +112,9 @@ where
 pub fn join_messages(diagnostics: &[Diagnostic]) -> String {
     if diagnostics.is_empty() {
         return String::new();
+    }
+    if diagnostics.len() == 1 {
+        return diagnostics[0].message.clone();
     }
     let separator_bytes = (diagnostics.len() - 1) * 2;
     let total_bytes: usize = diagnostics
@@ -148,6 +155,7 @@ mod tests {
 
         let diagnostics = [Diagnostic::error("first"), Diagnostic::warning("second")];
         assert_eq!(join_messages(&diagnostics), "first; second");
+        assert_eq!(join_messages(&diagnostics[..1]), "first");
         assert_eq!(join_messages(&diagnostics[..0]), "");
     }
 }

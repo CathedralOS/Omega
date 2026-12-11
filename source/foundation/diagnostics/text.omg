@@ -19,31 +19,35 @@ machine write_raw(
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    match start <= end && end <= source_bytes.length {
-        true -> loop_write(source_bytes, start, end, output, write_offset),
+    match start <= end && end <= source_bytes.length && write_offset <= output.length && (end - start) <= output.length - write_offset {
+        true -> {
+            let count: u64 = end - start;
+            loop_write(source_bytes, start, count, output, write_offset, 0u64);
+            FormatOut { ok: true, next_pos: write_offset + count }
+        },
         _ -> FormatOut { ok: false, next_pos: write_offset }
     }
 
     machine loop_write(
         source_bytes: @[u8],
-        byte_index: u64,
-        end: u64,
+        src_base: u64,
+        count: u64,
         output: @mutable [u8],
-        write_offset: u64
-    ) -> FormatOut
-        requires byte_index <= end && end <= source_bytes.length
-        terminates by end - byte_index
+        dst_base: u64,
+        idx: u64
+    )
+        requires idx <= count
+        requires src_base <= source_bytes.length && count <= source_bytes.length - src_base
+        requires dst_base <= output.length && count <= output.length - dst_base
+        terminates by count - idx
     {
-        transition byte_index < end {
-            true ->
-                match write_offset < output.length {
-                    true -> {
-                        output[write_offset] = source_bytes[byte_index];
-                        loop_write(source_bytes, byte_index + 1, end, output, write_offset + 1)
-                    },
-                    _ -> FormatOut { ok: false, next_pos: write_offset }
-                },
-            _ -> FormatOut { ok: true, next_pos: write_offset }
+        transition idx < count {
+            true -> {
+                output[dst_base + idx] = source_bytes[src_base + idx];
+                loop_write(source_bytes, src_base, count, output, dst_base, idx + 1u64)
+            },
+            _ -> {
+            }
         }
     }
 }
@@ -690,25 +694,15 @@ public machine join_messages(
     }
 }
 
-// Format ordered spans as `"[a, b, c]"` directly into `output` (`message.rs::bracketed_display_names`).
-public machine write_bracketed_names(
+// Format ordered spans as `"a, b, c"` directly into `output` (`message.rs::comma_join_display`).
+public machine write_comma_joined_names(
     pool: @[u8],
     name_spans: @[|st|::Span],
     output: @mutable [u8],
     write_offset: u64
 ) -> FormatOut {
-    let open_bracket: [u8; 1] = "[";
-    let close_bracket: [u8; 1] = "]";
     let separator: [u8; 2] = ", ";
-    let after_open: FormatOut = write_slice(@open_bracket[..], output, write_offset);
-    let after_names: FormatOut = match after_open.ok {
-        true -> loop_names(pool, name_spans, @separator[..], 0u64, output, after_open.next_pos),
-        _ -> after_open
-    };
-    match after_names.ok {
-        true -> write_slice(@close_bracket[..], output, after_names.next_pos),
-        _ -> after_names
-    }
+    loop_names(pool, name_spans, @separator[..], 0u64, output, write_offset)
 
     machine loop_names(
         pool: @[u8],
@@ -739,5 +733,44 @@ public machine write_bracketed_names(
             },
             _ -> FormatOut { ok: true, next_pos: write_offset }
         }
+    }
+}
+
+// Format `"<context>: <message>"` directly into `output` (`message.rs::error_in_context`).
+public machine write_error_in_context(
+    context: @[u8],
+    message: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let separator: [u8; 2] = ": ";
+    let after_ctx: FormatOut = write_slice(context, output, write_offset);
+    let after_sep: FormatOut = match after_ctx.ok {
+        true -> write_slice(@separator[..], output, after_ctx.next_pos),
+        _ -> after_ctx
+    };
+    match after_sep.ok {
+        true -> write_slice(message, output, after_sep.next_pos),
+        _ -> after_sep
+    }
+}
+
+// Format ordered spans as `"[a, b, c]"` directly into `output` (`message.rs::bracketed_display_names`).
+public machine write_bracketed_names(
+    pool: @[u8],
+    name_spans: @[|st|::Span],
+    output: @mutable [u8],
+    write_offset: u64
+) -> FormatOut {
+    let open_bracket: [u8; 1] = "[";
+    let close_bracket: [u8; 1] = "]";
+    let after_open: FormatOut = write_slice(@open_bracket[..], output, write_offset);
+    let after_names: FormatOut = match after_open.ok {
+        true -> write_comma_joined_names(pool, name_spans, output, after_open.next_pos),
+        _ -> after_open
+    };
+    match after_names.ok {
+        true -> write_slice(@close_bracket[..], output, after_names.next_pos),
+        _ -> after_names
     }
 }

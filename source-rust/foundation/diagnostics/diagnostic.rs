@@ -55,7 +55,8 @@ impl DiagnosticStage {
         diagnostics
     }
 
-    pub fn label(self) -> &'static str {
+    #[inline]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Lexing => "lexing",
             Self::Parsing => "parsing",
@@ -77,7 +78,8 @@ pub enum BuildDiagnosticContext {
 }
 
 impl BuildDiagnosticContext {
-    pub fn label(self) -> &'static str {
+    #[inline]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::PreparingDependency => "preparing the dependency",
             Self::ResumingBuild => "resuming the Build after dependency preparation",
@@ -99,6 +101,17 @@ pub enum DiagnosticSeverity {
     Error,
     Warning, // Surfaced to the user without failing the build (Decision-12 relaxation for non-proof deadness).
     Note, // A second location of the diagnostic before it (the call an unreachable statement follows); never fails the build.
+}
+
+impl DiagnosticSeverity {
+    #[inline]
+    pub(crate) const fn prefix(self) -> &'static str {
+        match self {
+            Self::Error => "error: ",
+            Self::Warning => "warning: ",
+            Self::Note => "note: ",
+        }
+    }
 }
 
 impl Diagnostic {
@@ -147,17 +160,15 @@ impl Diagnostic {
         self
     }
 
-    pub fn is_error(&self) -> bool {
+    #[inline]
+    pub const fn is_error(&self) -> bool {
         matches!(self.severity, DiagnosticSeverity::Error)
     }
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.severity {
-            DiagnosticSeverity::Error => write!(formatter, "error: {}", self.message),
-            DiagnosticSeverity::Warning => write!(formatter, "warning: {}", self.message),
-            DiagnosticSeverity::Note => write!(formatter, "note: {}", self.message),
-        }
+        formatter.write_str(self.severity.prefix())?;
+        formatter.write_str(&self.message)
     }
 }
