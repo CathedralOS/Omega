@@ -178,11 +178,6 @@ pub(super) fn derive_admitted_provider_settlement_child(
         return Err("installed D41 settlement unexpectedly contains a relocation");
     }
 
-    let role = BoundaryTraitSettlementRole::AdmittedProviderSettlement {
-        execution,
-        settlement: settlement.clone(),
-        port_effect: port_effect.clone(),
-    };
     let parent_identity = admitted_provider_settlement_identity(
         occurrence,
         requirement_identity,
@@ -192,6 +187,11 @@ pub(super) fn derive_admitted_provider_settlement_child(
         settlement,
         port_effect.as_ref(),
     )?;
+    let role = BoundaryTraitSettlementRole::AdmittedProviderSettlement {
+        execution,
+        settlement: settlement.clone(),
+        port_effect,
+    };
     let parent =
         PhysicalChildParent::BoundaryTraitSettlement(crate::physical::BoundaryTraitSettlement {
             occurrence: *occurrence,

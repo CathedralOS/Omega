@@ -1,0 +1,433 @@
+// Admitted provider settlement custody and floating-control preservation checks.
+// 1:1 port of native-artifact/src/physical/derivation/{provider_custody,provider_settlements,foreign_calls/floating_control}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+
+public const SITE_OPERATION: u64 = 0u64;
+public const SITE_EDGE: u64 = 1u64;
+
+public const REG_X86_RAX: u64 = 0u64;
+
+public const IMMEDIATE_PORT_WRITE_WIDTH: u64 = 4u64;
+public const IMMEDIATE_PORT_READ_U8_WIDTH: u64 = 3u64;
+
+public data ProviderExecutionRow [copy] {
+    requirement_id: u64;
+    plan_report_id: u64;
+    execution_report_id: u64;
+    execution_report_fingerprint: u64;
+    normalized_root_report_id: u64;
+    boundary_contract_fingerprint: u64;
+}
+
+public data ObjectPortEffectRow [copy] {
+    machine_id: u64;
+    psi_operation: u64;
+    service: u64;
+    port: u16;
+    value: u8;
+    operation_ordinal: u64;
+    code_offset: u64;
+    byte_count: u64;
+    text_offset: u64;
+}
+
+public data PortEffectMatch [copy] {
+    ok: bool;
+    index: u64;
+}
+
+public data ReturnAttributionRow [copy] {
+    machine_id: u64;
+    site_kind: u64;
+    site_id: u64;
+    operation_ordinal: u64;
+    code_offset: u64;
+    byte_count: u64;
+    text_offset: u64;
+}
+
+public data TextRelocationSpan [copy] {
+    is_text: bool;
+    offset: u64;
+    width: u64;
+}
+
+public data FloatingControlRecord [copy] {
+    present: bool;
+    target_id: u64;
+    saved_slot_byte_offset: u64;
+    save_offset: u64;
+    save_byte_count: u64;
+    restore_offset: u64;
+    restore_byte_count: u64;
+}
+
+public data DirectPortReadEnvelope [copy] {
+    architecture: u64;
+    scalar_arg_count: u64;
+    runtime_scalar_arg_count: u64;
+    byte_seq_arg_count: u64;
+    byte_count: u64;
+    is_u8_result: bool;
+    result_reg: u64;
+    result_byte_offset: u64;
+    result_byte_size: u64;
+    has_unit_stack: bool;
+    has_scalar_stack: bool;
+    op_result_matches: bool;
+    decl_result_matches: bool;
+    settlement_ordinal: u64;
+    settlement_code_offset: u64;
+    function_text_offset: u64;
+    return_edge_id: u64;
+    expected_port: u16;
+}
+
+machine spans_intersect(
+    left_start: u64,
+    left_end: u64,
+    right_start: u64,
+    right_end: u64
+) -> bool {
+    left_start < right_end && right_start < left_end
+}
+
+machine count_matching_executions_loop(
+    selected_requirement: u64,
+    expected: ProviderExecutionRow,
+    rows: @[ProviderExecutionRow],
+    index: u64,
+    matches: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match matches >= 2u64 || index >= rows.length {
+        true -> matches,
+        false -> {
+            let row: ProviderExecutionRow = rows[index];
+            let hit: bool = row.requirement_id == selected_requirement && row.plan_report_id == expected.plan_report_id && row.execution_report_id == expected.execution_report_id
+                && row.execution_report_fingerprint == expected.execution_report_fingerprint && row.normalized_root_report_id == expected.normalized_root_report_id
+                && row.boundary_contract_fingerprint == expected.boundary_contract_fingerprint;
+            let next_matches: u64 = match hit {
+                true -> matches + 1u64,
+                false -> matches
+            };
+            count_matching_executions_loop(selected_requirement, expected, rows, index + 1u64, next_matches)
+        }
+    }
+}
+
+public machine rejoin_admitted_provider_execution(
+    selected_plan_report_id: u64,
+    selected_requirement: u64,
+    expected: ProviderExecutionRow,
+    rows: @[ProviderExecutionRow]
+) -> bool {
+    match expected.plan_report_id == selected_plan_report_id && expected.plan_report_id != 0u64 {
+        false -> false,
+        true -> count_matching_executions_loop(selected_requirement, expected, rows, 0u64, 0u64) == 1u64
+    }
+}
+
+machine find_sole_port_effect_loop(
+    machine_id: u64,
+    effect_op: u64,
+    service: u64,
+    port: u16,
+    value: u8,
+    settlement_ordinal: u64,
+    settlement_code_offset: u64,
+    effects: @[ObjectPortEffectRow],
+    index: u64,
+    found_count: u64,
+    found_index: u64
+) -> PortEffectMatch
+    requires index <= effects.length
+    terminates by effects.length - index
+{
+    match found_count >= 2u64 || index >= effects.length {
+        true -> PortEffectMatch { ok: found_count == 1u64, index: found_index },
+        false -> {
+            let row: ObjectPortEffectRow = effects[index];
+            let ord_ok: bool = settlement_ordinal >= 1u64 && row.operation_ordinal == settlement_ordinal - 1u64;
+            let off_ok: bool = settlement_code_offset >= row.code_offset && settlement_code_offset - row.code_offset == row.byte_count;
+            let hit: bool = row.machine_id == machine_id && row.psi_operation == effect_op && row.service == service && row.port == port && row.value == value
+                && ord_ok && off_ok;
+            match hit {
+                true ->
+                    find_sole_port_effect_loop(
+                        machine_id,
+                        effect_op,
+                        service,
+                        port,
+                        value,
+                        settlement_ordinal,
+                        settlement_code_offset,
+                        effects,
+                        index + 1u64,
+                        found_count + 1u64,
+                        index
+                    ),
+                false ->
+                    find_sole_port_effect_loop(
+                        machine_id,
+                        effect_op,
+                        service,
+                        port,
+                        value,
+                        settlement_ordinal,
+                        settlement_code_offset,
+                        effects,
+                        index + 1u64,
+                        found_count,
+                        found_index
+                    )
+            }
+        }
+    }
+}
+
+machine any_text_reloc_intersects_loop(
+    start: u64,
+    end: u64,
+    relocs: @[TextRelocationSpan],
+    index: u64
+) -> bool
+    requires index <= relocs.length
+    terminates by relocs.length - index
+{
+    match index >= relocs.length {
+        true -> false,
+        false -> {
+            let rel: TextRelocationSpan = relocs[index];
+            let rel_end: u64 = match rel.offset <= MAX_U64 - rel.width {
+                true -> rel.offset + rel.width,
+                false -> MAX_U64
+            };
+            match rel.is_text && spans_intersect(start, end, rel.offset, rel_end) {
+                true -> true,
+                false -> any_text_reloc_intersects_loop(start, end, relocs, index + 1u64)
+            }
+        }
+    }
+}
+
+// Decodes x86-64 `mov al, imm8; out imm8, al` (0xb0 imm8 0xe6 port8) for 8-bit ports.
+public machine decode_immediate_port_write_4(
+    bytes: @[u8],
+    expected_port: u16,
+    expected_value: u8
+) -> bool {
+    match bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && expected_port <= 255u16 {
+        false -> false,
+        true -> bytes[0u64] == 0xb0u8 && bytes[1u64] == expected_value && bytes[2u64] == 0xe6u8 && (bytes[3u64] as u16) == expected_port
+    }
+}
+
+// Decodes x86-64 `in al, imm8` (`0xe4 port8`) + `nop` (`0x90`) 3-byte immediate port read.
+public machine decode_immediate_port_read_u8_3(
+    bytes: @[u8],
+    expected_port: u16
+) -> bool {
+    match bytes.length == IMMEDIATE_PORT_READ_U8_WIDTH && expected_port <= 255u16 {
+        false -> false,
+        true -> bytes[0u64] == 0xe4u8 && (bytes[1u64] as u16) == expected_port && bytes[2u64] == 0x90u8
+    }
+}
+
+machine bytes_equal_loop(
+    a: @[u8],
+    b: @[u8],
+    index: u64
+) -> bool
+    requires a.length == b.length && index <= a.length
+    terminates by a.length - index
+{
+    match index >= a.length {
+        true -> true,
+        false ->
+            match a[index] == b[index] {
+                false -> false,
+                true -> bytes_equal_loop(a, b, index + 1u64)
+            }
+    }
+}
+
+public machine validate_metadata_port_effect_custody(
+    architecture: u64,
+    empty_args_and_unit_result: bool,
+    settlement_byte_count: u64,
+    machine_id: u64,
+    effect_op: u64,
+    service: u64,
+    port: u16,
+    value: u8,
+    settlement_ordinal: u64,
+    settlement_code_offset: u64,
+    function_text_offset: u64,
+    op_in_provenance: bool,
+    effects: @[ObjectPortEffectRow],
+    machine_bytes: @[u8],
+    object_bytes: @[u8],
+    final_image_bytes: @[u8],
+    relocs: @[TextRelocationSpan]
+) -> PortEffectMatch {
+    let basic_ok: bool = architecture == ARCH_X86_64 && empty_args_and_unit_result && settlement_byte_count == 0u64 && op_in_provenance;
+    match basic_ok {
+        false -> PortEffectMatch { ok: false, index: 0u64 },
+        true -> {
+            let found: PortEffectMatch = find_sole_port_effect_loop(
+                machine_id,
+                effect_op,
+                service,
+                port,
+                value,
+                settlement_ordinal,
+                settlement_code_offset,
+                effects,
+                0u64,
+                0u64,
+                0u64
+            );
+            match found.ok && found.index < effects.length {
+                false -> PortEffectMatch { ok: false, index: 0u64 },
+                true -> {
+                    let row: ObjectPortEffectRow = effects[found.index];
+                    match row.byte_count == IMMEDIATE_PORT_WRITE_WIDTH && row.text_offset >= function_text_offset && row.text_offset - function_text_offset == row.code_offset
+                            && row.text_offset <= MAX_U64 - IMMEDIATE_PORT_WRITE_WIDTH {
+                        false -> PortEffectMatch { ok: false, index: 0u64 },
+                        true -> {
+                            let bytes_ok: bool = machine_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && object_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH
+                                && final_image_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && decode_immediate_port_write_4(machine_bytes, port, value)
+                                && bytes_equal_loop(machine_bytes, object_bytes, 0u64) && bytes_equal_loop(object_bytes, final_image_bytes, 0u64);
+                            let reloc_free: bool = !any_text_reloc_intersects_loop(row.text_offset, row.text_offset + IMMEDIATE_PORT_WRITE_WIDTH, relocs, 0u64);
+                            PortEffectMatch { ok: bytes_ok && reloc_free, index: found.index }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ReturnMatch [copy] {
+    ok: bool;
+    text_offset: u64;
+}
+
+machine find_sole_return_edge_loop(
+    machine_id: u64,
+    return_edge_id: u64,
+    return_ordinal: u64,
+    return_offset: u64,
+    rows: @[ReturnAttributionRow],
+    index: u64,
+    found_count: u64,
+    found_text_offset: u64
+) -> ReturnMatch
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match found_count >= 2u64 || index >= rows.length {
+        true -> ReturnMatch { ok: found_count == 1u64, text_offset: found_text_offset },
+        false -> {
+            let row: ReturnAttributionRow = rows[index];
+            let hit: bool = row.machine_id == machine_id && row.site_kind == SITE_EDGE && row.site_id == return_edge_id && row.operation_ordinal == return_ordinal
+                && row.code_offset == return_offset && row.byte_count == 1u64;
+            match hit {
+                true ->
+                    find_sole_return_edge_loop(
+                        machine_id,
+                        return_edge_id,
+                        return_ordinal,
+                        return_offset,
+                        rows,
+                        index + 1u64,
+                        found_count + 1u64,
+                        row.text_offset
+                    ),
+                false ->
+                    find_sole_return_edge_loop(machine_id, return_edge_id, return_ordinal, return_offset, rows, index + 1u64, found_count, found_text_offset)
+            }
+        }
+    }
+}
+
+public machine validate_direct_port_read_custody(
+    machine_id: u64,
+    env: DirectPortReadEnvelope,
+    attributions: @[ReturnAttributionRow],
+    settlement_machine_bytes: @[u8],
+    machine_ret_byte: u8,
+    object_ret_byte: u8,
+    image_ret_byte: u8
+) -> bool {
+    let shape_ok: bool = env.architecture == ARCH_X86_64 && env.scalar_arg_count == 0u64 && env.runtime_scalar_arg_count == 0u64 && env.byte_seq_arg_count == 0u64
+        && env.byte_count == IMMEDIATE_PORT_READ_U8_WIDTH && env.is_u8_result && env.result_reg == REG_X86_RAX && env.result_byte_offset == 0u64
+        && env.result_byte_size == 1u64 && !env.has_unit_stack && env.has_scalar_stack && env.op_result_matches && env.decl_result_matches;
+    match shape_ok && env.settlement_ordinal < MAX_U64 && env.settlement_code_offset <= MAX_U64 - env.byte_count {
+        false -> false,
+        true -> {
+            let return_ordinal: u64 = env.settlement_ordinal + 1u64;
+            let return_offset: u64 = env.settlement_code_offset + env.byte_count;
+            let ret: ReturnMatch = find_sole_return_edge_loop(machine_id, env.return_edge_id, return_ordinal, return_offset, attributions, 0u64, 0u64, 0u64);
+            ret.ok && ret.text_offset >= env.function_text_offset && ret.text_offset - env.function_text_offset == return_offset && decode_immediate_port_read_u8_3(
+                settlement_machine_bytes,
+                env.expected_port
+            ) && machine_ret_byte == 0xc3u8 && object_ret_byte == 0xc3u8 && image_ret_byte == 0xc3u8
+        }
+    }
+}
+
+public machine validate_floating_control_rejoin(
+    requires_preservation: bool,
+    has_operation_site: bool,
+    section_arch: u64,
+    section_target_id: u64,
+    section_byte_len: u64,
+    x86_control: FloatingControlRecord,
+    aarch64_control: FloatingControlRecord,
+    decoded_slots_ok: bool,
+    decoded_save_slot: u64,
+    decoded_restore_slot: u64
+) -> bool {
+    match !requires_preservation || !has_operation_site {
+        true -> !x86_control.present && !aarch64_control.present,
+        false ->
+            match section_arch == ARCH_AARCH64 {
+                true ->
+                    aarch64_control.present && !x86_control.present && aarch64_control.target_id == section_target_id && aarch64_control.saved_slot_byte_offset % 8u64 == 0u64
+                        && aarch64_control.save_offset <= section_byte_len && aarch64_control.save_byte_count <= section_byte_len - aarch64_control.save_offset
+                        && aarch64_control.restore_offset <= section_byte_len && aarch64_control.restore_byte_count <= section_byte_len - aarch64_control.restore_offset
+                        && decoded_slots_ok && decoded_save_slot == aarch64_control.saved_slot_byte_offset && decoded_restore_slot == aarch64_control.saved_slot_byte_offset,
+                false ->
+                    match section_arch == ARCH_X86_64 {
+                        true ->
+                            x86_control.present && !aarch64_control.present && x86_control.target_id == section_target_id && x86_control.saved_slot_byte_offset % 8u64 == 0u64
+                                && x86_control.save_offset <= section_byte_len && x86_control.save_byte_count <= section_byte_len - x86_control.save_offset
+                                && x86_control.restore_offset <= section_byte_len && x86_control.restore_byte_count <= section_byte_len - x86_control.restore_offset
+                                && decoded_slots_ok && decoded_save_slot == x86_control.saved_slot_byte_offset && decoded_restore_slot == x86_control.saved_slot_byte_offset,
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine validate_claim_completion_only_custody(
+    scalar_arg_count: u64,
+    runtime_scalar_arg_count: u64,
+    byte_seq_arg_count: u64,
+    native_result_is_unit: bool,
+    settlement_byte_count: u64,
+    op_result_is_unit: bool,
+    decl_result_is_unit: bool
+) -> bool {
+    scalar_arg_count == 0u64 && runtime_scalar_arg_count == 0u64 && byte_seq_arg_count == 0u64 && native_result_is_unit && settlement_byte_count == 0u64
+        && op_result_is_unit && decl_result_is_unit
+}

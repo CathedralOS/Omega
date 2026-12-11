@@ -1,0 +1,199 @@
+use provider_custody.omg as pc;
+
+public trait ProviderCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_execution_rejoin_and_port_custody()
+    satisfies ProviderCustodyTests::run
+    crashes? Trap
+{
+    let expected: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
+        requirement_id: 77u64,
+        plan_report_id: 11u64,
+        execution_report_id: 22u64,
+        execution_report_fingerprint: 33u64,
+        normalized_root_report_id: 44u64,
+        boundary_contract_fingerprint: 55u64
+    };
+    let single_exec: [|pc|::ProviderExecutionRow; 1] = [expected];
+    let dup_exec: [|pc|::ProviderExecutionRow; 2] = [expected, expected];
+
+    assert_true(|pc|::rejoin_admitted_provider_execution(11u64, 77u64, expected, @single_exec[..]));
+    assert_true(!|pc|::rejoin_admitted_provider_execution(12u64, 77u64, expected, @single_exec[..]));
+    assert_true(!|pc|::rejoin_admitted_provider_execution(11u64, 77u64, expected, @dup_exec[..]));
+
+    let zero_plan: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
+        requirement_id: 77u64,
+        plan_report_id: 0u64,
+        execution_report_id: 22u64,
+        execution_report_fingerprint: 33u64,
+        normalized_root_report_id: 44u64,
+        boundary_contract_fingerprint: 55u64
+    };
+    let zero_exec: [|pc|::ProviderExecutionRow; 1] = [zero_plan];
+    assert_true(!|pc|::rejoin_admitted_provider_execution(0u64, 77u64, zero_plan, @zero_exec[..]));
+
+    let port_effects: [|pc|::ObjectPortEffectRow; 1] = [|pc|::ObjectPortEffectRow { machine_id: 5u64, psi_operation: 9u64, service: 3u64, port: 0x80u16, value: 0x42u8, operation_ordinal: 4u64, code_offset: 16u64, byte_count: 4u64, text_offset: 116u64 }];
+    let port_write_bytes: [u8; 4] = [0xb0u8, 0x42u8, 0xe6u8, 0x80u8];
+    let bad_write_bytes: [u8; 4] = [0xb0u8, 0x41u8, 0xe6u8, 0x80u8];
+    let relocs_clear: [|pc|::TextRelocationSpan; 1] = [|pc|::TextRelocationSpan { is_text: true, offset: 200u64, width: 4u64 }];
+    let relocs_hit: [|pc|::TextRelocationSpan; 1] = [|pc|::TextRelocationSpan { is_text: true, offset: 118u64, width: 4u64 }];
+
+    let ok_port: |pc|::PortEffectMatch = |pc|::validate_metadata_port_effect_custody(
+        |pc|::ARCH_X86_64,
+        true,
+        0u64,
+        5u64,
+        9u64,
+        3u64,
+        0x80u16,
+        0x42u8,
+        5u64,
+        20u64,
+        100u64,
+        true,
+        @port_effects[..],
+        @port_write_bytes[..],
+        @port_write_bytes[..],
+        @port_write_bytes[..],
+        @relocs_clear[..]
+    );
+    assert_true(ok_port.ok && ok_port.index == 0u64);
+
+    let bad_port_reloc: |pc|::PortEffectMatch = |pc|::validate_metadata_port_effect_custody(
+        |pc|::ARCH_X86_64,
+        true,
+        0u64,
+        5u64,
+        9u64,
+        3u64,
+        0x80u16,
+        0x42u8,
+        5u64,
+        20u64,
+        100u64,
+        true,
+        @port_effects[..],
+        @port_write_bytes[..],
+        @port_write_bytes[..],
+        @port_write_bytes[..],
+        @relocs_hit[..]
+    );
+    assert_true(!bad_port_reloc.ok);
+
+    let bad_port_img: |pc|::PortEffectMatch = |pc|::validate_metadata_port_effect_custody(
+        |pc|::ARCH_X86_64,
+        true,
+        0u64,
+        5u64,
+        9u64,
+        3u64,
+        0x80u16,
+        0x42u8,
+        5u64,
+        20u64,
+        100u64,
+        true,
+        @port_effects[..],
+        @port_write_bytes[..],
+        @port_write_bytes[..],
+        @bad_write_bytes[..],
+        @relocs_clear[..]
+    );
+    assert_true(!bad_port_img.ok);
+}
+
+public machine test_direct_port_read_and_floating_control_custody()
+    satisfies ProviderCustodyTests::run
+    crashes? Trap
+{
+    let env: |pc|::DirectPortReadEnvelope = |pc|::DirectPortReadEnvelope {
+        architecture: |pc|::ARCH_X86_64,
+        scalar_arg_count: 0u64,
+        runtime_scalar_arg_count: 0u64,
+        byte_seq_arg_count: 0u64,
+        byte_count: 3u64,
+        is_u8_result: true,
+        result_reg: |pc|::REG_X86_RAX,
+        result_byte_offset: 0u64,
+        result_byte_size: 1u64,
+        has_unit_stack: false,
+        has_scalar_stack: true,
+        op_result_matches: true,
+        decl_result_matches: true,
+        settlement_ordinal: 6u64,
+        settlement_code_offset: 8u64,
+        function_text_offset: 200u64,
+        return_edge_id: 99u64,
+        expected_port: 0x60u16
+    };
+    let ret_row: |pc|::ReturnAttributionRow = |pc|::ReturnAttributionRow {
+        machine_id: 4u64,
+        site_kind: |pc|::SITE_EDGE,
+        site_id: 99u64,
+        operation_ordinal: 7u64,
+        code_offset: 11u64,
+        byte_count: 1u64,
+        text_offset: 211u64
+    };
+    let one_ret: [|pc|::ReturnAttributionRow; 1] = [ret_row];
+    let dup_ret: [|pc|::ReturnAttributionRow; 2] = [ret_row, ret_row];
+    let read_bytes: [u8; 3] = [0xe4u8, 0x60u8, 0x90u8];
+
+    assert_true(|pc|::validate_direct_port_read_custody(4u64, env, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
+    assert_true(!|pc|::validate_direct_port_read_custody(4u64, env, @dup_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0xc3u8));
+    assert_true(!|pc|::validate_direct_port_read_custody(4u64, env, @one_ret[..], @read_bytes[..], 0xc3u8, 0xc3u8, 0x90u8));
+
+    let absent_fc: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: false,
+        target_id: 0u64,
+        saved_slot_byte_offset: 0u64,
+        save_offset: 0u64,
+        save_byte_count: 0u64,
+        restore_offset: 0u64,
+        restore_byte_count: 0u64
+    };
+    let arm_fc: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 16u64,
+        save_offset: 8u64,
+        save_byte_count: 8u64,
+        restore_offset: 24u64,
+        restore_byte_count: 8u64
+    };
+    let unaligned_fc: |pc|::FloatingControlRecord = |pc|::FloatingControlRecord {
+        present: true,
+        target_id: 10u64,
+        saved_slot_byte_offset: 12u64,
+        save_offset: 8u64,
+        save_byte_count: 8u64,
+        restore_offset: 24u64,
+        restore_byte_count: 8u64
+    };
+
+    assert_true(|pc|::validate_floating_control_rejoin(false, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, absent_fc, false, 0u64, 0u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(false, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, arm_fc, true, 16u64, 16u64));
+    assert_true(|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, arm_fc, true, 16u64, 16u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_AARCH64, 10u64, 64u64, absent_fc, unaligned_fc, true, 12u64, 12u64));
+    assert_true(!|pc|::validate_floating_control_rejoin(true, true, |pc|::ARCH_AARCH64, 10u64, 64u64, arm_fc, arm_fc, true, 16u64, 16u64));
+
+    assert_true(|pc|::validate_claim_completion_only_custody(0u64, 0u64, 0u64, true, 0u64, true, true));
+    assert_true(!|pc|::validate_claim_completion_only_custody(0u64, 0u64, 0u64, true, 1u64, true, true));
+}

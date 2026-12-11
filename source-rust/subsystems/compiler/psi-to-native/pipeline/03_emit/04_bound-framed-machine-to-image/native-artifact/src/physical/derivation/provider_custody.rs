@@ -41,6 +41,7 @@ pub(crate) fn rejoin_admitted_provider_execution(
                 && execution.boundary_contract_report_fingerprint()
                     == execution_record.boundary_contract_report_fingerprint
         })
+        .take(2)
         .count();
     if matching_executions != 1 {
         return Err("installed D41 settlement cannot rejoin one retained provider execution");
@@ -211,19 +212,16 @@ pub(crate) fn direct_port_read_custody(
     let Some(return_offset) = settlement.code_offset.checked_add(settlement.byte_count) else {
         return Err("direct port-read D41 return offset overflow");
     };
-    let matching_returns = object
-        .semantic_code_attribution()
-        .iter()
-        .filter(|attribution| {
+    let Some(return_attribution) = sole_match(object.semantic_code_attribution().iter().filter(
+        |attribution| {
             attribution.machine == occurrence.machine()
                 && attribution.attribution.site
                     == machine_code::SemanticCodeSite::Edge(result.return_edge)
                 && attribution.attribution.operation_ordinal == return_ordinal
                 && attribution.attribution.code_offset == return_offset
                 && attribution.attribution.byte_count == 1
-        })
-        .collect::<Vec<_>>();
-    let [return_attribution] = matching_returns.as_slice() else {
+        },
+    )) else {
         return Err("direct port-read D41 settlement does not rejoin one return edge");
     };
     let expected_return_object_offset = function
