@@ -21,8 +21,7 @@ public trait PsiParityTests {
         m: @mutable |pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data PsiParityTestFn = machine(
@@ -31,11 +30,10 @@ public data PsiParityTestFn = machine(
     cs: @mutable |cst|::CheckState,
     m: @mutable |pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_psi_parity_arenas<const Test: PsiParityTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
@@ -70,9 +68,7 @@ public machine reset_clean(
     m: @mutable |pw_cod|::PsiModule,
     decl_id: u64,
     ret_ty: u16
-)
-    terminates?
-{
+) {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     |pw_cod|::reset_psi_module(m);
@@ -88,9 +84,7 @@ public machine add_c(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let nxt: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 1
@@ -104,9 +98,7 @@ public machine add_v(
     ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let nxt: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 1
@@ -119,9 +111,7 @@ machine run_host_io_check(
     st: @mutable |pw_cod|::PsiExecState,
     cap_mask: u64,
     expect_byte: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable mem: |pmem|::PsiMemArena;
     mutable env: |phost|::PsiHostEnv;
     |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -144,7 +134,6 @@ machine g1_io_call_and_checked_asm(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     // Checked-asm markers are erased, ASM_OP_NOP maps to P_OP_REGISTER_OBS, and
@@ -195,7 +184,6 @@ machine g2_simd_packed_vpaddw(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     // Two packed u16x4 halves: lane0=3, lane1=4 + lane0=5, lane1=6 -> lane0=8, lane1=10
@@ -242,7 +230,6 @@ machine g3_projected_move_and_snapshot(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     // Register data decl 1 (Pair: 16B = two u64 fields at offsets 0 and 8).
@@ -324,7 +311,6 @@ machine g4_storage_addr_and_tail_call(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     // Part 1: OP_STORAGE_ADDR produces distinct storage-namespace addresses for offsets 0 vs 8.
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
@@ -436,7 +422,6 @@ machine g5_host_ffi_foreign_calls(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     m.entry_machine_id = 1;
@@ -618,9 +603,7 @@ machine g5_host_ffi_foreign_calls(
         ty: u16,
         lhs: u64,
         rhs: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let args: u64 = |psi|::push_call_arg(ir, lhs, 0);
         _ = |psi|::push_call_arg(ir, rhs, 0);
         let dst: u64 = add_v(ir, |psi|::VAL_OP_RESULT, ty);
@@ -650,7 +633,6 @@ machine g6_foreign_address_record(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U32);
     m.entry_machine_id = 1;
@@ -754,9 +736,7 @@ machine view_array_place(
     elem: u16,
     length: u64,
     size: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place_sized(
         ir,
         |psi|::Place {
@@ -784,9 +764,7 @@ machine store_one_byte_view(
     hdr: u64,
     index: u64,
     byte: u64
-)
-    terminates?
-{
+) {
     let backing: u64 = view_array_place(ir, |psi|::TY_U8, 1, 1);
     let val: u64 = add_c(ir, |psi|::TY_U8, byte);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U8, dst: backing, arg0: val, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -804,7 +782,6 @@ machine g7_index_stored_view(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U8);
     let windows: u64 = view_array_place(ir, |psi|::TY_SLICE, 2, 32);
@@ -838,7 +815,6 @@ machine g8_case_payload_keeps_tag(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     prog.ok = true;
@@ -906,7 +882,6 @@ machine g9_activation_claim_owns_view(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U8);
     let claim: u16 = |psi|::TY_DATA_BASE + 1;
@@ -974,9 +949,7 @@ machine claim_test_place(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16,
     size: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place_sized(
         ir,
         |psi|::Place {
@@ -1007,7 +980,6 @@ machine g10_foreign_fill_retains_guest_borrow(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
     let record_type: u16 = |psi|::TY_DATA_BASE + 1;
@@ -1073,7 +1045,6 @@ machine g10_foreign_fill_retains_guest_borrow(
     )
         requires call < |pw_cod|::PSI_MAX_OPS
         crashes? Trap
-        terminates?
     {
         mutable mem: |pmem|::PsiMemArena;
         mutable env: |phost|::PsiHostEnv;
@@ -1159,7 +1130,6 @@ machine native_provider_borrow_geometry(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
     program.types[32].kind = |arena|::TYK_ARRAY;
@@ -1185,7 +1155,6 @@ machine native_provider_record_writeback(
 )
     satisfies PsiParityTests::run
     crashes? Trap
-    terminates?
 {
     reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
     program.decls[1].kind = |arena|::DECL_DATA;
@@ -1253,7 +1222,6 @@ machine native_provider_record_writeback(
     )
         requires call_operation < |pw_cod|::PSI_MAX_OPS, second_call < |pw_cod|::PSI_MAX_OPS
         crashes? Trap
-        terminates?
     {
         module.has_native_provider_calls = true;
         module.op_native_provider_import[call_operation] = 3;
