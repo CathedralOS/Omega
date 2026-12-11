@@ -125,10 +125,89 @@ fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
     ]
 }
 
+fn encode_scalar_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 54] {
+    let sib = ((cursor & 7) << 3) | (dst & 7);
+    let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
+    // 8-byte scalar word loop followed by 1-byte tail.
+    // Preserves dst and count; clobbers only condition_flags (no XMM/YMM/VEX).
+    [
+        // mov cursor32, 8 (6B, offsets 0..6)
+        rex(false, 0, 0, cursor),
+        0xb8 | (cursor & 7),
+        8,
+        0,
+        0,
+        0,
+        // cmp cursor, count (3B, offsets 6..9)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // ja word_done (+20 -> 31) (2B, offsets 9..11)
+        0x77,
+        20,
+        // word_loop (11): mov QWORD PTR [dst + cursor - 8], 0 (9B, offsets 11..20)
+        rex64(0, cursor, dst),
+        0xc7,
+        modrm(1, 0, 4),
+        sib,
+        (-8i8) as u8,
+        0,
+        0,
+        0,
+        0,
+        // add cursor, 8 (4B, offsets 20..24)
+        rex64(0, 0, cursor),
+        0x83,
+        modrm(3, 0, cursor),
+        8,
+        // jc word_done (+5 -> 31) (2B, offsets 24..26)
+        0x72,
+        5,
+        // cmp cursor, count (3B, offsets 26..29)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // jbe word_loop (-20 -> 11) (2B, offsets 29..31)
+        0x76,
+        (-20i8) as u8,
+        // word_done (31): sub cursor, 8 (4B, offsets 31..35)
+        rex64(0, 0, cursor),
+        0x83,
+        modrm(3, 5, cursor),
+        8,
+        // cmp cursor, count (3B, offsets 35..38)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // jae done (+14 -> 54) (2B, offsets 38..40)
+        0x73,
+        14,
+        // byte_loop (40): mov BYTE PTR [dst + cursor + 0], 0 (6B, offsets 40..46)
+        rex(false, 0, cursor, dst),
+        0xc6,
+        modrm(1, 0, 4),
+        sib,
+        0,
+        0,
+        // inc cursor (3B, offsets 46..49)
+        rex64(0, 0, cursor),
+        0xff,
+        modrm(3, 0, cursor),
+        // cmp cursor, count (3B, offsets 49..52)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // jb byte_loop (-14 -> 40) (2B, offsets 52..54)
+        0x72,
+        (-14i8) as u8,
+    ]
+}
+
 fn finish(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],
     bytes: &[u8],
+    clobbers_ymm0: bool,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let mut encoded = canonical_effects_encoding(
         physical,
@@ -140,21 +219,23 @@ fn finish(
             count_operand: 1,
         },
     )?;
-    let ymm0 = physical
-        .model()
-        .view_named("ymm0")
-        .ok_or(Error::NonCanonicalPhysicalModel)?;
-    encoded
-        .footprint
-        .encoded
-        .implicit_unit_clobbers
-        .extend(&ymm0.units);
-    encoded
-        .footprint
-        .encoded
-        .implicit_unit_clobbers
-        .sort_unstable();
-    encoded.footprint.encoded.implicit_unit_clobbers.dedup();
+    if clobbers_ymm0 {
+        let ymm0 = physical
+            .model()
+            .view_named("ymm0")
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        encoded
+            .footprint
+            .encoded
+            .implicit_unit_clobbers
+            .extend(&ymm0.units);
+        encoded
+            .footprint
+            .encoded
+            .implicit_unit_clobbers
+            .sort_unstable();
+        encoded.footprint.encoded.implicit_unit_clobbers.dedup();
+    }
     Ok(encoded)
 }
 
@@ -163,8 +244,16 @@ pub(in super::super) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = byte_loop_registers::<3>(physical, alternative, Family::ZeroBytes, operands, 2)?;
-    finish(physical, operands, &encode_bytes(regs))
+    let family = alternative.family;
+    if !matches!(family, Family::ZeroBytes | Family::VectorZeroBytes) {
+        return Err(Error::AlternativeMismatch);
+    }
+    let regs = byte_loop_registers::<3>(physical, alternative, family, operands, 2)?;
+    if family == Family::VectorZeroBytes {
+        finish(physical, operands, &encode_bytes(regs), true)
+    } else {
+        finish(physical, operands, &encode_scalar_bytes(regs), false)
+    }
 }
 
 pub(in super::super) fn validate(
@@ -173,7 +262,7 @@ pub(in super::super) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = byte_loop_registers::<3>(physical, alternative, Family::ZeroBytes, operands, 2)?;
-    check_canonical(&encode_bytes(regs), bytes)?;
-    finish(physical, operands, bytes)
+    let expected = encode(physical, alternative, operands)?;
+    check_canonical(expected.bytes(), bytes)?;
+    Ok(expected)
 }

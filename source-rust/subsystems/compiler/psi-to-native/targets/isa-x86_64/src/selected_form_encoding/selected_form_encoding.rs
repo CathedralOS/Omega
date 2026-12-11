@@ -569,12 +569,14 @@ pub fn encode_x86_64_selected_form(
     }
     if matches!(
         kind,
-        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+        SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy
     ) {
-        let family = if kind == SelectedInstructionKind::StreamingCopy {
-            MachineAlternativeFamily::StreamingCopy
-        } else {
-            MachineAlternativeFamily::CopyBytes
+        let family = match kind {
+            SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
+            SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,
+            _ => MachineAlternativeFamily::CopyBytes,
         };
         if alternative.family != family {
             return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
@@ -584,7 +586,18 @@ pub fn encode_x86_64_selected_form(
     if is_packed_simd(kind) {
         return packed_integer::encode(physical, kind, alternative, operands);
     }
-    if kind == SelectedInstructionKind::ZeroBytes {
+    if matches!(
+        kind,
+        SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes
+    ) {
+        let family = if kind == SelectedInstructionKind::VectorZeroBytes {
+            MachineAlternativeFamily::VectorZeroBytes
+        } else {
+            MachineAlternativeFamily::ZeroBytes
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
         return zero_bytes::encode(physical, alternative, operands);
     }
     if matches!(
@@ -640,12 +653,14 @@ pub fn validate_x86_64_selected_form_encoding(
     }
     if matches!(
         kind,
-        SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy
+        SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy
     ) {
-        let family = if kind == SelectedInstructionKind::StreamingCopy {
-            MachineAlternativeFamily::StreamingCopy
-        } else {
-            MachineAlternativeFamily::CopyBytes
+        let family = match kind {
+            SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
+            SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,
+            _ => MachineAlternativeFamily::CopyBytes,
         };
         if alternative.family != family {
             return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
@@ -655,7 +670,18 @@ pub fn validate_x86_64_selected_form_encoding(
     if is_packed_simd(kind) {
         return packed_integer::validate(physical, kind, alternative, operands, bytes);
     }
-    if kind == SelectedInstructionKind::ZeroBytes {
+    if matches!(
+        kind,
+        SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes
+    ) {
+        let family = if kind == SelectedInstructionKind::VectorZeroBytes {
+            MachineAlternativeFamily::VectorZeroBytes
+        } else {
+            MachineAlternativeFamily::ZeroBytes
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
         return zero_bytes::validate(physical, alternative, operands, bytes);
     }
     if matches!(

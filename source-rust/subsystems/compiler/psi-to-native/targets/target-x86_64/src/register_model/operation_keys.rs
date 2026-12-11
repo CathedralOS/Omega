@@ -351,6 +351,7 @@ pub const X86_64_PACKED_ADD_U32X4_REG: Key = Key::instruction(989);
 pub const X86_64_PACKED_COPY_128_REG: Key = Key::instruction(990);
 pub const X86_64_STREAMING_COPY: Key = Key::instruction(1904);
 pub const X86_64_COPY_BYTES: Key = Key::instruction(736);
+pub const X86_64_VECTOR_COPY_BYTES: Key = Key::instruction(1905);
 
 pub const X86_64_LOAD_ENCODED_SCALAR: Key = Key::instruction(758);
 pub const X86_64_STORE_ENCODED_SCALAR: Key = Key::instruction(759);
@@ -360,6 +361,7 @@ pub const X86_64_SCAN_BYTE_SEQUENCE: Key = Key::instruction(755);
 pub const X86_64_COMPARE_BYTE_SEQUENCES: Key = Key::instruction(756);
 
 pub const X86_64_ZERO_BYTES: Key = Key::instruction(757);
+pub const X86_64_VECTOR_ZERO_BYTES: Key = Key::instruction(1906);
 
 pub const X86_64_STORE: Key = Key::instruction(705);
 
@@ -499,7 +501,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 444] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 446] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -944,6 +946,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 444] = [
     X86_64_CPU_PAUSE,
     X86_64_PREFETCH_READ,
     X86_64_STREAMING_COPY,
+    X86_64_VECTOR_COPY_BYTES,
+    X86_64_VECTOR_ZERO_BYTES,
 ];
 
 pub fn x86_64_required_register_constraints() -> Vec<Key> {

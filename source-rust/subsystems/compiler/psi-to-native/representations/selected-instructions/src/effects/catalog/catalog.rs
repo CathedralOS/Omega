@@ -524,6 +524,7 @@ machine_semantic_kinds! {
     { fixed PackedInterleave4U8x16RegsToMem },
     { fixed PackedInterleave4U8x8RegsToMem },
     { fixed CopyBytes },
+    { fixed VectorCopyBytes },
     { fixed StreamingCopy },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
@@ -684,6 +685,9 @@ machine_semantic_kinds! {
     },
     {
         fixed ZeroBytes
+    },
+    {
+        fixed VectorZeroBytes
     },
     { fixed PortWrite },
     { fixed SystemRegisterRead },
@@ -1241,6 +1245,7 @@ pub enum MachineAlternativeFamily {
     PackedInterleave4U8x16RegsToMem,
     PackedInterleave4U8x8RegsToMem,
     CopyBytes,
+    VectorCopyBytes,
     StreamingCopy,
     BitwiseAndI64,
     BitwiseXorI64,
@@ -1394,6 +1399,7 @@ pub enum MachineAlternativeFamily {
     StoreEncodedScalar,
     CompareByteSequences,
     ZeroBytes,
+    VectorZeroBytes,
     TrappingInteger(TrappingForm),
     NearestIeeeFloatArithmetic(IeeeFloatArithmeticForm),
     FloatResultPolicy(FloatResultPolicyForm),
@@ -1981,6 +1987,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedInterleave4U8x8RegsToMem
             }
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
+            MachineSemanticKind::VectorCopyBytes => Self::VectorCopyBytes,
             MachineSemanticKind::StreamingCopy => Self::StreamingCopy,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
             MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,
@@ -2129,6 +2136,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::StoreEncodedScalar => Self::StoreEncodedScalar,
             MachineSemanticKind::CompareByteSequences => Self::CompareByteSequences,
             MachineSemanticKind::ZeroBytes => Self::ZeroBytes,
+            MachineSemanticKind::VectorZeroBytes => Self::VectorZeroBytes,
             MachineSemanticKind::CallUnit => Self::CallUnit,
             MachineSemanticKind::NormalizedForeignCall => Self::NormalizedForeignCall,
             MachineSemanticKind::ExactMultiplyI64 => Self::ExactMultiplyI64,

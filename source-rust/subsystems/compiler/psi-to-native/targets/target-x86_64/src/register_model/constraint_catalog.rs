@@ -1348,26 +1348,36 @@ pub fn x86_64_register_constraint_catalog(
     }
     streaming_copy.clobbers = sorted_units(streaming_copy.clobbers);
     constraints.push(streaming_copy);
-    let mut copy_bytes = condition_clobbering_row(
+    constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),
         X86_64_COPY_BYTES,
         super::operand_lane(5, 3),
+    ));
+    let mut vector_copy_bytes = condition_clobbering_row(
+        RegisterConstraintId(0),
+        crate::X86_64_VECTOR_COPY_BYTES,
+        super::operand_lane(5, 3),
     );
-    copy_bytes
+    vector_copy_bytes
         .clobbers
         .extend(view("ymm0").units.iter().copied());
-    copy_bytes.clobbers = sorted_units(copy_bytes.clobbers);
-    constraints.push(copy_bytes);
-    let mut zero_bytes = condition_clobbering_row(
+    vector_copy_bytes.clobbers = sorted_units(vector_copy_bytes.clobbers);
+    constraints.push(vector_copy_bytes);
+    constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),
         X86_64_ZERO_BYTES,
         super::operand_lane(3, 2),
+    ));
+    let mut vector_zero_bytes = condition_clobbering_row(
+        RegisterConstraintId(0),
+        crate::X86_64_VECTOR_ZERO_BYTES,
+        super::operand_lane(3, 2),
     );
-    zero_bytes
+    vector_zero_bytes
         .clobbers
         .extend(view("ymm0").units.iter().copied());
-    zero_bytes.clobbers = sorted_units(zero_bytes.clobbers);
-    constraints.push(zero_bytes);
+    vector_zero_bytes.clobbers = sorted_units(vector_zero_bytes.clobbers);
+    constraints.push(vector_zero_bytes);
     for (key, input_count) in [
         (X86_64_LOAD_ENCODED_SCALAR, 2),
         (X86_64_STORE_ENCODED_SCALAR, 3),

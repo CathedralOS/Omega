@@ -467,7 +467,9 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
     pub streaming_copy: Option<RegisterConstraintKey>,
     pub copy_bytes: Option<RegisterConstraintKey>,
+    pub vector_copy_bytes: Option<RegisterConstraintKey>,
     pub zero_bytes: Option<RegisterConstraintKey>, // Bulk zero fill: two preserved inputs and one early-clobber cursor scratch.
+    pub vector_zero_bytes: Option<RegisterConstraintKey>,
     pub scan_byte_sequence: Option<RegisterConstraintKey>, // Byte-sequence predicate scan: two preserved inputs, two early-clobber scratch, one 0/1 result.
     pub load_encoded_scalar: Option<RegisterConstraintKey>, // Exact codec-selected read: preserved address/codec, four early-clobber homes.
     pub store_encoded_scalar: Option<RegisterConstraintKey>, // Exact codec-selected write: preserved address/codec/value, three early-clobber homes.

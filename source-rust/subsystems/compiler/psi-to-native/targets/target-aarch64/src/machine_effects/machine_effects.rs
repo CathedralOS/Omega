@@ -2103,7 +2103,9 @@ fn encoded_effects(
         | S::CompareMemI64
         | S::CompareMemByteImmediate
         | S::CompareMemI64Immediate
-        | S::AddMemI64 => {
+        | S::AddMemI64
+        | S::VectorCopyBytes
+        | S::VectorZeroBytes => {
             return Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
     })
