@@ -1,0 +1,323 @@
+// Stage 06: Float meaning connected-component equation selection.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/proofs/prove/floats/float_meaning.rs`:
+// selects only meaning equations reachable from goal non-literal float subjects in O(V + E)
+// using flat CSR subject-to-equation and equation-to-subject tables.
+
+machine clear_bool_slice(
+    i: u64,
+    count: u64,
+    buf: @mutable [bool]
+)
+    requires i <= count
+    requires count <= buf.length
+    terminates by count - i
+{
+    match i >= count {
+        true -> {
+        },
+        false -> {
+            buf[i] = false;
+            clear_bool_slice(i + 1u64, count, buf)
+        }
+    }
+}
+
+machine seed_roots_loop(
+    i: u64,
+    root_count: u64,
+    subject_count: u64,
+    q_tail: u64,
+    roots: @[u64],
+    is_literal_subject: @[bool],
+    visited_subjects: @mutable [bool],
+    queue: @mutable [u64]
+) -> u64
+    requires i <= root_count
+    requires root_count <= roots.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires q_tail <= queue.length
+    terminates by root_count - i
+{
+    match i >= root_count {
+        true -> q_tail,
+        false -> {
+            let s: u64 = roots[i];
+            let can_enqueue: bool = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
+                true -> !is_literal_subject[s] && !visited_subjects[s] && q_tail < queue.length,
+                false -> false
+            };
+            let next_tail: u64 = match can_enqueue && s < subject_count && s < visited_subjects.length && q_tail < queue.length {
+                true -> {
+                    visited_subjects[s] = true;
+                    queue[q_tail] = s;
+                    q_tail + 1u64
+                },
+                false -> q_tail
+            };
+            seed_roots_loop(i + 1u64, root_count, subject_count, next_tail, roots, is_literal_subject, visited_subjects, queue)
+        }
+    }
+}
+
+machine enqueue_eq_subjects(
+    pos: u64,
+    end_pos: u64,
+    subject_count: u64,
+    q_tail: u64,
+    eq_subjects: @[u64],
+    is_literal_subject: @[bool],
+    visited_subjects: @mutable [bool],
+    queue: @mutable [u64]
+) -> u64
+    requires pos <= end_pos
+    requires end_pos <= eq_subjects.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires q_tail <= queue.length
+    terminates by end_pos - pos
+{
+    match pos >= end_pos {
+        true -> q_tail,
+        false -> {
+            let s: u64 = eq_subjects[pos];
+            let can_enqueue: bool = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
+                true -> !is_literal_subject[s] && !visited_subjects[s] && q_tail < queue.length,
+                false -> false
+            };
+            let next_tail: u64 = match can_enqueue && s < subject_count && s < visited_subjects.length && q_tail < queue.length {
+                true -> {
+                    visited_subjects[s] = true;
+                    queue[q_tail] = s;
+                    q_tail + 1u64
+                },
+                false -> q_tail
+            };
+            enqueue_eq_subjects(pos + 1u64, end_pos, subject_count, next_tail, eq_subjects, is_literal_subject, visited_subjects, queue)
+        }
+    }
+}
+
+machine expand_subject_eqs(
+    pos: u64,
+    end_pos: u64,
+    subject_count: u64,
+    eq_count: u64,
+    q_tail: u64,
+    subj_eqs: @[u64],
+    eq_subj_offsets: @[u64],
+    eq_subjects: @[u64],
+    is_literal_subject: @[bool],
+    visited_subjects: @mutable [bool],
+    selected_eqs: @mutable [bool],
+    queue: @mutable [u64]
+) -> u64
+    requires pos <= end_pos
+    requires end_pos <= subj_eqs.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires eq_count <= selected_eqs.length
+    requires eq_count < eq_subj_offsets.length
+    requires q_tail <= queue.length
+    terminates by end_pos - pos
+{
+    match pos >= end_pos {
+        true -> q_tail,
+        false -> {
+            let eq_idx: u64 = subj_eqs[pos];
+            let should_expand: bool = match eq_idx < eq_count && eq_idx < selected_eqs.length {
+                true -> !selected_eqs[eq_idx],
+                false -> false
+            };
+            let next_tail: u64 = match should_expand && eq_idx < eq_count && eq_idx < selected_eqs.length {
+                true -> {
+                    selected_eqs[eq_idx] = true;
+                    match eq_idx + 1u64 < eq_subj_offsets.length {
+                        true -> {
+                            let s_start: u64 = eq_subj_offsets[eq_idx];
+                            let s_end: u64 = eq_subj_offsets[eq_idx + 1u64];
+                            match s_start <= s_end && s_end <= eq_subjects.length {
+                                true -> enqueue_eq_subjects(s_start, s_end, subject_count, q_tail, eq_subjects, is_literal_subject, visited_subjects, queue),
+                                false -> q_tail
+                            }
+                        },
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            match next_tail <= queue.length {
+                true ->
+                    expand_subject_eqs(
+                        pos + 1u64,
+                        end_pos,
+                        subject_count,
+                        eq_count,
+                        next_tail,
+                        subj_eqs,
+                        eq_subj_offsets,
+                        eq_subjects,
+                        is_literal_subject,
+                        visited_subjects,
+                        selected_eqs,
+                        queue
+                    ),
+                false -> q_tail
+            }
+        }
+    }
+}
+
+machine bfs_meaning_loop(
+    q_head: u64,
+    q_tail: u64,
+    budget: u64,
+    subject_count: u64,
+    eq_count: u64,
+    subj_eq_offsets: @[u64],
+    subj_eqs: @[u64],
+    eq_subj_offsets: @[u64],
+    eq_subjects: @[u64],
+    is_literal_subject: @[bool],
+    visited_subjects: @mutable [bool],
+    selected_eqs: @mutable [bool],
+    queue: @mutable [u64]
+)
+    requires q_head <= q_tail
+    requires q_tail <= queue.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires subject_count < subj_eq_offsets.length
+    requires eq_count <= selected_eqs.length
+    requires eq_count < eq_subj_offsets.length
+    terminates by budget
+{
+    match q_head >= q_tail || budget == 0u64 {
+        true -> {
+        },
+        false -> {
+            let s: u64 = queue[q_head];
+            let next_tail: u64 = match s < subject_count {
+                true -> {
+                    let e_start: u64 = subj_eq_offsets[s];
+                    let e_end: u64 = subj_eq_offsets[s + 1u64];
+                    match e_start <= e_end && e_end <= subj_eqs.length {
+                        true ->
+                            expand_subject_eqs(
+                                e_start,
+                                e_end,
+                                subject_count,
+                                eq_count,
+                                q_tail,
+                                subj_eqs,
+                                eq_subj_offsets,
+                                eq_subjects,
+                                is_literal_subject,
+                                visited_subjects,
+                                selected_eqs,
+                                queue
+                            ),
+                        false -> q_tail
+                    }
+                },
+                false -> q_tail
+            };
+            match q_head + 1u64 <= next_tail && next_tail <= queue.length {
+                true ->
+                    bfs_meaning_loop(
+                        q_head + 1u64,
+                        next_tail,
+                        budget - 1u64,
+                        subject_count,
+                        eq_count,
+                        subj_eq_offsets,
+                        subj_eqs,
+                        eq_subj_offsets,
+                        eq_subjects,
+                        is_literal_subject,
+                        visited_subjects,
+                        selected_eqs,
+                        queue
+                    ),
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+// Collect selected equation indices in strictly ascending order (already sorted by construction!).
+machine emit_selected_eqs_sorted(
+    i: u64,
+    eq_count: u64,
+    out_cursor: u64,
+    selected_eqs: @[bool],
+    out_eqs: @mutable [u64]
+) -> u64
+    requires i <= eq_count
+    requires eq_count <= selected_eqs.length
+    requires out_cursor <= out_eqs.length
+    terminates by eq_count - i
+{
+    match i >= eq_count {
+        true -> out_cursor,
+        false ->
+            match selected_eqs[i] && out_cursor < out_eqs.length {
+                true -> {
+                    out_eqs[out_cursor] = i;
+                    emit_selected_eqs_sorted(i + 1u64, eq_count, out_cursor + 1u64, selected_eqs, out_eqs)
+                },
+                false -> emit_selected_eqs_sorted(i + 1u64, eq_count, out_cursor, selected_eqs, out_eqs)
+            }
+    }
+}
+
+// Select all meaning equations in the connected component of `roots`, returning them sorted ascending in `out_eqs`.
+public machine collect_connected_meaning_equations(
+    subject_count: u64,
+    eq_count: u64,
+    root_count: u64,
+    roots: @[u64],
+    is_literal_subject: @[bool],
+    subj_eq_offsets: @[u64],
+    subj_eqs: @[u64],
+    eq_subj_offsets: @[u64],
+    eq_subjects: @[u64],
+    visited_subjects: @mutable [bool],
+    selected_eqs: @mutable [bool],
+    queue: @mutable [u64],
+    out_eqs: @mutable [u64]
+) -> u64
+    requires root_count <= roots.length
+    requires subject_count <= is_literal_subject.length
+    requires subject_count <= visited_subjects.length
+    requires subject_count < subj_eq_offsets.length
+    requires eq_count <= selected_eqs.length
+    requires eq_count < eq_subj_offsets.length
+{
+    clear_bool_slice(0u64, subject_count, visited_subjects);
+    clear_bool_slice(0u64, eq_count, selected_eqs);
+    let q_tail: u64 = seed_roots_loop(0u64, root_count, subject_count, 0u64, roots, is_literal_subject, visited_subjects, queue);
+    match q_tail <= queue.length {
+        true -> {
+            bfs_meaning_loop(
+                0u64,
+                q_tail,
+                queue.length,
+                subject_count,
+                eq_count,
+                subj_eq_offsets,
+                subj_eqs,
+                eq_subj_offsets,
+                eq_subjects,
+                is_literal_subject,
+                visited_subjects,
+                selected_eqs,
+                queue
+            );
+            emit_selected_eqs_sorted(0u64, eq_count, 0u64, selected_eqs, out_eqs)
+        },
+        false -> 0u64
+    }
+}
