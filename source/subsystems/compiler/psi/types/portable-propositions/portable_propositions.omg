@@ -136,24 +136,24 @@ data TypeMatchAcc [copy] {
 
 machine scan_type_matches_step(
     types: @[StructuralTypeEntry],
-    idx: u64,
-    len: u64,
+    type_index: u64,
+    type_count: u64,
     target_id: u64,
-    acc: TypeMatchAcc
+    matches: TypeMatchAcc
 ) -> TypeMatchAcc
-    requires idx <= len
-    requires len <= types.length
-    terminates?
+    requires type_index <= type_count
+    requires type_count <= types.length
+    terminates by type_count - type_index
 {
-    transition idx == len || acc.count > 1u64 {
-        true -> acc,
+    transition type_index == type_count || matches.count > 1u64 {
+        true -> matches,
         false -> {
-            let row: StructuralTypeEntry = types[idx];
+            let row: StructuralTypeEntry = types[type_index];
             transition row.id == target_id {
-                false -> scan_type_matches_step(types, idx + 1u64, len, target_id, acc),
+                false -> scan_type_matches_step(types, type_index + 1u64, type_count, target_id, matches),
                 true -> {
-                    let next_count: u64 = bump_match_count(acc.count);
-                    scan_type_matches_step(types, idx + 1u64, len, target_id, TypeMatchAcc { count: next_count, identity: row.identity })
+                    let next_count: u64 = bump_match_count(matches.count);
+                    scan_type_matches_step(types, type_index + 1u64, type_count, target_id, TypeMatchAcc { count: next_count, identity: row.identity })
                 }
             }
         }
@@ -171,13 +171,12 @@ public machine encode_type_id(
 ) -> DigestResult
     requires types_len <= types.length
     requires id_len <= identities.length
-    terminates?
 {
-    let m: TypeMatchAcc = scan_type_matches_step(types, 0u64, types_len, target_id, TypeMatchAcc { count: 0u64, identity: 0u64 });
-    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.identity) {
+    let matched: TypeMatchAcc = scan_type_matches_step(types, 0u64, types_len, target_id, TypeMatchAcc { count: 0u64, identity: 0u64 });
+    transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.identity) {
         true -> DigestResult {
                 ok: true,
-                digest: mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, m.identity))
+                digest: mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, matched.identity))
             },
         false -> {
             transition strict {
@@ -198,27 +197,27 @@ data FieldMatchAcc [copy] {
 
 machine scan_field_matches_step(
     fields: @[StructuralFieldEntry],
-    idx: u64,
-    len: u64,
+    field_index: u64,
+    field_count: u64,
     target_id: u64,
-    acc: FieldMatchAcc
+    matches: FieldMatchAcc
 ) -> FieldMatchAcc
-    requires idx <= len
-    requires len <= fields.length
-    terminates?
+    requires field_index <= field_count
+    requires field_count <= fields.length
+    terminates by field_count - field_index
 {
-    transition idx == len || acc.count > 1u64 {
-        true -> acc,
+    transition field_index == field_count || matches.count > 1u64 {
+        true -> matches,
         false -> {
-            let row: StructuralFieldEntry = fields[idx];
+            let row: StructuralFieldEntry = fields[field_index];
             transition row.id == target_id {
-                false -> scan_field_matches_step(fields, idx + 1u64, len, target_id, acc),
+                false -> scan_field_matches_step(fields, field_index + 1u64, field_count, target_id, matches),
                 true -> {
-                    let next_count: u64 = bump_match_count(acc.count);
+                    let next_count: u64 = bump_match_count(matches.count);
                     scan_field_matches_step(
                         fields,
-                        idx + 1u64,
-                        len,
+                        field_index + 1u64,
+                        field_count,
                         target_id,
                         FieldMatchAcc {
                             count: next_count,
@@ -245,7 +244,6 @@ public machine encode_field_id(
 ) -> DigestResult
     requires fields_len <= fields.length
     requires id_len <= identities.length
-    terminates?
 {
     let init: FieldMatchAcc = FieldMatchAcc {
         count: 0u64,
@@ -254,22 +252,22 @@ public machine encode_field_id(
         case_identity: 0u64,
         field_identity: 0u64
     };
-    let m: FieldMatchAcc = scan_field_matches_step(fields, 0u64, fields_len, target_id, init);
-    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.owner_identity) && id_is_nonempty(identities, id_len, m.field_identity) {
+    let matched: FieldMatchAcc = scan_field_matches_step(fields, 0u64, fields_len, target_id, init);
+    transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.owner_identity) && id_is_nonempty(identities, id_len, matched.field_identity) {
         true -> {
-            let owner_d: u64 = id_digest(identities, id_len, m.owner_identity);
-            let field_d: u64 = id_digest(identities, id_len, m.field_identity);
-            transition m.has_case {
+            let owner_d: u64 = id_digest(identities, id_len, matched.owner_identity);
+            let field_d: u64 = id_digest(identities, id_len, matched.field_identity);
+            transition matched.has_case {
                 false -> DigestResult {
                         ok: true,
                         digest: mix_u64(mix_u64(mix_byte(h, 1u8), owner_d), field_d)
                     },
                 true -> {
-                    transition id_is_nonempty(identities, id_len, m.case_identity) {
+                    transition id_is_nonempty(identities, id_len, matched.case_identity) {
                         true ->
                             DigestResult {
                                 ok: true,
-                                digest: mix_u64(mix_u64(mix_u64(mix_byte(h, 2u8), owner_d), id_digest(identities, id_len, m.case_identity)), field_d)
+                                digest: mix_u64(mix_u64(mix_u64(mix_byte(h, 2u8), owner_d), id_digest(identities, id_len, matched.case_identity)), field_d)
                             },
                         false -> {
                             transition strict {
@@ -298,27 +296,27 @@ data CaseMatchAcc [copy] {
 
 machine scan_case_matches_step(
     cases: @[StructuralCaseEntry],
-    idx: u64,
-    len: u64,
+    case_index: u64,
+    case_count: u64,
     target_id: u64,
-    acc: CaseMatchAcc
+    matches: CaseMatchAcc
 ) -> CaseMatchAcc
-    requires idx <= len
-    requires len <= cases.length
-    terminates?
+    requires case_index <= case_count
+    requires case_count <= cases.length
+    terminates by case_count - case_index
 {
-    transition idx == len || acc.count > 1u64 {
-        true -> acc,
+    transition case_index == case_count || matches.count > 1u64 {
+        true -> matches,
         false -> {
-            let row: StructuralCaseEntry = cases[idx];
+            let row: StructuralCaseEntry = cases[case_index];
             transition row.id == target_id {
-                false -> scan_case_matches_step(cases, idx + 1u64, len, target_id, acc),
+                false -> scan_case_matches_step(cases, case_index + 1u64, case_count, target_id, matches),
                 true -> {
-                    let next_count: u64 = bump_match_count(acc.count);
+                    let next_count: u64 = bump_match_count(matches.count);
                     scan_case_matches_step(
                         cases,
-                        idx + 1u64,
-                        len,
+                        case_index + 1u64,
+                        case_count,
                         target_id,
                         CaseMatchAcc {
                             count: next_count,
@@ -343,15 +341,17 @@ public machine encode_case_id(
 ) -> DigestResult
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    terminates?
 {
     let init: CaseMatchAcc = CaseMatchAcc { count: 0u64, owner_identity: 0u64, case_identity: 0u64 };
-    let m: CaseMatchAcc = scan_case_matches_step(cases, 0u64, cases_len, target_id, init);
-    transition m.count == 1u64 && id_is_nonempty(identities, id_len, m.owner_identity) && id_is_nonempty(identities, id_len, m.case_identity) {
+    let matched: CaseMatchAcc = scan_case_matches_step(cases, 0u64, cases_len, target_id, init);
+    transition matched.count == 1u64 && id_is_nonempty(identities, id_len, matched.owner_identity) && id_is_nonempty(identities, id_len, matched.case_identity) {
         true ->
             DigestResult {
                 ok: true,
-                digest: mix_u64(mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, m.owner_identity)), id_digest(identities, id_len, m.case_identity))
+                digest: mix_u64(
+                    mix_u64(mix_byte(h, 1u8), id_digest(identities, id_len, matched.owner_identity)),
+                    id_digest(identities, id_len, matched.case_identity)
+                )
             },
         false -> {
             transition strict {
@@ -376,7 +376,6 @@ machine encode_segment(
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    terminates?
 {
     transition seg.kind == SEG_FIELD {
         true -> encode_field_id(mix_byte(h, 0u8), fields, fields_len, identities, id_len, strict, seg.value),
@@ -404,23 +403,24 @@ machine encode_path_step(
     id_len: u64,
     strict: bool,
     segments: @[CanonicalPathSegment],
-    idx: u64,
+    segment_index: u64,
     end: u64
 ) -> DigestResult
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    requires idx <= end
+    requires segment_index <= end
     requires end <= segments.length
-    terminates?
+    terminates by end - segment_index
 {
-    transition idx == end {
+    transition segment_index == end {
         true -> DigestResult { ok: true, digest: h },
         false -> {
-            let res: DigestResult = encode_segment(h, fields, fields_len, cases, cases_len, identities, id_len, strict, segments[idx]);
-            transition res.ok {
-                false -> res,
-                true -> encode_path_step(res.digest, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, idx + 1u64, end)
+            let step_result: DigestResult = encode_segment(h, fields, fields_len, cases, cases_len, identities, id_len, strict, segments[segment_index]);
+            transition step_result.ok {
+                false -> step_result,
+                true ->
+                    encode_path_step(step_result.digest, fields, fields_len, cases, cases_len, identities, id_len, strict, segments, segment_index + 1u64, end)
             }
         }
     }
@@ -442,7 +442,6 @@ public machine encode_path(
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    terminates?
 {
     let h1: u64 = mix_u64(h, len);
     transition start <= segments.length {
@@ -471,7 +470,6 @@ machine encode_scalar_term(
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    terminates?
 {
     transition term.kind == TERM_APPLICATION {
         true -> {
@@ -536,7 +534,6 @@ public machine portable_proposition_digest(
     requires fields_len <= fields.length
     requires cases_len <= cases.length
     requires id_len <= identities.length
-    terminates?
 {
     let h0: u64 = FNV1A_OFFSET_BASIS;
     transition prop.kind == PROP_TRUTH {

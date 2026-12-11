@@ -14,15 +14,13 @@ public trait DescriptorLocationsTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine overlap_matrix_test(
 )
     satisfies DescriptorLocationsTests::run
     crashes? Trap
-    terminates?
 {
     let ext: |dl|::DescriptorPathSegment = |dl|::seg_extent();
     let idx0: |dl|::DescriptorPathSegment = |dl|::seg_fixed_index(0u64);
@@ -111,7 +108,6 @@ public machine ordering_containment_transport_test(
 )
     satisfies DescriptorLocationsTests::run
     crashes? Trap
-    terminates?
 {
     let s_f1: |dl|::DescriptorPathSegment = |dl|::seg_field(1u64);
     let s_f2: |dl|::DescriptorPathSegment = |dl|::seg_field(2u64);
@@ -169,7 +165,6 @@ public machine path_encoding_test(
 )
     satisfies DescriptorLocationsTests::run
     crashes? Trap
-    terminates?
 {
     // Field(0x1234) -> [1, 0x34, 0x12, 0, 0]
     let f_seg: |pe|::EncodableSegment = |pe|::EncodableSegment {

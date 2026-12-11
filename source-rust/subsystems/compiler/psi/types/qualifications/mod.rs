@@ -276,11 +276,15 @@ impl StructuralPathQualification {
             }
         }
         if qualifications.len() > 1 {
-            qualifications.sort();
+            if !qualifications.is_sorted() {
+                qualifications.sort_unstable();
+            }
             qualifications.dedup();
         }
         if descendants.len() > 1 {
-            descendants.sort();
+            if !descendants.is_sorted() {
+                descendants.sort_unstable();
+            }
             descendants.dedup();
         }
         (qualifications, descendants)

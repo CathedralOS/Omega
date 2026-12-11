@@ -44,35 +44,34 @@ public data TerminalQuotientAdaptation [copy] {
 }
 
 machine find_rep_by_quotient_step(
-    reps: @[TerminalQuotientRepresentation],
-    idx: u64,
-    len: u64,
+    representations: @[TerminalQuotientRepresentation],
+    representation_index: u64,
+    representation_count: u64,
     quotient_id: u64
 ) -> u64
-    requires idx <= len
-    requires len <= reps.length
-    terminates?
+    requires representation_index <= representation_count
+    requires representation_count <= representations.length
+    terminates by representation_count - representation_index
 {
-    transition idx == len {
-        true -> len,
+    transition representation_index == representation_count {
+        true -> representation_count,
         false -> {
-            transition reps[idx].quotient == quotient_id {
-                true -> idx,
-                false -> find_rep_by_quotient_step(reps, idx + 1u64, len, quotient_id)
+            transition representations[representation_index].quotient == quotient_id {
+                true -> representation_index,
+                false -> find_rep_by_quotient_step(representations, representation_index + 1u64, representation_count, quotient_id)
             }
         }
     }
 }
 
 public machine find_quotient_representation(
-    reps: @[TerminalQuotientRepresentation],
-    len: u64,
+    representations: @[TerminalQuotientRepresentation],
+    representation_count: u64,
     quotient_id: u64
 ) -> u64
-    requires len <= reps.length
-    terminates?
+    requires representation_count <= representations.length
 {
-    find_rep_by_quotient_step(reps, 0u64, len, quotient_id)
+    find_rep_by_quotient_step(representations, 0u64, representation_count, quotient_id)
 }
 
 public machine adaptation_matches_representation(

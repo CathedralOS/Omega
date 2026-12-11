@@ -4,8 +4,7 @@ use scalar.omg as sc;
 
 public trait PsiTypesQualificationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -53,7 +52,6 @@ machine base_domain(
 machine issuer_choice_and_path_selection_test()
     satisfies PsiTypesQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable routes: [|q|::StructuralEstablishmentRoute; 2];
     routes[0u64] = |q|::StructuralEstablishmentRoute {
@@ -111,7 +109,6 @@ machine issuer_choice_and_path_selection_test()
 machine requirement_closure_and_content_independence_test()
     satisfies PsiTypesQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     // Build a 4-domain graph on carrier 1:
     // D1 (sem 10): requires [] (truth, content-independent)
@@ -171,7 +168,6 @@ machine requirement_closure_and_content_independence_test()
 machine scalar_ranges_test()
     satisfies PsiTypesQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     // IEEE-754 binary32 bits: -1.0 = 0xBF800000 (3212836864), -0.0 = 0x80000000 (2147483648),
     // +0.0 = 0, +1.0 = 0x3F800000 (1065353216), NaN = 0x7FC00000 (2143289344).
