@@ -1,0 +1,91 @@
+use machine_wire.omg as mw;
+
+public trait MachineWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_formation_and_assembly_target_round_trip()
+    satisfies MachineWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // AssemblyTarget: 0/1/2 valid, 3 rejected.
+    let wt: |mw|::WireCursor = |mw|::encode_assembly_target(@mutable buf[..], 0u64, |mw|::TAG_ASSEMBLY_TARGET_AARCH64);
+    assert_true(wt.code == |mw|::OK && wt.offset == 1u64);
+    let dt: |mw|::ReadU8 = |mw|::decode_assembly_target(@buf[..], 0u64);
+    assert_true(dt.code == |mw|::OK && dt.value == |mw|::TAG_ASSEMBLY_TARGET_AARCH64);
+    assert_true(|mw|::encode_assembly_target(@mutable buf[..], 1u64, 3u8).code == |mw|::ERR_UNKNOWN_ASSEMBLY_TARGET);
+
+    // CallFormation with Edge site, acknowledgement, and Some(tail_callee).
+    let form: |mw|::CallFormationRecord = |mw|::CallFormationRecord {
+        site: |mw|::CallSiteRecord { tag: |mw|::TAG_CALL_SITE_EDGE, id: 19u64 },
+        acknowledgement: |mw|::CallAcknowledgementRecord {
+            origin: |mw|::TAG_CALL_ORIGIN_COMPILER_GENERATED,
+            acknowledges_suspend: true,
+            acknowledges_block: false,
+            suspend_modality: |mw|::TAG_MODALITY_MAY,
+            block_modality: |mw|::TAG_MODALITY_NEVER,
+            suspension_position: true
+        },
+        has_tail_callee: true,
+        tail_callee: 88u64
+    };
+    let wf: |mw|::WireCursor = |mw|::encode_call_formation(@mutable buf[..], 4u64, form);
+    assert_true(wf.code == |mw|::OK && wf.offset == 28u64);
+    let df: |mw|::DecodeCallFormation = |mw|::decode_call_formation(@buf[..], 4u64);
+    assert_true(df.code == |mw|::OK && df.offset == 28u64 && df.value.site.tag == |mw|::TAG_CALL_SITE_EDGE && df.value.site.id == 19u64 && df.value.acknowledgement.acknowledges_suspend
+        && !df.value.acknowledgement.acknowledges_block && df.value.acknowledgement.suspend_modality == |mw|::TAG_MODALITY_MAY && df.value.has_tail_callee
+        && df.value.tail_callee == 88u64);
+}
+
+public machine test_ranked_scc_header_bounds_and_retired_tag()
+    satisfies MachineWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Tag 0 => None.
+    let w_none: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buf[..], 0u64, |mw|::RankedSccHeader { is_present: false, component_count: 0u32 });
+    assert_true(w_none.code == |mw|::OK && w_none.offset == 1u64 && buf[0u64] == 0u8);
+    let d_none: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buf[..], 0u64);
+    assert_true(d_none.code == |mw|::OK && !d_none.value.is_present);
+
+    // Retired tag 2 rejects with ERR_INVALID_TAG.
+    _ = |mw|::write_u8(@mutable buf[..], 1u64, 2u8);
+    assert_true(|mw|::decode_ranked_scc_header(@buf[..], 1u64).code == |mw|::ERR_INVALID_TAG);
+
+    // Tag 3 with empty components fails fail-fast on encode before writing.
+    _ = |mw|::write_u8(@mutable buf[..], 2u64, 55u8);
+    let w_empty: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buf[..], 2u64, |mw|::RankedSccHeader { is_present: true, component_count: 0u32 });
+    assert_true(w_empty.code == |mw|::ERR_EMPTY_RANKED_COMPONENTS && buf[2u64] == 55u8);
+
+    // Tag 3 with 1 component fits in remaining 56 bytes (min 8 bytes/component).
+    let w_ok: |mw|::WireCursor = |mw|::encode_ranked_scc_header(@mutable buf[..], 4u64, |mw|::RankedSccHeader { is_present: true, component_count: 1u32 });
+    assert_true(w_ok.code == |mw|::OK && w_ok.offset == 9u64 && buf[4u64] == 3u8);
+    let d_ok: |mw|::DecodeRankedSccHeader = |mw|::decode_ranked_scc_header(@buf[..], 4u64);
+    assert_true(d_ok.code == |mw|::OK && d_ok.value.is_present && d_ok.value.component_count == 1u32);
+
+    // Empty rank tuple count (0) rejects immediately with ERR_EMPTY_RANK_TUPLE.
+    _ = |mw|::write_u32_le(@mutable buf[..], 16u64, 0u32);
+    assert_true(|mw|::decode_rank_tuple_count(@buf[..], 16u64).code == |mw|::ERR_EMPTY_RANK_TUPLE);
+
+    // Oversized rank tuple count (10 > 44 / 10) rejects with ERR_UNEXPECTED_END.
+    _ = |mw|::write_u32_le(@mutable buf[..], 16u64, 10u32);
+    assert_true(|mw|::decode_rank_tuple_count(@buf[..], 16u64).code == |mw|::ERR_UNEXPECTED_END);
+}
