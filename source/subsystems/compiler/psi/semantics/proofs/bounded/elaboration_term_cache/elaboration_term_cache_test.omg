@@ -11,15 +11,13 @@ public trait ElaborationTermCacheTests {
     machine run(
         workspace: @mutable ElaborationCacheWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ElaborationCacheTestFunction = machine(workspace: @mutable ElaborationCacheWorkspace) crashes? Trap terminates?;
+public data ElaborationCacheTestFunction = machine(workspace: @mutable ElaborationCacheWorkspace) crashes? Trap;
 
 public machine with_elaboration_cache_workspace<const Test: ElaborationCacheTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: ElaborationCacheWorkspace;
     Test(@mutable workspace);
@@ -29,7 +27,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -45,7 +42,6 @@ public machine test_scoped_exact_and_ambient_depth_shift_reuse(
 )
     satisfies ElaborationTermCacheTests::run
     crashes? Trap
-    terminates?
 {
     let empty_scoped: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.scoped_buckets[..]);
     let empty_ambient: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.ambient_buckets[..]);

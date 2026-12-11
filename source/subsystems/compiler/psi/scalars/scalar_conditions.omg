@@ -90,7 +90,8 @@ machine validate_steps_loop(
 ) -> u8
     requires count <= steps.length
     requires depth <= idx
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition idx >= count {
         true -> {
@@ -140,7 +141,6 @@ public machine validate_range_condition_steps(
     count: u64
 ) -> u8
     requires count <= steps.length
-    terminates?
 {
     transition req.kind == REQ_FIXED && req.minimum > req.maximum {
         true -> ERR_INVERTED_REQ,
@@ -237,7 +237,8 @@ machine validate_pred_loop(
 ) -> u8
     requires count <= nodes.length
     requires count <= kinds.length
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition idx >= count {
         true -> {
@@ -272,7 +273,6 @@ public machine validate_predicate_nodes(
 ) -> u8
     requires count <= nodes.length
     requires count <= kinds_scratch.length
-    terminates?
 {
     validate_pred_loop(nodes, 0u64, count, root_idx, kinds_scratch)
 }
@@ -450,7 +450,8 @@ machine eval_pred_loop(
 ) -> EvalOutcome
     requires count <= nodes.length
     requires count <= evals.length
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition idx >= count {
         true -> {
@@ -478,7 +479,6 @@ public machine evaluate_predicate_nodes(
 ) -> EvalOutcome
     requires count <= nodes.length
     requires count <= evals_scratch.length
-    terminates?
 {
     eval_pred_loop(nodes, 0u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals_scratch)
 }

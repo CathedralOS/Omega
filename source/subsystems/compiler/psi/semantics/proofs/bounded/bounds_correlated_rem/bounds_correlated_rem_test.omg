@@ -2,8 +2,7 @@ use bounds_correlated_rem.omg as rem;
 
 public trait BoundedBoundsCorrelatedRemTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -67,7 +66,6 @@ public machine test_dividend_and_direct_remainder_subcases()
 public machine test_naf_weight_and_binary_applied_fast_paths()
     satisfies BoundedBoundsCorrelatedRemTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|rem|::bit_length_u64(0u64) == 0u64);
     assert_true(|rem|::bit_length_u64(1u64) == 1u64);

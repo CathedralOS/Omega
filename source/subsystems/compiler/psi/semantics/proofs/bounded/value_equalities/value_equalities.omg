@@ -122,9 +122,7 @@ public machine scalar_key_hash(
 
 public machine ve_init(
     ve: @mutable ValueEqualities
-)
-    terminates?
-{
+) {
     ve.def_len = 0u64;
     ve.value_def_len = 0u64;
     ve.other_def_len = 0u64;
@@ -137,7 +135,7 @@ public machine ve_init(
         i: u64
     )
         requires buckets.length == VE_BUCKET_CAP && i <= VE_BUCKET_CAP
-        terminates?
+        terminates by VE_BUCKET_CAP - i
     {
         transition i < VE_BUCKET_CAP {
             true -> {
@@ -157,7 +155,6 @@ machine value_defs_lower_bound(
 ) -> u64
     requires len <= rows.length
     ensures result <= len
-    terminates?
 {
     search(rows, len, value_id, 0u64, len)
 
@@ -166,18 +163,34 @@ machine value_defs_lower_bound(
         len: u64,
         value_id: u64,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> u64
-        requires len <= rows.length && lo <= hi && hi <= len
+        requires len <= rows.length && lo <= len
         ensures result <= len
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match rows[mid].value_id < value_id {
-                    true -> search(rows, len, value_id, mid + 1u64, hi),
-                    _ -> search(rows, len, value_id, lo, mid)
+                let half: u64 = span / 2u64;
+                transition half < span && half <= 18446744073709551615u64 - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        transition mid < len && mid < rows.length {
+                            false -> lo,
+                            true ->
+                                match rows[mid].value_id < value_id {
+                                    true -> {
+                                        transition rem >= 1u64 {
+                                            true -> search(rows, len, value_id, mid + 1u64, rem - 1u64),
+                                            false -> lo
+                                        }
+                                    },
+                                    _ -> search(rows, len, value_id, lo, half)
+                                }
+                        }
+                    }
                 }
             },
             _ -> lo
@@ -194,7 +207,7 @@ machine probe_other_index(
 ) -> u64
     requires slot < VE_BUCKET_CAP && steps <= VE_BUCKET_CAP
     ensures result <= VE_MAX_DEFS
-    terminates?
+    terminates by VE_BUCKET_CAP - steps
 {
     transition steps < VE_BUCKET_CAP {
         true -> {
@@ -224,9 +237,7 @@ machine insert_into_other_index(
     ve: @mutable ValueEqualities,
     hash: u64,
     pos: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = ve.index_len;
     match n >= VE_MAX_DEFS {
         true -> VE_ERR_FULL,
@@ -242,7 +253,7 @@ machine insert_into_other_index(
         steps: u64
     ) -> u8
         requires n < VE_MAX_DEFS && slot < VE_BUCKET_CAP && steps <= VE_BUCKET_CAP
-        terminates?
+        terminates by VE_BUCKET_CAP - steps
     {
         transition steps < VE_BUCKET_CAP {
             true ->
@@ -263,9 +274,7 @@ machine insert_into_other_index(
 public machine ve_lookup(
     ve: @ValueEqualities,
     original: ScalarKey
-) -> LookupDefResult
-    terminates?
-{
+) -> LookupDefResult {
     let def_n: u64 = match ve.def_len <= VE_MAX_DEFS {
         true -> ve.def_len,
         _ -> VE_MAX_DEFS
@@ -319,7 +328,7 @@ public machine ve_lookup(
         i: u64
     ) -> LookupDefResult
         requires def_n <= VE_MAX_DEFS && vn <= VE_MAX_DEFS && i <= vn
-        terminates?
+        terminates by vn - i
     {
         transition i < vn {
             true -> {
@@ -353,7 +362,7 @@ public machine ve_lookup(
         i: u64
     ) -> LookupDefResult
         requires def_n <= VE_MAX_DEFS && on <= VE_MAX_DEFS && i <= on
-        terminates?
+        terminates by on - i
     {
         transition i < on {
             true -> {
@@ -377,9 +386,7 @@ public machine ve_add_equality(
     ve: @mutable ValueEqualities,
     left: ScalarKey,
     right: ScalarKey
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !is_definition_subject(left.kind) || scalar_key_eq(left, right) {
         true -> VE_OK,
         _ ->
@@ -441,7 +448,7 @@ public machine ve_add_equality(
         idx: u64
     )
         requires rows.length == VE_MAX_DEFS && slot <= idx && idx < VE_MAX_DEFS
-        terminates?
+        terminates by idx - slot
     {
         transition idx > slot {
             true -> {
@@ -460,7 +467,7 @@ public machine ve_add_equality(
         i: u64
     ) -> u8
         requires count <= VE_MAX_DEFS && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -485,9 +492,7 @@ public machine ve_add_equality(
 // Mirrors `transport.rs::DenseIndexSet` 1:1.
 public machine dis_clear(
     set: @mutable DenseIndexSet
-)
-    terminates?
-{
+) {
     zero_words(@mutable set.words[..], 0u64);
 
     machine zero_words(
@@ -495,7 +500,7 @@ public machine dis_clear(
         i: u64
     )
         requires words.length == DIS_WORD_CAP && i <= DIS_WORD_CAP
-        terminates?
+        terminates by DIS_WORD_CAP - i
     {
         transition i < DIS_WORD_CAP {
             true -> {
@@ -542,9 +547,7 @@ public machine dis_contains(
 // Mirrors `transport.rs::ReplacementMemo` 1:1.
 public machine rmemo_init(
     memo: @mutable ReplacementMemo
-)
-    terminates?
-{
+) {
     memo.entry_len = 0u64;
     memo.buckets_active = false;
     zero_b(@mutable memo.buckets[..], 0u64);
@@ -554,7 +557,7 @@ public machine rmemo_init(
         i: u64
     )
         requires buckets.length == RMEMO_BUCKET_CAP && i <= RMEMO_BUCKET_CAP
-        terminates?
+        terminates by RMEMO_BUCKET_CAP - i
     {
         transition i < RMEMO_BUCKET_CAP {
             true -> {
@@ -580,9 +583,7 @@ public machine rmemo_get(
     memo: @ReplacementMemo,
     arena_index: u32,
     depth: u32
-) -> ReplacementMemoLookup
-    terminates?
-{
+) -> ReplacementMemoLookup {
     let n: u64 = match memo.entry_len <= RMEMO_MAX_ENTRIES {
         true -> memo.entry_len,
         _ -> RMEMO_MAX_ENTRIES
@@ -600,7 +601,7 @@ public machine rmemo_get(
         i: u64
     ) -> ReplacementMemoLookup
         requires n <= rows.length && i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -623,7 +624,7 @@ public machine rmemo_get(
         steps: u64
     ) -> ReplacementMemoLookup
         requires n <= RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
-        terminates?
+        terminates by RMEMO_BUCKET_CAP - steps
     {
         transition steps < RMEMO_BUCKET_CAP {
             true -> {
@@ -656,9 +657,7 @@ public machine rmemo_insert(
     depth: u32,
     rewritten: u32,
     context: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = match memo.entry_len <= RMEMO_MAX_ENTRIES {
         true -> memo.entry_len,
         _ -> RMEMO_MAX_ENTRIES
@@ -706,7 +705,7 @@ public machine rmemo_insert(
     ) -> u64
         requires n <= rows.length && i <= n
         ensures result <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -727,7 +726,7 @@ public machine rmemo_insert(
         steps: u64
     ) -> u8
         requires idx < RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
-        terminates?
+        terminates by RMEMO_BUCKET_CAP - steps
     {
         transition steps < RMEMO_BUCKET_CAP {
             true ->
@@ -748,7 +747,7 @@ public machine rmemo_insert(
         i: u64
     ) -> u8
         requires count <= RMEMO_MAX_ENTRIES && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -774,7 +773,7 @@ public machine rmemo_insert(
         steps: u64
     ) -> u8
         requires n <= RMEMO_MAX_ENTRIES && slot < RMEMO_BUCKET_CAP && steps <= RMEMO_BUCKET_CAP
-        terminates?
+        terminates by RMEMO_BUCKET_CAP - steps
     {
         transition steps < RMEMO_BUCKET_CAP {
             true -> {

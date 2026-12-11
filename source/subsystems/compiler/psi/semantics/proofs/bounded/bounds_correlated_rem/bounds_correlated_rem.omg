@@ -68,7 +68,8 @@ machine bit_length_u64_loop(
     value: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires acc <= 64u64
+    terminates by 64u64 - acc
 {
     transition value == 0u64 {
         true -> acc,
@@ -83,9 +84,7 @@ machine bit_length_u64_loop(
 
 public machine bit_length_u64(
     value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     bit_length_u64_loop(value, 0u64)
 }
 
@@ -93,7 +92,8 @@ machine trailing_ones_u64_loop(
     value: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires acc <= 64u64
+    terminates by 64u64 - acc
 {
     transition (value & 1u64) == 0u64 {
         true -> acc,
@@ -108,9 +108,7 @@ machine trailing_ones_u64_loop(
 
 public machine trailing_ones_u64(
     value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     trailing_ones_u64_loop(value, 0u64)
 }
 
@@ -121,7 +119,8 @@ machine naf_weight_u64_loop(
     carry: u64,
     weight: u64
 ) -> u64
-    terminates?
+    requires bit_index <= 65u64
+    terminates by 65u64 - bit_index
 {
     transition (bit_index < total_bits || carry != 0u64) && bit_index < 65u64 && weight < 65u64 {
         false -> weight,
@@ -144,9 +143,7 @@ machine naf_weight_u64_loop(
 
 public machine naf_weight_u64(
     value: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition value == 0u64 {
         true -> 0u64,
         false -> naf_weight_u64_loop(value, 0u64, bit_length_u64(value), 0u64, 0u64)
@@ -368,7 +365,8 @@ machine succ_applied_steps_loop(
     n: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires acc <= 128u64
+    terminates by 128u64 - acc
 {
     transition acc >= 128u64 {
         true -> acc,
@@ -392,9 +390,7 @@ machine succ_applied_steps_loop(
 
 public machine succ_applied_steps(
     n: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     succ_applied_steps_loop(n, 0u64)
 }
 
@@ -403,9 +399,7 @@ machine add_carry_cost(
     rb: u64,
     ah: u64,
     bh: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition ra == 1u64 && rb == 1u64 {
         true -> {
             transition ah <= 9223372036854775807u64 && bh <= 9223372036854775807u64 {
@@ -422,7 +416,7 @@ machine add_applied_steps_loop(
     b: u64,
     acc: u64
 ) -> u64
-    terminates?
+    terminates by a
 {
     transition acc >= 4096u64 {
         true -> acc,
@@ -432,8 +426,8 @@ machine add_applied_steps_loop(
                     acc + 1u64
                 },
                 false -> {
-                    let ah: u64 = a >> 1u64;
-                    let bh: u64 = b >> 1u64;
+                    let ah: u64 = a / 2u64;
+                    let bh: u64 = b / 2u64;
                     let ra: u64 = a & 1u64;
                     let rb: u64 = b & 1u64;
                     let carry_cost: u64 = add_carry_cost(ra, rb, ah, bh);
@@ -450,9 +444,7 @@ machine add_applied_steps_loop(
 public machine add_applied_steps(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     add_applied_steps_loop(a, b, 0u64)
 }
 
@@ -460,9 +452,7 @@ public machine mul_step_plan(
     a: u64,
     b: u64,
     can_swap: bool
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition a == 0u64 {
         true -> MUL_STEP_ZERO_LEFT,
         false -> {
@@ -506,22 +496,23 @@ public machine mul_step_plan(
 
 machine mul_naf_add_count_loop(
     a: u64,
-    acc: u64
+    acc: u64,
+    remaining_steps: u64
 ) -> u64
-    terminates?
+    terminates by remaining_steps
 {
-    transition acc >= 128u64 {
+    transition remaining_steps == 0u64 || acc >= 128u64 {
         true -> acc,
         false -> {
             transition a <= 1u64 {
                 true -> acc,
                 false -> {
                     transition trailing_ones_u64(a) >= 3u64 && a < 18446744073709551615u64 {
-                        true -> mul_naf_add_count_loop(a + 1u64, acc + 1u64),
+                        true -> mul_naf_add_count_loop(a + 1u64, acc + 1u64, remaining_steps - 1u64),
                         false -> {
                             transition (a & 1u64) == 0u64 {
-                                true -> mul_naf_add_count_loop(a >> 1u64, acc),
-                                false -> mul_naf_add_count_loop(a >> 1u64, acc + 1u64)
+                                true -> mul_naf_add_count_loop(a >> 1u64, acc, remaining_steps - 1u64),
+                                false -> mul_naf_add_count_loop(a >> 1u64, acc + 1u64, remaining_steps - 1u64)
                             }
                         }
                     }
@@ -533,8 +524,6 @@ machine mul_naf_add_count_loop(
 
 public machine mul_naf_add_count(
     a: u64
-) -> u64
-    terminates?
-{
-    mul_naf_add_count_loop(a, 0u64)
+) -> u64 {
+    mul_naf_add_count_loop(a, 0u64, 256u64)
 }

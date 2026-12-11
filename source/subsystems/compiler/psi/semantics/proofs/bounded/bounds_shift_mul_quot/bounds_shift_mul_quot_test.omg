@@ -2,8 +2,7 @@ use bounds_shift_mul_quot.omg as smq;
 
 public trait BoundedBoundsShiftMulQuotTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

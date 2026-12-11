@@ -3,8 +3,7 @@ use inline_forbidden_roots.omg as ifr;
 
 public trait BoundedForbiddenRootChainsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(

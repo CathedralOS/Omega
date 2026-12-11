@@ -90,9 +90,7 @@ public machine decide_bitwise_relation(
     tape: @[BitwiseOp],
     left_slot: u8,
     right_slot: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match width < 1u16 || width > 64u16 || num_atoms > 8u8 || tape.length == 0u64 || tape.length > 64u64 {
         true -> KERNEL_DECIDE_LIMIT,
         _ ->
@@ -114,7 +112,7 @@ public machine decide_bitwise_relation(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -134,7 +132,7 @@ public machine decide_bitwise_relation(
         i: u64
     )
         requires tape.length <= 64u64 && values.length == 64u64 && i <= tape.length
-        terminates?
+        terminates by tape.length - i
     {
         transition i < tape.length {
             true -> {
@@ -215,7 +213,7 @@ public machine decide_bitwise_relation(
     ) -> u8
         requires tape.length <= 64u64 && values.length == 64u64
         requires left_idx < 64u64 && right_idx < 64u64 && rows <= 256u64 && row <= rows
-        terminates?
+        terminates by rows - row
     {
         transition row < rows {
             true -> {
@@ -267,9 +265,7 @@ public machine decide_additive_dfa(
     cmps: @[AdditiveCmp],
     required_mask: u16,
     goal_bit: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     match width < 1u16 || width > 64u16 || num_atoms > 6u8 || state_bits == 0u8 || state_bits > 10u8 {
         true -> KERNEL_DECIDE_LIMIT,
         _ ->
@@ -311,7 +307,7 @@ public machine decide_additive_dfa(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -328,7 +324,7 @@ public machine decide_additive_dfa(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -345,7 +341,7 @@ public machine decide_additive_dfa(
         i: u64
     )
         requires i <= buf.length
-        terminates?
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -363,7 +359,7 @@ public machine decide_additive_dfa(
         acc: u16
     ) -> u16
         requires i <= cmps.length
-        terminates?
+        terminates by cmps.length - i
     {
         transition i < cmps.length {
             true -> {
@@ -388,7 +384,6 @@ public machine decide_additive_dfa(
         vals: @mutable [bool]
     ) -> u16
         requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64
-        terminates?
     {
         let after_terms: u16 = eval_terms(pos, row, before, terms, vals, 0u64, 0u16);
         eval_cmps(sign_bit, before, cmps, vals, 0u64, after_terms)
@@ -403,7 +398,7 @@ public machine decide_additive_dfa(
             after: u16
         ) -> u16
             requires pos < 64u16 && terms.length <= 64u64 && vals.length == 64u64 && i <= terms.length
-            terminates?
+            terminates by terms.length - i
         {
             transition i < terms.length {
                 true -> {
@@ -461,7 +456,7 @@ public machine decide_additive_dfa(
             after: u16
         ) -> u16
             requires vals.length == 64u64 && i <= cmps.length
-            terminates?
+            terminates by cmps.length - i
         {
             transition i < cmps.length {
                 true -> {
@@ -513,7 +508,7 @@ public machine decide_additive_dfa(
         requires next_states.length == 1024u64 && seen_bits.length == 16u64
         requires rows <= 64u64 && row <= rows && next_len <= 1024u64
         ensures result <= 1024u64
-        terminates?
+        terminates by rows - row
     {
         transition row < rows {
             true -> {
@@ -556,7 +551,7 @@ public machine decide_additive_dfa(
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
         requires rows <= 64u64 && cur_len <= 1024u64 && i <= cur_len && next_len <= 1024u64
         ensures result <= 1024u64
-        terminates?
+        terminates by cur_len - i
     {
         transition i < cur_len {
             true -> {
@@ -576,7 +571,7 @@ public machine decide_additive_dfa(
     )
         requires src.length == 1024u64 && dst.length == 1024u64 && seen_bits.length == 16u64
         requires len <= 1024u64 && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -599,7 +594,7 @@ public machine decide_additive_dfa(
         goal_bit: u16
     ) -> u8
         requires states.length == 1024u64 && len <= 1024u64 && i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -632,7 +627,7 @@ public machine decide_additive_dfa(
         requires terms.length <= 64u64 && vals.length == 64u64
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
         requires cur_len <= 1024u64
-        terminates?
+        terminates by width - pos
     {
         transition pos < width {
             true -> {

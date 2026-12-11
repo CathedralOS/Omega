@@ -118,9 +118,7 @@ machine ieee_step_from(
 public machine check_ieee_order_chain(
     conclusion: IeeeOrderEdge,
     premises: @[IeeeOrderEdge]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !ieee_is_positive(conclusion.kind) {
         true -> IEEE_ERR_CONCLUSION_NOT_POSITIVE,
         _ ->
@@ -162,7 +160,7 @@ public machine check_ieee_order_chain(
         strict: bool
     ) -> u8
         requires i <= premises.length
-        terminates?
+        terminates by premises.length - i
     {
         transition i < premises.length {
             true -> {
@@ -211,7 +209,6 @@ machine seen_contains(
     target: u32
 ) -> bool
     requires count <= seen.length
-    terminates?
 {
     scan(seen, count, target, 0u64)
 
@@ -222,7 +219,7 @@ machine seen_contains(
         i: u64
     ) -> bool
         requires count <= seen.length && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -243,9 +240,7 @@ public machine check_shift_chain_steps(
     value_carrier: u8,
     value_width_bits: u16,
     steps: @[ShiftChainStep]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match value_width_bits == 0u16 {
         true -> CHAIN_ERR_UNSUPPORTED_CARRIER,
         _ ->
@@ -272,7 +267,7 @@ public machine check_shift_chain_steps(
         prev_ax: u32
     ) -> u8
         requires seen.length == 64u64 && steps.length < 64u64 && i <= steps.length && seen_count == i + 1u64
-        terminates?
+        terminates by steps.length - i
     {
         transition i < steps.length {
             true -> {
@@ -416,9 +411,7 @@ public machine check_cast_chain_steps(
     target_val: u32,
     root_carrier: CastCarrier,
     steps: @[CastChainStep]
-) -> CastChainResult
-    terminates?
-{
+) -> CastChainResult {
     let root_iv: CarrierInterval = fixed_carrier_interval(root_carrier);
     match !root_iv.supported {
         true -> CastChainResult {
@@ -457,7 +450,7 @@ public machine check_cast_chain_steps(
         prev_ax: u32
     ) -> CastChainResult
         requires seen.length == 64u64 && steps.length < 64u64 && i <= steps.length && seen_count == i + 1u64
-        terminates?
+        terminates by steps.length - i
     {
         transition i < steps.length {
             true -> {

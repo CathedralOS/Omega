@@ -2,8 +2,7 @@ use bounds_chain_parse.omg as bcp;
 
 public trait BoundedBoundsChainParseTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_defs_layout_and_div_policy()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap
-    terminates?
 {
     let lits: [bool; 8] = [true, false, true, false, false, false, false, false];
     // 3 defs + 2 literals = 5 evidence entries.
@@ -43,7 +41,6 @@ public machine test_defs_layout_and_div_policy()
 public machine test_step_direction_and_lazy_laws()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap
-    terminates?
 {
     // Forward step does not require binary_add_laws.
     let fwd: |bcp|::ChainDirectionResult = |bcp|::classify_chain_step_direction(true, true, false, true, false, true, false);
@@ -65,7 +62,6 @@ public machine test_step_direction_and_lazy_laws()
 public machine test_shift_validation_and_completion()
     satisfies BoundedBoundsChainParseTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|bcp|::validate_shift_count_u64(true, 64u64, true, 63u64));
     assert_true(!|bcp|::validate_shift_count_u64(true, 64u64, true, 64u64));
