@@ -10,6 +10,7 @@ use super::{
 };
 use crate::declarations::dependencies::DependencyPurpose;
 use crate::lock::{PackageCheckedContext, PackagePolicyOccurrence};
+use semantic_vocabulary::PackageKeyIdentity;
 use target::TargetProfile;
 
 impl PackageLock {
@@ -58,6 +59,7 @@ impl PackageLock {
             budget.entries::<PackagePolicyOccurrence>(count)?;
             let mut occurrences = Vec::new();
             crate::reserve!(occurrences, count, Error);
+            let mut previous_package_identity: Option<(usize, PackageKeyIdentity)> = None;
             for _ in 0..count {
                 let row = reader.field("occurrence")?;
                 let mut fields = row.split(' ');
@@ -83,15 +85,23 @@ impl PackageLock {
                 if fields.next().is_some() {
                     return Err(Error::InvalidFraming);
                 }
+                let package_identity = match previous_package_identity {
+                    Some((previous_index, identity)) if previous_index == index => identity,
+                    _ => {
+                        let identity = package.key().identity();
+                        previous_package_identity = Some((index, identity));
+                        identity
+                    }
+                };
                 let acceptance = budget.baseline(
                     reader.section("acceptance", MAXIMUM_POLICY_TEXT_BYTES)?,
-                    package.key().identity(),
+                    package_identity,
                     checked_target,
                 )?;
                 let context = PackageCheckedContext::new(purpose, checked_target, execution);
                 let compilation = super::compilation::read(
                     reader.section("compilation", MAXIMUM_POLICY_TEXT_BYTES)?,
-                    package.key().identity(),
+                    package_identity,
                     context,
                     &mut budget,
                 )?;
@@ -112,7 +122,7 @@ impl PackageLock {
         reader.expect("end")?;
         reader.finish()?;
         let value = Self { targets };
-        value.validate(limits)?;
+        value.validate_aggregate_limits(limits)?;
         Ok(value)
     }
 }
