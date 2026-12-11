@@ -56,14 +56,17 @@ impl<'p> Converter<'p, '_> {
         let template = self.template(id);
         let callables = self.enter(id, count)?;
         let mut premises = Vec::with_capacity(signature.requires.len());
-        let witnesses = self.witness_variables(callables.len() + count, signature.requires.len());
-        for (premise, proof) in signature.requires.iter().zip(witnesses) {
-            let ty = self.equality(id, premise, &open, None)?;
-            premises.push(ty);
-            self.held.push(HeldPremise {
-                ty,
-                proof: Some(proof),
-            });
+        if !signature.requires.is_empty() {
+            let witnesses =
+                self.witness_variables(callables.len() + count, signature.requires.len());
+            for (premise, proof) in signature.requires.iter().zip(witnesses) {
+                let ty = self.equality(id, premise, &open, None)?;
+                premises.push(ty);
+                self.held.push(HeldPremise {
+                    ty,
+                    proof: Some(proof),
+                });
+            }
         }
         if template.is_some() {
             self.generic_premises.push((id, premises.clone()));
@@ -174,7 +177,8 @@ impl<'p> Converter<'p, '_> {
                 // A generic machine's machine parameters are variables of
                 // the body too, just outside its formals: a dispatch inside
                 // it is a definition over all of them.
-                let mut types: Vec<_> = callables.clone();
+                let mut types = Vec::with_capacity(callables.len() + formals.len());
+                types.extend_from_slice(&callables);
                 types.extend(formals.iter().map(|(formal, _)| *formal));
                 let valuing = Valuing {
                     owner: id,
@@ -265,7 +269,8 @@ impl<'p> Converter<'p, '_> {
         let callables = defining.callables;
         let parameters = callables.len() as u32;
         let rest = parameters + others.len() as u32;
-        let mut passed: Vec<TermHandle> = callables.to_vec();
+        let mut passed = Vec::with_capacity(callables.len() + others.len());
+        passed.extend_from_slice(callables);
         passed.extend(others.iter().map(|&other| formals[other].0));
         // The motive returns a function of the other formals, so a
         // recursive call may pass them different values.
@@ -332,28 +337,38 @@ impl<'p> Converter<'p, '_> {
             // The variables of the branch: the case's fields, the recursion
             // at each, the machine parameters, then the other formals.
             let mut context = shape.field_types(&mut self.signature.arena, data, case);
-            context.extend(vec![landing; shape.hypotheses(case) as usize]);
+            context.reserve(shape.hypotheses(case) as usize + passed.len());
+            context.extend(std::iter::repeat_n(
+                landing,
+                shape.hypotheses(case) as usize,
+            ));
             context.extend(passed.iter().copied());
             // Within the branch a machine parameter is the branch's own
             // variable, just outside the other formals.
             let enclosing = std::mem::take(&mut self.callable_scope);
-            self.callable_scope = enclosing
-                .iter()
-                .enumerate()
-                .map(|(position, &(symbol, _))| {
-                    (
-                        symbol,
-                        self.variable(after + parameters - 1 - position as u32),
-                    )
-                })
-                .collect();
-            let mut every = self.callable_actuals(0);
-            every.extend(actuals.iter().copied());
-            let premises: Vec<_> = defining
-                .premises
-                .iter()
-                .map(|&premise| instantiate(&mut self.signature.arena, premise, &every))
-                .collect();
+            if !enclosing.is_empty() {
+                self.callable_scope = enclosing
+                    .iter()
+                    .enumerate()
+                    .map(|(position, &(symbol, _))| {
+                        (
+                            symbol,
+                            self.variable(after + parameters - 1 - position as u32),
+                        )
+                    })
+                    .collect();
+            }
+            let premises: Vec<_> = if defining.premises.is_empty() {
+                Vec::new()
+            } else {
+                let mut every = self.callable_actuals(0);
+                every.extend(actuals.iter().copied());
+                defining
+                    .premises
+                    .iter()
+                    .map(|&premise| instantiate(&mut self.signature.arena, premise, &every))
+                    .collect()
+            };
             let valuing = Valuing {
                 owner: id,
                 context: &context,
@@ -391,9 +406,10 @@ impl<'p> Converter<'p, '_> {
         }
         let tree = self.variable((count - 1 - subject) as u32);
         let induction = shape.induct(&mut self.signature.arena, data, motive, &branches, tree);
-        let mut arguments: Vec<_> = (0..parameters)
-            .map(|position| self.variable(count as u32 + parameters - 1 - position))
-            .collect();
+        let mut arguments = Vec::with_capacity(callables.len() + others.len());
+        arguments.extend(
+            (0..parameters).map(|position| self.variable(count as u32 + parameters - 1 - position)),
+        );
         arguments.extend(
             others
                 .iter()
@@ -612,12 +628,16 @@ impl<'p> Converter<'p, '_> {
                 // motive, then the other formals.
                 let arena = &mut self.signature.arena;
                 let mut context = at.case_binders_in(arena, entry, &motives, case);
+                context.reserve(own.others.len());
                 context.extend(own.others.iter().map(|&other| own.formals[other].0));
-                let premises: Vec<_> = own
-                    .premises
-                    .iter()
-                    .map(|&premise| instantiate(arena, premise, &actuals))
-                    .collect();
+                let premises: Vec<_> = if own.premises.is_empty() {
+                    Vec::new()
+                } else {
+                    own.premises
+                        .iter()
+                        .map(|&premise| instantiate(arena, premise, &actuals))
+                        .collect()
+                };
                 let valuing = Valuing {
                     owner: machine,
                     context: &context,
@@ -830,30 +850,7 @@ impl<'p> Converter<'p, '_> {
         let Some(signature) = self.program.signatures.get(machine) else {
             return Ok(None);
         };
-        let of_block = |converter: &mut Self, formal: &ValueType| -> Checked<Option<u32>> {
-            let ValueType::Record(record, ..) = formal else {
-                return Ok(None);
-            };
-            if converter
-                .program
-                .self_containing
-                .binary_search(record)
-                .is_err()
-            {
-                return Ok(None);
-            }
-            let entry = converter.data(machine, *record)?;
-            Ok((first..first + members)
-                .contains(&entry)
-                .then(|| entry - first))
-        };
-        let mut candidates = Vec::new();
-        for (position, formal) in signature.parameters.iter().enumerate() {
-            if let Some(member) = of_block(self, formal)? {
-                candidates.push((position, member));
-            }
-        }
-        let dispatched = self.bodies.get(machine).and_then(|body| {
+        let Some(subject) = self.bodies.get(machine).and_then(|body| {
             let (aliases, statements) = spine(body);
             match statements.last() {
                 Some(Statement::Dispatch { subject, .. }) => match subject.kind {
@@ -862,12 +859,20 @@ impl<'p> Converter<'p, '_> {
                 },
                 _ => None,
             }
-        });
-        let chosen =
-            dispatched.and_then(|slot| candidates.iter().find(|(position, _)| *position == slot));
-        let Some(&(subject, member)) = chosen else {
+        }) else {
             return Ok(None);
         };
+        let Some(&ValueType::Record(record, ..)) = signature.parameters.get(subject) else {
+            return Ok(None);
+        };
+        if self.program.self_containing.binary_search(&record).is_err() {
+            return Ok(None);
+        }
+        let entry = self.data(machine, record)?;
+        if !(first..first + members).contains(&entry) {
+            return Ok(None);
+        }
+        let member = entry - first;
         let result = match signature.result {
             Some(result) => Some(self.ty(machine, result)?.0),
             None => None,

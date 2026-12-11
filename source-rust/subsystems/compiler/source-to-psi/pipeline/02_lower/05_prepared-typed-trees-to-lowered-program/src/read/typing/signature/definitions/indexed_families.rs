@@ -161,10 +161,11 @@ impl<'p> Converter<'p, '_> {
             .map(|parameter| self.variable(count - 1 - parameter))
             .collect();
         let mut premises = Vec::new();
+        let mut components = Vec::new();
         for proposition in &used.requires {
             // A requirement the integer vocabulary cannot state is no
             // hypothesis; nothing is assumed in its place.
-            let mut components = Vec::new();
+            components.clear();
             let scope = Integers {
                 indices: &open,
                 payload: None,
@@ -174,18 +175,26 @@ impl<'p> Converter<'p, '_> {
                 .integer_proposition(id, proposition, &scope, &mut components)
                 .is_ok()
             {
-                premises.extend(components);
+                premises.extend(components.iter().copied());
             }
         }
+        let formal_names: Vec<String> =
+            if used.constructions.is_empty() && used.index_equalities.is_empty() {
+                Vec::new()
+            } else {
+                used.parameters
+                    .iter()
+                    .map(|parameter| parameter.name.clone())
+                    .collect()
+            };
         for construction in &used.constructions {
-            let declared = self
+            let declared_index = self
                 .families
                 .iter()
-                .find(|declared| declared.record == construction.record)
+                .position(|declared| declared.record == construction.record)
                 .ok_or_else(|| {
                     reject_signature(id, "evidence of indexed data that is not declared")
-                })?
-                .clone();
+                })?;
             let program = self.program;
             let source = program
                 .families
@@ -194,11 +203,15 @@ impl<'p> Converter<'p, '_> {
                 .ok_or_else(|| {
                     reject_signature(id, "evidence of indexed data that is not declared")
                 })?;
-            let terms = declared.cases.get(construction.case).ok_or_else(|| {
-                foreign_signature(id, "literal of indexed data that names no case")
-            })?;
+            let (payload_count, constraint_count) = self.families[declared_index]
+                .cases
+                .get(construction.case)
+                .map(|terms| (terms.payload as usize, terms.constraints.len()))
+                .ok_or_else(|| {
+                    foreign_signature(id, "literal of indexed data that names no case")
+                })?;
             if construction.at.len() != source.indices.len()
-                || construction.payload.len() != terms.payload as usize
+                || construction.payload.len() != payload_count
             {
                 return Err(reject_signature(
                     id,
@@ -215,7 +228,10 @@ impl<'p> Converter<'p, '_> {
                 self.name(source.declaration),
                 source.cases[construction.case].name
             );
-            for &constraint in &terms.constraints {
+            let text = format!("what `{case}` requires of the value built here");
+            for constraint_index in 0..constraint_count {
+                let constraint = self.families[declared_index].cases[construction.case].constraints
+                    [constraint_index];
                 let goal = instantiate(&mut self.signature.arena, constraint, &actuals);
                 let mut statement = self.implication(&premises, goal);
                 for _ in 0..count {
@@ -240,13 +256,9 @@ impl<'p> Converter<'p, '_> {
                     goal,
                     declared: None,
                     proof: LawProof::Integers,
-                    formal_names: used
-                        .parameters
-                        .iter()
-                        .map(|parameter| parameter.name.clone())
-                        .collect(),
+                    formal_names: formal_names.clone(),
                     machine_name: used.name.clone(),
-                    text: format!("what `{case}` requires of the value built here"),
+                    text: text.clone(),
                     source: construction.source,
                 });
             }
@@ -282,11 +294,7 @@ impl<'p> Converter<'p, '_> {
                 goal,
                 declared: None,
                 proof: LawProof::Integers,
-                formal_names: used
-                    .parameters
-                    .iter()
-                    .map(|parameter| parameter.name.clone())
-                    .collect(),
+                formal_names: formal_names.clone(),
                 machine_name: used.name.clone(),
                 text: "indices of indexed data must be equal".to_owned(),
                 source: equality.source,
@@ -475,6 +483,8 @@ impl<'p> Converter<'p, '_> {
         let mut owed = Vec::with_capacity(theorem.cases.len());
         let mut domains = Vec::with_capacity(theorem.cases.len());
         let mut ranked = Vec::with_capacity(theorem.cases.len());
+        let mut natural_ops: Option<(TermHandle, TermHandle)> = None;
+        let mut descent_ops: Option<(TermHandle, TermHandle, TermHandle)> = None;
         for ((case, read), terms) in source.cases.iter().zip(&theorem.cases).zip(&declared.cases) {
             let total = indices + terms.payload;
             let index_terms: Vec<_> = (0..indices)
@@ -517,9 +527,16 @@ impl<'p> Converter<'p, '_> {
             );
             for (value, &term) in held {
                 if unsigned(value) {
-                    let at_most = self.integer_vocabulary(id)?.less_or_equal;
-                    let at_most = self.constant(at_most);
-                    let zero = self.integer_literal(id, bignum::BigInt::from_u128(0))?;
+                    let (at_most, zero) = match natural_ops {
+                        Some(ops) => ops,
+                        None => {
+                            let at_most = self.integer_vocabulary(id)?.less_or_equal;
+                            let at_most = self.constant(at_most);
+                            let zero = self.integer_literal(id, bignum::BigInt::from_u128(0))?;
+                            natural_ops = Some((at_most, zero));
+                            (at_most, zero)
+                        }
+                    };
                     natural.push(self.signature.arena.apply_arguments(at_most, &[zero, term]));
                 }
             }
@@ -535,10 +552,17 @@ impl<'p> Converter<'p, '_> {
                         .ok_or_else(|| {
                             foreign_signature(id, "cited child without the ranked index")
                         })?;
-                    let vocabulary = self.integer_vocabulary(id)?;
-                    let at_most = self.constant(vocabulary.less_or_equal);
-                    let add = self.constant(vocabulary.add);
-                    let one = self.integer_literal(id, bignum::BigInt::from_u128(1))?;
+                    let (at_most, add, one) = match descent_ops {
+                        Some(ops) => ops,
+                        None => {
+                            let vocabulary = self.integer_vocabulary(id)?;
+                            let at_most = self.constant(vocabulary.less_or_equal);
+                            let add = self.constant(vocabulary.add);
+                            let one = self.integer_literal(id, bignum::BigInt::from_u128(1))?;
+                            descent_ops = Some((at_most, add, one));
+                            (at_most, add, one)
+                        }
+                    };
                     let arena = &mut self.signature.arena;
                     let next = arena.apply_arguments(add, &[smaller, one]);
                     descent
@@ -549,8 +573,20 @@ impl<'p> Converter<'p, '_> {
         }
         let mut laws = Vec::with_capacity(theorem.ensures.len());
         let inputs = self.family_inputs(id, source, &open, None)?;
+        let formal_names: Vec<String> = source
+            .indices
+            .iter()
+            .map(|index| index.name.clone())
+            .collect();
+        let source_name = self.name(source.declaration);
+        let case_names: Vec<String> = source
+            .cases
+            .iter()
+            .map(|case| format!("{source_name}::{}", case.name))
+            .collect();
+        let mut components = Vec::new();
         for (clause, proposition) in theorem.ensures.iter().enumerate() {
-            let mut components = Vec::new();
+            components.clear();
             self.integer_proposition(
                 id,
                 proposition,
@@ -628,18 +664,17 @@ impl<'p> Converter<'p, '_> {
                         .cases
                         .iter()
                         .zip(&theorem.cases)
-                        .zip(owed.iter().zip(&source.cases))
+                        .zip(owed.iter().zip(&case_names))
                         .zip(ranked.iter().zip(&domains))
                         .map(
-                            |(((terms, read), (owed, case)), ((natural, descent), domains))| {
+                            |(
+                                ((terms, read), (owed, case_name)),
+                                ((natural, descent), domains),
+                            )| {
                                 FamilyLawCase {
                                     natural: natural.clone(),
                                     descent: descent.clone(),
-                                    name: format!(
-                                        "{}::{}",
-                                        self.name(source.declaration),
-                                        case.name
-                                    ),
+                                    name: case_name.clone(),
                                     payload: terms.payload,
                                     payload_domains: domains.clone(),
                                     constraints: terms.constraints.clone(),
@@ -652,11 +687,7 @@ impl<'p> Converter<'p, '_> {
                         )
                         .collect(),
                 },
-                formal_names: source
-                    .indices
-                    .iter()
-                    .map(|index| index.name.clone())
-                    .collect(),
+                formal_names: formal_names.clone(),
                 machine_name: names.machine.clone(),
                 text,
                 source: text_source.or(names.declared),
