@@ -1,9 +1,7 @@
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
 use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
-use terminal_psi::{
-    StructuralFieldType, StructuralRecordStorage, StructuralTypeShape, find_structural_type,
-};
+use terminal_psi::{StructuralFieldType, StructuralRecordStorage, StructuralTypeShape};
 
 pub(crate) fn valid(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -17,7 +15,7 @@ pub(crate) fn valid(
         return false;
     };
     let types = source.geometry();
-    let Some(descriptor) = find_structural_type(types, result.structural_type) else {
+    let Ok(descriptor) = types.declaration(result.structural_type) else {
         return false;
     };
     let StructuralTypeShape::Record {
@@ -51,7 +49,7 @@ pub(crate) fn valid(
     let StructuralFieldType::Structural(view) = fields[1].field_type else {
         return false;
     };
-    let Some(view_type) = find_structural_type(types, view) else {
+    let Ok(view_type) = types.declaration(view) else {
         return false;
     };
     let StructuralTypeShape::ElementView { element, access } = view_type.shape else {
@@ -72,7 +70,7 @@ pub(crate) fn valid(
     if view_offset != 8 || view_shape != ValueShape::integer(16, 8) {
         return false;
     }
-    let Some(region_type) = find_structural_type(types, element) else {
+    let Ok(region_type) = types.declaration(element) else {
         return false;
     };
     let StructuralTypeShape::Record {

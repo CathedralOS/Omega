@@ -1,0 +1,171 @@
+// 1:1 port of instruction-selection storage & arrival input validation:
+// - `selection/inputs/storage/{activation_storage_input,native_code_layout_input,owned_block_home_input,structural_local_input}.rs`
+// - `selection/inputs/references/arrival_parameter_input.rs`
+// - `selection/inputs/bytes/established_view_input/access/copied.rs`
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public data ActivationFootprint [copy] {
+    valid: bool;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data NativeCodeLayoutSpec [copy] {
+    is_packed_two_field_record: bool;
+    has_erased_or_storage_fields: bool;
+    descriptor_bytes: u64;
+    descriptor_align: u64;
+    addr_field_offset: u64;
+    addr_field_size: u64;
+    addr_is_address64: bool;
+    view_is_shared_or_unqualified: bool;
+    view_bytes: u64;
+    view_align: u64;
+    region_is_packed_two_field_record: bool;
+    region_has_erased_or_storage_fields: bool;
+    region_bytes: u64;
+    region_align: u64;
+    region_base_matches_addr: bool;
+    region_len_is_u64: bool;
+    region_base_offset: u64;
+    region_base_size: u64;
+    region_len_offset: u64;
+    region_len_size: u64;
+}
+
+public data CopiedProjectedViewSpec [copy] {
+    access: u64;
+    result_multiplicity: u64;
+    source_is_param: bool;
+    param_access: u64;
+    param_multiplicity: u64;
+    has_home: bool;
+    readable: bool;
+    selected_matches: bool;
+    offset_matches: bool;
+    shape_matches: bool;
+    indices_match: bool;
+    matching_field: bool;
+    selected_view_matches_access: bool;
+}
+
+public machine activation_claim_footprint(
+    ordinary_bytes: u64,
+    ordinary_align: u64,
+    bound: u64
+) -> ActivationFootprint {
+    match ordinary_bytes > 2147483640u64 || bound > 2147483640u64 {
+        true -> ActivationFootprint { valid: false, byte_size: 0u64, alignment: 0u64 },
+        false -> {
+            let offset: u64 = ((ordinary_bytes + 7u64) / 8u64) * 8u64;
+            let total: u64 = offset + 8u64 + bound;
+            match total > 4294967295u64 {
+                true -> ActivationFootprint { valid: false, byte_size: 0u64, alignment: 0u64 },
+                false ->
+                    ActivationFootprint {
+                        valid: true,
+                        byte_size: total,
+                        alignment: match ordinary_align >= 8u64 {
+                            true -> ordinary_align,
+                            false -> 8u64
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_activation_backing(
+    owns_linear_claim: bool,
+    descriptor_cleanup: bool,
+    no_code_affine_cleanup: bool,
+    is_bounded_owned: bool,
+    capacity: u64,
+    bound: u64
+) -> bool {
+    !owns_linear_claim && !descriptor_cleanup && no_code_affine_cleanup && is_bounded_owned && capacity == bound
+}
+
+public machine validate_native_code_layout(
+    spec: NativeCodeLayoutSpec
+) -> bool {
+    let view_offset_ok: bool = match spec.view_align == 0u64 || spec.view_align > 65536u64 {
+        true -> false,
+        false -> (((8u64 + (spec.view_align - 1u64)) / spec.view_align) * spec.view_align) == 8u64
+    };
+    spec.is_packed_two_field_record && !spec.has_erased_or_storage_fields && spec.descriptor_bytes == 24u64 && spec.descriptor_align == 8u64 && spec.addr_is_address64
+        && spec.addr_field_offset == 0u64 && spec.addr_field_size == 8u64 && spec.view_is_shared_or_unqualified && spec.view_bytes == 16u64 && spec.view_align == 8u64
+        && view_offset_ok && spec.region_is_packed_two_field_record && !spec.region_has_erased_or_storage_fields && spec.region_bytes == 16u64
+        && spec.region_align == 8u64 && spec.region_base_matches_addr && spec.region_len_is_u64 && spec.region_base_offset == 0u64 && spec.region_base_size == 8u64
+        && spec.region_len_offset == 8u64 && spec.region_len_size == 8u64
+}
+
+public machine validate_owned_block_home_store(
+    is_entry_block: bool,
+    unique_block_param_match: bool,
+    has_address_join: bool,
+    has_block_param_shape: bool,
+    declares_block_param: bool
+) -> bool {
+    !is_entry_block && unique_block_param_match && !has_address_join && has_block_param_shape && declares_block_param
+}
+
+public machine validate_arrival_store_destination(
+    access: u64,
+    param_matches: bool,
+    is_block_param_place: bool,
+    owned_block_home_ok: bool
+) -> bool {
+    let writable: bool = access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
+    match !writable || !param_matches {
+        true -> false,
+        false ->
+            match !is_block_param_place {
+                true -> true,
+                false ->
+                    match access == ACCESS_OWNED {
+                        true -> owned_block_home_ok,
+                        false -> true
+                    }
+            }
+    }
+}
+
+public machine validate_structural_local_storage(
+    has_structural_catalog: bool,
+    vacant_local_valid: bool,
+    has_scalar_result: bool,
+    declared_shape_matches: bool
+) -> bool {
+    has_structural_catalog && vacant_local_valid && !has_scalar_result && declared_shape_matches
+}
+
+public machine validate_copied_projected_view(
+    spec: CopiedProjectedViewSpec
+) -> bool {
+    let mult_ok: bool = !(spec.access == ACCESS_MUTABLE_BORROW && spec.result_multiplicity != MULT_AFFINE);
+    let source_ok: bool = match spec.source_is_param {
+        true -> {
+            let access_ok: bool = match spec.access == ACCESS_SHARED_BORROW {
+                true -> spec.param_access != ACCESS_WRITE_ONLY_BORROW,
+                false ->
+                    match spec.access == ACCESS_MUTABLE_BORROW {
+                        true -> spec.param_access == ACCESS_OWNED,
+                        false -> false
+                    }
+            };
+            access_ok && spec.param_multiplicity != MULT_LINEAR
+        },
+        false -> spec.has_home
+    };
+    mult_ok && source_ok && spec.readable && spec.selected_matches && spec.offset_matches && spec.shape_matches && spec.indices_match && (spec.matching_field
+        || spec.selected_view_matches_access)
+}
