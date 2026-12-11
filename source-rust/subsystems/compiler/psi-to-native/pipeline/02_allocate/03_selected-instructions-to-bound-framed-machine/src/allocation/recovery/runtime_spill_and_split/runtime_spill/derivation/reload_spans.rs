@@ -194,32 +194,42 @@ pub(super) fn plan_reload_spans(
             pinned_units.dedup();
         }
     }
-    let surviving_home_exists_mask = |excluded_mask: u128| -> bool {
+    let mut class_units_mask = 0u128;
+    let mut class_units_high: Vec<RegisterUnitId> = Vec::new();
+    let mut class_units_fit_mask = true;
+    let mut surviving_base_view_masks: Vec<u128> = Vec::new();
+    {
         let physical = environment.physical().model();
-        physical
-            .classes
-            .iter()
-            .find(|row| row.id == victim.class)
-            .is_some_and(|row| {
-                row.views.iter().any(|view_id| {
-                    physical
-                        .views
-                        .get(usize::from(view_id.0))
-                        .is_some_and(|view| {
-                            view.id == *view_id
-                                && view.allocatable
-                                && view
-                                    .units
-                                    .iter()
-                                    .chain(&view.write_units)
-                                    .all(|unit| (excluded_mask & (1u128 << unit.0)) == 0)
-                        })
-                })
-            })
-    };
+        if let Some(row) = physical.classes.iter().find(|row| row.id == victim.class) {
+            for view_id in &row.views {
+                if let Some(view) = physical.views.get(usize::from(view_id.0))
+                    && view.id == *view_id
+                    && view.allocatable
+                {
+                    let mut view_mask = 0u128;
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        if (unit.0 as usize) < 128 {
+                            view_mask |= 1u128 << unit.0;
+                        } else {
+                            class_units_fit_mask = false;
+                            class_units_high.push(unit);
+                        }
+                    }
+                    class_units_mask |= view_mask;
+                    if any_flexible && can_use_unit_mask && (view_mask & base_excluded_mask) == 0 {
+                        surviving_base_view_masks.push(view_mask);
+                    }
+                }
+            }
+        }
+    }
+    if !class_units_fit_mask && class_units_high.len() > 1 {
+        class_units_high.sort_unstable();
+        class_units_high.dedup();
+    }
     let base_surviving_home = any_flexible
         && if can_use_unit_mask {
-            surviving_home_exists_mask(base_excluded_mask)
+            !surviving_base_view_masks.is_empty()
         } else {
             surviving_home_exists(
                 environment,
@@ -233,33 +243,6 @@ pub(super) fn plan_reload_spans(
         .iter()
         .map(|&flexible| flexible && base_surviving_home)
         .collect();
-    let mut class_units_mask = 0u128;
-    let mut class_units_high: Vec<RegisterUnitId> = Vec::new();
-    let mut class_units_fit_mask = true;
-    {
-        let physical = environment.physical().model();
-        if let Some(row) = physical.classes.iter().find(|row| row.id == victim.class) {
-            for view_id in &row.views {
-                if let Some(view) = physical.views.get(usize::from(view_id.0))
-                    && view.id == *view_id
-                    && view.allocatable
-                {
-                    for &unit in view.units.iter().chain(&view.write_units) {
-                        if (unit.0 as usize) < 128 {
-                            class_units_mask |= 1u128 << unit.0;
-                        } else {
-                            class_units_fit_mask = false;
-                            class_units_high.push(unit);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !class_units_fit_mask {
-        class_units_high.sort_unstable();
-        class_units_high.dedup();
-    }
     let writes_class_unit = |instruction: &selected_instructions::SelectedInstruction| -> bool {
         instruction
             .clobbers
@@ -284,29 +267,25 @@ pub(super) fn plan_reload_spans(
             let has_structural = structural_uses
                 .iter()
                 .any(|pending| pending.block == block_index);
-            let first_unpinned = use_positions[block_index].unpinned.first().copied();
-            let last_unpinned = use_positions[block_index]
-                .unpinned
-                .iter()
-                .next_back()
-                .copied();
+            let unpinned = &use_positions[block_index].unpinned;
+            let block_redefs = &redefinitions[block_index];
+            let first_unpinned = unpinned.first().copied();
+            let last_unpinned = unpinned.last().copied();
             let mut open = false;
             let mut written_mask = 0u128;
             let mut written: Vec<RegisterUnitId> = Vec::new();
+            let mut unpinned_cursor = 0usize;
+            let mut redef_cursor = 0usize;
             if let Some(start_idx) = first_unpinned {
                 for (offset, instruction) in block.instructions[start_idx..].iter().enumerate() {
                     let index = start_idx + offset;
                     if !has_structural && last_unpinned.is_none_or(|last| index >= last) {
                         break;
                     }
-                    if use_positions[block_index]
-                        .unpinned
-                        .binary_search(&index)
-                        .is_ok()
-                    {
+                    if advance_contains(unpinned, &mut unpinned_cursor, index) {
                         open = true;
                     }
-                    if redefinitions[block_index].binary_search(&index).is_ok() {
+                    if advance_contains(block_redefs, &mut redef_cursor, index) {
                         open = false;
                         written_mask = 0;
                         written.clear();
@@ -330,7 +309,10 @@ pub(super) fn plan_reload_spans(
                         {
                             trial_mask |= 1u128 << u.0;
                         }
-                        if surviving_home_exists_mask(base_excluded_mask | trial_mask) {
+                        if surviving_base_view_masks
+                            .iter()
+                            .any(|&view_mask| (view_mask & trial_mask) == 0)
+                        {
                             written_mask = trial_mask;
                             crossed_unit_writes[block_index].push(index);
                         } else {
@@ -373,11 +355,14 @@ pub(super) fn plan_reload_spans(
             continue;
         }
         let block = &function.blocks[block_index];
+        let block_redefs = &redefinitions[block_index];
+        let crossed = &crossed_unit_writes[block_index];
         if let Some(writers) = function.blocks.block_unit_writer_indices(block_index) {
-            let crossed = &crossed_unit_writes[block_index];
-            let mut closes: Vec<usize> = redefinitions[block_index].clone();
+            let had_redefs = !block_redefs.is_empty();
+            let mut closes: Vec<usize> = block_redefs.clone();
+            let mut crossed_cursor = 0usize;
             for &index in writers {
-                if crossed.binary_search(&index).is_err()
+                if !advance_contains(crossed, &mut crossed_cursor, index)
                     && block
                         .instructions
                         .get(index)
@@ -386,28 +371,55 @@ pub(super) fn plan_reload_spans(
                     closes.push(index);
                 }
             }
-            closes.sort_unstable();
-            closes.dedup();
+            if had_redefs && closes.len() > 1 {
+                closes.sort_unstable();
+                closes.dedup();
+            }
             span_closes[block_index] = closes;
         } else {
-            span_closes[block_index] = block
-                .instructions
-                .iter()
-                .enumerate()
-                .filter_map(|(index, instruction)| {
-                    (redefinitions[block_index].binary_search(&index).is_ok()
-                        || (writes_class_unit(instruction)
-                            && crossed_unit_writes[block_index]
-                                .binary_search(&index)
-                                .is_err()))
-                    .then_some(index)
-                })
-                .collect();
+            let mut redef_cursor = 0usize;
+            let mut crossed_cursor = 0usize;
+            let mut closes = Vec::new();
+            for (index, instruction) in block.instructions.iter().enumerate() {
+                let is_redef = advance_contains(block_redefs, &mut redef_cursor, index);
+                let is_crossed = advance_contains(crossed, &mut crossed_cursor, index);
+                if is_redef || (!is_crossed && writes_class_unit(instruction)) {
+                    closes.push(index);
+                }
+            }
+            span_closes[block_index] = closes;
         }
     }
     ReloadSpanPlan {
         shared_reload,
         span_closes,
         crossed_unit_write,
+    }
+}
+
+#[inline]
+fn advance_contains(sorted: &[usize], cursor: &mut usize, target: usize) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] < target {
+        *cursor += 1;
+    }
+    sorted.get(*cursor).copied() == Some(target)
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::advance_contains;
+
+    #[test]
+    fn monotone_cursor_matches_sorted_membership_across_gaps_and_duplicates() {
+        let sorted = [2usize, 4, 4, 7, 10];
+        let mut cursor = 0usize;
+        let expected = [
+            false, false, true, false, true, false, false, true, false, false, true, false,
+        ];
+        for (index, &want) in expected.iter().enumerate() {
+            assert_eq!(advance_contains(&sorted, &mut cursor, index), want);
+        }
+        let mut empty_cursor = 0usize;
+        assert!(!advance_contains(&[], &mut empty_cursor, 0));
     }
 }
