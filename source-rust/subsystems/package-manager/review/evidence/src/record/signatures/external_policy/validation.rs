@@ -35,21 +35,31 @@ impl PackagePolicyExternalExecutableSupply {
                         "external requirement lifetime partition differs from its actual arguments",
                     );
                 }
-                let mut seen = Vec::new();
+                let mut stack_seen = [u32::MAX; 32];
+                let mut heap_seen;
+                let seen_partition: &mut [u32] = if self.signature.lifetime_parameter_count <= 32 {
+                    &mut stack_seen[..self.signature.lifetime_parameter_count]
+                } else {
+                    heap_seen = vec![u32::MAX; self.signature.lifetime_parameter_count];
+                    &mut heap_seen
+                };
+                let mut next_partition = 0u32;
                 for (&ordinal, &actual) in value
                     .trait_lifetime_arguments
                     .iter()
                     .zip(&value.requirement_lifetime_partition)
                 {
-                    let index = match seen.iter().position(|prior| *prior == ordinal) {
-                        Some(index) => index,
-                        None => {
-                            seen.push(ordinal);
-                            seen.len() - 1
-                        }
+                    let slot = &mut seen_partition[ordinal as usize];
+                    let expected = if *slot != u32::MAX {
+                        *slot
+                    } else {
+                        let assigned = next_partition;
+                        next_partition = next_partition
+                            .checked_add(1)
+                            .ok_or("external lifetime partition overflows")?;
+                        *slot = assigned;
+                        assigned
                     };
-                    let expected = u32::try_from(index)
-                        .map_err(|_| "external lifetime partition overflows")?;
                     if actual != expected {
                         return Err(
                             "external requirement lifetime partition differs from its actual arguments",

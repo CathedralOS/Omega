@@ -168,10 +168,10 @@ public machine policy_row_accepted_entry(
 }
 
 // Compares candidate `rows` against lock `accepted_rows` across arbitrary lock order:
-// 1. Filters to `requires_runtime_consent` rows (`TerminalPermission` | `ComponentAssumption`).
-// 2. Reports any unaccepted `ComponentAssumption` (exact digest + canonical text match).
-// 3. Rejects count mismatches before sorting.
-// 4. Sorts both sides in-place by `(key_digest, canonical_text)` and verifies 1:1 equality.
+// 1. Checks once whether `accepted_rows` is already sorted (enabling O(log A) lookup and avoiding re-sorting).
+// 2. Filters to `requires_runtime_consent` rows (`TerminalPermission` | `ComponentAssumption`).
+// 3. Reports any unaccepted `ComponentAssumption` (exact digest + canonical text match).
+// 4. Rejects count mismatches, checks direct lock-order equality fast path, then sorts as needed.
 public machine compare_permission_rows(
     accepted_rows: @[AcceptedPermissionRow],
     accepted_text_pool: @[u8],
@@ -184,9 +184,14 @@ public machine compare_permission_rows(
     reaches none
     terminates?
 {
+    let acc_sorted: bool = match accepted_rows.length <= 1u64 {
+        true -> true,
+        false -> is_rows_sorted(accepted_rows, accepted_text_pool, 1u64)
+    };
     let col: CollectResult = collect_consent_rows(
         accepted_rows,
         accepted_text_pool,
+        acc_sorted,
         candidate_rows,
         candidate_key_pool,
         candidate_text_pool,
@@ -217,46 +222,157 @@ public machine compare_permission_rows(
                                 unaccepted_component_count: 0u64,
                                 first_unaccepted_row_idx: 0u64
                             },
-                        false ->
-                            match accepted_rows.length > scratch_acc.length {
-                                true ->
-                                    CompareRowsResult {
-                                        status: ACCEPT_ERR_SCRATCH_OVERFLOW,
+                        false -> {
+                            let count: u64 = accepted_rows.length;
+                            match count == 0u64 {
+                                true -> CompareRowsResult {
+                                        status: ACCEPT_OK,
                                         unaccepted_component_count: 0u64,
                                         first_unaccepted_row_idx: 0u64
                                     },
-                                false -> {
-                                    let count: u64 = accepted_rows.length;
-                                    match count == 0u64 {
+                                false ->
+                                    match rows_equal(@scratch_cand[0..count], candidate_text_pool, accepted_rows, accepted_text_pool, 0u64) {
                                         true -> CompareRowsResult {
                                                 status: ACCEPT_OK,
                                                 unaccepted_component_count: 0u64,
                                                 first_unaccepted_row_idx: 0u64
                                             },
-                                        false -> {
-                                            copy_accepted(accepted_rows, scratch_acc, 0u64);
-                                            sort_rows(@mutable scratch_cand[0..count], candidate_text_pool, 1u64);
-                                            sort_rows(@mutable scratch_acc[0..count], accepted_text_pool, 1u64);
-                                            match rows_equal(@scratch_cand[0..count], candidate_text_pool, @scratch_acc[0..count], accepted_text_pool, 0u64) {
+                                        false ->
+                                            match count <= 1u64 {
                                                 true ->
-                                                    CompareRowsResult {
-                                                        status: ACCEPT_OK,
-                                                        unaccepted_component_count: 0u64,
-                                                        first_unaccepted_row_idx: 0u64
-                                                    },
-                                                false ->
                                                     CompareRowsResult {
                                                         status: ACCEPT_ERR_POLICY_DIFFERS,
                                                         unaccepted_component_count: 0u64,
                                                         first_unaccepted_row_idx: 0u64
+                                                    },
+                                                false -> {
+                                                    sort_rows(@mutable scratch_cand[0..count], candidate_text_pool, 1u64);
+                                                    match acc_sorted {
+                                                        true ->
+                                                            match rows_equal(
+                                                                    @scratch_cand[0..count],
+                                                                    candidate_text_pool,
+                                                                    accepted_rows,
+                                                                    accepted_text_pool,
+                                                                    0u64
+                                                                ) {
+                                                                true ->
+                                                                    CompareRowsResult {
+                                                                        status: ACCEPT_OK,
+                                                                        unaccepted_component_count: 0u64,
+                                                                        first_unaccepted_row_idx: 0u64
+                                                                    },
+                                                                false ->
+                                                                    CompareRowsResult {
+                                                                        status: ACCEPT_ERR_POLICY_DIFFERS,
+                                                                        unaccepted_component_count: 0u64,
+                                                                        first_unaccepted_row_idx: 0u64
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match accepted_rows.length > scratch_acc.length {
+                                                                true ->
+                                                                    CompareRowsResult {
+                                                                        status: ACCEPT_ERR_SCRATCH_OVERFLOW,
+                                                                        unaccepted_component_count: 0u64,
+                                                                        first_unaccepted_row_idx: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    copy_accepted(accepted_rows, scratch_acc, 0u64);
+                                                                    sort_rows(@mutable scratch_acc[0..count], accepted_text_pool, 1u64);
+                                                                    match rows_equal(
+                                                                            @scratch_cand[0..count],
+                                                                            candidate_text_pool,
+                                                                            @scratch_acc[0..count],
+                                                                            accepted_text_pool,
+                                                                            0u64
+                                                                        ) {
+                                                                        true ->
+                                                                            CompareRowsResult {
+                                                                                status: ACCEPT_OK,
+                                                                                unaccepted_component_count: 0u64,
+                                                                                first_unaccepted_row_idx: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            CompareRowsResult {
+                                                                                status: ACCEPT_ERR_POLICY_DIFFERS,
+                                                                                unaccepted_component_count: 0u64,
+                                                                                first_unaccepted_row_idx: 0u64
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
                                                     }
+                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
+                        }
                     }
             }
+    }
+
+    machine is_rows_sorted(
+        rows: @[AcceptedPermissionRow],
+        pool: @[u8],
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= rows.length
+        reaches none
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match row_cmp(rows[i - 1u64], pool, rows[i], pool) == 2u8 {
+                    true -> false,
+                    false -> is_rows_sorted(rows, pool, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine accepted_contains_sorted(
+        accepted: @[AcceptedPermissionRow],
+        acc_pool: @[u8],
+        cand: AcceptedPermissionRow,
+        cand_pool: @[u8],
+        lo: u64,
+        span: u64
+    ) -> bool
+        reaches none
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> false,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < accepted.length {
+                            false -> false,
+                            true -> {
+                                let c: u8 = row_cmp(accepted[mid], acc_pool, cand, cand_pool);
+                                match c == 0u8 {
+                                    true -> true,
+                                    false ->
+                                        match c == 1u8 {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> false,
+                                                    true -> accepted_contains_sorted(accepted, acc_pool, cand, cand_pool, mid + 1u64, rem - 1u64)
+                                                },
+                                            false -> accepted_contains_sorted(accepted, acc_pool, cand, cand_pool, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine accepted_contains(
@@ -283,6 +399,7 @@ public machine compare_permission_rows(
     machine collect_consent_rows(
         accepted: @[AcceptedPermissionRow],
         acc_pool: @[u8],
+        acc_sorted: bool,
         cands: @[|pr|::PackagePolicyRow],
         key_pool: @[u8],
         cand_pool: @[u8],
@@ -301,7 +418,8 @@ public machine compare_permission_rows(
             true -> {
                 let row: |pr|::PackagePolicyRow = cands[idx];
                 match |pr|::row_kind_requires_runtime_consent(row.kind) {
-                    false -> collect_consent_rows(accepted, acc_pool, cands, key_pool, cand_pool, out, idx + 1u64, written, unacc_count, first_unacc),
+                    false ->
+                        collect_consent_rows(accepted, acc_pool, acc_sorted, cands, key_pool, cand_pool, out, idx + 1u64, written, unacc_count, first_unacc),
                     true ->
                         match written < out.length {
                             false -> CollectResult {
@@ -313,7 +431,15 @@ public machine compare_permission_rows(
                             true -> {
                                 let entry: AcceptedPermissionRow = policy_row_accepted_entry(row, key_pool);
                                 out[written] = entry;
-                                match row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION && !accepted_contains(accepted, acc_pool, entry, cand_pool, 0u64) {
+                                let found: bool = match row.kind == |pr|::ROW_KIND_COMPONENT_ASSUMPTION {
+                                    false -> true,
+                                    true ->
+                                        match acc_sorted {
+                                            true -> accepted_contains_sorted(accepted, acc_pool, entry, cand_pool, 0u64, accepted.length),
+                                            false -> accepted_contains(accepted, acc_pool, entry, cand_pool, 0u64)
+                                        }
+                                };
+                                match !found {
                                     true -> {
                                         let next_first: u64 = match unacc_count == 0u64 {
                                             true -> idx,
@@ -322,6 +448,7 @@ public machine compare_permission_rows(
                                         collect_consent_rows(
                                             accepted,
                                             acc_pool,
+                                            acc_sorted,
                                             cands,
                                             key_pool,
                                             cand_pool,
@@ -336,6 +463,7 @@ public machine compare_permission_rows(
                                         collect_consent_rows(
                                             accepted,
                                             acc_pool,
+                                            acc_sorted,
                                             cands,
                                             key_pool,
                                             cand_pool,
