@@ -24,10 +24,10 @@ pub(crate) fn validate_packed_integer(
         return malformed("packed integer operation has no structural result");
     };
     let types = module.types.structural_types.iter();
-    let operands: Vec<&StructuralArgument> = match &operation.kind {
-        OperationKind::PackedIntegerUnary { source, .. } => vec![source],
-        OperationKind::PackedIntegerBinary { left, right, .. } => vec![left, right],
-        OperationKind::PackedIntegerTernary { a, b, c, .. } => vec![a, b, c],
+    let (operands, operand_count): ([&StructuralArgument; 3], usize) = match &operation.kind {
+        OperationKind::PackedIntegerUnary { source, .. } => ([source, source, source], 1),
+        OperationKind::PackedIntegerBinary { left, right, .. } => ([left, right, right], 2),
+        OperationKind::PackedIntegerTernary { a, b, c, .. } => ([a, b, c], 3),
         _ => unreachable!("dispatched packed integer operation"),
     };
     let lane_type = |id, role| match &operation.kind {
@@ -59,7 +59,7 @@ pub(crate) fn validate_packed_integer(
     {
         return malformed("packed integer operation requires a plain fixed-array result");
     }
-    for (index, operand) in operands.into_iter().enumerate() {
+    for (index, operand) in operands[..operand_count].iter().copied().enumerate() {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed("packed integer operand references an unknown place");
         };
@@ -148,23 +148,35 @@ pub(crate) fn validate_packed_float(
     {
         return malformed("packed float operation requires a plain f32 result array");
     }
-    let operands: Vec<(&terminal_psi::StructuralArgument, PackedFloatRole)> = match &operation.kind
-    {
-        OperationKind::PackedFloatUnary { source, .. } => {
-            vec![(source, PackedFloatRole::FirstInput)]
-        }
-        OperationKind::PackedFloatBinary { left, right, .. } => vec![
-            (left, PackedFloatRole::FirstInput),
-            (right, PackedFloatRole::SecondInput),
-        ],
-        OperationKind::PackedFloatTernary { a, b, c, .. } => vec![
-            (a, PackedFloatRole::FirstInput),
-            (b, PackedFloatRole::SecondInput),
-            (c, PackedFloatRole::ThirdInput),
-        ],
-        _ => unreachable!("dispatched packed float operation"),
-    };
-    for (operand, role) in operands {
+    let (operands, operand_count): ([(&StructuralArgument, PackedFloatRole); 3], usize) =
+        match &operation.kind {
+            OperationKind::PackedFloatUnary { source, .. } => (
+                [
+                    (source, PackedFloatRole::FirstInput),
+                    (source, PackedFloatRole::FirstInput),
+                    (source, PackedFloatRole::FirstInput),
+                ],
+                1,
+            ),
+            OperationKind::PackedFloatBinary { left, right, .. } => (
+                [
+                    (left, PackedFloatRole::FirstInput),
+                    (right, PackedFloatRole::SecondInput),
+                    (right, PackedFloatRole::SecondInput),
+                ],
+                2,
+            ),
+            OperationKind::PackedFloatTernary { a, b, c, .. } => (
+                [
+                    (a, PackedFloatRole::FirstInput),
+                    (b, PackedFloatRole::SecondInput),
+                    (c, PackedFloatRole::ThirdInput),
+                ],
+                3,
+            ),
+            _ => unreachable!("dispatched packed float operation"),
+        };
+    for &(operand, role) in &operands[..operand_count] {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed("packed float operand references an unknown place");
         };
@@ -393,12 +405,11 @@ pub(crate) fn validate_establish_structural_case(
     let roster = common
         .iter()
         .chain(&selected.fields)
-        .filter(|field| !matches!(field.field_type, StructuralFieldType::Erased { .. }))
-        .collect::<Vec<_>>();
-    if roster.len() != fields.len() {
+        .filter(|field| !matches!(field.field_type, StructuralFieldType::Erased { .. }));
+    if roster.clone().count() != fields.len() {
         return malformed("structural case establishment requires every selected field");
     }
-    for (declaration, field) in roster.into_iter().zip(fields) {
+    for (declaration, field) in roster.zip(fields) {
         if declaration.id != field.field || declaration.relevance.is_erased() {
             return malformed("structural case establishment has an invalid field binding");
         }
@@ -451,15 +462,15 @@ pub(crate) fn validate_establish_zeroed_structural(
         return malformed("zeroed structural establishment has no structural result");
     };
     if !matches!(result.multiplicity, nonlinear_multiplicity_pair_pattern!())
+        || !result.claims.is_empty()
+        || !result.qualification_establishments.is_empty()
+        || !super::super::is_op_result_place(machine, operation, result)
         || !zeroed_projected_byte_qualifications_hold(
             module.types.structural_types.iter(),
             module.types.structural_domains.iter(),
             result.structural_type,
             &result.projected_qualifications,
         )
-        || !result.claims.is_empty()
-        || !result.qualification_establishments.is_empty()
-        || !super::super::is_op_result_place(machine, operation, result)
         || !zeroed_structural_shape(module.types.structural_types.iter(), result.structural_type)
     {
         return malformed("zeroed structural establishment has an invalid result shape");
@@ -613,6 +624,9 @@ fn validate_constructor_claims(
     module: &TerminalModule,
     result: &StructuralOperationResult,
 ) -> Result<(), CodecError> {
+    if result.claims.is_empty() {
+        return Ok(());
+    }
     if !strictly_increasing(result.claims.iter().map(|binding| binding.claim)) {
         return malformed("aggregate claim bindings disagree with canonical order");
     }
@@ -687,7 +701,7 @@ pub(crate) fn validate_establish_primitive_local(
             .is_some_and(|declaration| {
                 declaration.scalar_restriction.is_some() == range_obligation.is_some()
                     && matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(carrier)
-                    if super::super::declared_scalar_type(machine, *value) == Some(carrier))
+                    if source.scalar_type == carrier)
             })
     {
         return malformed("primitive local result custody is noncanonical");

@@ -1,0 +1,918 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/scalars/value_foundations.rs
+//
+// Validates packed integer/float ops, scalar/structural array & case & record establishment,
+// byte-sequence literals & concatenation, zeroed/vacant/trivial-affine/primitive locals,
+// constructor claim ordering & disjointness, machine addresses, and native code layouts.
+
+public const OK: u32 = 0u32;
+public const ERR_NO_STRUCTURAL_RESULT: u32 = 1u32;
+public const ERR_PACKED_RESULT_SHAPE: u32 = 2u32;
+public const ERR_PACKED_OPERAND_UNKNOWN: u32 = 3u32;
+public const ERR_PACKED_OPERAND_AUTHORITY: u32 = 4u32;
+public const ERR_PACKED_OPERAND_SHAPE: u32 = 5u32;
+public const ERR_SCALAR_ARRAY_PROJ_LEAF: u32 = 6u32;
+public const ERR_SCALAR_ARRAY_SHAPE: u32 = 7u32;
+public const ERR_SCALAR_ARRAY_RESTRICTION: u32 = 8u32;
+public const ERR_SCALAR_CASE_SURFACE: u32 = 9u32;
+public const ERR_RESULT_HOME_MISMATCH: u32 = 10u32;
+public const ERR_UNKNOWN_TYPE: u32 = 11u32;
+public const ERR_NOT_SUM_TYPE: u32 = 12u32;
+public const ERR_UNKNOWN_CASE: u32 = 13u32;
+public const ERR_FIELD_COUNT_MISMATCH: u32 = 14u32;
+public const ERR_FIELD_BINDING_INVALID: u32 = 15u32;
+public const ERR_FIELD_RANGE_OBLIGATION: u32 = 16u32;
+public const ERR_FIELD_OPERAND_MISMATCH: u32 = 17u32;
+public const ERR_CONSTRUCTOR_CLAIMS_ORDER: u32 = 18u32;
+public const ERR_CONSTRUCTOR_CLAIMS_STATIC: u32 = 19u32;
+public const ERR_CONSTRUCTOR_CLAIMS_CONFLICT: u32 = 20u32;
+public const ERR_BYTE_LITERAL_RESULT: u32 = 21u32;
+public const ERR_BYTE_LITERAL_DECL: u32 = 22u32;
+public const ERR_BYTE_LITERAL_TYPE: u32 = 23u32;
+public const ERR_ZEROED_SHAPE: u32 = 24u32;
+public const ERR_VACANT_LOCAL: u32 = 25u32;
+public const ERR_TRIVIAL_AFFINE_RESULT: u32 = 26u32;
+public const ERR_TRIVIAL_AFFINE_DECL: u32 = 27u32;
+public const ERR_ACCESS_CARRIER_FORBIDDEN: u32 = 28u32;
+public const ERR_TRIVIAL_AFFINE_NON_EMPTY: u32 = 29u32;
+public const ERR_NOT_RECORD_TYPE: u32 = 30u32;
+public const ERR_PRIMITIVE_SSA_MISSING: u32 = 31u32;
+public const ERR_PRIMITIVE_MEMBERSHIP: u32 = 32u32;
+public const ERR_PRIMITIVE_CUSTODY: u32 = 33u32;
+public const ERR_BYTE_CONCAT_CARRIER: u32 = 34u32;
+public const ERR_STRUCT_ARRAY_CUSTODY: u32 = 35u32;
+public const ERR_STRUCT_ARRAY_EXTENT: u32 = 36u32;
+public const ERR_STRUCT_ARRAY_VIEW_CUSTODY: u32 = 37u32;
+public const ERR_STRUCT_ARRAY_ELEMENT: u32 = 38u32;
+public const ERR_MACHINE_ADDRESS_INVALID: u32 = 39u32;
+public const ERR_NATIVE_CODE_CUSTODY: u32 = 40u32;
+public const ERR_NATIVE_CODE_RECORD: u32 = 41u32;
+public const ERR_NATIVE_CODE_VIEW: u32 = 42u32;
+public const ERR_NATIVE_CODE_REGION: u32 = 43u32;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_OWNED: u8 = 2u8;
+
+public const FIELD_VAL_UNINIT: u8 = 0u8;
+public const FIELD_VAL_PENDING_SCALAR: u8 = 1u8;
+public const FIELD_VAL_SCALAR: u8 = 2u8;
+public const FIELD_VAL_STRUCTURAL: u8 = 3u8;
+
+public const FIELD_TYPE_SCALAR: u8 = 0u8;
+public const FIELD_TYPE_STRUCTURAL: u8 = 1u8;
+public const FIELD_TYPE_BYTE_OWNED: u8 = 2u8;
+public const FIELD_TYPE_BYTE_VIEW: u8 = 3u8;
+public const FIELD_TYPE_ERASED: u8 = 4u8;
+
+public const EXTENT_LITERAL: u8 = 0u8;
+public const EXTENT_APPLICATION: u8 = 1u8;
+public const EXTENT_PARAMETER: u8 = 2u8;
+
+public const COLLECTION_FIXED_ARRAY: u8 = 0u8;
+public const COLLECTION_ELEMENT_VIEW_SHARED: u8 = 1u8;
+public const COLLECTION_ELEMENT_VIEW_MUT: u8 = 2u8;
+public const COLLECTION_OTHER: u8 = 3u8;
+
+public data PackedOperandSpec [copy] {
+    root_known: bool;
+    has_authority: bool;
+    access: u8;
+    lane_type_valid: bool;
+    projection_accessible: bool;
+}
+
+public data PackedOpResultSpec [copy] {
+    has_structural_result: bool;
+    unrestricted_plain: bool;
+    estab_empty: bool;
+    add_input_empty: bool;
+    result_lane_valid: bool;
+    is_op_result_home: bool;
+}
+
+public data ConstructorClaimItem [copy] {
+    claim_id: u64;
+    static_owned_valid: bool;
+    storage_key: u64;
+}
+
+public data FieldDeclItem [copy] {
+    field_id: u64;
+    is_erased_relevance: bool;
+    is_relevant: bool;
+    field_type_kind: u8;
+    requires_init_evidence: bool;
+    expected_structural_type: u64;
+}
+
+public data FieldInitItem [copy] {
+    field_id: u64;
+    value_kind: u8;
+    has_range_obligation: bool;
+    arg_access: u8;
+    arg_has_sub_segment: bool;
+    arg_projected_type_valid: bool;
+    arg_projected_type: u64;
+}
+
+public data ScalarCaseProjItem [copy] {
+    starts_with_case: bool;
+    case_id: u64;
+}
+
+public data ArrayElementItem [copy] {
+    access: u8;
+    home_id: u64;
+    source_known: bool;
+    resolved_type: u64;
+    projection_valid: bool;
+}
+
+public data NativeCodeLayoutSpec [copy] {
+    has_structural_result: bool;
+    machine_known: bool;
+    multiplicity: u8;
+    custody_empty: bool;
+    is_op_result_home: bool;
+    result_type_known: bool;
+    is_record: bool;
+    field_count: u64;
+    any_field_erased: bool;
+    field0_is_addr: bool;
+    field1_is_structural: bool;
+    view_is_element_view: bool;
+    view_is_mutable: bool;
+    region_is_record: bool;
+    region_field_count: u64;
+    any_region_field_erased: bool;
+    region_field0_is_addr: bool;
+    region_field1_is_u64: bool;
+}
+
+// --- Packed integer & packed float ---
+
+machine validate_packed_operands_loop(
+    operands: @[PackedOperandSpec],
+    idx: u64
+) -> u32
+    requires idx <= operands.length
+    terminates by operands.length - idx
+{
+    match idx >= operands.length {
+        true -> OK,
+        false -> {
+            let op: PackedOperandSpec = operands[idx];
+            match op.root_known {
+                false -> ERR_PACKED_OPERAND_UNKNOWN,
+                true ->
+                    match op.has_authority {
+                        false -> ERR_PACKED_OPERAND_AUTHORITY,
+                        true -> {
+                            let ok: bool = op.access == ACCESS_SHARED_BORROW && op.lane_type_valid && op.projection_accessible;
+                            match ok {
+                                false -> ERR_PACKED_OPERAND_SHAPE,
+                                true -> validate_packed_operands_loop(operands, idx + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_packed_op(
+    res: PackedOpResultSpec,
+    operands: @[PackedOperandSpec]
+) -> u32 {
+    match res.has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let res_ok: bool = res.unrestricted_plain && res.estab_empty && res.add_input_empty && res.result_lane_valid && res.is_op_result_home;
+            match res_ok {
+                false -> ERR_PACKED_RESULT_SHAPE,
+                true -> validate_packed_operands_loop(operands, 0u64)
+            }
+        }
+    }
+}
+
+// --- Scalar array establishment ---
+
+public machine validate_establish_scalar_array(
+    has_structural_result: bool,
+    proj_quals_empty: bool,
+    element_count: u64,
+    proj_matches_leaf: bool,
+    multiplicity: u8,
+    claims_empty: bool,
+    estab_empty: bool,
+    quals_hold: bool,
+    is_op_result_home: bool,
+    has_fixed_leaf: bool,
+    fixed_leaf_count: u64,
+    has_app_leaf: bool,
+    leaf_has_restriction: bool
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let proj_ok: bool = match proj_quals_empty {
+                true -> true,
+                false -> element_count > 0u64 && proj_matches_leaf
+            };
+            match proj_ok {
+                false -> ERR_SCALAR_ARRAY_PROJ_LEAF,
+                true -> {
+                    let count_ok: bool = match has_fixed_leaf {
+                        true -> element_count == fixed_leaf_count,
+                        false -> has_app_leaf
+                    };
+                    let shape_ok: bool = multiplicity == MULT_UNRESTRICTED && claims_empty && estab_empty && quals_hold && is_op_result_home && count_ok;
+                    match shape_ok {
+                        false -> ERR_SCALAR_ARRAY_SHAPE,
+                        true -> {
+                            let restricted_bad: bool = match has_fixed_leaf {
+                                true -> fixed_leaf_count != 0u64 && leaf_has_restriction,
+                                false -> has_app_leaf && element_count > 0u64 && leaf_has_restriction
+                            };
+                            match restricted_bad {
+                                true -> ERR_SCALAR_ARRAY_RESTRICTION,
+                                false -> OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Scalar case establishment ---
+
+machine all_proj_inactive_sibling(
+    projs: @[ScalarCaseProjItem],
+    active_case: u64,
+    idx: u64
+) -> bool
+    requires idx <= projs.length
+    terminates by projs.length - idx
+{
+    match idx >= projs.length {
+        true -> true,
+        false -> {
+            let p: ScalarCaseProjItem = projs[idx];
+            match p.starts_with_case {
+                false -> false,
+                true ->
+                    match p.case_id == active_case {
+                        true -> false,
+                        false -> all_proj_inactive_sibling(projs, active_case, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine check_scalar_case_fields(
+    decls: @[FieldDeclItem],
+    inits: @[FieldInitItem],
+    idx: u64
+) -> u32
+    requires idx <= decls.length
+    requires decls.length == inits.length
+    terminates by decls.length - idx
+{
+    match idx >= decls.length {
+        true -> OK,
+        false -> {
+            let d: FieldDeclItem = decls[idx];
+            let f: FieldInitItem = inits[idx];
+            let ok: bool = d.field_id == f.field_id && !d.is_erased_relevance && d.field_type_kind == FIELD_TYPE_SCALAR && d.requires_init_evidence == f.has_range_obligation;
+            match ok {
+                false -> ERR_FIELD_BINDING_INVALID,
+                true -> check_scalar_case_fields(decls, inits, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_establish_scalar_case(
+    has_structural_result: bool,
+    active_case: u64,
+    multiplicity: u8,
+    claims_empty: bool,
+    projs: @[ScalarCaseProjItem],
+    is_op_result_home: bool,
+    type_known: bool,
+    is_sum: bool,
+    case_found: bool,
+    decls: @[FieldDeclItem],
+    inits: @[FieldInitItem]
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let surface_ok: bool = multiplicity != MULT_LINEAR && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
+            match surface_ok {
+                false -> ERR_SCALAR_CASE_SURFACE,
+                true ->
+                    match is_op_result_home {
+                        false -> ERR_RESULT_HOME_MISMATCH,
+                        true ->
+                            match type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true ->
+                                    match is_sum {
+                                        false -> ERR_NOT_SUM_TYPE,
+                                        true ->
+                                            match case_found {
+                                                false -> ERR_UNKNOWN_CASE,
+                                                true ->
+                                                    match decls.length == inits.length {
+                                                        false -> ERR_FIELD_COUNT_MISMATCH,
+                                                        true -> check_scalar_case_fields(decls, inits, 0u64)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// --- Constructor claim ordering & disjointness ---
+
+machine claims_strictly_increasing(
+    claims: @[ConstructorClaimItem],
+    idx: u64,
+    prev: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claims[idx].claim_id <= prev {
+                true -> false,
+                false -> claims_strictly_increasing(claims, idx + 1u64, claims[idx].claim_id)
+            }
+    }
+}
+
+machine claims_all_static(
+    claims: @[ConstructorClaimItem],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claims[idx].static_owned_valid {
+                false -> false,
+                true -> claims_all_static(claims, idx + 1u64)
+            }
+    }
+}
+
+machine claim_disjoint_from_tail(
+    claims: @[ConstructorClaimItem],
+    key: u64,
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claims[idx].storage_key == key {
+                true -> false,
+                false -> claim_disjoint_from_tail(claims, key, idx + 1u64)
+            }
+    }
+}
+
+machine claims_all_disjoint(
+    claims: @[ConstructorClaimItem],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claim_disjoint_from_tail(claims, claims[idx].storage_key, idx + 1u64) {
+                false -> false,
+                true -> claims_all_disjoint(claims, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_constructor_claims(
+    claims: @[ConstructorClaimItem]
+) -> u32 {
+    // Fast path: empty claims (common non-linear constructors).
+    match claims.length == 0u64 {
+        true -> OK,
+        false ->
+            match claims_strictly_increasing(claims, 1u64, claims[0u64].claim_id) {
+                false -> ERR_CONSTRUCTOR_CLAIMS_ORDER,
+                true ->
+                    match claims_all_static(claims, 0u64) {
+                        false -> ERR_CONSTRUCTOR_CLAIMS_STATIC,
+                        true ->
+                            match claims_all_disjoint(claims, 0u64) {
+                                false -> ERR_CONSTRUCTOR_CLAIMS_CONFLICT,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+// --- Constructor field validation ---
+
+public machine validate_constructor_field(
+    init: FieldInitItem,
+    decl: FieldDeclItem
+) -> u32 {
+    match init.value_kind == FIELD_VAL_UNINIT {
+        true -> OK,
+        false ->
+            match init.value_kind == FIELD_VAL_PENDING_SCALAR {
+                true ->
+                    match decl.field_type_kind == FIELD_TYPE_SCALAR {
+                        false -> ERR_FIELD_OPERAND_MISMATCH,
+                        true ->
+                            match decl.requires_init_evidence {
+                                true -> ERR_FIELD_OPERAND_MISMATCH,
+                                false -> OK
+                            }
+                    },
+                false ->
+                    match init.value_kind == FIELD_VAL_SCALAR {
+                        true ->
+                            match decl.field_type_kind == FIELD_TYPE_SCALAR {
+                                false -> ERR_FIELD_OPERAND_MISMATCH,
+                                true ->
+                                    match init.has_range_obligation == decl.requires_init_evidence {
+                                        false -> ERR_FIELD_RANGE_OBLIGATION,
+                                        true -> OK
+                                    }
+                            },
+                        false ->
+                            match init.value_kind == FIELD_VAL_STRUCTURAL {
+                                false -> ERR_FIELD_OPERAND_MISMATCH,
+                                true -> {
+                                    let carrier_ok: bool = decl.field_type_kind == FIELD_TYPE_STRUCTURAL || decl.field_type_kind == FIELD_TYPE_BYTE_OWNED
+                                        || decl.field_type_kind == FIELD_TYPE_BYTE_VIEW;
+                                    match carrier_ok && init.arg_access == ACCESS_OWNED {
+                                        false -> ERR_FIELD_OPERAND_MISMATCH,
+                                        true ->
+                                            match init.arg_has_sub_segment {
+                                                false -> OK,
+                                                true ->
+                                                    match decl.field_type_kind == FIELD_TYPE_STRUCTURAL && init.arg_projected_type_valid && init.arg_projected_type == decl.expected_structural_type {
+                                                        false -> ERR_FIELD_OPERAND_MISMATCH,
+                                                        true -> OK
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// --- Structural case & record establishment (zero-alloc streaming over non-erased roster) ---
+
+machine validate_streaming_fields(
+    decls: @[FieldDeclItem],
+    d_idx: u64,
+    inits: @[FieldInitItem],
+    i_idx: u64,
+    require_relevant: bool,
+    filter_erased_type: bool
+) -> u32
+    requires d_idx <= decls.length
+    requires i_idx <= inits.length
+    terminates by decls.length - d_idx
+{
+    match d_idx >= decls.length {
+        true ->
+            match i_idx == inits.length {
+                true -> OK,
+                false -> ERR_FIELD_COUNT_MISMATCH
+            },
+        false -> {
+            let d: FieldDeclItem = decls[d_idx];
+            let skip: bool = match filter_erased_type {
+                true -> d.field_type_kind == FIELD_TYPE_ERASED,
+                false -> d.is_erased_relevance
+            };
+            match skip {
+                true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx, require_relevant, filter_erased_type),
+                false ->
+                    match i_idx >= inits.length {
+                        true -> ERR_FIELD_COUNT_MISMATCH,
+                        false -> {
+                            let f: FieldInitItem = inits[i_idx];
+                            let id_ok: bool = match require_relevant {
+                                true -> f.field_id == d.field_id && d.is_relevant,
+                                false -> f.field_id == d.field_id && !d.is_erased_relevance
+                            };
+                            match id_ok {
+                                false -> ERR_FIELD_BINDING_INVALID,
+                                true -> {
+                                    let code: u32 = validate_constructor_field(f, d);
+                                    match code == OK {
+                                        false -> code,
+                                        true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx + 1u64, require_relevant, filter_erased_type)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_establish_structural_case(
+    has_structural_result: bool,
+    claims: @[ConstructorClaimItem],
+    is_op_result_home: bool,
+    type_known: bool,
+    is_sum_shape: bool,
+    case_found: bool,
+    combined_decls: @[FieldDeclItem],
+    inits: @[FieldInitItem]
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let claim_code: u32 = validate_constructor_claims(claims);
+            match claim_code == OK {
+                false -> claim_code,
+                true ->
+                    match is_op_result_home {
+                        false -> ERR_RESULT_HOME_MISMATCH,
+                        true ->
+                            match type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true ->
+                                    match is_sum_shape {
+                                        false -> ERR_NOT_SUM_TYPE,
+                                        true ->
+                                            match case_found {
+                                                false -> ERR_UNKNOWN_CASE,
+                                                true -> validate_streaming_fields(combined_decls, 0u64, inits, 0u64, false, true)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_establish_record(
+    has_structural_result: bool,
+    claims: @[ConstructorClaimItem],
+    is_op_result_home: bool,
+    type_known: bool,
+    is_record: bool,
+    decls: @[FieldDeclItem],
+    inits: @[FieldInitItem]
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let claim_code: u32 = validate_constructor_claims(claims);
+            match claim_code == OK {
+                false -> claim_code,
+                true ->
+                    match is_op_result_home {
+                        false -> ERR_RESULT_HOME_MISMATCH,
+                        true ->
+                            match type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true ->
+                                    match is_record {
+                                        false -> ERR_NOT_RECORD_TYPE,
+                                        true -> validate_streaming_fields(decls, 0u64, inits, 0u64, true, false)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// --- Byte-sequence literal, zeroed, vacant, trivial-affine, primitive, concat ---
+
+public machine validate_establish_byte_sequence_literal(
+    result_is_unit: bool,
+    literal_decl_found: bool,
+    type_known: bool,
+    is_borrowed_byte_view: bool
+) -> u32 {
+    match result_is_unit {
+        false -> ERR_BYTE_LITERAL_RESULT,
+        true ->
+            match literal_decl_found {
+                false -> ERR_BYTE_LITERAL_DECL,
+                true ->
+                    match type_known {
+                        false -> ERR_UNKNOWN_TYPE,
+                        true ->
+                            match is_borrowed_byte_view {
+                                false -> ERR_BYTE_LITERAL_TYPE,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_establish_zeroed_structural(
+    has_structural_result: bool,
+    multiplicity: u8,
+    claims_empty: bool,
+    estab_empty: bool,
+    is_op_result_home: bool,
+    zeroed_proj_hold: bool,
+    zeroed_shape_ok: bool
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            // Cheap-first custody & multiplicity checks before projected qualification check.
+            let ok: bool = multiplicity != MULT_LINEAR && claims_empty && estab_empty && is_op_result_home && zeroed_proj_hold && zeroed_shape_ok;
+            match ok {
+                false -> ERR_ZEROED_SHAPE,
+                true -> OK
+            }
+        }
+    }
+}
+
+public machine validate_establish_structural_local(
+    has_structural_result: bool,
+    vacant_local_valid: bool,
+    is_op_result_home: bool
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true ->
+            match vacant_local_valid {
+                false -> ERR_VACANT_LOCAL,
+                true ->
+                    match is_op_result_home {
+                        false -> ERR_RESULT_HOME_MISMATCH,
+                        true -> OK
+                    }
+            }
+    }
+}
+
+public machine validate_establish_trivial_affine_local(
+    result_is_unit: bool,
+    local_decl_found: bool,
+    contains_access: bool,
+    type_known: bool,
+    is_empty_record: bool
+) -> u32 {
+    match result_is_unit {
+        false -> ERR_TRIVIAL_AFFINE_RESULT,
+        true ->
+            match local_decl_found {
+                false -> ERR_TRIVIAL_AFFINE_DECL,
+                true ->
+                    match contains_access {
+                        true -> ERR_ACCESS_CARRIER_FORBIDDEN,
+                        false ->
+                            match type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true ->
+                                    match is_empty_record {
+                                        false -> ERR_TRIVIAL_AFFINE_NON_EMPTY,
+                                        true -> OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_establish_primitive_local(
+    has_structural_result: bool,
+    source_found: bool,
+    source_scalar_type: u64,
+    memberships_computed: bool,
+    memberships_match: bool,
+    multiplicity: u8,
+    claims_empty: bool,
+    proj_empty: bool,
+    estab_empty: bool,
+    is_op_result_home: bool,
+    type_known: bool,
+    type_has_restriction: bool,
+    has_range_obligation: bool,
+    is_primitive_scalar: bool,
+    carrier_scalar_type: u64
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true ->
+            match source_found {
+                false -> ERR_PRIMITIVE_SSA_MISSING,
+                true ->
+                    match memberships_computed {
+                        false -> ERR_PRIMITIVE_MEMBERSHIP,
+                        true -> {
+                            // Reuse source_scalar_type directly without rescanning machine declarations.
+                            let ok: bool = multiplicity == MULT_UNRESTRICTED && claims_empty && proj_empty && estab_empty && memberships_match
+                                && is_op_result_home && type_known && type_has_restriction == has_range_obligation && is_primitive_scalar && source_scalar_type == carrier_scalar_type;
+                            match ok {
+                                false -> ERR_PRIMITIVE_CUSTODY,
+                                true -> OK
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_establish_byte_sequence_concatenation(
+    has_structural_result: bool,
+    is_op_result_home: bool,
+    is_bounded_owned: bool
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true ->
+            match is_op_result_home && is_bounded_owned {
+                false -> ERR_BYTE_CONCAT_CARRIER,
+                true -> OK
+            }
+    }
+}
+
+// --- Structural array establishment ---
+
+machine check_array_elements_loop(
+    elements: @[ArrayElementItem],
+    result_home_id: u64,
+    expected_element_type: u64,
+    idx: u64
+) -> u32
+    requires idx <= elements.length
+    terminates by elements.length - idx
+{
+    match idx >= elements.length {
+        true -> OK,
+        false -> {
+            let e: ArrayElementItem = elements[idx];
+            let ok: bool = e.access == ACCESS_OWNED && e.home_id != result_home_id && e.source_known && e.resolved_type == expected_element_type
+                && e.projection_valid;
+            match ok {
+                false -> ERR_STRUCT_ARRAY_ELEMENT,
+                true -> check_array_elements_loop(elements, result_home_id, expected_element_type, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_establish_structural_array(
+    has_structural_result: bool,
+    claims: @[ConstructorClaimItem],
+    quals_empty: bool,
+    is_op_result_home: bool,
+    result_home_id: u64,
+    type_known: bool,
+    collection_kind: u8,
+    extent_kind: u8,
+    literal_extent: u64,
+    expected_element_type: u64,
+    proj_empty: bool,
+    estab_empty: bool,
+    elem_type_known: bool,
+    elem_owns_linear: bool,
+    elem_no_code_affine: bool,
+    elem_descriptor_cleanup: bool,
+    elements: @[ArrayElementItem]
+) -> u32 {
+    match has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let claim_code: u32 = validate_constructor_claims(claims);
+            match claim_code == OK {
+                false -> claim_code,
+                true ->
+                    match quals_empty && is_op_result_home {
+                        false -> ERR_STRUCT_ARRAY_CUSTODY,
+                        true ->
+                            match type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true ->
+                                    match collection_kind == COLLECTION_FIXED_ARRAY {
+                                        true -> {
+                                            let extent_ok: bool = match extent_kind == EXTENT_LITERAL {
+                                                true -> elements.length == literal_extent,
+                                                false -> extent_kind == EXTENT_APPLICATION
+                                            };
+                                            match extent_ok {
+                                                false -> ERR_STRUCT_ARRAY_EXTENT,
+                                                true -> check_array_elements_loop(elements, result_home_id, expected_element_type, 0u64)
+                                            }
+                                        },
+                                        false ->
+                                            match collection_kind == COLLECTION_ELEMENT_VIEW_SHARED {
+                                                false -> ERR_STRUCT_ARRAY_CUSTODY,
+                                                true ->
+                                                    match elem_type_known {
+                                                        false -> ERR_UNKNOWN_TYPE,
+                                                        true -> {
+                                                            let view_ok: bool = proj_empty && estab_empty && claims.length == 0u64 && !elem_owns_linear
+                                                                && elem_no_code_affine && elem_descriptor_cleanup;
+                                                            match view_ok {
+                                                                false -> ERR_STRUCT_ARRAY_VIEW_CUSTODY,
+                                                                true -> check_array_elements_loop(elements, result_home_id, expected_element_type, 0u64)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// --- Machine address & native code layout ---
+
+public machine validate_machine_address(
+    has_scalar_result: bool,
+    machine_known: bool,
+    is_address_int: bool,
+    quals_empty: bool
+) -> u32 {
+    match has_scalar_result && machine_known && is_address_int && quals_empty {
+        false -> ERR_MACHINE_ADDRESS_INVALID,
+        true -> OK
+    }
+}
+
+public machine validate_native_code_layout(
+    spec: NativeCodeLayoutSpec
+) -> u32 {
+    match spec.has_structural_result {
+        false -> ERR_NO_STRUCTURAL_RESULT,
+        true -> {
+            let custody_ok: bool = spec.machine_known && spec.multiplicity != MULT_LINEAR && spec.custody_empty;
+            match custody_ok {
+                false -> ERR_NATIVE_CODE_CUSTODY,
+                true ->
+                    match spec.is_op_result_home {
+                        false -> ERR_RESULT_HOME_MISMATCH,
+                        true ->
+                            match spec.result_type_known {
+                                false -> ERR_UNKNOWN_TYPE,
+                                true -> {
+                                    let rec_ok: bool = spec.is_record && spec.field_count == 2u64 && !spec.any_field_erased && spec.field0_is_addr
+                                        && spec.field1_is_structural;
+                                    match rec_ok {
+                                        false -> ERR_NATIVE_CODE_RECORD,
+                                        true ->
+                                            match spec.view_is_element_view && !spec.view_is_mutable {
+                                                false -> ERR_NATIVE_CODE_VIEW,
+                                                true -> {
+                                                    let reg_ok: bool = spec.region_is_record && spec.region_field_count == 2u64 && !spec.any_region_field_erased
+                                                        && spec.region_field0_is_addr && spec.region_field1_is_u64;
+                                                    match reg_ok {
+                                                        false -> ERR_NATIVE_CODE_REGION,
+                                                        true -> OK
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
