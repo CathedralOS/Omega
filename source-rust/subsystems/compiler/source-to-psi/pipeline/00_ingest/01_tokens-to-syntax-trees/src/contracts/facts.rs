@@ -150,7 +150,7 @@ fn parse_fact_list<'tokens, 'source>(
         }
 
         let fact_input = input;
-        let mut authored_fact_handles = Vec::new();
+        let mut authored_facts = HandleSpan::empty();
         let (value, rest) = if logical_subject {
             parse_logical_proof_fact_expression_handle(syntax_trees, input)?
         } else {
@@ -168,78 +168,99 @@ fn parse_fact_list<'tokens, 'source>(
                     parse_domain_argument_handles(syntax_trees, domain_argument_start(rest)?)?;
                 input = rest;
 
-                let first_expression_domain =
-                    copy_item_path_to_expression_path(syntax_trees, first_domain);
-                let first_membership = syntax_trees.expressions.insert(ExpressionNode::Membership(
-                    TableMembershipExpression {
-                        value,
-                        domain: first_expression_domain,
-                        domain_arguments: first_arguments,
-                    },
-                ));
-
-                let mut chain_expression = first_membership;
-                let mut saw_pipe = false;
-                let mut membership_domains = vec![(first_domain, first_arguments)];
-
-                while input.at_punctuation(PunctuationKind::Ampersand)
-                    || input.at_punctuation(PunctuationKind::Pipe)
+                if !input.at_punctuation(PunctuationKind::Ampersand)
+                    && !input.at_punctuation(PunctuationKind::Pipe)
                 {
-                    let (operator, rest) = if input.at_punctuation(PunctuationKind::Ampersand) {
-                        (
-                            BinaryOperator::And,
-                            input.take_punctuation(PunctuationKind::Ampersand, "&")?,
-                        )
-                    } else {
-                        saw_pipe = true;
-                        (
-                            BinaryOperator::Or,
-                            input.take_punctuation(PunctuationKind::Pipe, "|")?,
-                        )
-                    };
-                    let (domain, rest) = parse_path_handle_span(rest, |member| {
-                        syntax_trees.items.append_identifier_path_member(member)
-                    })?;
-                    let (domain_arguments, rest) =
-                        parse_domain_argument_handles(syntax_trees, domain_argument_start(rest)?)?;
-                    input = rest;
-                    membership_domains.push((domain, domain_arguments));
-                    let expression_domain = copy_item_path_to_expression_path(syntax_trees, domain);
-                    let membership = syntax_trees.expressions.insert(ExpressionNode::Membership(
-                        TableMembershipExpression {
+                    let handle = syntax_trees.items.append_proof_fact(ProofFact::Membership(
+                        ProofMembershipFact {
                             value,
-                            domain: expression_domain,
-                            domain_arguments,
+                            domain: first_domain,
+                            domain_arguments: first_arguments,
                         },
                     ));
-                    chain_expression = syntax_trees.expressions.insert(ExpressionNode::Binary(
-                        TableBinaryExpression {
-                            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                            negation: false,
-                            left: chain_expression,
-                            operator,
-                            right: membership,
-                        },
-                    ));
-                }
-
-                if saw_pipe {
-                    let handle = syntax_trees
-                        .items
-                        .append_proof_fact(ProofFact::Expression(chain_expression));
-                    authored_fact_handles.push(handle);
+                    authored_facts.push_contiguous(handle);
                     facts.push_contiguous(handle);
                 } else {
-                    for (domain, domain_arguments) in membership_domains {
-                        let handle = syntax_trees.items.append_proof_fact(ProofFact::Membership(
-                            ProofMembershipFact {
+                    let mut saw_pipe = false;
+                    let mut membership_domains =
+                        vec![(BinaryOperator::And, first_domain, first_arguments)];
+
+                    while input.at_punctuation(PunctuationKind::Ampersand)
+                        || input.at_punctuation(PunctuationKind::Pipe)
+                    {
+                        let (operator, rest) = if input.at_punctuation(PunctuationKind::Ampersand) {
+                            (
+                                BinaryOperator::And,
+                                input.take_punctuation(PunctuationKind::Ampersand, "&")?,
+                            )
+                        } else {
+                            saw_pipe = true;
+                            (
+                                BinaryOperator::Or,
+                                input.take_punctuation(PunctuationKind::Pipe, "|")?,
+                            )
+                        };
+                        let (domain, rest) = parse_path_handle_span(rest, |member| {
+                            syntax_trees.items.append_identifier_path_member(member)
+                        })?;
+                        let (domain_arguments, rest) = parse_domain_argument_handles(
+                            syntax_trees,
+                            domain_argument_start(rest)?,
+                        )?;
+                        input = rest;
+                        membership_domains.push((operator, domain, domain_arguments));
+                    }
+
+                    if saw_pipe {
+                        let mut domains = membership_domains.into_iter();
+                        let (_, initial_domain, initial_arguments) =
+                            domains.next().expect("membership domain list is non-empty");
+                        let initial_expression_domain =
+                            copy_item_path_to_expression_path(syntax_trees, initial_domain);
+                        let mut chain_expression = syntax_trees.expressions.insert(
+                            ExpressionNode::Membership(TableMembershipExpression {
                                 value,
-                                domain,
-                                domain_arguments,
-                            },
-                        ));
-                        authored_fact_handles.push(handle);
+                                domain: initial_expression_domain,
+                                domain_arguments: initial_arguments,
+                            }),
+                        );
+                        for (operator, domain, domain_arguments) in domains {
+                            let expression_domain =
+                                copy_item_path_to_expression_path(syntax_trees, domain);
+                            let membership = syntax_trees.expressions.insert(
+                                ExpressionNode::Membership(TableMembershipExpression {
+                                    value,
+                                    domain: expression_domain,
+                                    domain_arguments,
+                                }),
+                            );
+                            chain_expression = syntax_trees.expressions.insert(
+                                ExpressionNode::Binary(TableBinaryExpression {
+                                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                    negation: false,
+                                    left: chain_expression,
+                                    operator,
+                                    right: membership,
+                                }),
+                            );
+                        }
+                        let handle = syntax_trees
+                            .items
+                            .append_proof_fact(ProofFact::Expression(chain_expression));
+                        authored_facts.push_contiguous(handle);
                         facts.push_contiguous(handle);
+                    } else {
+                        for (_, domain, domain_arguments) in membership_domains {
+                            let handle = syntax_trees.items.append_proof_fact(
+                                ProofFact::Membership(ProofMembershipFact {
+                                    value,
+                                    domain,
+                                    domain_arguments,
+                                }),
+                            );
+                            authored_facts.push_contiguous(handle);
+                            facts.push_contiguous(handle);
+                        }
                     }
                 }
             } else {
@@ -267,7 +288,7 @@ fn parse_fact_list<'tokens, 'source>(
                 let handle = syntax_trees
                     .items
                     .append_proof_fact(ProofFact::Expression(range_fact));
-                authored_fact_handles.push(handle);
+                authored_facts.push_contiguous(handle);
                 facts.push_contiguous(handle);
             }
         } else {
@@ -293,15 +314,16 @@ fn parse_fact_list<'tokens, 'source>(
             let handle = syntax_trees
                 .items
                 .append_proof_fact(ProofFact::Expression(expression));
-            authored_fact_handles.push(handle);
+            authored_facts.push_contiguous(handle);
             facts.push_contiguous(handle);
         }
 
         let authored_source_span = fact_input.source_span_until(input);
-        for handle in authored_fact_handles {
-            syntax_trees
-                .items
-                .set_proof_fact_source_span(handle, authored_source_span);
+        for row_offset in 0..authored_facts.count() {
+            syntax_trees.items.set_proof_fact_source_span(
+                authored_facts.handle_at(row_offset),
+                authored_source_span,
+            );
         }
 
         if is_terminator(input, false) {

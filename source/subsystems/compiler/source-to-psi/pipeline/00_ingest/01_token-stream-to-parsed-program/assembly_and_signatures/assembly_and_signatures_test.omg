@@ -1,0 +1,186 @@
+use assembly_contracts.omg;
+use signature_and_fact_clauses.omg;
+
+public trait Stage01AssemblyAndSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_assembly_clauses_and_descending_view()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    let requires_word: [u8; 8] = [114u8, 101u8, 113u8, 117u8, 105u8, 114u8, 101u8, 115u8];
+    let ensures_word: [u8; 7] = [101u8, 110u8, 115u8, 117u8, 114u8, 101u8, 115u8];
+    let terminates_word: [u8; 10] = [
+        116u8,
+        101u8,
+        114u8,
+        109u8,
+        105u8,
+        110u8,
+        97u8,
+        116u8,
+        101u8,
+        115u8
+    ];
+    let registers_word: [u8; 9] = [114u8, 101u8, 103u8, 105u8, 115u8, 116u8, 101u8, 114u8, 115u8];
+    let clobbers_word: [u8; 8] = [99u8, 108u8, 111u8, 98u8, 98u8, 101u8, 114u8, 115u8];
+    let unknown_word: [u8; 4] = [110u8, 111u8, 110u8, 101u8];
+
+    let nat_plain: [u8; 3] = [78u8, 97u8, 116u8];
+    let nat_qualified: [u8; 10] = [
+        124u8,
+        110u8,
+        97u8,
+        116u8,
+        124u8,
+        58u8,
+        58u8,
+        78u8,
+        97u8,
+        116u8
+    ];
+    let int_plain: [u8; 3] = [73u8, 110u8, 116u8];
+    let descending_word: [u8; 10] = [
+        68u8,
+        101u8,
+        115u8,
+        99u8,
+        101u8,
+        110u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8
+    ];
+    let ascending_word: [u8; 9] = [65u8, 115u8, 99u8, 101u8, 110u8, 100u8, 105u8, 110u8, 103u8];
+
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@requires_word[0u64..8u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_REQUIRES);
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@ensures_word[0u64..7u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_ENSURES);
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@terminates_word[0u64..10u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_TERMINATES);
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@registers_word[0u64..9u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_REGISTERS);
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@clobbers_word[0u64..8u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_CLOBBERS);
+    assert_true(|assembly_contracts|::classify_assembly_clause_word(@unknown_word[0u64..4u64]) == |assembly_contracts|::ASSEMBLY_CLAUSE_OTHER);
+    assert_true(|assembly_contracts|::is_descending_nat_view_tail(@nat_plain[0u64..3u64], @descending_word[0u64..10u64]));
+    assert_true(|assembly_contracts|::is_descending_nat_view_tail(@nat_qualified[0u64..10u64], @descending_word[0u64..10u64]));
+    assert_true(!|assembly_contracts|::is_descending_nat_view_tail(@int_plain[0u64..3u64], @descending_word[0u64..10u64]));
+    assert_true(!|assembly_contracts|::is_descending_nat_view_tail(@nat_plain[0u64..3u64], @ascending_word[0u64..9u64]));
+}
+
+public machine test_assembly_validation_and_transfers()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    let jmp_word: [u8; 3] = [106u8, 109u8, 112u8];
+    let branch_word: [u8; 1] = [98u8];
+    let mov_word: [u8; 3] = [109u8, 111u8, 118u8];
+
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 1u32, true, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 2u32, true, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_RANKING);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 1u32, false, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 0u32, true, 1u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 2u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 2u32, false, 1u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_CLOBBERS);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 1u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_EMPTY_CLOBBERS_NOT_NONE);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 1u32, true, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@jmp_word[0u64..3u64], false, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_TRANSITION_TARGET);
+    assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@branch_word[0u64..1u64], true, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND);
+    assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@mov_word[0u64..3u64], false, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_NONE);
+}
+
+public machine test_signature_clauses_and_boundaries()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    let requires_word: [u8; 8] = [114u8, 101u8, 113u8, 117u8, 105u8, 114u8, 101u8, 115u8];
+    let ensures_word: [u8; 7] = [101u8, 110u8, 115u8, 117u8, 114u8, 101u8, 115u8];
+    let effects_word: [u8; 7] = [101u8, 102u8, 102u8, 101u8, 99u8, 116u8, 115u8];
+    let reaches_word: [u8; 7] = [114u8, 101u8, 97u8, 99u8, 104u8, 101u8, 115u8];
+    let invokes_word: [u8; 7] = [105u8, 110u8, 118u8, 111u8, 107u8, 101u8, 115u8];
+    let suspends_word: [u8; 8] = [115u8, 117u8, 115u8, 112u8, 101u8, 110u8, 100u8, 115u8];
+    let blocks_word: [u8; 6] = [98u8, 108u8, 111u8, 99u8, 107u8, 115u8];
+    let crashes_word: [u8; 7] = [99u8, 114u8, 97u8, 115u8, 104u8, 101u8, 115u8];
+    let terminates_word: [u8; 10] = [
+        116u8,
+        101u8,
+        114u8,
+        109u8,
+        105u8,
+        110u8,
+        97u8,
+        116u8,
+        101u8,
+        115u8
+    ];
+
+    let reaches_kind: u32 = |signature_and_fact_clauses|::classify_signature_clause_word(@reaches_word[0u64..7u64]);
+    let requires_kind: u32 = |signature_and_fact_clauses|::classify_signature_clause_word(@requires_word[0u64..8u64]);
+
+    assert_true(requires_kind == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_REQUIRES);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@ensures_word[0u64..7u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_ENSURES);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@effects_word[0u64..7u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_RETIRED_EFFECTS);
+    assert_true(reaches_kind == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_REACHES);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@invokes_word[0u64..7u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_INVOKES);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@suspends_word[0u64..8u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_SUSPENDS);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@blocks_word[0u64..6u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_BLOCKS);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@crashes_word[0u64..7u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_CRASHES);
+    assert_true(|signature_and_fact_clauses|::classify_signature_clause_word(@terminates_word[0u64..10u64]) == |signature_and_fact_clauses|::SIGNATURE_CLAUSE_TERMINATES);
+    assert_true(|signature_and_fact_clauses|::is_signature_clause_boundary_word(requires_kind, true));
+    assert_true(|signature_and_fact_clauses|::is_signature_clause_boundary_word(reaches_kind, false));
+    assert_true(!|signature_and_fact_clauses|::is_signature_clause_boundary_word(reaches_kind, true));
+    assert_true(|signature_and_fact_clauses|::validate_signature_clauses(true, 2u32, 0u32, 0u32, 0u32) == |signature_and_fact_clauses|::NAMED_SIGNATURE_MULTIPLE_PROPOSITIONS);
+    assert_true(|signature_and_fact_clauses|::validate_signature_clauses(true, 1u32, 1u32, 1u32, 1u32) == |signature_and_fact_clauses|::NAMED_SIGNATURE_OK);
+}
+
+public machine test_membership_fact_classification()
+    satisfies Stage01AssemblyAndSignaturesTests::run
+    crashes? Trap
+{
+    let single_domain: [u32; 7] = [
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_COLON_COLON,
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_LESS,
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_GREATER,
+        |signature_and_fact_clauses|::FACT_TOKEN_SEMICOLON
+    ];
+    let conjunction_domains: [u32; 4] = [
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_AMPERSAND,
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_COMMA
+    ];
+    let disjunction_domains: [u32; 4] = [
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_PIPE,
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_TERMINATOR
+    ];
+    let range_tokens: [u32; 4] = [
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_DOT_DOT_EQUAL,
+        |signature_and_fact_clauses|::FACT_TOKEN_IDENTIFIER,
+        |signature_and_fact_clauses|::FACT_TOKEN_SEMICOLON
+    ];
+
+    assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@single_domain[0u64..7u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_SINGLE_DOMAIN);
+    assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@conjunction_domains[0u64..4u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_CONJUNCTION_DOMAINS);
+    assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@disjunction_domains[0u64..4u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_DISJUNCTION_EXPRESSION);
+    assert_true(|signature_and_fact_clauses|::classify_membership_fact_rhs(@range_tokens[0u64..4u64]) == |signature_and_fact_clauses|::MEMBERSHIP_FACT_RANGE);
+}
