@@ -3965,12 +3965,18 @@ public machine call_sat_row_ex(
                 _ -> row.impl_decl
             }
     };
-    |lcor|::PathCallTarget {
-        kind: 1,
-        callee_id: callee_id,
-        contract_id: contract_id,
-        allow_bnd: allow_bnd,
-        invoke_bit: 0
+    transition callee_id == row.impl_decl && |mcor|::forwarded_crash_requirement(src, prog, callee_id) != 0 {
+        true -> {
+            _ = |mono|::fail_mono(mono, |arena|::CHK_TRAIT_IMPL_MISMATCH, args_s);
+            |lcor|::PathCallTarget { .. }
+        },
+        _ -> |lcor|::PathCallTarget {
+                kind: 1,
+                callee_id: callee_id,
+                contract_id: contract_id,
+                allow_bnd: allow_bnd,
+                invoke_bit: 0
+            }
     }
 }
 
@@ -4269,9 +4275,9 @@ public machine from_boundary_slot_ex(
     terminates?
 {
     let req_did: u64 = |lcor|::find_boundary_req_op(src, prog, slot_did, op_s, op_l);
-    let pl_exact: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, slot_arg_hash);
+    let pl_exact: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, slot_did, slot_arg_hash);
     let pl: |ptab|::ProviderLookupRes = match !pl_exact.found && !pl_exact.ambiguous && slot_arg_hash != 0 {
-        true -> |arena|::lookup_provider(prov, slot_did, 0),
+        true -> |arena|::selected_provider(prog, prov, slot_did, 0),
         _ -> pl_exact
     };
     transition {
@@ -4555,21 +4561,23 @@ public machine resolve_path_call(
         terminates?
     {
         let tid: u64 = prog.decls[sat_did].const_val;
-        let is_bnd: bool = tid > 0 && tid < |arena|::MAX_DECLS && is_bnd_trait(prog, tid);
-        transition is_bnd {
+        let boundary: bool = tid > 0 && tid < |arena|::MAX_DECLS && prog.decls[tid].kind == |arena|::DECL_BOUNDARY;
+        let requirement: u64 = match boundary {
+            true -> |lcor|::find_boundary_req_op(src, prog, tid, op_s, op_l),
+            _ -> 0
+        };
+        // The declaring receiver controls access even when a boundary child
+        // inherits an ordinary operation. An unresolved receiver stays closed.
+        let owner: u64 = match requirement > 0 && requirement < |arena|::MAX_DECLS {
+            true -> prog.decls[requirement].parent_decl,
+            _ -> 0
+        };
+        let ordinary: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_TRAIT && requirement < |arena|::MAX_DECLS
+            && (prog.decls[requirement].flags & |arena|::FLAG_BOUNDARY_OP) == 0;
+        transition boundary && !ordinary {
             true -> fail_direct(mono, pos),
             _ -> dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, false)
         }
-    }
-
-    machine is_bnd_trait(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> bool
-        requires tid < |arena|::MAX_DECLS
-        terminates?
-    {
-        prog.decls[tid].kind == |arena|::DECL_BOUNDARY
     }
 
     machine fail_direct(

@@ -2550,49 +2550,10 @@ machine cp_find_prov_for_trait(
 ) -> u64
     terminates?
 {
-    let exact: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, want_did, 0);
-    transition {
-        exact.found && exact.prov_kind == |ptab|::PROV_CHECKED -> exact.prov_decl,
-        exact.found || exact.ambiguous -> 0,
-        _ -> find_inherited(prog, prov, want_did, 1, 0)
-    }
-
-    machine find_inherited(
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        want_did: u64,
-        i: u64,
-        selected: u64
-    ) -> u64
-        terminates?
-    {
-        transition i <= prog.trait_parent_count && i < |arena|::MAX_TRAIT_PARENTS {
-            true -> consider_child(prog, prov, want_did, i, selected),
-            _ -> selected
-        }
-    }
-
-    machine consider_child(
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        want_did: u64,
-        i: u64,
-        selected: u64
-    ) -> u64
-        requires i < |arena|::MAX_TRAIT_PARENTS
-        terminates?
-    {
-        let relation: |ptab|::TraitParent = prog.trait_parents[i];
-        let candidate: |ptab|::ProviderLookupRes = match relation.parent_trait == want_did {
-            true -> |arena|::lookup_provider(prov, relation.child_trait, 0),
-            _ -> |ptab|::ProviderLookupRes { found: false, ambiguous: false, prov_kind: 0, prov_decl: 0 }
-        };
-        let checked: bool = candidate.found && candidate.prov_kind == |ptab|::PROV_CHECKED;
-        transition {
-            candidate.ambiguous || (checked && selected > 0 && selected != candidate.prov_decl) -> 0,
-            checked -> find_inherited(prog, prov, want_did, i + 1, candidate.prov_decl),
-            _ -> find_inherited(prog, prov, want_did, i + 1, selected)
-        }
+    let selected: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, want_did, 0);
+    match selected.found && !selected.ambiguous && selected.prov_kind == |ptab|::PROV_CHECKED {
+        true -> selected.prov_decl,
+        _ -> 0
     }
 }
 

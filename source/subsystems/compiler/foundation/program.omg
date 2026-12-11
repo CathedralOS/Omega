@@ -3660,6 +3660,55 @@ public machine lookup_provider(
     |pops|::lookup_provider(prov, slot_decl, slot_arg_hash)
 }
 
+// A boundary operation can be owned by a parent of the selected slot.
+// Only checked child providers carry evidence for inherited requirements.
+// Applied slots must retain their own argument identity.
+public machine selected_provider(
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    slot: u64,
+    arguments: u64
+) -> |ptab|::ProviderLookupRes
+    terminates?
+{
+    let direct: |ptab|::ProviderLookupRes = lookup_provider(prov, slot, arguments);
+    transition {
+        direct.found || direct.ambiguous || arguments != 0 || slot == 0 || slot >= MAX_DECLS -> direct,
+        prog.decls[slot].gparam_count != 0 -> direct,
+        _ -> inherited(prog, prov, slot, 1, direct)
+    }
+
+    machine inherited(
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        slot: u64,
+        index: u64,
+        selected: |ptab|::ProviderLookupRes
+    ) -> |ptab|::ProviderLookupRes
+        terminates?
+    {
+        transition index <= prog.trait_parent_count && index < MAX_TRAIT_PARENTS {
+            true -> {
+                let relation: |ptab|::TraitParent = prog.trait_parents[index];
+                let child: u64 = relation.child_trait;
+                let candidate: |ptab|::ProviderLookupRes = match relation.parent_trait == slot && relation.type_args_len == 0 && child > 0 && child < MAX_DECLS
+                        && prog.decls[child].gparam_count == 0 {
+                    true -> lookup_provider(prov, child, 0),
+                    _ -> |ptab|::ProviderLookupRes { .. }
+                };
+                let checked: bool = candidate.found && candidate.prov_kind == |ptab|::PROV_CHECKED;
+                transition {
+                    candidate.ambiguous || (checked && selected.found && selected.prov_decl != candidate.prov_decl) ->
+                        |ptab|::ProviderLookupRes { ambiguous: true, .. },
+                    checked -> inherited(prog, prov, slot, index + 1, candidate),
+                    _ -> inherited(prog, prov, slot, index + 1, selected)
+                }
+            },
+            _ -> selected
+        }
+    }
+}
+
 public const LPF_ALL_BITS_VALID: u8 = |ptab|::LPF_ALL_BITS_VALID;
 public const LPF_DYNAMIC: u8 = |ptab|::LPF_DYNAMIC;
 public const LPF_NO_PADDING: u8 = |ptab|::LPF_NO_PADDING;

@@ -7691,7 +7691,13 @@ public machine instantiate_sat_op(
         sub.arg_kinds[k] = gp.kind;
         match matched {
             true -> {
-                sub.arg_kinds[k] = slot_subst.arg_kinds[slot_idx - 1];
+                match slot_subst.arg_kinds[slot_idx - 1] == |mcor|::ARG_STATIC_AGGREGATE {
+                    true -> {
+                        sub.arg_kinds[k] = |mcor|::ARG_STATIC_AGGREGATE;
+                    },
+                    _ -> {
+                    }
+                };
                 sub.arg_types[k] = slot_subst.arg_types[slot_idx - 1];
                 sub.arg_consts[k] = slot_subst.arg_consts[slot_idx - 1];
             },
