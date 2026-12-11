@@ -196,7 +196,7 @@ public machine chk_message(
             9 -> "conflicting active borrow on place",
             10 -> "division or remainder by zero not ruled out",
             11 -> "shift amount out of valid bit width",
-            12 -> "variant tag mismatch on payload access",
+            12 -> "cannot prove selected case for payload access: a path to this access does not establish the case",
             13 -> "non-exhaustive transition or match",
             14 -> "ensures postcondition not proved",
             15 -> "Never-typed expression cannot return normally",

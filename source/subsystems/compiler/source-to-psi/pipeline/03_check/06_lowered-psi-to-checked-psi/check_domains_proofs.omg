@@ -3665,6 +3665,7 @@ public machine check_assert_inst(
                 };
                 true
             },
+            is_req && ins.imm == |psi|::ASSERT_SELECTED_CASE -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
             _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
         }
     }
