@@ -1,0 +1,183 @@
+// Stage 06 content projection formation validation (ported from
+// source-rust/.../06_lowered-program-to-checked-program/src/obligations/
+// formation/content_projections.rs).
+//
+// Validates projection domain/algebra/fingerprint headers, direct single-pass
+// ASCII decimal natural parsing (no leading zeros, no UTF-8/string parser
+// overhead), unsigned/address scalar embedding admissibility, expression
+// depth ceilings (`<= 256`), and monotonic interval-set ordering.
+
+public const ALGEBRA_COUNTED_QUANTITY: u8 = 0u8;
+public const ALGEBRA_INTERVAL_SET: u8 = 1u8;
+
+public const EXPR_COUNTED_QUANTITY: u8 = 0u8;
+public const EXPR_INTERVAL_SET: u8 = 1u8;
+
+public const PROJ_OK: u64 = 0u64;
+public const PROJ_FOREIGN_IDENTITY: u64 = 1u64;
+public const PROJ_MALFORMED_DECIMAL: u64 = 2u64;
+public const PROJ_BAD_EMBEDDING: u64 = 3u64;
+public const PROJ_DEPTH_EXCEEDED: u64 = 4u64;
+public const PROJ_UNORDERED_INTERVAL: u64 = 5u64;
+
+public const MAX_PROJECTION_DEPTH: u64 = 256u64;
+
+public data ProjectionHeaderRow [copy] {
+    decl_domain_id: u64;
+    proj_domain_id: u64;
+    parameter_len: u64;
+    expr_kind: u8;
+    algebra_kind: u8;
+    stored_fingerprint: u64;
+    expected_fingerprint: u64;
+}
+
+public data DecimalParseOut [copy] {
+    valid: bool;
+    overflowed_u64: bool;
+    value_u64: u64;
+}
+
+public data IntervalPair [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine validate_projection_header(
+    row: ProjectionHeaderRow
+) -> u64 {
+    let domain_ok: bool = row.proj_domain_id == row.decl_domain_id;
+    let param_ok: bool = row.parameter_len > 0u64;
+    let kind_ok: bool = (row.expr_kind == EXPR_COUNTED_QUANTITY && row.algebra_kind == ALGEBRA_COUNTED_QUANTITY) || (row.expr_kind == EXPR_INTERVAL_SET
+        && row.algebra_kind == ALGEBRA_INTERVAL_SET);
+    let fp_ok: bool = row.stored_fingerprint == row.expected_fingerprint;
+    match domain_ok && param_ok && kind_ok && fp_ok {
+        true -> PROJ_OK,
+        false -> PROJ_FOREIGN_IDENTITY
+    }
+}
+
+public machine check_expression_depth(
+    depth: u64
+) -> u64 {
+    match depth > MAX_PROJECTION_DEPTH {
+        true -> PROJ_DEPTH_EXCEEDED,
+        false -> PROJ_OK
+    }
+}
+
+public machine is_valid_embedded_scalar(
+    is_address: bool,
+    is_unsigned: bool,
+    bit_width: u64
+) -> bool {
+    match is_address {
+        true -> true,
+        false -> is_unsigned && (bit_width == 8u64 || bit_width == 16u64 || bit_width == 32u64 || bit_width == 64u64)
+    }
+}
+
+public machine validate_embedded_scalar(
+    is_address: bool,
+    is_unsigned: bool,
+    bit_width: u64
+) -> u64 {
+    match is_valid_embedded_scalar(is_address, is_unsigned, bit_width) {
+        true -> PROJ_OK,
+        false -> PROJ_BAD_EMBEDDING
+    }
+}
+
+machine parse_digits_loop(
+    bytes: @[u8],
+    start: u64,
+    len: u64,
+    offset: u64,
+    acc: u64,
+    overflowed: bool
+) -> DecimalParseOut
+    requires start <= bytes.length
+    requires len <= bytes.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> DecimalParseOut { valid: true, overflowed_u64: overflowed, value_u64: acc },
+        false -> {
+            let ch: u8 = bytes[start + offset];
+            match ch < 48u8 || ch > 57u8 {
+                true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
+                false -> {
+                    let digit: u64 = (ch - 48u8) as u64;
+                    match offset == 0u64 && len > 1u64 && digit == 0u64 {
+                        true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
+                        false -> {
+                            let max_div10: u64 = 1844674407370955161u64;
+                            let max_mod10: u64 = 5u64;
+                            let will_overflow: bool = overflowed || acc > max_div10 || (acc == max_div10 && digit > max_mod10);
+                            let next_acc: u64 = match will_overflow {
+                                true -> 0u64,
+                                false -> (acc * 10u64) + digit
+                            };
+                            parse_digits_loop(bytes, start, len, offset + 1u64, next_acc, will_overflow)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate and parse a decimal natural numeral in a single ASCII byte pass:
+// rejects empty strings, multi-digit strings with a leading `'0'`, and any
+// non-ASCII digit. Multi-chunk naturals exceeding u64 are still accepted as
+// mathematically valid (`valid = true, overflowed_u64 = true`).
+public machine parse_decimal_natural(
+    bytes: @[u8],
+    start: u64,
+    len: u64
+) -> DecimalParseOut
+    requires start <= bytes.length
+    requires len <= bytes.length - start
+{
+    match len == 0u64 {
+        true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
+        false -> parse_digits_loop(bytes, start, len, 0u64, 0u64, false)
+    }
+}
+
+machine validate_intervals_loop(
+    intervals: @[IntervalPair],
+    count: u64,
+    pos: u64,
+    has_prev: bool,
+    prev_end: u64
+) -> u64
+    requires count <= intervals.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> PROJ_OK,
+        false -> {
+            let pair: IntervalPair = intervals[pos];
+            let order_ok: bool = match has_prev {
+                false -> true,
+                true -> prev_end <= pair.start
+            };
+            match order_ok && pair.start <= pair.end {
+                false -> PROJ_UNORDERED_INTERVAL,
+                true -> validate_intervals_loop(intervals, count, pos + 1u64, true, pair.end)
+            }
+        }
+    }
+}
+
+public machine validate_interval_set(
+    intervals: @[IntervalPair],
+    count: u64
+) -> u64
+    requires count <= intervals.length
+{
+    validate_intervals_loop(intervals, count, 0u64, false, 0u64)
+}
