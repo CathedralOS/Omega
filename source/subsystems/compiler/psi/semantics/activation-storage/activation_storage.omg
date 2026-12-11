@@ -73,7 +73,7 @@ machine find_activation_type_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition (idx == types.length) {
         true -> types.length,
@@ -89,9 +89,7 @@ machine find_activation_type_loop(
 public machine activation_claim_shape(
     types: @[ActivationTypeDecl],
     op: EstablishClaimOp
-) -> ActivationClaimShapeResult
-    terminates?
-{
+) -> ActivationClaimShapeResult {
     transition (!op.is_establish_claim) {
         true -> ActivationClaimShapeResult {
                 error: ACT_ERR_NOT_ESTABLISH,

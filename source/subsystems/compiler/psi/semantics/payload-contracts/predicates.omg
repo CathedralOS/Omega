@@ -62,7 +62,7 @@ machine find_unique_obs_step(
     found_idx: u64
 ) -> u64
     requires idx <= incoming.length
-    terminates?
+    terminates by incoming.length - idx
 {
     // Returns unique index in `0..incoming.length`, or `incoming.length` if 0 or >=2 matches.
     transition idx == incoming.length {
@@ -97,7 +97,7 @@ machine intersect_obs_step(
     requires ret_len <= retained.length
     requires read_idx <= ret_len
     requires write_idx <= ret_len
-    terminates?
+    terminates by ret_len - read_idx
 {
     transition read_idx == ret_len {
         true -> IntersectResult { changed: changed, kept_len: write_idx },
@@ -146,7 +146,6 @@ public machine intersect_scalar_observations(
     incoming: @[ScalarObsRow]
 ) -> IntersectResult
     requires ret_len <= retained.length
-    terminates?
 {
     transition ret_len == 0u64 {
         true -> IntersectResult { changed: false, kept_len: 0u64 },
@@ -165,7 +164,7 @@ machine quals_contains_step(
     target: u32
 ) -> bool
     requires idx <= quals.length
-    terminates?
+    terminates by quals.length - idx
 {
     transition idx == quals.length {
         true -> false,
@@ -183,7 +182,7 @@ machine quals_unsorted_step(
     idx: u64
 ) -> bool
     requires idx < quals.length
-    terminates?
+    terminates by quals.length - idx
 {
     transition idx + 1u64 == quals.length {
         true -> false,
@@ -203,7 +202,7 @@ machine has_new_domain_step(
     carrier: u32
 ) -> bool
     requires idx <= domains.length
-    terminates?
+    terminates by domains.length - idx
 {
     transition idx == domains.length {
         true -> false,
@@ -227,9 +226,7 @@ public machine closure_may_change(
     quals: @[u32],
     domains: @[DomainCandidateRow],
     carrier: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition quals.length > 1u64 {
         true -> {
             transition quals_unsorted_step(quals, 0u64) {
@@ -247,7 +244,7 @@ machine intro_clauses_step(
     kept: u64
 ) -> u8
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition idx == rows.length {
         true -> {
@@ -286,9 +283,7 @@ machine intro_clauses_step(
 public machine classify_introduction_predicate(
     has_domain_predicate: bool,
     missing_rows: @[MissingReqRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition has_domain_predicate {
         false -> INTRO_NONE,
         true -> intro_clauses_step(missing_rows, 0u64, 0u64)
@@ -303,7 +298,7 @@ machine expand_expr_loop(
     max_depth: u64
 ) -> bool
     requires sp <= stack.length
-    terminates?
+    terminates by remaining
 {
     transition sp == 0u64 {
         true -> true,
@@ -382,9 +377,7 @@ public machine expand_scalar_expression_limits(
     root_idx: u64,
     max_depth: u64,
     max_nodes: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition root_idx < nodes.length && max_nodes > 0u64 {
         false -> false,
         true -> {

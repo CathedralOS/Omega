@@ -243,7 +243,7 @@ machine find_application_loop(
 ) -> u64
     requires count <= 8u64 && idx <= count
     ensures result <= 8u64
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -274,7 +274,6 @@ public machine scalar_application_read_equation(
     result_carrier: ScalarType
 ) -> ReadEquationResult
     requires entry_count <= 8u64
-    terminates?
 {
     transition (!is_read_op) {
         true -> {
@@ -339,7 +338,6 @@ public machine layout_observation_bound(
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact
     requires entry_count <= 8u64
-    terminates?
 {
     let idx: u64 = find_application_loop(entries, entry_count, 0u64, application_id);
     transition (idx >= entry_count) {
@@ -473,7 +471,7 @@ machine find_producer_loop(
 ) -> u64
     requires count <= 8u64 && idx <= count
     ensures result <= 8u64
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -535,7 +533,7 @@ machine fresh_inline_chain_loop(
     remaining_hops: u64
 ) -> InlineAlignmentResult
     requires producer_count <= 8u64
-    terminates?
+    terminates by remaining_hops
 {
     transition (remaining_hops == 0u64) {
         true -> {
@@ -635,7 +633,6 @@ public machine fresh_inline_alignment(
     path_len: u64
 ) -> InlineAlignmentResult
     requires producer_count <= 8u64
-    terminates?
 {
     fresh_inline_chain_loop(producers, producer_count, place_id, lead_step, path_len, 16u64)
 }
@@ -650,7 +647,7 @@ machine find_unique_type_loop(
 ) -> u64
     requires count <= 8u64 && idx <= count && found_idx <= 8u64 && hits <= idx
     ensures result <= 8u64
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -695,7 +692,7 @@ machine find_unique_field_loop(
 ) -> u64
     requires count <= 8u64 && idx <= count && found_idx <= 8u64 && hits <= idx
     ensures result <= 8u64
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -737,7 +734,7 @@ machine has_case_loop(
     case_id: u64
 ) -> bool
     requires count <= 8u64 && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -786,7 +783,6 @@ machine step_alignment(
     is_last: bool
 ) -> WalkState
     requires type_count <= 8u64
-    terminates?
 {
     transition (!is_last || st.has_case) {
         true -> {
@@ -884,7 +880,6 @@ machine step_extent(
     is_last: bool
 ) -> WalkState
     requires type_count <= 8u64
-    terminates?
 {
     transition (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
         true -> {
@@ -955,7 +950,6 @@ machine step_referent(
     st: WalkState
 ) -> WalkState
     requires type_count <= 8u64
-    terminates?
 {
     transition (st.has_case || st.target_kind != TARGET_DECL) {
         true -> {
@@ -1009,7 +1003,6 @@ machine step_case(
     case_id: u64
 ) -> WalkState
     requires type_count <= 8u64 && field_count <= 8u64
-    terminates?
 {
     transition (st.has_case || st.target_kind != TARGET_DECL || case_id == 0u64) {
         true -> {
@@ -1063,7 +1056,6 @@ machine resolve_field_row(
     is_last: bool
 ) -> WalkState
     requires field_count <= 8u64
-    terminates?
 {
     let fidx: u64 = find_unique_field_loop(fields, field_count, 0u64, st.decl_id, case_id, field_id, 8u64, 0u64);
     transition (fidx >= field_count) {
@@ -1186,7 +1178,6 @@ machine step_field(
     is_last: bool
 ) -> WalkState
     requires type_count <= 8u64 && field_count <= 8u64
-    terminates?
 {
     transition (st.target_kind != TARGET_DECL) {
         true -> {
@@ -1267,7 +1258,6 @@ machine step_index(
     is_fixed: bool
 ) -> WalkState
     requires type_count <= 8u64
-    terminates?
 {
     transition (st.has_case || (!is_fixed && (!proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
         true -> {
@@ -1376,7 +1366,7 @@ machine walk_read_path(
     st: WalkState
 ) -> WalkState
     requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64 && pos <= path_len
-    terminates?
+    terminates by path_len - pos
 {
     transition (!st.ok || st.done_early || pos == path_len) {
         true -> {
@@ -1401,7 +1391,6 @@ machine dispatch_projection(
     is_last: bool
 ) -> WalkState
     requires type_count <= 8u64 && field_count <= 8u64
-    terminates?
 {
     transition (proj.kind == PROJ_STATIC_REFERENT) {
         true -> {
@@ -1477,7 +1466,6 @@ public machine scalar_read_endpoint(
     path_len: u64
 ) -> ReadEndpointResult
     requires type_count <= 8u64 && field_count <= 8u64 && path_len <= 8u64
-    terminates?
 {
     let init: WalkState = WalkState {
         ok: true,

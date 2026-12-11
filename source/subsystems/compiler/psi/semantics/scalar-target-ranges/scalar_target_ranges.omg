@@ -127,7 +127,8 @@ machine eval_rpn_loop(
     sp: u64
 ) -> EvalIntervalResult
     requires step_len <= steps.length && sp <= stack.length
-    terminates?
+    requires idx <= step_len
+    terminates by step_len - idx
 {
     transition (idx >= step_len) {
         true -> {
@@ -239,7 +240,6 @@ public machine proves_fixed_unsigned_range(
     max_req: u64
 ) -> bool
     requires step_len <= steps.length
-    terminates?
 {
     let res: EvalIntervalResult = eval_rpn_loop(steps, step_len, 0u64, stack, 0u64);
     res.ok && res.interval.low >= min_req && res.interval.high <= max_req

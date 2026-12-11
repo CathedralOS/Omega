@@ -42,7 +42,7 @@ machine between_ops_safe_loop(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates?
+    terminates by ops.length - idx
 {
     transition idx < ops.length {
         true -> {
@@ -68,18 +68,14 @@ public machine same_block_between_preserves_version(
     read_ordinal: u32,
     use_ordinal: u32,
     between: @[BetweenOpRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     same_block && read_ordinal < use_ordinal && between_ops_safe_loop(between, 0u64)
 }
 
 // 1:1 with `versions::preserves_package_witness`.
 public machine preserves_package_witness_op(
     op: WitnessPreserveOp
-) -> bool
-    terminates?
-{
+) -> bool {
     transition op.is_field_store_op && op.subject_path_static {
         false -> false,
         true -> {
@@ -97,9 +93,7 @@ public machine preserves_package_witness_op(
 public machine primitive_output_storage_ok(
     outer_shape: u8,
     leaf_kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition outer_shape == SHAPE_BYTE_SEQ {
         true -> true,
         false -> {

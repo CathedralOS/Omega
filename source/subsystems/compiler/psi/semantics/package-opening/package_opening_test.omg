@@ -6,15 +6,13 @@ use versions.omg as ver;
 
 public trait PsiSemanticsPackageOpeningTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine package_opening_projection_and_invocation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
-    terminates?
 {
     // Callable scalar read produces Descriptor; leaf copy requires shared ref; move requires witness-indexed carrier.
     let desc_in: |op|::ProjectionCheckInput = |op|::ProjectionCheckInput {
@@ -84,7 +81,6 @@ machine package_opening_projection_and_invocation_test()
 machine package_storage_version_and_witness_preservation_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
-    terminates?
 {
     let between_ok: [|ver|::BetweenOpRow; 2] = [
         |ver|::BetweenOpRow {
@@ -142,7 +138,6 @@ machine package_storage_version_and_witness_preservation_test()
 machine package_subjects_and_requirements_rebind_test()
     satisfies PsiSemanticsPackageOpeningTests::run
     crashes? Trap
-    terminates?
 {
     // Two distinct copy homes sharing common ancestor home 100 at same pos_id 5 relate cleanly.
     let left_chain: [|sr|::ObservationPoint; 2] = [

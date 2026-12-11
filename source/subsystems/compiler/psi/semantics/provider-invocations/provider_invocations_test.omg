@@ -4,15 +4,13 @@ use provider.omg as prov;
 
 public trait PsiSemanticsProviderInvocationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine provider_outputs_cover_writable_slots_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let slots: [u64; 2] = [10u64, 20u64];
     mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -85,7 +82,6 @@ machine provider_outputs_cover_writable_slots_test()
 machine provider_invocation_plan_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let args_ok: [|prov|::ProviderArgCheck; 2] = [
         |prov|::ProviderArgCheck {
@@ -168,7 +164,6 @@ machine provider_invocation_plan_test()
 machine owned_activation_prepare_classifier_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
     crashes? Trap
-    terminates?
 {
     let cases: [u32; 2] = [10u32, 20u32];
     // Case 10: Ready (1 non-erased BorrowingOpaque<1>, plus 1 erased field ignored).

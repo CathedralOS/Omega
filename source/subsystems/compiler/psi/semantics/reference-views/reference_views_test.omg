@@ -3,8 +3,7 @@ use entry_values.omg as ev;
 
 public trait PsiSemanticsReferenceViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine reference_view_reborrow_and_mutability_upgrade_test()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
-    terminates?
 {
     let view_mut: |rv|::ViewShapeSpec = |rv|::ViewShapeSpec {
         kind: |rv|::RV_SHAPE_ELEMENT_VIEW,
@@ -71,7 +69,6 @@ machine reference_view_reborrow_and_mutability_upgrade_test()
 machine resident_reference_owner_and_plan_validation_test()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
-    terminates?
 {
     let owner: |rv|::ResidentOwnerSpec = |rv|::ResidentOwnerSpec {
         is_record: true,
@@ -162,7 +159,6 @@ machine resident_reference_owner_and_plan_validation_test()
 machine entry_values_selection_qualifications_and_accessor_boundary_test()
     satisfies PsiSemanticsReferenceViewsTests::run
     crashes? Trap
-    terminates?
 {
     mutable contracts: [u32; 2];
     contracts[0u64] = 5u32;

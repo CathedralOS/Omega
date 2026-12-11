@@ -43,9 +43,7 @@ public data StateOpResult [copy] {
 public machine places_equal(
     a: ActivationPlace,
     b: ActivationPlace
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (a.root != b.root || a.depth != b.depth) {
         true -> false,
         false -> {
@@ -59,9 +57,7 @@ public machine places_equal(
 public machine place_under(
     child: ActivationPlace,
     parent: ActivationPlace
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (child.root != parent.root || child.depth < parent.depth) {
         true -> false,
         false -> {
@@ -75,9 +71,7 @@ public machine place_under(
 public machine place_overlaps(
     a: ActivationPlace,
     b: ActivationPlace
-) -> bool
-    terminates?
-{
+) -> bool {
     place_under(a, b) || place_under(b, a)
 }
 
@@ -85,9 +79,7 @@ public machine relocate_place(
     place: ActivationPlace,
     source: ActivationPlace,
     destination: ActivationPlace
-) -> ActivationPlace
-    terminates?
-{
+) -> ActivationPlace {
     transition (!place_under(place, source) || place.depth < source.depth) {
         true -> place,
         false -> {
@@ -154,7 +146,7 @@ machine live_has_site_loop(
 ) -> bool
     requires live_count <= live.length
     requires idx <= live_count
-    terminates?
+    terminates by live_count - idx
 {
     transition (idx == live_count) {
         true -> false,
@@ -175,7 +167,7 @@ machine loan_has_site_loop(
 ) -> bool
     requires loan_count <= loans.length
     requires idx <= loan_count
-    terminates?
+    terminates by loan_count - idx
 {
     transition (idx == loan_count) {
         true -> false,
@@ -197,7 +189,6 @@ public machine state_has_site(
 ) -> bool
     requires live_count <= live.length
     requires loan_count <= loans.length
-    terminates?
 {
     live_has_site_loop(live, live_count, place, 0u64) || loan_has_site_loop(loans, loan_count, place, 0u64)
 }
@@ -215,7 +206,7 @@ machine select_live_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= live.length
-    terminates?
+    terminates by count - read_idx
 {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
@@ -259,7 +250,6 @@ public machine state_select(
 ) -> u64
     requires live_count <= live.length
     ensures result <= live.length
-    terminates?
 {
     select_live_loop(live, live_count, subject, case_id, positive, 0u64, 0u64)
 }
@@ -272,7 +262,7 @@ machine any_live_under_loop(
 ) -> bool
     requires count <= live.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> false,
@@ -297,7 +287,7 @@ machine copy_loans_loop(
     requires cur_count <= loans.length
     requires idx <= orig_count
     ensures result.count <= loans.length
-    terminates?
+    terminates by orig_count - idx
 {
     transition (idx == orig_count) {
         true -> StateOpResult { error: FLOW_OK, count: cur_count },
@@ -337,7 +327,6 @@ public machine state_copy_value(
     requires live_count <= live.length
     requires loan_count <= loans.length
     ensures result.count <= loans.length
-    terminates?
 {
     transition (any_live_under_loop(live, live_count, source, 0u64)) {
         true -> StateOpResult { error: FLOW_ERR_COPY_LIVE, count: loan_count },
@@ -359,7 +348,7 @@ machine origin_survives_outside_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> false,
@@ -376,9 +365,7 @@ machine origin_survives_outside_loop(
 machine loan_has_parent(
     loan: LoanRow,
     target: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     (loan.parent_count >= 1u8 && loan.parent0 == target) || (loan.parent_count >= 2u8 && loan.parent1 == target)
 }
 
@@ -391,7 +378,7 @@ machine surviving_child_depends_on_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> false,
@@ -413,7 +400,7 @@ machine check_ended_parents_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> true,
@@ -443,7 +430,7 @@ machine retire_loans_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= loans.length
-    terminates?
+    terminates by count - read_idx
 {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
@@ -467,7 +454,6 @@ public machine state_close_loans(
 ) -> StateOpResult
     requires loan_count <= loans.length
     ensures result.count <= loans.length
-    terminates?
 {
     transition (loan_count == 0u64) {
         true -> StateOpResult { error: FLOW_OK, count: 0u64 },

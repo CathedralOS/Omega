@@ -5,15 +5,13 @@ use result_contract.omg;
 
 public trait PsiSemanticsAccessLifecyclesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine lifecycle_ordering_signatures_and_target_storage_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
-    terminates?
 {
     let ordered: [|access_lifecycles|::PlanOrderKey; 3] = [
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
@@ -149,7 +146,6 @@ machine lifecycle_ordering_signatures_and_target_storage_test()
 machine view_content_dfs_and_storage_roles_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
-    terminates?
 {
     // Types:
     // 1: PrimitiveInt
@@ -328,7 +324,6 @@ machine view_content_dfs_and_storage_roles_test()
 machine result_contract_and_view_slot_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap
-    terminates?
 {
     // Types:
     // 10: Sum(2 cases at 0..2) -> View result

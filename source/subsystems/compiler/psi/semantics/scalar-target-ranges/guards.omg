@@ -63,7 +63,8 @@ machine count_incoming_loop(
     acc: u64
 ) -> u64
     requires edge_len <= edges.length
-    terminates?
+    requires idx <= edge_len
+    terminates by edge_len - idx
 {
     transition (idx >= edge_len) {
         true -> acc,
@@ -89,7 +90,6 @@ machine maybe_push_branch(
 ) -> u64
     requires target_len <= all_targets.length && out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     transition (entered == entry_block || out_len >= out.length) {
         true -> out_len,
@@ -126,7 +126,8 @@ machine extract_branches_loop(
     requires block_len <=
     blocks.length && target_len <= all_targets.length && out_len <= out.length
     ensures result <= out.length
-    terminates?
+    requires idx <= block_len
+    terminates by block_len - idx
 {
     transition (idx >= block_len) {
         true -> out_len,
@@ -150,7 +151,6 @@ public machine extract_unique_target_branches(
     requires block_len <=
     blocks.length && target_len <= all_targets.length
     ensures result <= out.length
-    terminates?
 {
     extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, 0u64, out, 0u64)
 }
@@ -238,7 +238,6 @@ public machine emit_indicator_combinator(
 ) -> u64
     requires ind_len <= indicator_steps.length && out_len <= out.length
     ensures result <= out.length
-    terminates?
 {
     transition (zero_admitted) {
         true -> {
@@ -282,7 +281,8 @@ machine append_steps_loop(
 ) -> u64
     requires src_len <= src.length && out_len <= out.length
     ensures result <= out.length
-    terminates?
+    requires idx <= src_len
+    terminates by src_len - idx
 {
     transition (idx >= src_len || out_len >= out.length) {
         true -> out_len,

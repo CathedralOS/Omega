@@ -5,15 +5,13 @@ use scalar_contracts.omg as sc;
 
 public trait PsiSemanticsPayloadContractsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine scalar_observation_intersect_and_closure_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
-    terminates?
 {
     // Retained:
     // 0: path 10, val=100, entry=500 -> incoming has same val=100, diff entry=999 -> keeps val=100, drops entry, changed=true
@@ -103,7 +100,6 @@ machine scalar_observation_intersect_and_closure_test()
 machine scalar_expression_expansion_limits_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
-    terminates?
 {
     // 0: opaque leaf Value(type=1, has_denotation=false)
     // 1: Value(type=1, denotation -> 2)
@@ -165,7 +161,6 @@ machine scalar_expression_expansion_limits_test()
 machine scalar_contracts_postconditions_and_types_test()
     satisfies PsiSemanticsPayloadContractsTests::run
     crashes? Trap
-    terminates?
 {
     let entries: [|sc|::ValueTypeEntry; 3] = [
         |sc|::ValueTypeEntry { value_id: 1u32, is_unique: true, scalar_type: 10u32 },

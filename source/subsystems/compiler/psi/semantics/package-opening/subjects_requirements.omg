@@ -16,9 +16,7 @@ public data ClauseFieldRef [copy] {
 public machine observations_same_value(
     a: ObservationPoint,
     b: ObservationPoint
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.home_id != b.home_id {
         true -> false,
         false -> {
@@ -38,7 +36,7 @@ machine right_matches_left_loop(
     ridx: u64
 ) -> bool
     requires ridx <= right.length
-    terminates?
+    terminates by right.length - ridx
 {
     transition ridx < right.length {
         true -> {
@@ -57,7 +55,7 @@ machine related_pairs_loop(
     right: @[ObservationPoint]
 ) -> bool
     requires lidx <= left.length
-    terminates?
+    terminates by left.length - lidx
 {
     transition lidx < left.length {
         true -> {
@@ -75,9 +73,7 @@ public machine observations_related(
     left: @[ObservationPoint],
     right: @[ObservationPoint],
     requires_copy: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.length == 0u64 || right.length == 0u64 {
         true -> false,
         false -> {
@@ -96,7 +92,7 @@ machine field_ids_identical_loop(
 ) -> bool
     requires fields.length == supplied.length
     requires idx <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition idx < fields.length {
         true -> {
@@ -116,7 +112,7 @@ machine clauses_equal_direct_loop(
 ) -> bool
     requires public_clauses.length == actual_clauses.length
     requires idx <= public_clauses.length
-    terminates?
+    terminates by public_clauses.length - idx
 {
     transition idx < public_clauses.length {
         true -> {
@@ -138,7 +134,7 @@ machine find_field_index_loop(
 ) -> u64
     requires idx <= fields.length
     ensures result <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition idx < fields.length {
         true -> {
@@ -162,9 +158,7 @@ machine rebind_clause(
     c: ClauseFieldRef,
     fields: @[u64],
     supplied: @[u64]
-) -> MappedClauseResult
-    terminates?
-{
+) -> MappedClauseResult {
     transition c.root_place == 1u64 {
         false -> MappedClauseResult { ok: true, clause: c },
         true -> {
@@ -197,7 +191,7 @@ machine clear_used_loop(
 )
     requires count <= used.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -217,7 +211,7 @@ machine consume_matching_actual_loop(
 ) -> bool
     requires actual.length <= used.length
     requires idx <= actual.length
-    terminates?
+    terminates by actual.length - idx
 {
     transition idx < actual.length {
         true -> {
@@ -244,7 +238,7 @@ machine match_rebound_clauses_loop(
 ) -> bool
     requires idx <= public_clauses.length
     requires actual_clauses.length <= used.length
-    terminates?
+    terminates by public_clauses.length - idx
 {
     transition idx < public_clauses.length {
         true -> {
@@ -272,7 +266,6 @@ public machine requirements_same_with_rebind(
     used_scratch: @mutable [bool]
 ) -> bool
     requires actual_clauses.length <= used_scratch.length
-    terminates?
 {
     transition public_clauses.length != actual_clauses.length {
         true -> false,
