@@ -1356,3 +1356,43 @@ fn selecting_roots_preserves_backing_handles_and_moves_freshness() {
     assert_eq!(arena.iter().copied().collect::<Vec<_>>(), [2, 3]);
     assert_eq!(*arena.storage.get(second), 2);
 }
+
+#[test]
+fn span_handles_supports_double_ended_nth_back_and_packed_handle_hashing() {
+    let span = HandleSpan::<u32>::from_parts(Handle::from_parts(10, 4), 6);
+    let mut handles = span.handles();
+    assert_eq!(handles.len(), 6);
+    assert_eq!(handles.next(), Some(Handle::from_parts(10, 4)));
+    assert_eq!(handles.next_back(), Some(Handle::from_parts(15, 4)));
+    assert_eq!(handles.nth(1), Some(Handle::from_parts(12, 4)));
+    assert_eq!(handles.nth_back(1), Some(Handle::from_parts(13, 4)));
+    assert_eq!(handles.len(), 0);
+    assert_eq!(handles.next(), None);
+    assert_eq!(handles.next_back(), None);
+
+    let rev: Vec<_> = span.handles().rev().collect();
+    assert_eq!(
+        rev,
+        (10..16u32)
+            .rev()
+            .map(|idx| Handle::from_parts(idx, 4))
+            .collect::<Vec<_>>()
+    );
+
+    let mut overflow = span.handles();
+    assert_eq!(overflow.nth_back(6), None);
+    assert_eq!(overflow.len(), 0);
+    assert_eq!(overflow.next(), None);
+
+    let empty = crate::SpanHandles::<u32>::empty();
+    assert_eq!(empty.len(), 0);
+    assert_eq!(empty.rev().next(), None);
+
+    let mut map = crate::HandleKeyMap::default();
+    map.insert(Handle::<u32>::from_parts(10, 4), 100);
+    map.insert(Handle::<u32>::from_parts(10, 5), 200);
+    map.insert(Handle::<u32>::from_parts(11, 4), 300);
+    assert_eq!(map.get(&Handle::from_parts(10, 4)), Some(&100));
+    assert_eq!(map.get(&Handle::from_parts(10, 5)), Some(&200));
+    assert_eq!(map.get(&Handle::from_parts(11, 4)), Some(&300));
+}

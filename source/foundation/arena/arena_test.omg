@@ -109,6 +109,24 @@ public machine test_handles_and_spans(
     require_true(!|h|::span_join_adjacent(s1, s_gap).some);
     require_true(!|h|::span_join_adjacent(s1, s_gen).some);
 
+    // HandleSpan wire validation and double-ended SpanHandles iterator.
+    require_true(|h|::span_validate_record(|h|::span_empty()));
+    require_true(|h|::span_validate_record(joined.span));
+    require_true(!|h|::span_validate_record(|h|::span_from_parts(|h|::handle_invalid(), 1u32)));
+    require_true(!|h|::span_validate_record(|h|::span_from_parts(|h|::handle_from_parts(4294967295u32, 1u32), 2u32)));
+
+    let it0: |h|::SpanHandlesIter = |h|::span_handles_new(joined.span);
+    require_true(|h|::span_handles_remaining(it0) == 5u32);
+    let step1: |h|::SpanHandlesStep = |h|::span_handles_next(it0);
+    require_true(step1.some && step1.handle.arena_index == 10u32);
+    let step2: |h|::SpanHandlesStep = |h|::span_handles_next_back(step1.rest);
+    require_true(step2.some && step2.handle.arena_index == 14u32);
+    let step3: |h|::SpanHandlesStep = |h|::span_handles_nth(step2.rest, 1u32);
+    require_true(step3.some && step3.handle.arena_index == 12u32);
+    let step4: |h|::SpanHandlesStep = |h|::span_handles_nth_back(step3.rest, 0u32);
+    require_true(step4.some && step4.handle.arena_index == 13u32 && |h|::span_handles_remaining(step4.rest) == 0u32);
+    require_true(!|h|::span_handles_next(step4.rest).some && !|h|::span_handles_next_back(step4.rest).some);
+
     // Silence unused parameter in this test.
     |hs|::hset_reset(@mutable bufs.hset_a);
 }

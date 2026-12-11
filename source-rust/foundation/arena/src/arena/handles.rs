@@ -52,6 +52,11 @@ impl<T> Handle<T> {
     pub const fn is_valid(self) -> bool {
         self.arena_index != 0
     }
+
+    #[inline]
+    const fn packed(self) -> u64 {
+        (self.generation as u64) << 32 | (self.arena_index as u64)
+    }
 }
 
 impl<T> Clone for Handle<T> {
@@ -73,7 +78,7 @@ impl<T> Default for Handle<T> {
 impl<T> PartialEq for Handle<T> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.arena_index == other.arena_index && self.generation == other.generation
+        self.packed() == other.packed()
     }
 }
 
@@ -82,8 +87,7 @@ impl<T> Eq for Handle<T> {}
 impl<T> Hash for Handle<T> {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.arena_index.hash(state);
-        self.generation.hash(state);
+        state.write_u64(self.packed());
     }
 }
 
@@ -106,6 +110,7 @@ pub fn unique_handles_in_order<T>(handles: impl IntoIterator<Item = Handle<T>>) 
 }
 
 impl<T: 'static> record_storage::Record for Handle<T> {
+    #[inline]
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
@@ -113,6 +118,7 @@ impl<T: 'static> record_storage::Record for Handle<T> {
         output.write_var_u32(self.arena_index)?;
         output.write_var_u32(self.generation)
     }
+    #[inline]
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
@@ -242,10 +248,12 @@ impl<T> HandleSpan<T> {
         }
     }
 
+    #[inline]
     pub fn handles(self) -> SpanHandles<T> {
         SpanHandles {
             span: self,
             next_row_offset: 0,
+            end_row_offset: self.count,
         }
     }
 
@@ -290,6 +298,7 @@ impl<T> HandleSpan<T> {
 pub struct SpanHandles<T> {
     span: HandleSpan<T>,
     next_row_offset: u32,
+    end_row_offset: u32,
 }
 
 impl<T> SpanHandles<T> {
@@ -297,12 +306,13 @@ impl<T> SpanHandles<T> {
         Self {
             span: HandleSpan::empty(),
             next_row_offset: 0,
+            end_row_offset: 0,
         }
     }
 
     #[inline]
     fn remaining(&self) -> u32 {
-        self.span.count() - self.next_row_offset
+        self.end_row_offset - self.next_row_offset
     }
 }
 
@@ -319,11 +329,18 @@ impl<T> Iterator for SpanHandles<T> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next_row_offset >= self.span.count() {
+        if self.next_row_offset >= self.end_row_offset {
             return None;
         }
 
-        let handle = self.span.handle_at(self.next_row_offset);
+        let handle = Handle::from_parts(
+            self.span
+                .start
+                .arena_index()
+                .checked_add(self.next_row_offset)
+                .expect("handle span index overflow"),
+            self.span.start.generation(),
+        );
         self.next_row_offset += 1;
 
         Some(handle)
@@ -335,6 +352,7 @@ impl<T> Iterator for SpanHandles<T> {
         (remaining, Some(remaining))
     }
 
+    #[inline]
     fn nth(&mut self, skip_count: usize) -> Option<Self::Item> {
         match u32::try_from(skip_count) {
             Ok(skip) if skip < self.remaining() => {
@@ -342,7 +360,39 @@ impl<T> Iterator for SpanHandles<T> {
                 self.next()
             }
             _ => {
-                self.next_row_offset = self.span.count();
+                self.next_row_offset = self.end_row_offset;
+                None
+            }
+        }
+    }
+}
+
+impl<T> DoubleEndedIterator for SpanHandles<T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.next_row_offset >= self.end_row_offset {
+            return None;
+        }
+        self.end_row_offset -= 1;
+        Some(Handle::from_parts(
+            self.span
+                .start
+                .arena_index()
+                .checked_add(self.end_row_offset)
+                .expect("handle span index overflow"),
+            self.span.start.generation(),
+        ))
+    }
+
+    #[inline]
+    fn nth_back(&mut self, skip_count: usize) -> Option<Self::Item> {
+        match u32::try_from(skip_count) {
+            Ok(skip) if skip < self.remaining() => {
+                self.end_row_offset -= skip;
+                self.next_back()
+            }
+            _ => {
+                self.end_row_offset = self.next_row_offset;
                 None
             }
         }
@@ -398,6 +448,7 @@ impl<T> fmt::Debug for HandleSpan<T> {
 }
 
 impl<T: 'static> record_storage::Record for HandleSpan<T> {
+    #[inline]
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
@@ -405,6 +456,7 @@ impl<T: 'static> record_storage::Record for HandleSpan<T> {
         self.start.write(output)?;
         output.write_var_u32(self.count)
     }
+    #[inline]
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
