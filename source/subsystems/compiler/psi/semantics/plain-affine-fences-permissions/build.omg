@@ -1,0 +1,8 @@
+use plain_affine_fences_permissions_test.omg as pafptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "plain_affine_fences_permissions" };
+    _ = builder.tests.group::<|pafptest|::PlainAffineFencesPermissionsTests::run>();
+}

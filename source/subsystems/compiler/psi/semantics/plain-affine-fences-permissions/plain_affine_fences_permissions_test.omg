@@ -1,0 +1,255 @@
+use plain_affine_fences_permissions.omg as pafp;
+
+public trait PlainAffineFencesPermissionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_node(
+    shape_kind: u64,
+    multiplicity: u64,
+    is_copyable: bool,
+    owns_linear_claim: bool,
+    no_code_affine_cleanup: bool,
+    descriptor_cleanup: bool,
+    has_nominal_cleanup: bool,
+    child_slot: u64,
+    field_start: u64,
+    field_len: u64
+) -> |pafp|::TypePermNodeRow {
+    |pafp|::TypePermNodeRow {
+        shape_kind: shape_kind,
+        multiplicity: multiplicity,
+        is_copyable: is_copyable,
+        owns_linear_claim: owns_linear_claim,
+        no_code_affine_cleanup: no_code_affine_cleanup,
+        descriptor_cleanup: descriptor_cleanup,
+        has_nominal_cleanup: has_nominal_cleanup,
+        nominal_cleanup_valid: has_nominal_cleanup,
+        is_type_parameter: false,
+        fixed_array_literal_len: shape_kind == |pafp|::SHAPE_FIXED_ARRAY,
+        child_slot: child_slot,
+        field_start: field_start,
+        field_len: field_len
+    }
+}
+
+public machine test_call_fences_and_propagation()
+    satisfies PlainAffineFencesPermissionsTests::run
+    crashes? Trap
+{
+    // Boundary requirement precedence: Missing -> UnknownAccess; Callback > ServiceReach > Suspension > None.
+    require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
+        has_checked_and_envelope: false,
+        has_invocations_or_sync_entries: false,
+        has_service_reach: false,
+        may_suspend: false
+    }) == |pafp|::FENCE_UNKNOWN_ACCESS);
+    require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
+        has_checked_and_envelope: true,
+        has_invocations_or_sync_entries: true,
+        has_service_reach: true,
+        may_suspend: true
+    }) == |pafp|::FENCE_CALLBACK);
+    require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
+        has_checked_and_envelope: true,
+        has_invocations_or_sync_entries: false,
+        has_service_reach: true,
+        may_suspend: true
+    }) == |pafp|::FENCE_SERVICE_REACH);
+    require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
+        has_checked_and_envelope: true,
+        has_invocations_or_sync_entries: false,
+        has_service_reach: false,
+        may_suspend: true
+    }) == |pafp|::FENCE_SUSPENSION);
+    require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
+        has_checked_and_envelope: true,
+        has_invocations_or_sync_entries: false,
+        has_service_reach: false,
+        may_suspend: false
+    }) == |pafp|::FENCE_NONE);
+
+    // Bodyless machine: callable structural formal triggers Callback.
+    require_true(|pafp|::judge_bodyless_machine(|pafp|::BodylessContractRow {
+        synchronous_entries_open_or_nonempty: false,
+        has_callable_scalar_formal: false,
+        has_callable_structural_formal: true,
+        service_reach_open_or_nonempty: false,
+        suspension_open_or_may_suspend: false
+    }) == |pafp|::FENCE_CALLBACK);
+
+    // any_structural_formal_may_hold_callable:
+    // 0: plain scalar, 1: callable scalar, 2: Record{0}, 3: FixedArray[2], 4: Record{1}, 5: Opaque
+    let nodes: [|pafp|::TypePermNodeRow; 6] = [
+        make_node(|pafp|::SHAPE_PLAIN_SCALAR, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64),
+        make_node(|pafp|::SHAPE_CALLABLE_SCALAR, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 0u64),
+        make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 0u64, 1u64),
+        make_node(|pafp|::SHAPE_FIXED_ARRAY, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 2u64, 0u64, 0u64),
+        make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_UNRESTRICTED, true, false, true, true, false, 0u64, 1u64, 1u64),
+        make_node(|pafp|::SHAPE_OPAQUE_OR_PARAM, |pafp|::MULT_AFFINE, false, false, false, false, false, 0u64, 0u64, 0u64)
+    ];
+    let fields: [|pafp|::TypePermFieldRow; 2] = [
+        |pafp|::TypePermFieldRow {
+            is_erased: false,
+            is_callable_scalar: false,
+            has_structural_child: true,
+            child_slot: 0u64
+        },
+        |pafp|::TypePermFieldRow {
+            is_erased: false,
+            is_callable_scalar: false,
+            has_structural_child: true,
+            child_slot: 1u64
+        }
+    ];
+    mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pending: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let clean_formals: [u64; 1] = [3u64];
+    require_true(!|pafp|::any_structural_formal_may_hold_callable(
+        @nodes[..],
+        @fields[..],
+        @clean_formals[..],
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+    let callable_formals: [u64; 1] = [4u64];
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @nodes[..],
+        @fields[..],
+        @callable_formals[..],
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+    let opaque_formals: [u64; 1] = [5u64];
+    require_true(|pafp|::any_structural_formal_may_hold_callable(
+        @nodes[..],
+        @fields[..],
+        @opaque_formals[..],
+        @mutable visited[..],
+        @mutable pending[..],
+        32u64
+    ));
+
+    // Reverse call-graph propagation:
+    // 0 -> 1 -> 2 (local ServiceReach), 3 (local Callback) -> 2, 4 <-> 5 (clean cycle).
+    let local_fences: [u64; 6] = [
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_SERVICE_REACH,
+        |pafp|::FENCE_CALLBACK,
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_NONE
+    ];
+    let edges: [|pafp|::CallEdgeRow; 5] = [
+        |pafp|::CallEdgeRow { caller: 0u64, callee: 1u64 },
+        |pafp|::CallEdgeRow { caller: 1u64, callee: 2u64 },
+        |pafp|::CallEdgeRow { caller: 3u64, callee: 2u64 },
+        |pafp|::CallEdgeRow { caller: 4u64, callee: 5u64 },
+        |pafp|::CallEdgeRow { caller: 5u64, callee: 4u64 }
+    ];
+    mutable fences_out: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |pafp|::propagate_machine_fences(@local_fences[..], @edges[..], @mutable fences_out[..], @mutable pending[..], 32u64);
+    require_true(fences_out[0u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[1u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[2u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[3u64] == |pafp|::FENCE_CALLBACK);
+    require_true(fences_out[4u64] == |pafp|::FENCE_NONE);
+    require_true(fences_out[5u64] == |pafp|::FENCE_NONE);
+}
+
+public machine test_permissions_and_disposition()
+    satisfies PlainAffineFencesPermissionsTests::run
+    crashes? Trap
+{
+    require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_SHARED_BORROW) == |pafp|::MULT_UNRESTRICTED);
+    require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_OWNED) == |pafp|::MULT_LINEAR);
+    require_true(|pafp|::required_parameter_is_affine(true, |pafp|::ACCESS_OWNED, |pafp|::MULT_AFFINE, true, |pafp|::SHAPE_SHARED_REF));
+    require_true(!|pafp|::required_parameter_is_affine(true, |pafp|::ACCESS_OWNED, |pafp|::MULT_AFFINE, true, |pafp|::SHAPE_MUT_REF_OR_VIEW));
+
+    // Valid hierarchy:
+    // 0: affine nominal-cleanup resource (not copyable, no_code=false, desc=true, nominal=true) -> disposable!
+    // 1: affine wrapper Record{0} (not copyable, no_code=false, desc=true, nominal=false) -> disposable via nontrivial child 0!
+    // 2: linear resource -> NOT disposable
+    // 3: affine wrapper Record{0, erased} -> NOT disposable (erased field blocks composite disposition)
+    // 4: copyable record falsely claiming copyable over affine child 0 -> invalid type permissions!
+    let valid_nodes: [|pafp|::TypePermNodeRow; 4] = [
+        make_node(|pafp|::SHAPE_PLAIN_SCALAR, |pafp|::MULT_AFFINE, false, false, false, true, true, 0u64, 0u64, 0u64),
+        make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_AFFINE, false, false, false, true, false, 0u64, 0u64, 1u64),
+        make_node(|pafp|::SHAPE_PLAIN_SCALAR, |pafp|::MULT_LINEAR, false, false, false, true, false, 0u64, 0u64, 0u64),
+        make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_AFFINE, false, false, false, true, false, 0u64, 1u64, 2u64)
+    ];
+    let valid_fields: [|pafp|::TypePermFieldRow; 3] = [
+        |pafp|::TypePermFieldRow {
+            is_erased: false,
+            is_callable_scalar: false,
+            has_structural_child: true,
+            child_slot: 0u64
+        },
+        |pafp|::TypePermFieldRow {
+            is_erased: false,
+            is_callable_scalar: false,
+            has_structural_child: true,
+            child_slot: 0u64
+        },
+        |pafp|::TypePermFieldRow {
+            is_erased: true,
+            is_callable_scalar: false,
+            has_structural_child: false,
+            child_slot: 0u64
+        }
+    ];
+    require_true(|pafp|::validate_type_permissions(@valid_nodes[..], @valid_fields[..]));
+
+    mutable disp: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    require_true(|pafp|::evaluate_node_disposition(@valid_nodes[..], @valid_fields[..], @disp[..], 0u64));
+    disp[0u64] = 2u64;
+    require_true(|pafp|::evaluate_node_disposition(@valid_nodes[..], @valid_fields[..], @disp[..], 1u64));
+    require_true(!|pafp|::evaluate_node_disposition(@valid_nodes[..], @valid_fields[..], @disp[..], 2u64));
+    require_true(!|pafp|::evaluate_node_disposition(@valid_nodes[..], @valid_fields[..], @disp[..], 3u64));
+
+    // Invalid hierarchy: copyable parent wrapping non-copyable child 0.
+    let bad_nodes: [|pafp|::TypePermNodeRow; 2] = [
+        valid_nodes[0u64],
+        make_node(|pafp|::SHAPE_RECORD_SUM_MIXED, |pafp|::MULT_UNRESTRICTED, true, false, false, true, false, 0u64, 0u64, 1u64)
+    ];
+    require_true(!|pafp|::validate_type_permissions(@bad_nodes[..], @valid_fields[..]));
+}
