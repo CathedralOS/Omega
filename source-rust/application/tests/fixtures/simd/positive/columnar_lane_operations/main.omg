@@ -1,0 +1,146 @@
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x8.omg as u32x8;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/i32x8.omg as i32x8;
+
+public machine main() crashes? Trap {
+    let source: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
+    let floating_source: [f32; 5] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32];
+    let indices: |simd|::Lanes<u32, 8> =
+        |u32x8|::load(@[3u32, 0u32, 5u32, 4u32, 0xFFFFFFFFu32, 1u32, 3u32, 0x80000000u32]);
+    let gathered: |simd|::Lanes<u32, 8> = |u32x8|::gather(@source[..], @indices);
+    let floating: |simd|::Lanes<f32, 8> = |f32x8|::gather(@floating_source[..], @indices);
+    let empty: |simd|::Lanes<u32, 8> = |u32x8|::gather(@source[0u64..0u64], @indices);
+    let input: |simd|::Lanes<i32, 8> = |i32x8|::load(@[-1i32, 22i32, -33i32, 44i32, -55i32, 66i32, -77i32, 88i32]);
+    let packed: |simd|::Lanes<i32, 8> = |i32x8|::load(@[101i32, 102i32, 103i32, 104i32, 105i32, 106i32, 107i32, 108i32]);
+    transition gathered_lanes_match(@gathered, @floating, @empty)
+        && check_empty_mask(@input, @packed)
+        && check_full_mask(@input, @packed)
+        && check_even_mask(@input, @packed)
+        && check_odd_mask(@input, @packed)
+        && check_sparse_mask(@input, @packed)
+        && check_high_mask(@input, @packed) {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine gathered_lanes_match(
+    gathered: @|simd|::Lanes<u32, 8>,
+    floating: @|simd|::Lanes<f32, 8>,
+    empty: @|simd|::Lanes<u32, 8>
+) -> bool {
+    gathered.values[0] == 40u32
+    && gathered.values[1] == 10u32
+    && gathered.values[2] == 0u32
+    && gathered.values[3] == 50u32
+    && gathered.values[4] == 0u32
+    && gathered.values[5] == 20u32
+    && gathered.values[6] == 40u32
+    && gathered.values[7] == 0u32
+    && floating.values[0] == 4.0f32
+    && floating.values[1] == 1.0f32
+    && floating.values[2] == 0.0f32
+    && floating.values[3] == 5.0f32
+    && floating.values[4] == 0.0f32
+    && floating.values[5] == 2.0f32
+    && floating.values[6] == 4.0f32
+    && floating.values[7] == 0.0f32
+    && empty.values[0] == 0u32
+    && empty.values[1] == 0u32
+    && empty.values[2] == 0u32
+    && empty.values[3] == 0u32
+    && empty.values[4] == 0u32
+    && empty.values[5] == 0u32
+    && empty.values[6] == 0u32
+    && empty.values[7] == 0u32
+}
+
+machine check_mask(
+    input: @|simd|::Lanes<i32, 8>,
+    packed: @|simd|::Lanes<i32, 8>,
+    lane_mask: u8,
+    expected_compressed: @[i32; 8],
+    expected_expanded: @[i32; 8]
+) -> bool {
+    let compressed: |simd|::Lanes<i32, 8> = |i32x8|::compress_by_mask(input, lane_mask);
+    let expanded: |simd|::Lanes<i32, 8> = |i32x8|::expand_by_mask(packed, lane_mask);
+    compressed.values[0] == expected_compressed[0]
+    && compressed.values[1] == expected_compressed[1]
+    && compressed.values[2] == expected_compressed[2]
+    && compressed.values[3] == expected_compressed[3]
+    && compressed.values[4] == expected_compressed[4]
+    && compressed.values[5] == expected_compressed[5]
+    && compressed.values[6] == expected_compressed[6]
+    && compressed.values[7] == expected_compressed[7]
+    && expanded.values[0] == expected_expanded[0]
+    && expanded.values[1] == expected_expanded[1]
+    && expanded.values[2] == expected_expanded[2]
+    && expanded.values[3] == expected_expanded[3]
+    && expanded.values[4] == expected_expanded[4]
+    && expanded.values[5] == expected_expanded[5]
+    && expanded.values[6] == expected_expanded[6]
+    && expanded.values[7] == expected_expanded[7]
+}
+
+machine check_empty_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0x00u8,
+        @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32],
+        @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    )
+}
+
+machine check_full_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0xffu8,
+        @[-1i32, 22i32, -33i32, 44i32, -55i32, 66i32, -77i32, 88i32],
+        @[101i32, 102i32, 103i32, 104i32, 105i32, 106i32, 107i32, 108i32]
+    )
+}
+
+machine check_even_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0x55u8,
+        @[-1i32, -33i32, -55i32, -77i32, 0i32, 0i32, 0i32, 0i32],
+        @[101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32, 0i32]
+    )
+}
+
+machine check_odd_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0xaau8,
+        @[22i32, 44i32, 66i32, 88i32, 0i32, 0i32, 0i32, 0i32],
+        @[0i32, 101i32, 0i32, 102i32, 0i32, 103i32, 0i32, 104i32]
+    )
+}
+
+machine check_sparse_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0x81u8,
+        @[-1i32, 88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32],
+        @[101i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 102i32]
+    )
+}
+
+machine check_high_mask(input: @|simd|::Lanes<i32, 8>, packed: @|simd|::Lanes<i32, 8>) -> bool {
+    check_mask(
+        input,
+        packed,
+        0x80u8,
+        @[88i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32],
+        @[0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 101i32]
+    )
+}

@@ -8492,3 +8492,9 @@ public machine main() crashes? Trap terminates? {
         }
     }
 }
+
+#[test]
+fn columnar_lane_operations_agree_in_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/columnar_lane_operations/main.omg");
+    assert_silent_return_under_each_selection(source);
+}

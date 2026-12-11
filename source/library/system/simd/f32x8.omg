@@ -405,3 +405,29 @@ public machine to_f16x8(
     asm { vcvtps2ph_f32x8 values, input.values }
     |simd|::Lanes { values: values }
 }
+
+// Gather eight lanes, returning zero wherever an unsigned index is out of bounds.
+public machine gather(
+    source: @[f32],
+    indices: @|simd|::Lanes<u32, 8>
+) -> |simd|::Lanes<f32, 8> {
+    |simd|::Lanes {
+        values: [
+            gather_lane(source, indices.values[0] as u64),
+            gather_lane(source, indices.values[1] as u64),
+            gather_lane(source, indices.values[2] as u64),
+            gather_lane(source, indices.values[3] as u64),
+            gather_lane(source, indices.values[4] as u64),
+            gather_lane(source, indices.values[5] as u64),
+            gather_lane(source, indices.values[6] as u64),
+            gather_lane(source, indices.values[7] as u64)
+        ]
+    }
+}
+
+machine gather_lane(source: @[f32], index: u64) -> f32 {
+    transition index < source.length {
+        true -> (source[index]),
+        false -> (0.0f32)
+    }
+}
