@@ -167,6 +167,9 @@ fn service_row(
     row: &[ServiceId],
     parents: bool,
 ) -> Checked<()> {
+    if row.is_empty() {
+        return Ok(());
+    }
     let site = site.into();
     if row.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(fault(
@@ -174,12 +177,17 @@ fn service_row(
             "published service row is not strictly increasing",
         ));
     }
-    for service in row {
-        let declaration = module
-            .interfaces
-            .services
-            .iter()
-            .find(|declaration| declaration.id == *service)
+    let declared_services = &module.interfaces.services;
+    for &service in row {
+        let declaration = usize::try_from(service.get() - 1)
+            .ok()
+            .and_then(|slot| declared_services.get(slot))
+            .filter(|declaration| declaration.id == service)
+            .or_else(|| {
+                declared_services
+                    .iter()
+                    .find(|declaration| declaration.id == service)
+            })
             .ok_or_else(|| fault(site, "published row names an undeclared service"))?;
         if parents
             && declaration
