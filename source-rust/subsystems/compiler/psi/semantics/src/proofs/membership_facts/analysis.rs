@@ -1075,17 +1075,21 @@ pub(super) fn analyze_observations(
             if let Some(writes) = writes.as_deref() {
                 after.invalidate(writes);
             } else {
-                // Only a direct call to a checked Omega machine can rely on
-                // typed-memory isolation to preserve unexposed local value
-                // images; an opaque provider boundary call with external reach
-                // must invalidate private grants, matching `payload/history/replay_cut.rs`.
+                // A checked machine or closed provider preserves facts whose
+                // dependencies are entirely inline images of unexposed homes.
                 let private_call = graph.private_storage.typed_memory
                     && graph.private_storage.no_native_write_reach
                     && graph.direct_call(position).is_some_and(|call| {
-                        matches!(
-                            call.target,
-                            crate::descriptor_results::DescriptorInvocationTarget::Machine(_)
-                        )
+                        use crate::descriptor_results::DescriptorInvocationTarget;
+                        match call.target {
+                            DescriptorInvocationTarget::Machine(_) => true,
+                            DescriptorInvocationTarget::Provider { .. } => graph
+                                .private_storage
+                                .closed_provider_calls
+                                .binary_search(&position)
+                                .is_ok(),
+                            _ => false,
+                        }
                     });
                 after.invalidate_unknown_writes(|location| {
                     private_call && graph.is_unexposed_local_image_indexed(type_index, location)

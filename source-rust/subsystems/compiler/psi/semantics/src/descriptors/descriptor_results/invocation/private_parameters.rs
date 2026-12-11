@@ -21,6 +21,8 @@ pub struct PrivateStorage {
     observations: Vec<DescriptorPosition>,
     roots: Vec<PlaceId>,
     pub(crate) read_only_boundary_calls: Vec<DescriptorPosition>,
+    /// Synchronous provider calls with a fixed empty service contract.
+    pub(crate) closed_provider_calls: Vec<DescriptorPosition>,
     pub(crate) unexposed_locals: Vec<PlaceId>,
     pub(crate) case_tags: Vec<DescriptorLocation>,
     pub(crate) typed_memory: bool,
@@ -74,7 +76,7 @@ pub(super) fn across_closed_observations(
     machine: &TerminalMachine,
 ) -> PrivateStorage {
     let mut observations = Vec::new();
-    let mut read_only_boundary_calls = Vec::new();
+    let mut private_storage = PrivateStorage::default();
     for block in &machine.blocks {
         for (index, operation) in block.operations.iter().enumerate() {
             let OperationKind::BoundaryCall {
@@ -90,15 +92,26 @@ pub(super) fn across_closed_observations(
             let Some(contract) = module.boundary_machine(*boundary) else {
                 continue;
             };
-            let non_escaping_header = contract.published_service_ceiling.is_empty()
-                && contract.fixed_service_reach.is_empty()
-                && contract.published_synchronous_entries.is_empty()
-                && contract.attachment.is_none()
-                && contract.reference_outputs.is_empty()
-                && contract.declaration.as_ref().is_some_and(|decl| {
-                    !decl.source.published_may_suspend && !decl.source.published_may_block
-                });
-            if non_escaping_header
+            let Ok(index) = u32::try_from(index) else {
+                continue;
+            };
+            let position = (block.id, index);
+            let Some(declaration) = contract.declaration.as_ref() else {
+                continue;
+            };
+            if declaration.source.published_may_suspend
+                || declaration.source.published_may_block
+                || !super::boundary_calls::has_closed_service_reach(contract)
+            {
+                continue;
+            }
+            if declaration.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                && !contract.service_reach_is_installation_bound
+            {
+                private_storage.closed_provider_calls.push(position);
+            }
+            let no_reference_outputs = contract.reference_outputs.is_empty();
+            if no_reference_outputs
                 && structural_arguments.iter().all(|arg| {
                     !matches!(
                         arg.access,
@@ -111,15 +124,14 @@ pub(super) fn across_closed_observations(
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
                     )
                 })
-                && let Ok(index) = u32::try_from(index)
             {
-                read_only_boundary_calls.push((block.id, index));
+                private_storage.read_only_boundary_calls.push(position);
             }
             if arguments.is_empty()
                 && structural_arguments.is_empty()
                 && completion_receipts.is_empty()
                 && contract.parameter_order.is_empty()
-                && non_escaping_header
+                && no_reference_outputs
                 && contract.content_guarantees.is_empty()
                 && contract.program_local_root_introductions.is_empty()
                 && contract.result_reference_regions.is_empty()
@@ -128,21 +140,17 @@ pub(super) fn across_closed_observations(
                     terminal_psi::BoundaryMachineResult::Unit
                         | terminal_psi::BoundaryMachineResult::Scalar(_)
                 )
-                && let Ok(index) = u32::try_from(index)
             {
-                observations.push((block.id, index));
+                observations.push(position);
             }
         }
     }
-    if read_only_boundary_calls.len() > 1 {
-        read_only_boundary_calls.sort_unstable();
-        read_only_boundary_calls.dedup();
-    }
+    private_storage.read_only_boundary_calls.sort_unstable();
+    private_storage.read_only_boundary_calls.dedup();
+    private_storage.closed_provider_calls.sort_unstable();
+    private_storage.closed_provider_calls.dedup();
     if observations.is_empty() {
-        return PrivateStorage {
-            read_only_boundary_calls,
-            ..PrivateStorage::default()
-        };
+        return private_storage;
     }
     let mut candidates: Vec<_> = machine
         .structural_parameters
@@ -166,10 +174,7 @@ pub(super) fn across_closed_observations(
         })
         .collect();
     if candidates.is_empty() {
-        return PrivateStorage {
-            read_only_boundary_calls,
-            ..PrivateStorage::default()
-        };
+        return private_storage;
     }
     if candidates.len() > 1 {
         candidates.sort_unstable();
@@ -209,12 +214,9 @@ pub(super) fn across_closed_observations(
         }
     }
     if remaining_private == 0 {
-        return PrivateStorage {
-            read_only_boundary_calls,
-            ..PrivateStorage::default()
-        };
+        return private_storage;
     }
-    let roots: Vec<_> = candidates
+    private_storage.roots = candidates
         .into_iter()
         .filter_map(|(place, private)| private.then_some(place))
         .collect();
@@ -222,16 +224,8 @@ pub(super) fn across_closed_observations(
         observations.sort_unstable();
         observations.dedup();
     }
-    PrivateStorage {
-        observations,
-        roots,
-        read_only_boundary_calls,
-        unexposed_locals: Vec::new(),
-        case_tags: Vec::new(),
-        typed_memory: false,
-        no_native_write_reach: false,
-        call_restorations: std::collections::BTreeMap::new(),
-    }
+    private_storage.observations = observations;
+    private_storage
 }
 
 /// A caller's local home or inline tag stays private until an operation
