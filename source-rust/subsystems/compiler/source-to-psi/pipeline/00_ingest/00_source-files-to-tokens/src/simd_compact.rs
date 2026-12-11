@@ -293,9 +293,9 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
         return Err(err);
     }
 
-    let mut out = Vec::with_capacity(count);
+    let mut token_streams = Vec::with_capacity(source_count);
     for worker_result in results_by_worker {
-        out.extend(worker_result.expect("checked no worker errors"));
+        token_streams.extend(worker_result.expect("checked no worker errors"));
     }
-    Ok(out)
+    Ok(token_streams)
 }
