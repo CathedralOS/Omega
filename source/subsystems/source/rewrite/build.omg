@@ -1,0 +1,8 @@
+use rewrite_test.omg as test_suite;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_rewrite" };
+    _ = builder.tests.group::<|test_suite|::RewriteTests::run, |test_suite|::with_rewrite_workspace>();
+}

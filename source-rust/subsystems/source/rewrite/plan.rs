@@ -78,7 +78,8 @@ pub fn plan_file_edits(
         })
         .collect();
 
-    let mut edits = Vec::new();
+    let line_starts = compute_line_starts(source);
+    let mut edits = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         match &candidate.target {
             RewriteTarget::CallMarker {
@@ -93,10 +94,14 @@ pub fn plan_file_edits(
                     *strip_suspend,
                     *strip_block,
                 )?;
-                for del_span in spans {
-                    let (line, column) = source_line_and_column(source, del_span.start);
+                for deletion_span in spans {
+                    let (line, column) = source_line_and_column_from_starts(
+                        &line_starts,
+                        source.len(),
+                        deletion_span.start,
+                    );
                     edits.push(PlannedEdit {
-                        span: del_span,
+                        span: deletion_span,
                         replacement: String::new(),
                         rule: candidate.rule,
                         description: candidate.description.clone(),
@@ -107,10 +112,11 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineTerminatesOptOut { machine_span } => {
                 let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
-                let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = source_line_and_column(source, raw_span.start);
+                let deletion_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) =
+                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
                 edits.push(PlannedEdit {
-                    span: del_span,
+                    span: deletion_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -120,10 +126,11 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
-                let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = source_line_and_column(source, raw_span.start);
+                let deletion_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) =
+                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
                 edits.push(PlannedEdit {
-                    span: del_span,
+                    span: deletion_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -133,10 +140,11 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineBlocksOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
-                let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = source_line_and_column(source, raw_span.start);
+                let deletion_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) =
+                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
                 edits.push(PlannedEdit {
-                    span: del_span,
+                    span: deletion_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -146,10 +154,11 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineCrashesOptOut { keyword_span } => {
                 let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
-                let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = source_line_and_column(source, raw_span.start);
+                let deletion_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) =
+                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
                 edits.push(PlannedEdit {
-                    span: del_span,
+                    span: deletion_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -159,10 +168,11 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineInvokesClause { clause_span } => {
                 let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
-                let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = source_line_and_column(source, raw_span.start);
+                let deletion_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) =
+                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
                 edits.push(PlannedEdit {
-                    span: del_span,
+                    span: deletion_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -176,7 +186,9 @@ pub fn plan_file_edits(
     // Deduplicate identical byte edits (e.g. if multiple analysis views reported
     // the exact same span) and reject any partial overlap.
     edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
-    edits.dedup_by(|a, b| a.span == b.span && a.replacement == b.replacement);
+    edits.dedup_by(|left_edit, right_edit| {
+        left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
+    });
     for pair in edits.windows(2) {
         if pair[0].span.end > pair[1].span.start {
             return Err(format!(
@@ -188,32 +200,69 @@ pub fn plan_file_edits(
     Ok(edits)
 }
 
-/// Apply validated non-overlapping edits to `source`, returning the edited text.
+/// Apply validated sorted non-overlapping edits to `source` in a single O(N) forward pass.
 pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String> {
-    let mut rewritten_source = source.to_owned();
-    for edit in edits.iter().rev() {
-        if edit.span.end > rewritten_source.len() || edit.span.start > edit.span.end {
+    if edits.is_empty() {
+        return Ok(source.to_owned());
+    }
+    let mut output_length = source.len();
+    let mut previous_end = 0usize;
+    for edit in edits {
+        if edit.span.end > source.len() || edit.span.start > edit.span.end {
             return Err(format!(
                 "rewrite edit span {}..{} is out of bounds for source length {}",
                 edit.span.start,
                 edit.span.end,
-                rewritten_source.len()
+                source.len()
             ));
         }
-        rewritten_source.replace_range(edit.span.start..edit.span.end, &edit.replacement);
+        if edit.span.start < previous_end {
+            return Err(format!(
+                "rewrite edit span {}..{} overlaps or precedes prior end {previous_end}",
+                edit.span.start, edit.span.end
+            ));
+        }
+        if !source.is_char_boundary(edit.span.start) || !source.is_char_boundary(edit.span.end) {
+            return Err(format!(
+                "rewrite edit span {}..{} is not on a UTF-8 character boundary",
+                edit.span.start, edit.span.end
+            ));
+        }
+        output_length = output_length - (edit.span.end - edit.span.start) + edit.replacement.len();
+        previous_end = edit.span.end;
     }
+
+    let mut rewritten_source = String::with_capacity(output_length);
+    let mut source_cursor = 0usize;
+    for edit in edits {
+        rewritten_source.push_str(&source[source_cursor..edit.span.start]);
+        rewritten_source.push_str(&edit.replacement);
+        source_cursor = edit.span.end;
+    }
+    rewritten_source.push_str(&source[source_cursor..]);
     Ok(rewritten_source)
 }
 
-fn source_line_and_column(source: &str, byte_offset: usize) -> (usize, usize) {
-    let offset = byte_offset.min(source.len());
-    let prefix = &source.as_bytes()[..offset];
-    let line = 1 + prefix.iter().filter(|&&byte| byte == b'\n').count();
-    let column = 1 + prefix
-        .rsplit(|&byte| byte == b'\n')
-        .next()
-        .map_or(0, <[u8]>::len);
-    (line, column)
+fn compute_line_starts(source: &str) -> Vec<usize> {
+    let mut line_starts = vec![0usize];
+    for (byte_index, &byte_value) in source.as_bytes().iter().enumerate() {
+        if byte_value == b'\n' {
+            line_starts.push(byte_index + 1);
+        }
+    }
+    line_starts
+}
+
+fn source_line_and_column_from_starts(
+    line_starts: &[usize],
+    source_length: usize,
+    byte_offset: usize,
+) -> (usize, usize) {
+    let clamped_offset = byte_offset.min(source_length);
+    let line_number = line_starts.partition_point(|&line_start| line_start <= clamped_offset);
+    let line_start = line_starts[line_number.saturating_sub(1)];
+    let column_number = 1 + (clamped_offset - line_start);
+    (line_number.max(1), column_number)
 }
 
 fn is_ident(tok: CodeTok<'_>, name: &str) -> bool {
@@ -397,8 +446,9 @@ fn resolve_keyword_question(
     keyword: &str,
 ) -> Result<Span, String> {
     let keyword_index = tokens
-        .iter()
-        .position(|token| token.span.start == keyword_span.start && is_ident(*token, keyword))
+        .binary_search_by_key(&keyword_span.start, |token| token.span.start)
+        .ok()
+        .filter(|&token_index| is_ident(tokens[token_index], keyword))
         .ok_or_else(|| {
             format!(
                 "cannot locate `{keyword}?` keyword at bytes {}..{}",
@@ -422,8 +472,9 @@ fn resolve_keyword_question(
 /// Resolve `crashes? <Cause> [route guards...]` anchored at `keyword_span`.
 fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result<Span, String> {
     let crashes_keyword_index = tokens
-        .iter()
-        .position(|token| token.span.start == keyword_span.start && is_ident(*token, "crashes"))
+        .binary_search_by_key(&keyword_span.start, |token| token.span.start)
+        .ok()
+        .filter(|&token_index| is_ident(tokens[token_index], "crashes"))
         .ok_or_else(|| {
             format!(
                 "cannot locate `crashes?` keyword at bytes {}..{}",

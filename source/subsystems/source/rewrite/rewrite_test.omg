@@ -1,0 +1,342 @@
+/*
+Source/rewrite/rewrite_test.omg:
+Positive and negative twin tests for `source/subsystems/source/rewrite/`
+(`rules.omg`, `tokens.omg`, and `plan.omg`), validated under both Psi interpreter and native.
+*/
+
+use plan.omg;
+use rules.omg;
+use tokens.omg as tok;
+
+public data RewriteTestWorkspace {
+    stream: |tok|::CodeTokenTable;
+    edits: |plan|::PlannedEditTable;
+    output: [u8; 512];
+}
+
+public trait RewriteTests {
+    machine run(
+        workspace: @mutable RewriteTestWorkspace
+    )
+        crashes? Trap;
+}
+
+public data RewriteTestFn = machine(workspace: @mutable RewriteTestWorkspace) crashes? Trap;
+
+public machine with_rewrite_workspace<const Test: RewriteTestFn>()
+    crashes? Trap
+{
+    mutable workspace: RewriteTestWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok()
+        reaches none
+    {
+    }
+
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine clamp_token_count(
+    count: u64
+) -> u64
+    ensures result <= |tok|::MAX_CODE_TOKENS
+    reaches none
+{
+    match count <= |tok|::MAX_CODE_TOKENS {
+        true -> count,
+        false -> |tok|::MAX_CODE_TOKENS
+    }
+}
+
+machine make_test_span(
+    start: u64,
+    length: u64
+) -> |plan|::ByteSpan
+    reaches none
+{
+    let end_offset: u64 = match start <= 1000000u64 && length <= 1000000u64 {
+        true -> start + length,
+        false -> start
+    };
+    |plan|::ByteSpan { start: start, end: end_offset }
+}
+
+machine slice_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    transition left.length != right.length {
+        true -> false,
+        _ -> compare_at(left, right, 0u64)
+    }
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        reaches none
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            true -> {
+                transition left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> compare_at(left, right, byte_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine find_substring(
+    haystack: @[u8],
+    needle: @[u8]
+) -> u64
+    ensures result <= haystack.length
+    reaches none
+{
+    transition needle.length == 0u64 {
+        true -> 0u64,
+        _ -> scan_at(haystack, needle, 0u64)
+    }
+
+    machine scan_at(
+        haystack: @[u8],
+        needle: @[u8],
+        start_index: u64
+    ) -> u64
+        requires needle.length > 0u64 && start_index <= haystack.length
+        ensures result <= haystack.length
+        reaches none
+        terminates by haystack.length - start_index
+    {
+        transition start_index < haystack.length && needle.length <= haystack.length - start_index {
+            false -> haystack.length,
+            true -> {
+                let end_index: u64 = start_index + needle.length;
+                transition slice_bytes_equal(@haystack[start_index..end_index], needle) {
+                    true -> start_index,
+                    _ -> scan_at(haystack, needle, start_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_rewrite_rule_name_lookup(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let name_call: [u8; 22] = "redundant-call-markers";
+    let name_term: [u8; 20] = "redundant-terminates";
+    let name_eff: [u8; 24] = "redundant-effect-clauses";
+    let name_inv: [u8; 17] = "redundant-invokes";
+    let name_bad: [u8; 7] = "unknown";
+
+    require_true(|rules|::rewrite_rule_from_name(@name_call[..]) == |rules|::RULE_REDUNDANT_CALL_MARKERS);
+    require_true(|rules|::rewrite_rule_from_name(@name_term[..]) == |rules|::RULE_REDUNDANT_TERMINATES);
+    require_true(|rules|::rewrite_rule_from_name(@name_eff[..]) == |rules|::RULE_REDUNDANT_EFFECT_CLAUSES);
+    require_true(|rules|::rewrite_rule_from_name(@name_inv[..]) == |rules|::RULE_REDUNDANT_INVOKES);
+    require_true(|rules|::rewrite_rule_from_name(@name_bad[..]) == |rules|::RULE_UNKNOWN);
+    require_true(|rules|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
+    require_true(!|rules|::rewrite_rule_is_valid(|rules|::RULE_UNKNOWN));
+    require_true(workspace.edits.edit_count == 0u64);
+}
+
+public machine test_rewrite_terminates_multiline_and_inline_with_comments(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    // 1. Multiline standalone `terminates?` line deleted completely.
+    let multiline: [u8; 32] = "machine f()\n    terminates?\n{\n}\n";
+    let expected_multiline: [u8; 16] = "machine f()\n{\n}\n";
+    require_true(|tok|::scan_code_tokens(@multiline[..], @mutable workspace.stream));
+    let token_count_1: u64 = clamp_token_count(workspace.stream.token_count);
+    let candidate_1: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_TERMINATES, target_kind: |plan|::TARGET_MACHINE_TERMINATES, anchor: |plan|::ByteSpan { start: 8u64, end: 9u64 }, strip_suspend: false, strip_block: false }];
+    require_true(|plan|::plan_file_edits(@multiline[..], @workspace.stream.tokens[0u64..token_count_1], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 1u64);
+    require_true(workspace.edits.edits[0u64].line == 2u64);
+    require_true(workspace.edits.edits[0u64].column == 5u64);
+    let applied_1: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@multiline[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_1.status == |plan|::PLAN_OK);
+    require_true(applied_1.written_length == 16u64);
+    require_true(slice_bytes_equal(@workspace.output[0u64..16u64], @expected_multiline[..]));
+
+    // 2. Inline `terminates?` with trailing comment preserves the comment.
+    let inline_src: [u8; 36] = "machine f() terminates? // keep\n{\n}\n";
+    let expected_inline: [u8; 24] = "machine f() // keep\n{\n}\n";
+    require_true(|tok|::scan_code_tokens(@inline_src[..], @mutable workspace.stream));
+    let token_count_2: u64 = clamp_token_count(workspace.stream.token_count);
+    require_true(|plan|::plan_file_edits(@inline_src[..], @workspace.stream.tokens[0u64..token_count_2], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let applied_2: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@inline_src[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_2.status == |plan|::PLAN_OK);
+    require_true(applied_2.written_length == 24u64);
+    require_true(slice_bytes_equal(@workspace.output[0u64..24u64], @expected_inline[..]));
+
+    // 3. Negative twin: machine without `terminates?` refused.
+    let missing_term: [u8; 16] = "machine f()\n{\n}\n";
+    require_true(|tok|::scan_code_tokens(@missing_term[..], @mutable workspace.stream));
+    let token_count_3: u64 = clamp_token_count(workspace.stream.token_count);
+    require_true(|plan|::plan_file_edits(@missing_term[..], @workspace.stream.tokens[0u64..token_count_3], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_ERR_TERMINATES_NOT_FOUND);
+}
+
+public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let source: [u8; 80] = "machine f()\n    suspends?\n    blocks?\n    crashes? Trap\n    invokes on_ev\n{\n}\n  ";
+    let expected: [u8; 18] = "machine f()\n{\n}\n  ";
+    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
+    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+
+    let kw_suspends: [u8; 8] = "suspends";
+    let kw_blocks: [u8; 6] = "blocks";
+    let kw_crashes: [u8; 7] = "crashes";
+    let kw_handler: [u8; 5] = "on_ev";
+    let suspends_pos: u64 = find_substring(@source[..], @kw_suspends[..]);
+    let blocks_pos: u64 = find_substring(@source[..], @kw_blocks[..]);
+    let crashes_pos: u64 = find_substring(@source[..], @kw_crashes[..]);
+    let handler_pos: u64 = find_substring(@source[..], @kw_handler[..]);
+
+    let candidates: [|plan|::RewriteCandidateRow; 4] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(suspends_pos, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(blocks_pos, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_CRASHES,
+            anchor: make_test_span(crashes_pos, 7u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_INVOKES,
+            target_kind: |plan|::TARGET_MACHINE_INVOKES,
+            anchor: make_test_span(handler_pos, 5u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 4u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied.status == |plan|::PLAN_OK);
+    require_true(applied.written_length == 18u64);
+    require_true(slice_bytes_equal(@workspace.output[0u64..18u64], @expected[..]));
+
+    // Negative twins: guaranteed `suspends` / `crashes Trap` (missing `?`) refused.
+    let guaranteed: [u8; 42] = "machine g()\n    suspends\n    crashes T\n{\n}";
+    require_true(|tok|::scan_code_tokens(@guaranteed[..], @mutable workspace.stream));
+    let guaranteed_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let g_susp: u64 = find_substring(@guaranteed[..], @kw_suspends[..]);
+    let g_crash: u64 = find_substring(@guaranteed[..], @kw_crashes[..]);
+    let bad_susp: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_SUSPENDS, anchor: make_test_span(g_susp, 8u64), strip_suspend: false, strip_block: false }];
+    let bad_crash: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(g_crash, 7u64), strip_suspend: false, strip_block: false }];
+    require_true(|plan|::plan_file_edits(@guaranteed[..], @workspace.stream.tokens[0u64..guaranteed_count], @bad_susp[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+    require_true(|plan|::plan_file_edits(@guaranteed[..], @workspace.stream.tokens[0u64..guaranteed_count], @bad_crash[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+}
+
+public machine test_rewrite_call_markers_dedup_and_refusals(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let source: [u8; 40] = "machine f() { suspends? blocks foo(); }\n";
+    let expected: [u8; 30] = "machine f() { blocks foo(); }\n";
+    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
+    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+
+    let kw_foo: [u8; 3] = "foo";
+    let foo_pos: u64 = find_substring(@source[..], @kw_foo[..]);
+
+    // 1. Backward scan from callee `foo()` strips only `suspends? `, keeps `blocks `; duplicate deduplicates.
+    let dup_candidates: [|plan|::RewriteCandidateRow; 2] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+            target_kind: |plan|::TARGET_CALL_MARKER,
+            anchor: make_test_span(foo_pos, 5u64),
+            strip_suspend: true,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+            target_kind: |plan|::TARGET_CALL_MARKER,
+            anchor: make_test_span(foo_pos, 5u64),
+            strip_suspend: true,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @dup_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 1u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied.status == |plan|::PLAN_OK);
+    require_true(applied.written_length == 30u64);
+    require_true(slice_bytes_equal(@workspace.output[0u64..30u64], @expected[..]));
+
+    // 2. Negative twin: no call-site marker before `bar()` refused.
+    let plain_call: [u8; 22] = "machine f() { bar(); }";
+    require_true(|tok|::scan_code_tokens(@plain_call[..], @mutable workspace.stream));
+    let plain_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let kw_bar: [u8; 3] = "bar";
+    let bar_pos: u64 = find_substring(@plain_call[..], @kw_bar[..]);
+    let missing_marker: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(bar_pos, 5u64), strip_suspend: true, strip_block: true }];
+    require_true(|plan|::plan_file_edits(@plain_call[..], @workspace.stream.tokens[0u64..plain_count], @missing_marker[..], @mutable workspace.edits) == |plan|::PLAN_ERR_MARKER_NOT_FOUND);
+
+    // 3. Negative twin: overlapping spans rejected by `apply_deletion_edits`.
+    workspace.edits.edits[0u64] = |plan|::PlannedEditRow {
+        span: |plan|::ByteSpan { start: 2u64, end: 6u64 },
+        rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+        line: 1u64,
+        column: 3u64
+    };
+    workspace.edits.edits[1u64] = |plan|::PlannedEditRow {
+        span: |plan|::ByteSpan { start: 4u64, end: 8u64 },
+        rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+        line: 1u64,
+        column: 5u64
+    };
+    workspace.edits.edit_count = 2u64;
+    let bad_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(bad_apply.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS);
+}

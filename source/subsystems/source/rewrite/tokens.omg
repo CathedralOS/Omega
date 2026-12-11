@@ -1,0 +1,393 @@
+/*
+Source/rewrite/tokens.omg:
+Lightweight code-token scanner mirroring `plan.rs::CodeTok` (whitespace and
+comments skipped; identifiers, keywords, string literals, and punctuation
+retained with exact byte spans) with proved termination (zero `terminates?`).
+*/
+
+public const MAX_CODE_TOKENS: u64 = 256u64;
+
+public const TOK_OTHER: u16 = 0u16;
+public const TOK_IDENT: u16 = 1u16;
+public const TOK_MACHINE: u16 = 10u16;
+public const TOK_REQUIRES: u16 = 18u16;
+public const TOK_ENSURES: u16 = 19u16;
+public const TOK_REACHES: u16 = 20u16;
+public const TOK_CRASHES: u16 = 21u16;
+public const TOK_SUSPENDS: u16 = 33u16;
+public const TOK_BLOCKS: u16 = 34u16;
+public const TOK_INVOKES: u16 = 35u16;
+public const TOK_TERMINATES: u16 = 103u16;
+public const TOK_CLOBBERS: u16 = 106u16;
+
+public const TOK_LBRACE: u16 = 40u16;
+public const TOK_RBRACE: u16 = 41u16;
+public const TOK_LPAREN: u16 = 42u16;
+public const TOK_RPAREN: u16 = 43u16;
+public const TOK_LBRACKET: u16 = 44u16;
+public const TOK_RBRACKET: u16 = 45u16;
+public const TOK_SEMI: u16 = 46u16;
+public const TOK_LT: u16 = 58u16;
+public const TOK_GT: u16 = 59u16;
+public const TOK_QUESTION: u16 = 66u16;
+
+const KW_MACHINE: [u8; 7] = "machine";
+const KW_REQUIRES: [u8; 8] = "requires";
+const KW_ENSURES: [u8; 7] = "ensures";
+const KW_REACHES: [u8; 7] = "reaches";
+const KW_CRASHES: [u8; 7] = "crashes";
+const KW_SUSPENDS: [u8; 8] = "suspends";
+const KW_BLOCKS: [u8; 6] = "blocks";
+const KW_INVOKES: [u8; 7] = "invokes";
+const KW_TERMINATES: [u8; 10] = "terminates";
+const KW_CLOBBERS: [u8; 8] = "clobbers";
+
+public data CodeToken [copy] {
+    kind: u16;
+    start: u64;
+    len: u64;
+}
+
+public data CodeTokenTable [copy] {
+    tokens: [CodeToken; 256];
+    token_count: u64;
+    overflowed: bool;
+}
+
+machine is_ident_start(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
+}
+
+machine is_ident_continue(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    is_ident_start(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
+}
+
+machine is_whitespace(
+    byte_value: u8
+) -> bool
+    reaches none
+{
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
+}
+
+machine word_equals(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    transition left.length != right.length {
+        true -> false,
+        _ -> check_at(left, right, 0u64)
+    }
+
+    machine check_at(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        reaches none
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            true -> {
+                transition left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> check_at(left, right, byte_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine classify_word(
+    word: @[u8]
+) -> u16
+    reaches none
+{
+    transition word_equals(word, @KW_MACHINE[..]) {
+        true -> TOK_MACHINE,
+        _ -> {
+            transition word_equals(word, @KW_TERMINATES[..]) {
+                true -> TOK_TERMINATES,
+                _ -> {
+                    transition word_equals(word, @KW_SUSPENDS[..]) {
+                        true -> TOK_SUSPENDS,
+                        _ -> {
+                            transition word_equals(word, @KW_BLOCKS[..]) {
+                                true -> TOK_BLOCKS,
+                                _ -> {
+                                    transition word_equals(word, @KW_CRASHES[..]) {
+                                        true -> TOK_CRASHES,
+                                        _ -> {
+                                            transition word_equals(word, @KW_INVOKES[..]) {
+                                                true -> TOK_INVOKES,
+                                                _ -> {
+                                                    transition word_equals(word, @KW_REQUIRES[..]) {
+                                                        true -> TOK_REQUIRES,
+                                                        _ -> {
+                                                            transition word_equals(word, @KW_ENSURES[..]) {
+                                                                true -> TOK_ENSURES,
+                                                                _ -> {
+                                                                    transition word_equals(word, @KW_REACHES[..]) {
+                                                                        true -> TOK_REACHES,
+                                                                        _ -> {
+                                                                            transition word_equals(word, @KW_CLOBBERS[..]) {
+                                                                                true -> TOK_CLOBBERS,
+                                                                                _ -> TOK_IDENT
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_punct(
+    byte_value: u8
+) -> u16
+    reaches none
+{
+    match byte_value {
+        123u8 -> TOK_LBRACE,
+        125u8 -> TOK_RBRACE,
+        40u8 -> TOK_LPAREN,
+        41u8 -> TOK_RPAREN,
+        91u8 -> TOK_LBRACKET,
+        93u8 -> TOK_RBRACKET,
+        59u8 -> TOK_SEMI,
+        60u8 -> TOK_LT,
+        62u8 -> TOK_GT,
+        63u8 -> TOK_QUESTION,
+        _ -> TOK_OTHER
+    }
+}
+
+machine skip_line_comment(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length {
+        true -> {
+            transition source[byte_index] == 10u8 {
+                true -> {
+                    byte_index + 1u64
+                },
+                _ -> skip_line_comment(source, byte_index + 1u64)
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+machine skip_block_comment(
+    source: @[u8],
+    byte_index: u64,
+    nesting_depth: u64
+) -> u64
+    requires byte_index <= source.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition nesting_depth == 0u64 {
+        true -> byte_index,
+        _ -> {
+            transition byte_index < source.length {
+                false -> byte_index,
+                true -> {
+                    let next_byte_index: u64 = byte_index + 1u64;
+                    transition next_byte_index < source.length && source[byte_index] == 47u8 && source[next_byte_index] == 42u8 {
+                        true -> {
+                            let next_depth: u64 = match nesting_depth < source.length {
+                                true -> nesting_depth + 1u64,
+                                false -> nesting_depth
+                            };
+                            skip_block_comment(source, next_byte_index + 1u64, next_depth)
+                        },
+                        _ -> {
+                            transition next_byte_index < source.length && source[byte_index] == 42u8 && source[next_byte_index] == 47u8 {
+                                true -> skip_block_comment(source, next_byte_index + 1u64, nesting_depth - 1u64),
+                                _ -> skip_block_comment(source, next_byte_index, nesting_depth)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_ident_end(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length {
+        true -> {
+            transition is_ident_continue(source[byte_index]) {
+                true -> scan_ident_end(source, byte_index + 1u64),
+                _ -> byte_index
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+machine scan_string_end(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    reaches none
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length {
+        true -> {
+            let current_byte: u8 = source[byte_index];
+            transition current_byte == 34u8 {
+                true -> {
+                    byte_index + 1u64
+                },
+                _ -> {
+                    transition current_byte == 92u8 && source.length - byte_index >= 2u64 {
+                        true -> scan_string_end(source, byte_index + 2u64),
+                        _ -> scan_string_end(source, byte_index + 1u64)
+                    }
+                }
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+machine push_code_token(
+    table: @mutable CodeTokenTable,
+    token: CodeToken
+)
+    reaches none
+{
+    let count: u64 = table.token_count;
+    transition count < MAX_CODE_TOKENS {
+        true -> {
+            table.tokens[count] = token;
+            table.token_count = count + 1u64;
+        },
+        _ -> {
+            table.overflowed = true;
+        }
+    }
+}
+
+/// Scan `source` into non-trivia `CodeToken`s (skipping whitespace and `//`/`/* */` comments).
+public machine scan_code_tokens(
+    source: @[u8],
+    table: @mutable CodeTokenTable
+) -> bool
+    reaches none
+{
+    table.token_count = 0u64;
+    table.overflowed = false;
+    scan_loop(source, table, 0u64, source.length);
+    !table.overflowed
+
+    machine scan_loop(
+        source: @[u8],
+        table: @mutable CodeTokenTable,
+        byte_index: u64,
+        remaining_steps: u64
+    )
+        requires byte_index <= source.length
+        reaches none
+        terminates by remaining_steps
+    {
+        transition byte_index < source.length && remaining_steps > 0u64 {
+            true -> {
+                let current_byte: u8 = source[byte_index];
+                let next_byte_index: u64 = byte_index + 1u64;
+                let next_steps: u64 = remaining_steps - 1u64;
+                transition is_whitespace(current_byte) {
+                    true -> scan_loop(source, table, next_byte_index, next_steps),
+                    _ -> {
+                        transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 47u8 {
+                            true -> {
+                                let after_comment: u64 = skip_line_comment(source, next_byte_index + 1u64);
+                                scan_loop(source, table, after_comment, next_steps)
+                            },
+                            _ -> {
+                                transition next_byte_index < source.length && current_byte == 47u8 && source[next_byte_index] == 42u8 {
+                                    true -> {
+                                        let after_comment: u64 = skip_block_comment(source, next_byte_index + 1u64, 1u64);
+                                        transition after_comment > byte_index && after_comment <= source.length {
+                                            true -> scan_loop(source, table, after_comment, next_steps),
+                                            _ -> {
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        transition is_ident_start(current_byte) {
+                                            true -> {
+                                                let word_end: u64 = scan_ident_end(source, next_byte_index);
+                                                let kind: u16 = classify_word(@source[byte_index..word_end]);
+                                                push_code_token(table, CodeToken { kind: kind, start: byte_index, len: word_end - byte_index });
+                                                scan_loop(source, table, word_end, next_steps)
+                                            },
+                                            _ -> {
+                                                transition current_byte == 34u8 {
+                                                    true -> {
+                                                        let string_end: u64 = scan_string_end(source, next_byte_index);
+                                                        push_code_token(table, CodeToken { kind: TOK_OTHER, start: byte_index, len: string_end - byte_index });
+                                                        scan_loop(source, table, string_end, next_steps)
+                                                    },
+                                                    _ -> {
+                                                        let kind: u16 = classify_punct(current_byte);
+                                                        push_code_token(table, CodeToken { kind: kind, start: byte_index, len: 1u64 });
+                                                        scan_loop(source, table, next_byte_index, next_steps)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}

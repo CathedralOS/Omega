@@ -1,0 +1,82 @@
+/*
+Source/rewrite/rules.omg:
+1:1 Omega port of registered exact rewrite rules from
+`source-rust/subsystems/source/rewrite/rules.rs`.
+*/
+
+public const RULE_REDUNDANT_CALL_MARKERS: u8 = 0u8;
+public const RULE_REDUNDANT_TERMINATES: u8 = 1u8;
+public const RULE_REDUNDANT_EFFECT_CLAUSES: u8 = 2u8;
+public const RULE_REDUNDANT_INVOKES: u8 = 3u8;
+public const RULE_UNKNOWN: u8 = 255u8;
+
+const NAME_REDUNDANT_CALL_MARKERS: [u8; 22] = "redundant-call-markers";
+const NAME_REDUNDANT_TERMINATES: [u8; 20] = "redundant-terminates";
+const NAME_REDUNDANT_EFFECT_CLAUSES: [u8; 24] = "redundant-effect-clauses";
+const NAME_REDUNDANT_INVOKES: [u8; 17] = "redundant-invokes";
+
+machine rule_bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none
+{
+    transition left.length != right.length {
+        true -> false,
+        _ -> check_at(left, right, 0u64)
+    }
+
+    machine check_at(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        reaches none
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length {
+            true -> {
+                transition left[byte_index] == right[byte_index] {
+                    false -> false,
+                    true -> check_at(left, right, byte_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine rewrite_rule_is_valid(
+    rule: u8
+) -> bool
+    reaches none
+{
+    rule <= RULE_REDUNDANT_INVOKES
+}
+
+public machine rewrite_rule_from_name(
+    name: @[u8]
+) -> u8
+    reaches none
+{
+    transition rule_bytes_equal(name, @NAME_REDUNDANT_CALL_MARKERS[..]) {
+        true -> RULE_REDUNDANT_CALL_MARKERS,
+        _ -> {
+            transition rule_bytes_equal(name, @NAME_REDUNDANT_TERMINATES[..]) {
+                true -> RULE_REDUNDANT_TERMINATES,
+                _ -> {
+                    transition rule_bytes_equal(name, @NAME_REDUNDANT_EFFECT_CLAUSES[..]) {
+                        true -> RULE_REDUNDANT_EFFECT_CLAUSES,
+                        _ -> {
+                            transition rule_bytes_equal(name, @NAME_REDUNDANT_INVOKES[..]) {
+                                true -> RULE_REDUNDANT_INVOKES,
+                                _ -> RULE_UNKNOWN
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
