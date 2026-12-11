@@ -1,0 +1,287 @@
+// Pure-Omega port of typed-trees named operator call selection and trait
+// operator matching/visibility invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/operator_declarations/operator/named_calls.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/operator_declarations/operator/trait_operators.rs`
+// Symbol kind codes.
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_MODULE: u8 = 1u8;
+public const SYM_BUILTIN_TYPE: u8 = 2u8;
+public const SYM_DATA: u8 = 3u8;
+public const SYM_DOMAIN: u8 = 4u8;
+public const SYM_MACHINE: u8 = 5u8;
+public const SYM_TRAIT: u8 = 6u8;
+
+// Unique operator selection status.
+public const SELECT_NONE: u8 = 0u8;
+public const SELECT_UNIQUE: u8 = 1u8;
+public const SELECT_AMBIGUOUS: u8 = 2u8;
+
+public data NamedOperatorRow [copy] {
+    param_count: u64;
+    path_start: u64;
+    path_len: u64;
+    is_visible: bool;
+}
+
+public data UniqueOperatorResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+// 1:1 port of `is_static_namespace_kind` in `named_calls.rs`.
+public machine is_static_namespace_kind(
+    kind: u8
+) -> bool
+    reaches none
+{
+    match kind {
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        _ -> false
+    }
+}
+
+// 1:1 port of `named_operator_arity_fits_call` in `named_calls.rs`.
+public machine named_operator_arity_fits_call(
+    param_count: u64,
+    argument_count: u64,
+    has_value_receiver: bool
+) -> bool
+    reaches none
+{
+    match has_value_receiver {
+        true ->
+            match param_count == 0u64 {
+                true -> false,
+                false -> param_count - 1u64 == argument_count
+            },
+        false -> param_count == argument_count
+    }
+}
+
+// 1:1 port of `named_operator_path_matches_call` in `named_calls.rs`.
+public machine named_operator_path_matches_call(
+    path_segments: @[u32],
+    has_static_receiver: bool,
+    static_receiver_segments: @[u32],
+    target_id: u32
+) -> bool
+    reaches none
+{
+    match path_segments.length == 0u64 {
+        true -> false,
+        false -> {
+            let prefix_len: u64 = path_segments.length - 1u64;
+            let last: u32 = path_segments[prefix_len];
+            match last == target_id {
+                false -> false,
+                true ->
+                    match has_static_receiver {
+                        false -> true,
+                        true ->
+                            match prefix_len == static_receiver_segments.length {
+                                false -> false,
+                                true -> prefix_matches(path_segments, static_receiver_segments, prefix_len, 0u64)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine prefix_matches(
+        full: @[u32],
+        recv: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= full.length
+        requires len <= recv.length
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true ->
+                match full[idx] == recv[idx] {
+                    false -> false,
+                    true -> prefix_matches(full, recv, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of unique candidate selection in `resolve_named_expression_call`:
+// evaluates arity -> path -> visibility in cheapest-first order and fails closed
+// (`SELECT_AMBIGUOUS`) as soon as a second candidate matches.
+public machine select_unique_named_operator(
+    operators: @[NamedOperatorRow],
+    all_path_segments: @[u32],
+    has_static_receiver: bool,
+    static_receiver_segments: @[u32],
+    target_id: u32,
+    argument_count: u64,
+    has_value_receiver: bool
+) -> UniqueOperatorResult
+    reaches none
+{
+    scan(operators, all_path_segments, has_static_receiver, static_receiver_segments, target_id, argument_count, has_value_receiver, 0u64, false, 0u64)
+
+    machine slice_path_matches(
+        pool: @[u32],
+        start: u64,
+        len: u64,
+        has_recv: bool,
+        recv: @[u32],
+        target: u32
+    ) -> bool
+        reaches none
+    {
+        match len == 0u64 {
+            true -> false,
+            false ->
+                match start <= pool.length && len <= pool.length - start {
+                    false -> false,
+                    true -> {
+                        let prefix_len: u64 = len - 1u64;
+                        let last_idx: u64 = start + prefix_len;
+                        let last: u32 = pool[last_idx];
+                        match last == target {
+                            false -> false,
+                            true ->
+                                match has_recv {
+                                    false -> true,
+                                    true ->
+                                        match prefix_len == recv.length {
+                                            false -> false,
+                                            true -> eq_range(pool, start, recv, prefix_len, 0u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine eq_range(
+        pool: @[u32],
+        start: u64,
+        recv: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires start <= pool.length
+        requires len <= pool.length - start
+        requires len <= recv.length
+        requires idx <= len
+        reaches none
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true ->
+                match pool[start + idx] == recv[idx] {
+                    false -> false,
+                    true -> eq_range(pool, start, recv, len, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan(
+        ops: @[NamedOperatorRow],
+        pool: @[u32],
+        has_recv: bool,
+        recv: @[u32],
+        target: u32,
+        arg_count: u64,
+        val_recv: bool,
+        idx: u64,
+        found_one: bool,
+        found_idx: u64
+    ) -> UniqueOperatorResult
+        requires idx <= ops.length
+        reaches none
+        terminates by ops.length - idx
+    {
+        match idx < ops.length {
+            false ->
+                match found_one {
+                    true -> UniqueOperatorResult { status: SELECT_UNIQUE, index: found_idx },
+                    false -> UniqueOperatorResult { status: SELECT_NONE, index: 0u64 }
+                },
+            true -> {
+                let op: NamedOperatorRow = ops[idx];
+                let fits: bool = named_operator_arity_fits_call(op.param_count, arg_count, val_recv) && slice_path_matches(
+                    pool,
+                    op.path_start,
+                    op.path_len,
+                    has_recv,
+                    recv,
+                    target
+                ) && op.is_visible;
+                match fits {
+                    false -> scan(ops, pool, has_recv, recv, target, arg_count, val_recv, idx + 1u64, found_one, found_idx),
+                    true ->
+                        match found_one {
+                            true -> UniqueOperatorResult { status: SELECT_AMBIGUOUS, index: found_idx },
+                            false -> scan(ops, pool, has_recv, recv, target, arg_count, val_recv, idx + 1u64, true, idx)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `boundary_trait_operator_requirements` + `boundary_trait_visible` eligibility checks.
+public machine boundary_trait_requirement_eligible(
+    trait_is_boundary: bool,
+    trait_type_param_count: u64,
+    req_type_param_count: u64,
+    req_spelling: u32,
+    target_spelling: u32,
+    trait_is_public: bool,
+    same_source_package: bool,
+    source_can_see: bool
+) -> bool
+    reaches none
+{
+    trait_is_boundary && trait_type_param_count == 0u64 && req_type_param_count == 0u64 && req_spelling == target_spelling && (trait_is_public
+        || same_source_package) && source_can_see
+}
+
+// 1:1 port of arity + non-all-unknown operand pre-check in `trait_operator_operand_bindings`.
+public machine trait_operator_operands_eligible(
+    param_count: u64,
+    operand_known: @[bool]
+) -> bool
+    reaches none
+{
+    match param_count == operand_known.length {
+        false -> false,
+        true -> any_known(operand_known, 0u64)
+    }
+
+    machine any_known(
+        flags: @[bool],
+        idx: u64
+    ) -> bool
+        requires idx <= flags.length
+        reaches none
+        terminates by flags.length - idx
+    {
+        match idx < flags.length {
+            false -> false,
+            true ->
+                match flags[idx] {
+                    true -> true,
+                    false -> any_known(flags, idx + 1u64)
+                }
+        }
+    }
+}

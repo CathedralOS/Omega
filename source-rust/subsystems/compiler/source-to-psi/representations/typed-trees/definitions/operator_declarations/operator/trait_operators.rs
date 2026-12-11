@@ -12,6 +12,11 @@ pub fn trait_operator_matches_application(
     application: &crate::source_state::ClosedConformanceApplication,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> bool {
+    if program.state_signature_parameters(requirement).len() != operand_types.len()
+        || operand_types.iter().all(Option::is_none)
+    {
+        return false;
+    }
     let Some(bindings) = trait_operator_operand_bindings(
         program,
         &crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(trait_definition),
@@ -248,11 +253,7 @@ fn visit_trait_operator_meanings<'program>(
         super::OperatorOperandBindings,
     ) -> bool,
 ) {
-    let mut keep_going = true;
-    scope.visit(program, &mut |scope| {
-        if !keep_going {
-            return;
-        }
+    let _ = scope.try_visit(program, &mut |scope| {
         let trait_definition = scope.declaration;
         for requirement in program.trait_machine_signatures(trait_definition) {
             if requirement.spelling != Some(spelling) {
@@ -305,10 +306,10 @@ fn visit_trait_operator_meanings<'program>(
                 continue;
             }
             if !visit(scope, requirement, bindings) {
-                keep_going = false;
-                return;
+                return Err("stop");
             }
         }
+        Ok(())
     });
 }
 
@@ -486,16 +487,15 @@ pub fn boundary_trait_operator_requirements<'program>(
     }
     let mut results = Vec::new();
     for declaration in program.traits().iter() {
-        if !declaration.is_boundary || !program.trait_type_parameters(declaration).is_empty() {
+        if !declaration.is_boundary || !declaration.type_parameters.is_empty() {
             continue;
         }
         let mut checked_visibility = false;
-        let abstract_scope = AppliedTraitScope::abstract_scope(declaration);
+        let mut abstract_scope = None;
         for requirement in program.trait_machine_signatures(declaration) {
             if requirement.spelling != Some(spelling)
-                || !program
-                    .state_signature_type_parameters(requirement)
-                    .is_empty()
+                || !requirement.type_parameters.is_empty()
+                || program.state_signature_parameters(requirement).len() != operand_types.len()
             {
                 continue;
             }
@@ -505,8 +505,9 @@ pub fn boundary_trait_operator_requirements<'program>(
                 }
                 checked_visibility = true;
             }
-            if trait_operator_operand_bindings(program, &abstract_scope, requirement, operand_types)
-                .is_some()
+            let scope = abstract_scope
+                .get_or_insert_with(|| AppliedTraitScope::abstract_scope(declaration));
+            if trait_operator_operand_bindings(program, scope, requirement, operand_types).is_some()
             {
                 results.push(requirement);
             }

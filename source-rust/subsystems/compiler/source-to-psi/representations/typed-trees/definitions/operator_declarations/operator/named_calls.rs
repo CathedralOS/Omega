@@ -50,7 +50,7 @@ pub fn resolve_named_expression_call<'program>(
     let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
     let argument_handles = program.expression_table.expression_handles(call.arguments);
     let argument_count = argument_handles.len();
-    let use_site = expression_call_use_site(program, call, argument_handles);
+    let mut use_site = None;
     let mut selected = None;
     for operator in program
         .operators()
@@ -60,7 +60,8 @@ pub fn resolve_named_expression_call<'program>(
         if named_operator_is_visible_candidate(
             program,
             operator,
-            use_site,
+            &mut use_site,
+            || expression_call_use_site(program, call, argument_handles),
             static_receiver_segments,
             call.target.as_str(),
             argument_count,
@@ -95,7 +96,7 @@ pub fn named_expression_call_candidates<'program>(
     let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
     let argument_handles = program.expression_table.expression_handles(call.arguments);
     let argument_count = argument_handles.len();
-    let use_site = expression_call_use_site(program, call, argument_handles);
+    let mut use_site = None;
     program
         .operators()
         .iter()
@@ -104,7 +105,8 @@ pub fn named_expression_call_candidates<'program>(
             named_operator_is_visible_candidate(
                 program,
                 operator,
-                use_site,
+                &mut use_site,
+                || expression_call_use_site(program, call, argument_handles),
                 static_receiver_segments,
                 call.target.as_str(),
                 argument_count,
@@ -114,25 +116,31 @@ pub fn named_expression_call_candidates<'program>(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn named_operator_is_visible_candidate(
     program: &TypedTrees,
     operator: &OperatorDefinition,
-    use_site: source_text::SourceSpan,
+    use_site: &mut Option<source_text::SourceSpan>,
+    compute_use_site: impl FnOnce() -> source_text::SourceSpan,
     static_receiver_segments: Option<&[Identifier]>,
     target_name: &str,
     argument_count: usize,
     has_value_receiver: bool,
 ) -> bool {
-    named_operator_arity_fits_call(program, operator, argument_count, has_value_receiver)
-        && named_operator_path_matches_call(
+    if !named_operator_arity_fits_call(program, operator, argument_count, has_value_receiver)
+        || !named_operator_path_matches_call(
             program,
             operator,
             static_receiver_segments,
             target_name,
         )
-        && program
-            .symbols
-            .source_reference_can_see_symbol(use_site, operator.symbol)
+    {
+        return false;
+    }
+    let site = *use_site.get_or_insert_with(compute_use_site);
+    program
+        .symbols
+        .source_reference_can_see_symbol(site, operator.symbol)
 }
 
 pub fn selected_named_expression_call_has_no_runtime_receiver(
@@ -218,11 +226,7 @@ pub fn named_statement_call_candidates<'program>(
         && static_segments.is_none();
     let argument_handles = program.statement_table.expression_handles(call.arguments);
     let argument_count = argument_handles.len();
-    let use_site = argument_handles
-        .iter()
-        .map(|argument| program.expression_table.source_span(*argument))
-        .find(|span| span.span.start != span.span.end)
-        .unwrap_or_default();
+    let mut use_site = None;
     program
         .operators()
         .iter()
@@ -230,7 +234,14 @@ pub fn named_statement_call_candidates<'program>(
             named_operator_is_visible_candidate(
                 program,
                 operator,
-                use_site,
+                &mut use_site,
+                || {
+                    argument_handles
+                        .iter()
+                        .map(|argument| program.expression_table.source_span(*argument))
+                        .find(|span| span.span.start != span.span.end)
+                        .unwrap_or_default()
+                },
                 static_segments,
                 call.target.as_str(),
                 argument_count,
