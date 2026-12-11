@@ -7,47 +7,64 @@
 public const REQUEST_STAGING_CAPACITY: u64 = 65536;
 
 public data Request
-requires
-    length <= 65536,
+    requires length <= 65536,
 {
     bytes: [u8; 65536];
     length: u64;
     observed: u64;
 }
 
-public machine clear(request: @mutable Request) {
+public machine clear(
+    request: @mutable Request
+) {
     request.length = 0;
     request.observed = 0;
 }
 
 // Stage one more stdin byte, or only count it past a full buffer (saturating
 // at INT32_MAX + 1 so observed never overflows u64).
-public machine request_stage(request: @mutable Request, byte: u8) {
+public machine request_stage(
+    request: @mutable Request,
+    byte: u8
+) {
     match request.observed < 2147483648 {
-        true -> { request.observed = request.observed + 1; },
-        _ -> {}
+        true -> {
+            request.observed = request.observed + 1;
+        },
+        _ -> {
+        }
     };
     transition request.length < 65536 {
         true -> store(request, byte),
-        _ -> {}
+        _ -> {
+        }
     }
 
-    machine store(request: @mutable Request, byte: u8)
-    requires request.length < 65536
+    machine store(
+        request: @mutable Request,
+        byte: u8
+    )
+        requires request.length < 65536
     {
         request.bytes[request.length] = byte;
         request.length = request.length + 1;
     }
 }
 
-public machine request_byte(request: @Request, offset: u64) -> u8 {
+public machine request_byte(
+    request: @Request,
+    offset: u64
+) -> u8 {
     transition offset < request.length && offset < 65536 {
         true -> read(request, offset),
         _ -> 0
     }
 
-    machine read(request: @Request, offset: u64) -> u8
-    requires offset < 65536
+    machine read(
+        request: @Request,
+        offset: u64
+    ) -> u8
+        requires offset < 65536
     {
         request.bytes[offset]
     }
@@ -61,22 +78,37 @@ public machine request_span_cmp(
     a_len: u64,
     b_start: u64,
     b_len: u64
-) -> u8
-terminates?
-{
+) -> u8 {
     walk(request, a_start, a_len, b_start, b_len, 0)
 
-    machine walk(request: @Request, a_start: u64, a_len: u64, b_start: u64, b_len: u64, i: u64) -> u8
-    terminates? {
+    machine walk(
+        request: @Request,
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        i: u64
+    ) -> u8
+        requires i <= 65536
+        terminates by 2 * (65536 - i) + 1
+    {
         transition i < a_len && i < b_len && i < 65536 {
             true -> step(request, a_start, a_len, b_start, b_len, i),
             _ -> finish_len(a_len, b_len)
         }
     }
 
-    machine step(request: @Request, a_start: u64, a_len: u64, b_start: u64, b_len: u64, i: u64) -> u8
-    requires i < 65536
-    terminates? {
+    machine step(
+        request: @Request,
+        a_start: u64,
+        a_len: u64,
+        b_start: u64,
+        b_len: u64,
+        i: u64
+    ) -> u8
+        requires i < 65536
+        terminates by 2 * (65536 - i)
+    {
         let ba: u8 = match a_start < 65536 && i < 65536 - a_start {
             true -> request_byte(request, a_start + i),
             _ -> 0
@@ -92,7 +124,10 @@ terminates?
         }
     }
 
-    machine finish_len(a_len: u64, b_len: u64) -> u8 {
+    machine finish_len(
+        a_len: u64,
+        b_len: u64
+    ) -> u8 {
         transition {
             a_len < b_len -> 1,
             a_len > b_len -> 2,
