@@ -1,0 +1,411 @@
+// Native Stage 03 installed handler measurement and fault-exclusion closure checks.
+// 1:1 port of `entry-planning/src/installation_binding/installed_handlers.rs`.
+
+use installation_binding.omg as ib;
+
+public const HANDLER_OK: u64 = 0u64;
+public const ERR_MISMATCH: u64 = 1u64;
+public const ERR_OVERFLOW: u64 = 2u64;
+public const ERR_FAULT_SURFACE: u64 = 3u64;
+public const ERR_FLOATING_STATE: u64 = 4u64;
+
+public const TRAP_NEVER_V1: u64 = 0u64;
+public const TRAP_MAY_ARCH_FAULT_V1: u64 = 1u64;
+public const TRAP_OTHER: u64 = 2u64;
+
+public const CALL_NONE: u64 = 0u64;
+public const CALL_STATIC_MACHINE: u64 = 1u64;
+public const CALL_DYNAMIC: u64 = 2u64;
+
+public data InstalledHandlerRequest [copy] {
+    has_execution_domain: bool;
+    has_placement_index: bool;
+    placement_index: u64;
+    identity_matches_thunk: bool;
+    execution_matches_body: bool;
+    facts_match_body: bool;
+    cpu_matches_body: bool;
+    has_arrival_bridge: bool;
+    has_finite_body_bytes: bool;
+    body_bytes: u64;
+    bridge_bytes: u64;
+    call_stack_bias: u64;
+    body_alignment: u64;
+    internal_alignment: u64;
+    installation_machine: u64;
+    operation: u64;
+    psi_id: u64;
+    target_id: u64;
+    entry_machine: u64;
+    physical_program_identity: u64;
+}
+
+public data FaultClosureSpec [copy] {
+    has_fatal_entries: bool;
+    has_delivery_assumption: bool;
+    has_foreign_calls: bool;
+    identities_match: bool;
+    ram_valid: bool;
+    without_floating_state: bool;
+    physical_program_identity: u64;
+}
+
+public data CorrelatedInstRow [copy] {
+    physical_machine: u64;
+    source_machine: u64;
+    inst_id: u64;
+    call_kind: u64;
+    call_target_machine: u64;
+    trap_behavior: u64;
+    is_relative_branch: bool;
+    discharged_fault_op: bool;
+}
+
+public data FaultExclusionResult [copy] {
+    status: u64;
+    has_premises: bool;
+    physical_program_identity: u64;
+    failing_machine: u64;
+    failing_inst: u64;
+}
+
+public data MeasuredHandlerResult [copy] {
+    status: u64;
+    required_bytes: u64;
+    alignment: u64;
+    has_fault_premises: bool;
+    row: |ib|::HandlerRow;
+}
+
+machine insert_u64_sorted_step(
+    buf: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < buf.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match val < prev {
+                true -> {
+                    buf[pos] = prev;
+                    insert_u64_sorted_step(buf, pos - 1u64, val)
+                },
+                false -> {
+                    buf[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_into_step(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64
+)
+    requires src.length <= dst.length
+    terminates?
+{
+    match idx < src.length {
+        false -> {
+        },
+        true -> {
+            insert_u64_sorted_step(dst, idx, src[idx]);
+            sort_u64_into_step(src, dst, idx + 1u64)
+        }
+    }
+}
+
+machine check_unique_equal_rosters_step(
+    a: @[u64],
+    b: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= a.length && len <= b.length
+    terminates?
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match a[idx] != b[idx] {
+                true -> false,
+                false ->
+                    match idx > 0u64 && a[idx - 1u64] == a[idx] {
+                        true -> false,
+                        false -> check_unique_equal_rosters_step(a, b, len, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_u64_step(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> bool
+    requires hi <= sorted.length
+    terminates?
+{
+    match lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: u64 = sorted[mid];
+            match cur == target {
+                true -> true,
+                false ->
+                    match cur < target {
+                        true -> binary_search_u64_step(sorted, target, mid + 1u64, hi),
+                        false -> binary_search_u64_step(sorted, target, lo, mid)
+                    }
+            }
+        }
+    }
+}
+
+machine check_instructions_step(
+    insts: @[CorrelatedInstRow],
+    sorted_machines: @[u64],
+    machine_count: u64,
+    idx: u64,
+    prog_id: u64
+) -> FaultExclusionResult
+    requires machine_count <= sorted_machines.length
+    terminates?
+{
+    match idx < insts.length {
+        false -> FaultExclusionResult {
+                status: HANDLER_OK,
+                has_premises: true,
+                physical_program_identity: prog_id,
+                failing_machine: 0u64,
+                failing_inst: 0u64
+            },
+        true -> {
+            let row: CorrelatedInstRow = insts[idx];
+            match row.source_machine != row.physical_machine {
+                true ->
+                    FaultExclusionResult {
+                        status: ERR_FAULT_SURFACE,
+                        has_premises: false,
+                        physical_program_identity: 0u64,
+                        failing_machine: row.source_machine,
+                        failing_inst: row.inst_id
+                    },
+                false -> {
+                    let call_ok: bool = match row.call_kind {
+                        0u64 -> true,
+                        1u64 -> binary_search_u64_step(sorted_machines, row.call_target_machine, 0u64, machine_count),
+                        _ -> false
+                    };
+                    match !call_ok {
+                        true ->
+                            FaultExclusionResult {
+                                status: ERR_FAULT_SURFACE,
+                                has_premises: false,
+                                physical_program_identity: 0u64,
+                                failing_machine: row.source_machine,
+                                failing_inst: row.inst_id
+                            },
+                        false -> {
+                            let trap_ok: bool = match row.trap_behavior {
+                                0u64 -> true,
+                                1u64 -> row.is_relative_branch || row.discharged_fault_op,
+                                _ -> false
+                            };
+                            match !trap_ok {
+                                true ->
+                                    FaultExclusionResult {
+                                        status: ERR_FAULT_SURFACE,
+                                        has_premises: false,
+                                        physical_program_identity: 0u64,
+                                        failing_machine: row.source_machine,
+                                        failing_inst: row.inst_id
+                                    },
+                                false -> check_instructions_step(insts, sorted_machines, machine_count, idx + 1u64, prog_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_fault_exclusion(
+    spec: FaultClosureSpec,
+    selected_machines: @[u64],
+    physical_machines: @[u64],
+    correlated_insts: @[CorrelatedInstRow],
+    scratch_selected: @mutable [u64],
+    scratch_physical: @mutable [u64]
+) -> FaultExclusionResult
+    terminates?
+{
+    match !spec.has_fatal_entries {
+        true -> FaultExclusionResult {
+                status: HANDLER_OK,
+                has_premises: false,
+                physical_program_identity: 0u64,
+                failing_machine: 0u64,
+                failing_inst: 0u64
+            },
+        false ->
+            match !spec.has_delivery_assumption || spec.has_foreign_calls || !spec.identities_match || !spec.ram_valid {
+                true ->
+                    FaultExclusionResult {
+                        status: ERR_MISMATCH,
+                        has_premises: false,
+                        physical_program_identity: 0u64,
+                        failing_machine: 0u64,
+                        failing_inst: 0u64
+                    },
+                false ->
+                    match selected_machines.length != physical_machines.length || selected_machines.length > scratch_selected.length || physical_machines.length > scratch_physical.length {
+                        true ->
+                            FaultExclusionResult {
+                                status: ERR_MISMATCH,
+                                has_premises: false,
+                                physical_program_identity: 0u64,
+                                failing_machine: 0u64,
+                                failing_inst: 0u64
+                            },
+                        false -> {
+                            sort_u64_into_step(selected_machines, scratch_selected, 0u64);
+                            sort_u64_into_step(physical_machines, scratch_physical, 0u64);
+                            match !check_unique_equal_rosters_step(scratch_selected, scratch_physical, selected_machines.length, 0u64) {
+                                true ->
+                                    FaultExclusionResult {
+                                        status: ERR_MISMATCH,
+                                        has_premises: false,
+                                        physical_program_identity: 0u64,
+                                        failing_machine: 0u64,
+                                        failing_inst: 0u64
+                                    },
+                                false ->
+                                    match !spec.without_floating_state {
+                                        true ->
+                                            FaultExclusionResult {
+                                                status: ERR_FLOATING_STATE,
+                                                has_premises: false,
+                                                physical_program_identity: 0u64,
+                                                failing_machine: 0u64,
+                                                failing_inst: 0u64
+                                            },
+                                        false ->
+                                            check_instructions_step(
+                                                correlated_insts,
+                                                scratch_selected,
+                                                selected_machines.length,
+                                                0u64,
+                                                spec.physical_program_identity
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine reject_handler(
+    status: u64
+) -> MeasuredHandlerResult {
+    MeasuredHandlerResult {
+        status: status,
+        required_bytes: 0u64,
+        alignment: 0u64,
+        has_fault_premises: false,
+        row: |ib|::HandlerRow {
+            installation_machine: 0u64,
+            operation: 0u64,
+            placement_index: 0u64,
+            has_arrival: false,
+            has_finite_own_bytes: false,
+            body_bytes: 0u64,
+            bridge_bytes: 0u64,
+            call_stack_bias: 0u64,
+            alignment: 0u64,
+            psi_id: 0u64,
+            target_id: 0u64,
+            entry_machine: 0u64,
+            fault_exclusion_id: 0u64
+        }
+    }
+}
+
+public machine measure_installed_handler(
+    req: InstalledHandlerRequest,
+    fault_spec: FaultClosureSpec,
+    selected_machines: @[u64],
+    physical_machines: @[u64],
+    correlated_insts: @[CorrelatedInstRow],
+    scratch_selected: @mutable [u64],
+    scratch_physical: @mutable [u64]
+) -> MeasuredHandlerResult
+    terminates?
+{
+    let domain_ok: bool = req.has_execution_domain && req.has_placement_index && req.identity_matches_thunk && req.execution_matches_body && req.facts_match_body
+        && req.cpu_matches_body && req.has_arrival_bridge && req.has_finite_body_bytes;
+    match !domain_ok {
+        true -> reject_handler(ERR_MISMATCH),
+        false -> {
+            let fault: FaultExclusionResult = plan_fault_exclusion(
+                fault_spec,
+                selected_machines,
+                physical_machines,
+                correlated_insts,
+                scratch_selected,
+                scratch_physical
+            );
+            match fault.status != HANDLER_OK {
+                true -> reject_handler(fault.status),
+                false -> {
+                    let s1: |ib|::CheckedSum = |ib|::checked_add_u64(req.body_bytes, req.bridge_bytes);
+                    let s2: |ib|::CheckedSum = match s1.ok {
+                        true -> |ib|::checked_add_u64(s1.value, req.call_stack_bias),
+                        false -> s1
+                    };
+                    match !s2.ok {
+                        true -> reject_handler(ERR_OVERFLOW),
+                        false -> {
+                            let align: u64 = match req.body_alignment >= req.internal_alignment {
+                                true -> req.body_alignment,
+                                false -> req.internal_alignment
+                            };
+                            MeasuredHandlerResult {
+                                status: HANDLER_OK,
+                                required_bytes: s2.value,
+                                alignment: align,
+                                has_fault_premises: fault.has_premises,
+                                row: |ib|::HandlerRow {
+                                    installation_machine: req.installation_machine,
+                                    operation: req.operation,
+                                    placement_index: req.placement_index,
+                                    has_arrival: false,
+                                    has_finite_own_bytes: true,
+                                    body_bytes: req.body_bytes,
+                                    bridge_bytes: req.bridge_bytes,
+                                    call_stack_bias: req.call_stack_bias,
+                                    alignment: align,
+                                    psi_id: req.psi_id,
+                                    target_id: req.target_id,
+                                    entry_machine: req.entry_machine,
+                                    fault_exclusion_id: fault.physical_program_identity
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
