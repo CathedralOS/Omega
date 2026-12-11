@@ -6,6 +6,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/layout.omg as lay;
 use representations/mono.omg;
+use representations/prepared-source/finite_family.omg as family;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/finite_family.omg as family_prepare;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
@@ -4094,7 +4096,9 @@ public machine lower_turbofish_atom(
                     let evaluated: |mcor|::ConstEvalRes = |mcor|::eval_const_garg(src, prog, args_s, args_e - args_s, @caller);
                     let max_value: u64 = (~0u64) >>(64 - width);
                     let clause: |ptab|::ContractSpan = prog.contracts[a.first_contract];
-                    transition evaluated.ok && evaluated.val <= max_value && finite_roster_admits(src, clause, a_gp, evaluated.val, max_value) {
+                    mutable roster: |family|::FiniteFamilyRoster;
+                    |family_prepare|::prepare_unsigned_roster(src, clause, a_gp, @mutable roster);
+                    transition evaluated.ok && evaluated.val <= max_value && |family|::contains (@roster, evaluated.val) {
                         true -> {
                             mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
                             let ok: bool = |mono|::parse_explicit_gargs(src, prog, mono, target, args_s, args_e, @caller, depth, @mutable sub);
@@ -4208,81 +4212,6 @@ public machine lower_turbofish_atom(
             match rt.ok && (value_record || rt.type_id == |psi|::TY_BOOL || |psi|::int_bit_width(rt.type_id) > 0) {
                 true -> rt.type_id,
                 _ -> |psi|::TY_NONE
-            }
-        }
-
-        machine finite_roster_admits(
-            src: @[u8],
-            clause: |ptab|::ContractSpan,
-            binder: |ptab|::GenericParam,
-            wanted: u64,
-            max_value: u64
-        ) -> bool
-            terminates?
-        {
-            let start: u64 = clause.start;
-            let len: u64 = clause.len;
-            transition clause.kind == |arena|::CONTRACT_REQUIRES && len > 0 && start <= src.length && len <= src.length - start {
-                true -> {
-                    mutable tokens: |lex|::SmallTokenStream;
-                    |lex|::lex_slice_small(@src[start..start + len], @mutable tokens) && check_roster_alternatives(
-                        src,
-                        @tokens,
-                        start,
-                        binder,
-                        wanted,
-                        max_value,
-                        1,
-                        false
-                    )
-                },
-                _ -> false
-            }
-        }
-
-        machine check_roster_alternatives(
-            src: @[u8],
-            tokens: @|lex|::SmallTokenStream,
-            base: u64,
-            binder: |ptab|::GenericParam,
-            wanted: u64,
-            max_value: u64,
-            i: u64,
-            found: bool
-        ) -> bool
-            terminates?
-        {
-            transition i < 124 {
-                true -> check_roster_alternative(src, tokens, base, binder, wanted, max_value, i, found),
-                _ -> false
-            }
-        }
-
-        machine check_roster_alternative(
-            src: @[u8],
-            tokens: @|lex|::SmallTokenStream,
-            base: u64,
-            binder: |ptab|::GenericParam,
-            wanted: u64,
-            max_value: u64,
-            i: u64,
-            found: bool
-        ) -> bool
-            requires i < 124
-            terminates?
-        {
-            let name: u64 = |lcor|::ctok_abs_start(tokens, i, base);
-            let len: u64 = |lcor|::ctok_len(tokens, i);
-            let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::ctok_abs_start(tokens, i + 2, base), |lcor|::ctok_len(tokens, i + 2));
-            let valid: bool = |lcor|::ctok_kind(tokens, i) == |lex|::TOK_IDENT && |lcor|::spans_equal(src, name, len, binder.name_start, binder.name_len)
-                && |lcor|::ctok_kind(tokens, i + 1) == |lex|::TOK_EQ2 && |lcor|::ctok_kind(tokens, i + 2) == |lex|::TOK_INT && literal.ok && literal.val <= max_value
-                && (literal.suf_kind == |lex|::INT_SUF_NONE || |lcor|::suffix_to_type(literal.suf_kind) == binder.const_ty_id);
-            let hit: bool = found || literal.val == wanted;
-            let following: u16 = |lcor|::ctok_kind(tokens, i + 3);
-            transition {
-                valid && following == |lex|::TOK_EOF -> hit,
-                valid && following == |lex|::TOK_PIPE2 -> check_roster_alternatives(src, tokens, base, binder, wanted, max_value, i + 4, hit),
-                _ -> false
             }
         }
 

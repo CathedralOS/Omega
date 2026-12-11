@@ -1,0 +1,108 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_tables.omg as tables;
+use {compiler_psi}/psi.omg;
+use representations/prepared-source/finite_family.omg as family;
+
+// The admitted unsigned roster is an ordered disjunction of binder/literal equalities.
+// Publish its count only after the entire contract has been validated.
+public machine prepare_unsigned_roster(
+    source: @[u8],
+    clause: |tables|::ContractSpan,
+    binder: |tables|::GenericParam,
+    roster: @mutable |family|::FiniteFamilyRoster
+)
+    terminates?
+{
+    roster.count = 0;
+    let bit_width: u64 = |psi|::int_bit_width(binder.const_ty_id);
+    let span_start: u64 = clause.start;
+    let span_length: u64 = clause.len;
+    transition clause.kind == |arena|::CONTRACT_REQUIRES && bit_width > 0 && bit_width <= 64 && !|psi|::is_signed_type(binder.const_ty_id) && span_length > 0
+            && span_start <= source.length && span_length <= source.length - span_start {
+        true -> {
+            mutable tokens: |lex|::SmallTokenStream;
+            transition |lex|::lex_slice_small(@source[span_start..span_start + span_length], @mutable tokens) {
+                true -> collect_rows(source, @tokens, span_start, span_length, binder, (~0u64) >>(64 - bit_width), 1, 0, roster),
+                false -> {
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+machine collect_rows(
+    source: @[u8],
+    tokens: @|lex|::SmallTokenStream,
+    span_start: u64,
+    span_length: u64,
+    binder: |tables|::GenericParam,
+    carrier_maximum: u64,
+    token_index: u64,
+    row_index: u64,
+    roster: @mutable |family|::FiniteFamilyRoster
+)
+    requires span_start <= source.length, span_length <= source.length - span_start
+    terminates?
+{
+    transition token_index < 124 && token_index + 2 <= tokens.count && row_index < 31 {
+        true -> {
+            let binder_token: |lex|::Token = tokens.tokens[token_index];
+            let literal_token: |lex|::Token = tokens.tokens[token_index + 2];
+            let following_kind: u16 = match token_index + 3 <= tokens.count {
+                true -> tokens.tokens[token_index + 3].kind,
+                false -> |lex|::TOK_EOF
+            };
+            transition binder_token.kind == |lex|::TOK_IDENT && tokens.tokens[token_index + 1].kind == |lex|::TOK_EQ2 && literal_token.kind == |lex|::TOK_INT
+                    && binder_token.start <= span_length && literal_token.start <= span_length && |tables|::spans_equal_arena(
+                    source,
+                    span_start + binder_token.start,
+                    binder_token.len,
+                    binder.name_start,
+                    binder.name_len
+                ) {
+                true -> {
+                    let literal: |lex|::ParsedInt = |lex|::parse_int_span(@source[span_start..span_start + span_length], literal_token.start, literal_token.len);
+                    transition literal.ok && literal.val <= carrier_maximum && unsigned_suffix_matches(literal.suf_kind, binder.const_ty_id) {
+                        true -> {
+                            roster.values[row_index] = literal.val;
+                            transition {
+                                following_kind == |lex|::TOK_EOF -> {
+                                    roster.count = row_index + 1;
+                                },
+                                following_kind == |lex|::TOK_PIPE2 ->
+                                    collect_rows(source, tokens, span_start, span_length, binder, carrier_maximum, token_index + 4, row_index + 1, roster),
+                                _ -> {
+                                }
+                            }
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            }
+        },
+        false -> {
+        }
+    }
+}
+
+machine unsigned_suffix_matches(
+    suffix: u8,
+    carrier: u16
+) -> bool
+    terminates?
+{
+    transition {
+        suffix == |lex|::INT_SUF_NONE -> true,
+        suffix == |lex|::INT_SUF_U8 -> (carrier == |psi|::TY_U8),
+        suffix == |lex|::INT_SUF_U16 -> (carrier == |psi|::TY_U16),
+        suffix == |lex|::INT_SUF_U32 -> (carrier == |psi|::TY_U32),
+        suffix == |lex|::INT_SUF_U64 -> (carrier == |psi|::TY_U64),
+        _ -> false
+    }
+}
