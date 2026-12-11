@@ -24,7 +24,7 @@ impl PolicySource<'_> {
         let mut supplies = self
             .declarations
             .supplied_declarations(target.target_name())?;
-        supplies.sort_by(|left, right| {
+        supplies.sort_unstable_by(|left, right| {
             (
                 symbol_key(left.slot),
                 symbol_key(left.provider),
@@ -186,14 +186,12 @@ impl PolicySource<'_> {
         let mut signatures = Vec::new();
         for declaring in &declaring_scopes {
             for signature in source.trait_machine_signatures(declaring.declaration) {
-                let key = symbol_key(signature.symbol);
-                match signatures.binary_search_by_key(&key, |&(k, _, _, _)| k) {
-                    Ok(_) => {
-                        return Err(unavailable("the unique declared provider requirement"));
-                    }
-                    Err(slot) => signatures.insert(slot, (key, declaring, signature, true)),
-                }
+                signatures.push((symbol_key(signature.symbol), declaring, signature, true));
             }
+        }
+        signatures.sort_unstable_by_key(|&(key, _, _, _)| key);
+        if signatures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unavailable("the unique declared provider requirement"));
         }
         let mut remaining_signatures = signatures.len();
         if receiver_identity
@@ -280,8 +278,8 @@ impl PolicySource<'_> {
             return Err(unavailable("one selected row for the exact service method"));
         }
         let module = declarations.accepted.module();
-        let mut projected_methods = Vec::new();
-        let mut rows = Vec::new();
+        let mut projected_methods = Vec::with_capacity(provider_rows.len());
+        let mut rows = Vec::with_capacity(provider_rows.len());
         for method in &plan.schema.declaration.methods {
             let canonical = plan.schema.identity_text(method.requirement_identity);
             let index = match provider_rows
@@ -552,13 +550,12 @@ impl PolicySource<'_> {
             .source;
         // An unconditional crash route covers any narrower body guard for that
         // cause; a guarded route covers only a matching predicate on the same params.
-        let outside_crash = !crash_routes_within(body, boundary);
         if outside_reach
             || outside_invocations
-            || outside_crash
             || ((may_suspend || body.contract.published_may_suspend)
                 && !ceiling.published_may_suspend)
             || ((may_block || body.contract.published_may_block) && !ceiling.published_may_block)
+            || !crash_routes_within(body, boundary)
         {
             return Err(unavailable(
                 "provider effects within the selected requirement's checked limit",

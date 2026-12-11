@@ -1,5 +1,6 @@
 use crash_routes_and_bindings.omg as provider_review;
 use physical_calling.omg;
+use preparation_and_structural.omg;
 
 public trait BuildPlanningProviderReviewTests {
     machine run()
@@ -93,4 +94,63 @@ public machine test_physical_calling_projection()
     require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_VECTOR_128) == |physical_calling|::POLICY_VALUE_CLASS_INTEGER);
     require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_FLOAT) == |physical_calling|::POLICY_VALUE_CLASS_FLOAT);
     require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_SYSTEM_V_AGGREGATE) == |physical_calling|::POLICY_VALUE_CLASS_SYSTEM_V_AGGREGATE);
+}
+
+public machine test_provider_preparation_and_structural_data_retention()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|preparation_and_structural|::may_omit_unreached_generic_method(true, true, false, false));
+    require_true(!|preparation_and_structural|::may_omit_unreached_generic_method(false, true, false, false));
+    require_true(!|preparation_and_structural|::may_omit_unreached_generic_method(true, true, true, false));
+    require_true(!|preparation_and_structural|::may_omit_unreached_generic_method(true, true, false, true));
+
+    require_true(|preparation_and_structural|::provider_effects_within_boundary_ceiling(false, false, false, false, false, false, false, false, true));
+    require_true(!|preparation_and_structural|::provider_effects_within_boundary_ceiling(false, false, true, false, false, false, false, false, true));
+    require_true(|preparation_and_structural|::provider_effects_within_boundary_ceiling(false, false, true, false, true, false, true, true, true));
+
+    require_true(|preparation_and_structural|::reference_result_multiplicity_matches(
+        |preparation_and_structural|::REFERENCE_ACCESS_MUTABLE,
+        |preparation_and_structural|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE,
+        |preparation_and_structural|::MULTIPLICITY_AFFINE
+    ));
+    require_true(!|preparation_and_structural|::reference_result_multiplicity_matches(
+        |preparation_and_structural|::REFERENCE_ACCESS_MUTABLE,
+        |preparation_and_structural|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        |preparation_and_structural|::MULTIPLICITY_UNRESTRICTED,
+        |preparation_and_structural|::MULTIPLICITY_UNRESTRICTED
+    ));
+    require_true(|preparation_and_structural|::reference_result_multiplicity_matches(
+        |preparation_and_structural|::REFERENCE_ACCESS_SHARED,
+        |preparation_and_structural|::STRUCTURAL_ACCESS_SHARED_BORROW,
+        |preparation_and_structural|::MULTIPLICITY_UNRESTRICTED,
+        |preparation_and_structural|::MULTIPLICITY_UNRESTRICTED
+    ));
+    require_true(|preparation_and_structural|::data_multiplicity_retained(
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        true,
+        true,
+        |preparation_and_structural|::SUPPLY_MODE_BOUNDARY_OPAQUE,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR
+    ));
+    require_true(!|preparation_and_structural|::data_multiplicity_retained(
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        false,
+        true,
+        false,
+        |preparation_and_structural|::SUPPLY_MODE_CHECKED_SHAPE,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR,
+        |preparation_and_structural|::MULTIPLICITY_LINEAR
+    ));
+
+    let declared_domains: [u64; 2] = [10u64, 20u64];
+    let published_ok: [u64; 2] = [10u64, 20u64];
+    let published_dup: [u64; 2] = [10u64, 10u64];
+    require_true(|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 2u64, @published_ok[..], 2u64));
+    require_true(!|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 2u64, @published_dup[..], 2u64));
+    require_true(!|preparation_and_structural|::published_domains_match_declared(@declared_domains[..], 0u64, @published_ok[..], 2u64));
 }
