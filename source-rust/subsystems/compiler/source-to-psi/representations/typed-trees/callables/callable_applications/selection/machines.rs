@@ -147,21 +147,23 @@ pub(crate) mod queries {
                 return Some(invocation);
             }
             let original = self.static_machine_application(source);
-            let lifetimes = self.static_machine_application_lifetimes(invocation);
-            (!original.callable_contract_source.is_valid()
-                && original.registration_operation.is_valid()
-                && self.same_registered_machine_operation(
+            if original.callable_contract_source.is_valid()
+                || !original.registration_operation.is_valid()
+                || !original.binding_declaration.is_valid()
+                || !original.lexical_owner.is_valid()
+                || retained.binding_declaration != original.binding_declaration
+                || retained.lexical_owner != original.lexical_owner
+                || retained.conformance_selection != original.conformance_selection
+                || !self.same_registered_machine_operation(
                     retained.registration_operation,
                     original.registration_operation,
                 )
-                && original.binding_declaration.is_valid()
-                && original.lexical_owner.is_valid()
-                && retained.binding_declaration == original.binding_declaration
-                && retained.lexical_owner == original.lexical_owner
-                && (lifetimes.is_empty()
-                    || retained.lifetime_binding_declaration
-                        == original.lifetime_binding_declaration)
-                && retained.conformance_selection == original.conformance_selection
+            {
+                return None;
+            }
+            let lifetimes = self.static_machine_application_lifetimes(invocation);
+            ((lifetimes.is_empty()
+                || retained.lifetime_binding_declaration == original.lifetime_binding_declaration)
                 && lifetimes == self.static_machine_application_lifetimes(source)
                 && self.same_selected_bindings(
                     self.static_machine_application_bindings(invocation),

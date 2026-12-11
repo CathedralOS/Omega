@@ -30,6 +30,9 @@ impl CallableApplication {
                 .retain_domain_arguments(declaration, arguments)
                 .map_err(|_| "copied domain indices have no canonical instance identity");
         }
+        if arguments.len() != domain::index_parameters(program, domain).len() {
+            return Err("applied domain has an incomplete explicit index telescope");
+        }
         let retained = program
             .domain_arguments_for_instance(declaration, original)
             .ok_or("applied domain lost its complete carrier/index coordinate")?
@@ -38,17 +41,6 @@ impl CallableApplication {
             .into_iter()
             .map(|argument| self.type_reference(program, argument))
             .collect::<Result<Vec<_>, _>>()?;
-        if arguments.len()
-            != domain::index_parameters(
-                program,
-                program
-                    .domain_definition(declaration)
-                    .ok_or("applied domain lost its declaration")?,
-            )
-            .len()
-        {
-            return Err("applied domain has an incomplete explicit index telescope");
-        };
         program
             .retain_domain_arguments(declaration, &complete)
             .map_err(|_| "copied domain arguments have no canonical instance identity")
@@ -95,6 +87,9 @@ impl TypedTrees {
             )
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible));
         }
+        if !domain::has_carrier_parameter(self, definition) {
+            return self.retain_domain_arguments(declaration, arguments);
+        }
         let mut complete = Vec::with_capacity(self.domain_type_parameters(definition).len());
         let definition_clone = definition.clone();
         if let Some(implicit) = domain::extract_carrier_argument(self, &definition_clone, carrier)?
@@ -115,6 +110,9 @@ impl TypedTrees {
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
         })?;
         let parameters = self.domain_type_parameters(definition);
+        if parameters.is_empty() && arguments.is_empty() {
+            return Ok(definition.semantic_id);
+        }
         let identity =
             domain::indexed_domain_instance_name(self, definition, parameters, arguments)?;
         if parameters.is_empty() {

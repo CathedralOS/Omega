@@ -480,18 +480,16 @@ impl crate::source_state::TypedTrees {
         if literal.type_symbol != definition.symbol {
             return Err("a static aggregate literal has another declared carrier");
         }
-        let declared_fields: Vec<_> = self
-            .data_members(definition)
-            .iter()
-            .map(|member| member.as_field().cloned())
-            .collect::<Option<Vec<_>>>()
-            .ok_or("a static aggregate carrier has non-field members")?;
+        let declared_members = self.data_members(definition);
         let written_fields = self.expression_table.struct_fields(literal.fields);
-        if written_fields.len() != declared_fields.len() {
+        if written_fields.len() != declared_members.len() {
             return Err("a static aggregate literal does not supply every declared field");
         }
-        let mut fields = Vec::with_capacity(declared_fields.len());
-        for declared in &declared_fields {
+        let mut fields = Vec::with_capacity(declared_members.len());
+        for member in declared_members {
+            let Some(declared) = member.as_field() else {
+                return Err("a static aggregate carrier has non-field members");
+            };
             let written = written_fields
                 .iter()
                 .find(|field| {

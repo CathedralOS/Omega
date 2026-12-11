@@ -1,0 +1,154 @@
+use domain_application_retention.omg as dar;
+use machine_callable_origin.omg as mco;
+
+public trait DomainScopesAndMachineOriginsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_application_fast_paths_and_arity()
+    satisfies DomainScopesAndMachineOriginsTests::run
+    crashes? Trap
+{
+    let unindexed: |dar|::DomainDeclMeta = |dar|::DomainDeclMeta {
+        valid: true,
+        semantic_id: 77u64,
+        total_type_params: 0u64,
+        index_param_count: 0u64,
+        has_carrier_param: false
+    };
+    let r_unindexed: |dar|::DomainPlanResult = |dar|::plan_retain_domain_application(unindexed, true, 0u64, 999u64);
+    require_true(r_unindexed.status == |dar|::DOMAIN_OK && r_unindexed.semantic_id == 77u64 && !r_unindexed.needed_intern && !r_unindexed.cloned_retained);
+
+    let carrier_family: |dar|::DomainDeclMeta = |dar|::DomainDeclMeta {
+        valid: true,
+        semantic_id: 88u64,
+        total_type_params: 2u64,
+        index_param_count: 1u64,
+        has_carrier_param: true
+    };
+    // Arity mismatch fails before cloning retained coordinates.
+    let r_bad_arity: |dar|::DomainPlanResult = |dar|::plan_domain_identity(true, carrier_family, 2u64, true, 88u64, 500u64);
+    require_true(r_bad_arity.status == |dar|::DOMAIN_ERR_ARITY_MISMATCH && !r_bad_arity.cloned_retained);
+
+    let r_ok_family: |dar|::DomainPlanResult = |dar|::plan_domain_identity(true, carrier_family, 1u64, true, 88u64, 500u64);
+    require_true(r_ok_family.status == |dar|::DOMAIN_OK && r_ok_family.semantic_id == 500u64 && r_ok_family.needed_intern && r_ok_family.cloned_retained);
+
+    let fixed_carrier: |dar|::DomainDeclMeta = |dar|::DomainDeclMeta {
+        valid: true,
+        semantic_id: 90u64,
+        total_type_params: 1u64,
+        index_param_count: 1u64,
+        has_carrier_param: false
+    };
+    let r_fixed: |dar|::DomainPlanResult = |dar|::plan_retain_domain_application(fixed_carrier, true, 1u64, 600u64);
+    require_true(r_fixed.status == |dar|::DOMAIN_OK && r_fixed.semantic_id == 600u64 && r_fixed.needed_intern && !r_fixed.cloned_retained);
+
+    let st: |dar|::DomainConstraintState = |dar|::DomainConstraintState {
+        semantic_id: 1u64,
+        has_arithmetic_policy: true,
+        arithmetic_policy_id: 1u64
+    };
+    let rebound: |dar|::DomainConstraintState = |dar|::rebind_domain_constraint(st, 600u64);
+    require_true(rebound.semantic_id == 600u64 && rebound.arithmetic_policy_id == 600u64);
+}
+
+public machine test_machine_callable_origin_and_selected_bindings()
+    satisfies DomainScopesAndMachineOriginsTests::run
+    crashes? Trap
+{
+    let pairs: [|mco|::MachineHeadEntryPair; 2] = [
+        |mco|::MachineHeadEntryPair { machine_symbol: 100u64, entry_state_symbol: 101u64 },
+        |mco|::MachineHeadEntryPair { machine_symbol: 200u64, entry_state_symbol: 201u64 }
+    ];
+    let bindings: [|mco|::SelectedBindingItem; 4] = [
+        |mco|::SelectedBindingItem {
+            param_symbol: 1u64,
+            kind_tag: 1u64,
+            raw_handle: 10u64,
+            canonical_id: 700u64
+        },
+        |mco|::SelectedBindingItem {
+            param_symbol: 2u64,
+            kind_tag: 2u64,
+            raw_handle: 20u64,
+            canonical_id: 800u64
+        },
+        |mco|::SelectedBindingItem {
+            param_symbol: 1u64,
+            kind_tag: 1u64,
+            raw_handle: 99u64,
+            canonical_id: 700u64
+        },
+        |mco|::SelectedBindingItem {
+            param_symbol: 2u64,
+            kind_tag: 2u64,
+            raw_handle: 20u64,
+            canonical_id: 800u64
+        }
+    ];
+
+    let direct: |mco|::MachineAppRecord = |mco|::MachineAppRecord {
+        handle: 10u64,
+        registration_op: 100u64,
+        contract_source: 0u64,
+        binding_decl: 50u64,
+        lexical_owner: 7u64,
+        lifetime_decl: 0u64,
+        conformance_selection: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        binding_start: 0u64,
+        binding_count: 2u64
+    };
+    let r_direct: |mco|::OriginResolutionResult = |mco|::resolve_applied_machine_callable_origin(direct, direct, @pairs[..], 2u64, @bindings[..]);
+    require_true(r_direct.status == |mco|::ORIGIN_RESOLVED && r_direct.origin_handle == 10u64 && !r_direct.checked_op_table);
+
+    let copied: |mco|::MachineAppRecord = |mco|::MachineAppRecord {
+        handle: 11u64,
+        registration_op: 101u64,
+        contract_source: 10u64,
+        binding_decl: 50u64,
+        lexical_owner: 7u64,
+        lifetime_decl: 0u64,
+        conformance_selection: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        binding_start: 2u64,
+        binding_count: 2u64
+    };
+    let r_copied: |mco|::OriginResolutionResult = |mco|::resolve_applied_machine_callable_origin(copied, direct, @pairs[..], 2u64, @bindings[..]);
+    require_true(r_copied.status == |mco|::ORIGIN_RESOLVED && r_copied.origin_handle == 10u64 && r_copied.checked_op_table);
+
+    // Lexical owner mismatch short-circuits BEFORE op-table lookup.
+    let bad_owner: |mco|::MachineAppRecord = |mco|::MachineAppRecord {
+        handle: 12u64,
+        registration_op: 101u64,
+        contract_source: 10u64,
+        binding_decl: 50u64,
+        lexical_owner: 999u64,
+        lifetime_decl: 0u64,
+        conformance_selection: 0u64,
+        lifetime_hash: 0u64,
+        has_lifetimes: false,
+        binding_start: 2u64,
+        binding_count: 2u64
+    };
+    let r_bad_owner: |mco|::OriginResolutionResult = |mco|::resolve_applied_machine_callable_origin(bad_owner, direct, @pairs[..], 2u64, @bindings[..]);
+    require_true(r_bad_owner.status == |mco|::ORIGIN_NONE_SCALAR_MISMATCH && !r_bad_owner.checked_op_table);
+}
