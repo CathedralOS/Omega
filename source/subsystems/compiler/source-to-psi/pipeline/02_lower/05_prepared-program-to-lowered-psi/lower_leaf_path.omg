@@ -1529,8 +1529,15 @@ public machine lower_leaf_slice(
                 _ -> i
             }
     };
-    // The cast consumes the operand's original carrier before checking its destination.
-    let leaf_ty: u16 = match |lcor|::stok_kind(toks, tcnt, atom_end) == |lex|::TOK_AS {
+    let is_as: bool = |lcor|::stok_kind(toks, tcnt, atom_end) == |lex|::TOK_AS;
+    let as_next: u16 = match is_as && atom_end < |lex|::TOK_LAST {
+        true -> |lcor|::stok_kind(toks, tcnt, atom_end + 1),
+        _ -> 0
+    };
+    let is_qual_cast: bool = as_next == |lex|::TOK_PLUS || as_next == |lex|::TOK_MINUS || as_next == |lex|::TOK_EQ;
+    // A type cast consumes the operand's original carrier before checking its destination,
+    // while a domain/qualifier cast (+D, -D, =D) preserves the expected carrier type.
+    let leaf_ty: u16 = match is_as && !is_qual_cast {
         true -> |fir|::TY_NONE,
         _ -> expected_ty
     };
