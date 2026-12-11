@@ -115,14 +115,15 @@ impl RetainedDynamicElfArtifact {
             &self.parts.native_calling,
         )
         .map_err(super::provider_execution::ProviderExecutionReplayError::dynamic_message)?;
+        let final_image_symbol_digest = *self.final_image_symbol_digest().as_bytes();
         // As for direct artifacts, the receiver re-verifies physical spans and
         // custody without computing throwaway digests that validate discards.
         self.parts.audit_physical_evidence(
             self.parts.image.output(),
-            *self.final_image_symbol_digest().as_bytes(),
+            final_image_symbol_digest,
             false,
         )?;
-        if self.identity != self.recomputed_identity() {
+        if self.identity != self.recomputed_identity_with_symbol_digest(final_image_symbol_digest) {
             return Err("dynamic native artifact identity disagrees with retained custody");
         }
         Ok(())
@@ -133,9 +134,16 @@ impl RetainedDynamicElfArtifact {
     }
 
     fn recomputed_identity(&self) -> DynamicElfNativeArtifactIdentity {
+        self.recomputed_identity_with_symbol_digest(*self.final_image_symbol_digest().as_bytes())
+    }
+
+    fn recomputed_identity_with_symbol_digest(
+        &self,
+        final_image_symbol_digest: [u8; 32],
+    ) -> DynamicElfNativeArtifactIdentity {
         let base = derive_native_artifact_identity(self.parts.identity_fields(
             self.parts.image.output(),
-            *self.final_image_symbol_digest().as_bytes(),
+            final_image_symbol_digest,
             self.parts.object.foreign_calls(),
             None,
         ));

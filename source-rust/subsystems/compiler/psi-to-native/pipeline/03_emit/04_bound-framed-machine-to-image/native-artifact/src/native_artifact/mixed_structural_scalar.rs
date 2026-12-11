@@ -18,12 +18,11 @@ pub(super) fn validate(
         .iter()
         .filter(|function| function.mixed_structural_scalar_abi.is_some())
     {
-        let matching = module
+        let mut matching = module
             .machines
             .iter()
-            .filter(|machine| machine.id == function.machine)
-            .collect::<Vec<_>>();
-        let [machine] = matching.as_slice() else {
+            .filter(|machine| machine.id == function.machine);
+        let (Some(machine), None) = (matching.next(), matching.next()) else {
             return Err("mixed structural/scalar object ABI does not rejoin one Terminal machine");
         };
         if function.attachment != machine.attachment

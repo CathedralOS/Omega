@@ -1,0 +1,8 @@
+use abi_and_artifact_validation_test.omg as aavtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_abi_and_artifact_validation" };
+    _ = builder.tests.group::<|aavtest|::AbiAndArtifactValidationTests::run>();
+}
