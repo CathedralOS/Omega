@@ -9,6 +9,12 @@
 //!    dependency breaker) when `RFLAGS` is provably overwritten before any read.
 //! 3. Collapse double-negation `sete r8; movzbl r8, r32; test r64, r64; sete r8;
 //!    movzbl r8, r32` into `setne r8; movzbl r8, r32` when `RFLAGS` is dead.
+//! 4. Fold `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr` (scalar and VEX
+//!    memory ops, including 2-byte -> 3-byte VEX promotion) when `%tmp` is dead.
+//! 5. Fold `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...` when
+//!    `%vec_tmp` is dead and vector widths match.
+//! 6. Fold `mov mem, %tmp; cmp/add/sub/and/or/xor` -> `op mem, %dst` when
+//!    widths match and `%tmp` is dead.
 
 use super::aarch64_decode::REG_FLAGS;
 use super::x86_decode::decode_x86_64;
@@ -24,8 +30,9 @@ pub(super) fn optimize_x86_64_region(
     let len = region.len();
     let mut flags_cursor = FlagsLivenessCursor::default();
 
-    // Pass 1: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`
-    // and elide redundant `test r64, r64` after `and`/`or`/`xor` into `r64`.
+    // Pass 1: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`,
+    // elide redundant `test r64, r64` after `and`/`or`/`xor` into `r64`, and
+    // rewrite `mov r32, 0` -> `xor r32, r32` when flags are dead.
     let mut i = 0;
     while i < len {
         if region[i].bytes.is_empty() {
@@ -70,7 +77,76 @@ pub(super) fn optimize_x86_64_region(
         i += 1;
     }
 
+    // Pass 2 (Rule A): `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr`.
+    let mut i = 0;
+    while i < len {
+        if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some((tmp, addr)) = match_lea64(&region[i].bytes)
+            && tmp != 4
+            && let Some(rewritten) = try_fold_lea_into_mem_op(region, j, tmp, addr)
+        {
+            region[i].bytes.clear();
+            region[j].bytes = rewritten;
+            changed = true;
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    // Pass 3 (Rule B): `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...`.
+    let mut i = 0;
+    while i < len {
+        if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some(load) = match_vex_vec_load(&region[i].bytes)
+            && let Some(rewritten) = try_fold_vex_load_into_alu(region, j, load)
+        {
+            region[i].bytes.clear();
+            region[j].bytes = rewritten;
+            changed = true;
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    // Pass 4 (Rule C): `mov mem, %tmp; cmp/add/sub/and/or/xor` -> `op mem, %dst`.
+    let mut i = 0;
+    while i < len {
+        if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some(load) = match_mov_mem_to_gpr(&region[i].bytes)
+            && load.dst != 4
+            && let Some(rewritten) = try_fold_mov_into_alu_or_cmp(region, j, load)
+        {
+            region[i].bytes.clear();
+            region[j].bytes = rewritten;
+            changed = true;
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+
     changed
+}
+
+fn next_non_empty(region: &[FunctionFragmentInstructionSpan], start: usize) -> Option<usize> {
+    region[start..]
+        .iter()
+        .position(|row| !row.bytes.is_empty())
+        .map(|off| start + off)
 }
 
 /// Forward-scanning cursor tracking the next instruction in `region` that
@@ -258,4 +334,812 @@ fn match_movzbl_same_reg(bytes: &[u8], target: u8) -> bool {
     let reg = ((modrm >> 3) & 7) | rex_r;
     let rm = (modrm & 7) | rex_b;
     reg == target && rm == target
+}
+
+/// Parsed x86-64 non-RIP-relative memory operand (`ModRM` + optional `SIB` + optional `disp`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MemAddr {
+    rex_x: u8,       // 0 or 1
+    rex_b: u8,       // 0 or 1
+    mod_bits: u8,    // 0, 1, or 2 (never 3)
+    rm_low: u8,      // 0..=7 (never mod==0 && rm_low==5)
+    sib: Option<u8>, // Some(sib) iff rm_low == 4
+    disp_len: u8,    // 0, 1, or 4
+    disp: [u8; 4],   // little-endian displacement bytes
+}
+
+impl MemAddr {
+    /// Parse a non-RIP-relative memory operand starting at `bytes[modrm_idx]`.
+    /// Returns `(reg_low, addr, end_idx)`.
+    fn parse(bytes: &[u8], modrm_idx: usize, rex_x: u8, rex_b: u8) -> Option<(u8, Self, usize)> {
+        let modrm = *bytes.get(modrm_idx)?;
+        let mod_bits = modrm >> 6;
+        if mod_bits == 3 {
+            return None;
+        }
+        let reg_low = (modrm >> 3) & 7;
+        let rm_low = modrm & 7;
+        // Reject RIP-relative (`mod == 0 && rm == 5`).
+        if mod_bits == 0 && rm_low == 5 {
+            return None;
+        }
+        let mut idx = modrm_idx + 1;
+        let (sib, disp_len) = if rm_low == 4 {
+            let sib_byte = *bytes.get(idx)?;
+            idx += 1;
+            let base_low = sib_byte & 7;
+            let dl = match mod_bits {
+                0 if base_low == 5 => 4,
+                0 => 0,
+                1 => 1,
+                2 => 4,
+                _ => return None,
+            };
+            (Some(sib_byte), dl)
+        } else {
+            let dl = match mod_bits {
+                0 => 0,
+                1 => 1,
+                2 => 4,
+                _ => return None,
+            };
+            (None, dl)
+        };
+        let mut disp = [0u8; 4];
+        if disp_len > 0 {
+            let slice = bytes.get(idx..idx + usize::from(disp_len))?;
+            disp[..usize::from(disp_len)].copy_from_slice(slice);
+            idx += usize::from(disp_len);
+        }
+        Some((
+            reg_low,
+            Self {
+                rex_x: rex_x & 1,
+                rex_b: rex_b & 1,
+                mod_bits,
+                rm_low,
+                sib,
+                disp_len,
+                disp,
+            },
+            idx,
+        ))
+    }
+
+    /// Returns `Some(base_reg)` iff this addressing mode is an exact zero-displacement,
+    /// index-free `(%base_reg)` access.
+    fn zero_disp_base_only(&self) -> Option<u8> {
+        match (self.mod_bits, self.rm_low, self.sib) {
+            // Direct `(%base)` where base_low != 4, 5.
+            (0, rm, None) if rm != 4 && rm != 5 && self.rex_x == 0 && self.disp_len == 0 => {
+                Some(rm | (self.rex_b << 3))
+            }
+            // `(%rsp)` or `(%r12)` via SIB `0x24` (scale=0, index=4=none, base=4).
+            (0, 4, Some(0x24)) if self.rex_x == 0 && self.disp_len == 0 => {
+                Some(4 | (self.rex_b << 3))
+            }
+            // `0(%rbp)` or `0(%r13)` via mod=1, disp8=0.
+            (1, 5, None) if self.rex_x == 0 && self.disp_len == 1 && self.disp[0] == 0 => {
+                Some(5 | (self.rex_b << 3))
+            }
+            _ => None,
+        }
+    }
+
+    /// Bitmask of GPRs (`0..15`) read by this memory operand.
+    fn gpr_reads(&self) -> u16 {
+        if let Some(sib) = self.sib {
+            let base_low = sib & 7;
+            let index_low = (sib >> 3) & 7;
+            let mut mask = 0u16;
+            if !(self.mod_bits == 0 && base_low == 5) {
+                let base = base_low | (self.rex_b << 3);
+                mask |= 1u16 << base;
+            }
+            let index = index_low | (self.rex_x << 3);
+            if index != 4 {
+                mask |= 1u16 << index;
+            }
+            mask
+        } else {
+            let base = self.rm_low | (self.rex_b << 3);
+            1u16 << base
+        }
+    }
+
+    fn emit(&self, reg_low: u8, out: &mut Vec<u8>) {
+        out.push((self.mod_bits << 6) | ((reg_low & 7) << 3) | (self.rm_low & 7));
+        if let Some(sib) = self.sib {
+            out.push(sib);
+        }
+        if self.disp_len > 0 {
+            out.extend_from_slice(&self.disp[..usize::from(self.disp_len)]);
+        }
+    }
+}
+
+/// Parsed 2-byte (`0xC5`) or 3-byte (`0xC4`) VEX prefix in canonical form.
+#[derive(Debug, Clone, Copy)]
+struct VexPrefix {
+    /// Logical REX.R bit (`0` or `1`, non-inverted).
+    r: u8,
+    /// Logical REX.X bit (`0` or `1`, non-inverted).
+    x: u8,
+    /// Logical REX.B bit (`0` or `1`, non-inverted).
+    b: u8,
+    /// Opcode map (`1` = `0F`, `2` = `0F38`, `3` = `0F3A`).
+    map: u8,
+    /// VEX.W bit (`0` or `1`).
+    w: u8,
+    /// Logical source register encoded in `vvvv` (`0..=15`, non-inverted).
+    vvvv: u8,
+    /// Vector length (`0` = 128-bit, `1` = 256-bit).
+    l: u8,
+    /// Implied legacy prefix (`0` = none, `1` = `66`, `2` = `F3`, `3` = `F2`).
+    pp: u8,
+    /// Opcode byte immediately following the VEX prefix.
+    opcode: u8,
+    /// Index of the `ModRM` byte in the instruction slice.
+    modrm_idx: usize,
+}
+
+impl VexPrefix {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        match *bytes.first()? {
+            0xc5 => {
+                if bytes.len() < 4 {
+                    return None;
+                }
+                let b1 = bytes[1];
+                Some(Self {
+                    r: ((b1 >> 7) & 1) ^ 1,
+                    x: 0,
+                    b: 0,
+                    map: 1,
+                    w: 0,
+                    vvvv: ((b1 >> 3) & 0x0f) ^ 0x0f,
+                    l: (b1 >> 2) & 1,
+                    pp: b1 & 3,
+                    opcode: bytes[2],
+                    modrm_idx: 3,
+                })
+            }
+            0xc4 => {
+                if bytes.len() < 5 {
+                    return None;
+                }
+                let b1 = bytes[1];
+                let b2 = bytes[2];
+                let map = b1 & 0x1f;
+                if !matches!(map, 1..=3) {
+                    return None;
+                }
+                Some(Self {
+                    r: ((b1 >> 7) & 1) ^ 1,
+                    x: ((b1 >> 6) & 1) ^ 1,
+                    b: ((b1 >> 5) & 1) ^ 1,
+                    map,
+                    w: (b2 >> 7) & 1,
+                    vvvv: ((b2 >> 3) & 0x0f) ^ 0x0f,
+                    l: (b2 >> 2) & 1,
+                    pp: b2 & 3,
+                    opcode: bytes[3],
+                    modrm_idx: 4,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Emit the shortest valid VEX prefix (2-byte `0xC5` when `map == 1 && w == 0 && x == 0 && b == 0`,
+    /// otherwise 3-byte `0xC4`) followed by the opcode byte.
+    fn emit(&self, out: &mut Vec<u8>) {
+        let inv_r = (self.r & 1) ^ 1;
+        let inv_vvvv = (self.vvvv & 0x0f) ^ 0x0f;
+        if self.map == 1 && self.w == 0 && self.x == 0 && self.b == 0 {
+            out.push(0xc5);
+            out.push((inv_r << 7) | (inv_vvvv << 3) | ((self.l & 1) << 2) | (self.pp & 3));
+        } else {
+            let inv_x = (self.x & 1) ^ 1;
+            let inv_b = (self.b & 1) ^ 1;
+            out.push(0xc4);
+            out.push((inv_r << 7) | (inv_x << 6) | (inv_b << 5) | (self.map & 0x1f));
+            out.push(((self.w & 1) << 7) | (inv_vvvv << 3) | ((self.l & 1) << 2) | (self.pp & 3));
+        }
+        out.push(self.opcode);
+    }
+}
+
+/// Match 64-bit `lea addr, r64` (non-RIP-relative).
+fn match_lea64(bytes: &[u8]) -> Option<(u8, MemAddr)> {
+    if bytes.len() < 3 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xf8) != 0x48 || bytes[1] != 0x8d {
+        return None;
+    }
+    let rex_r = (rex >> 2) & 1;
+    let rex_x = (rex >> 1) & 1;
+    let rex_b = rex & 1;
+    let (reg_low, addr, end) = MemAddr::parse(bytes, 2, rex_x, rex_b)?;
+    if end != bytes.len() {
+        return None;
+    }
+    Some((reg_low | (rex_r << 3), addr))
+}
+
+/// Rule A: Rewrite `mem_op (%tmp)` at `region[j]` to `mem_op addr` when `%tmp` is dead
+/// after `region[j]` (or overwritten by a scalar load into `%tmp` itself).
+fn try_fold_lea_into_mem_op(
+    region: &[FunctionFragmentInstructionSpan],
+    j: usize,
+    tmp: u8,
+    addr: MemAddr,
+) -> Option<Vec<u8>> {
+    let bytes = &region[j].bytes;
+    if bytes.is_empty() {
+        return None;
+    }
+    if matches!(bytes[0], 0xc4 | 0xc5) {
+        return try_fold_lea_into_vex_mem_op(region, j, tmp, addr);
+    }
+    try_fold_lea_into_scalar_mem_op(region, j, tmp, addr)
+}
+
+fn try_fold_lea_into_vex_mem_op(
+    region: &[FunctionFragmentInstructionSpan],
+    j: usize,
+    tmp: u8,
+    addr: MemAddr,
+) -> Option<Vec<u8>> {
+    let bytes = &region[j].bytes;
+    let mut vex = VexPrefix::parse(bytes)?;
+    let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
+    let (reg_low, cur_addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    if end + usize::from(expected_imm) != bytes.len() {
+        return None;
+    }
+    if cur_addr.zero_disp_base_only() != Some(tmp) {
+        return None;
+    }
+    // VEX SIMD memory ops never overwrite GPR `tmp`; require `tmp` dead afterward.
+    if !is_gpr_dead_from(region, j + 1, tmp) {
+        return None;
+    }
+    vex.x = addr.rex_x;
+    vex.b = addr.rex_b;
+    let mut out = Vec::with_capacity(bytes.len() + 6);
+    vex.emit(&mut out);
+    addr.emit(reg_low, &mut out);
+    if expected_imm > 0 {
+        out.extend_from_slice(&bytes[end..]);
+    }
+    Some(out)
+}
+
+/// Whitelist of VEX SIMD memory-operand opcodes whose `reg` and `vvvv` fields are
+/// XMM/YMM registers (never GPRs). Returns the required trailing immediate length.
+fn vex_simd_mem_op_imm_len(map: u8, pp: u8, opcode: u8) -> Option<u8> {
+    match map {
+        1 => match opcode {
+            // Moves: vmovups/upd/ss/sd, vmovaps/apd, vmovlps/lpd/hps/hpd, vmovd/q, vmovdqa/dqu
+            0x10 | 0x11 | 0x12 | 0x13 | 0x16 | 0x17 | 0x28 | 0x29 | 0x6e | 0x6f | 0x7e | 0x7f
+            | 0xd6 => Some(0),
+            // FP arithmetic: vadd/vmul/vsub/vmin/vdiv/vmax ps/pd/ss/sd
+            0x58..=0x5f => Some(0),
+            // Packed integer unpack/pack/compare/arithmetic/bitwise
+            0x60..=0x69
+            | 0x6c
+            | 0x6d
+            | 0x74..=0x76
+            | 0xd4
+            | 0xd5
+            | 0xd8..=0xe0
+            | 0xe3..=0xeb
+            | 0xec..=0xef
+            | 0xf4..=0xfe
+                if pp == 1 =>
+            {
+                Some(0)
+            }
+            _ => None,
+        },
+        2 if pp == 1 => match opcode {
+            // vpshufb, vpmaddubsw, vpmulhrsw, vbroadcast*, vpabs*, vpmovzx*, vpmovsx*, vpmin*, vpmax*, vpmulld, vpbroadcast*
+            0x00
+            | 0x04
+            | 0x0b
+            | 0x18..=0x1a
+            | 0x1c..=0x1e
+            | 0x20..=0x25
+            | 0x29
+            | 0x30..=0x35
+            | 0x37..=0x40
+            | 0x58..=0x5a
+            | 0x78
+            | 0x79 => Some(0),
+            _ => None,
+        },
+        3 if pp == 1 => match opcode {
+            // vpblendd, vpblendw, vpalignr, vinsert/extract f128/i128
+            0x02 | 0x0e | 0x0f | 0x18 | 0x19 | 0x38 | 0x39 => Some(1),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn try_fold_lea_into_scalar_mem_op(
+    region: &[FunctionFragmentInstructionSpan],
+    j: usize,
+    tmp: u8,
+    addr: MemAddr,
+) -> Option<Vec<u8>> {
+    let bytes = &region[j].bytes;
+    let mut idx = 0;
+    let mut has_66 = false;
+    if *bytes.get(idx)? == 0x66 {
+        has_66 = true;
+        idx += 1;
+    }
+    let mut rex = 0u8;
+    if idx < bytes.len() && (bytes[idx] & 0xf0) == 0x40 {
+        rex = bytes[idx];
+        idx += 1;
+    }
+    let rex_w = (rex >> 3) & 1;
+    let rex_r = (rex >> 2) & 1;
+    let rex_x = (rex >> 1) & 1;
+    let rex_b = rex & 1;
+
+    let op1 = *bytes.get(idx)?;
+    idx += 1;
+
+    // Classify opcode: (is_two_byte_0f, op2_or_0, overwrites_reg_full_64, reads_reg_gpr, is_byte_reg_op, expected_imm_len)
+    let (op2, overwrites_full_reg, reads_reg, is_byte_reg, expected_imm) = if op1 == 0x0f {
+        let op2 = *bytes.get(idx)?;
+        idx += 1;
+        match op2 {
+            // movzx / movsx (always zero/sign-extends full 32->64 or 64-bit register when !has_66)
+            0xb6 | 0xb7 | 0xbe | 0xbf => (Some(op2), !has_66, false, false, 0u8),
+            // imul r, r/m (reads & writes reg)
+            0xaf => (Some(op2), false, true, false, 0u8),
+            _ => return None,
+        }
+    } else {
+        match op1 {
+            // mov r, r/m
+            0x8b => (None, !has_66, false, false, 0u8),
+            // mov r8, r/m8 (partial 8-bit write; never kills full 64-bit reg)
+            0x8a if !has_66 => (None, false, false, true, 0u8),
+            // movslq r64, r/m32
+            0x63 if !has_66 && rex_w == 1 => (None, true, false, false, 0u8),
+            // mov r/m, r
+            0x89 => (None, false, true, false, 0u8),
+            // mov r/m8, r8
+            0x88 if !has_66 => (None, false, true, true, 0u8),
+            // ALU r, r/m (reads & writes reg; cmp reads reg)
+            0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b if !has_66 => (None, false, true, false, 0u8),
+            // movb imm8, r/m8 (`0xc6 /0`)
+            0xc6 if !has_66 => (None, false, false, false, 1u8),
+            // movl/movq imm32, r/m (`0xc7 /0`)
+            0xc7 if !has_66 => (None, false, false, false, 4u8),
+            _ => return None,
+        }
+    };
+
+    let (reg_low, cur_addr, end) = MemAddr::parse(bytes, idx, rex_x, rex_b)?;
+    if end + usize::from(expected_imm) != bytes.len() {
+        return None;
+    }
+    // For `0xc6`/`0xc7`, only `/0` (MOV) is valid.
+    if matches!(op1, 0xc6 | 0xc7) && (reg_low != 0 || rex_r != 0) {
+        return None;
+    }
+    if cur_addr.zero_disp_base_only() != Some(tmp) {
+        return None;
+    }
+    let reg = reg_low | (rex_r << 3);
+    // Avoid changing high-byte AH/CH/DH/BH semantics if a REX prefix is newly added.
+    if is_byte_reg && rex == 0 && reg >= 4 {
+        return None;
+    }
+    // If `mem_op` also reads `reg` (e.g. store `mov %tmp, (%tmp)` or `add (%tmp), %tmp`),
+    // `lea` was needed for `reg` as well and cannot be folded away.
+    if reads_reg && reg == tmp {
+        return None;
+    }
+    let tmp_killed_by_self = overwrites_full_reg && reg == tmp;
+    if !tmp_killed_by_self && !is_gpr_dead_from(region, j + 1, tmp) {
+        return None;
+    }
+
+    let new_rex = 0x40 | (rex_w << 3) | (rex_r << 2) | (addr.rex_x << 1) | addr.rex_b;
+    let need_rex = new_rex != 0x40 || (is_byte_reg && rex != 0);
+    let mut out = Vec::with_capacity(bytes.len() + 6);
+    if has_66 {
+        out.push(0x66);
+    }
+    if need_rex {
+        out.push(new_rex);
+    }
+    out.push(op1);
+    if let Some(op2) = op2 {
+        out.push(op2);
+    }
+    addr.emit(reg_low, &mut out);
+    if expected_imm > 0 {
+        out.extend_from_slice(&bytes[end..]);
+    }
+    Some(out)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VexVecLoad {
+    dst: u8,
+    l: u8,
+    addr: MemAddr,
+}
+
+/// Match VEX 128/256-bit vector load from non-RIP-relative memory into `xmm`/`ymm`:
+/// `vmovups`/`vmovupd`/`vmovdqu`/`vmovaps`/`vmovapd`/`vmovdqa`.
+fn match_vex_vec_load(bytes: &[u8]) -> Option<VexVecLoad> {
+    let vex = VexPrefix::parse(bytes)?;
+    if vex.map != 1 || vex.vvvv != 0 {
+        return None;
+    }
+    let is_load = matches!(
+        (vex.pp, vex.opcode),
+        (0 | 1, 0x10) | (0 | 1, 0x28) | (1 | 2, 0x6f)
+    );
+    if !is_load {
+        return None;
+    }
+    let (reg_low, addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    if end != bytes.len() {
+        return None;
+    }
+    Some(VexVecLoad {
+        dst: reg_low | (vex.r << 3),
+        l: vex.l,
+        addr,
+    })
+}
+
+/// Rule B: Fold `vmovups/vmovdqu mem, %tmp; VEX_ALU %tmp, %src, %dst` into
+/// `VEX_ALU mem, %src, %dst` when widths match and `%tmp` is dead after `VEX_ALU`.
+fn try_fold_vex_load_into_alu(
+    region: &[FunctionFragmentInstructionSpan],
+    j: usize,
+    load: VexVecLoad,
+) -> Option<Vec<u8>> {
+    let bytes = &region[j].bytes;
+    let mut vex = VexPrefix::parse(bytes)?;
+    if vex.l != load.l || vex.pp != 1 {
+        return None;
+    }
+    let is_commutative = match (vex.map, vex.opcode) {
+        (
+            1,
+            0x74..=0x76
+            | 0xd4
+            | 0xd5
+            | 0xda..=0xde
+            | 0xe0
+            | 0xe3..=0xe5
+            | 0xea..=0xed
+            | 0xee
+            | 0xef
+            | 0xf5
+            | 0xfc..=0xfe,
+        ) => true,
+        (2, 0x0b | 0x29 | 0x38..=0x40) => true,
+        (1, 0x64..=0x66 | 0xd8 | 0xd9 | 0xdf | 0xe8 | 0xe9 | 0xf8..=0xfb) => false,
+        (2, 0x04 | 0x37) => false,
+        _ => return None,
+    };
+    if bytes.len() != vex.modrm_idx + 1 {
+        return None;
+    }
+    let modrm = bytes[vex.modrm_idx];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg_low = (modrm >> 3) & 7;
+    let dst = reg_low | (vex.r << 3);
+    let rm_reg = (modrm & 7) | (vex.b << 3);
+    let vvvv_reg = vex.vvvv;
+
+    // Cannot fold if both source operands are `load.dst`.
+    if rm_reg == load.dst && vvvv_reg == load.dst {
+        return None;
+    }
+    let new_vvvv = if rm_reg == load.dst {
+        vvvv_reg
+    } else if is_commutative && vvvv_reg == load.dst {
+        rm_reg
+    } else {
+        return None;
+    };
+
+    if dst != load.dst && !is_vec_dead_from(region, j + 1, load.dst) {
+        return None;
+    }
+
+    vex.vvvv = new_vvvv;
+    vex.x = load.addr.rex_x;
+    vex.b = load.addr.rex_b;
+    let mut out = Vec::with_capacity(11);
+    vex.emit(&mut out);
+    load.addr.emit(reg_low, &mut out);
+    Some(out)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GprMemLoad {
+    dst: u8,
+    is_64: bool,
+    addr: MemAddr,
+}
+
+/// Match 64-bit or 32-bit `mov mem, r64/r32` (`[REX] 0x8b ModRM ...`).
+fn match_mov_mem_to_gpr(bytes: &[u8]) -> Option<GprMemLoad> {
+    if bytes.len() < 2 {
+        return None;
+    }
+    let mut idx = 0;
+    let mut rex = 0u8;
+    if (bytes[idx] & 0xf0) == 0x40 {
+        rex = bytes[idx];
+        idx += 1;
+    }
+    if *bytes.get(idx)? != 0x8b {
+        return None;
+    }
+    idx += 1;
+    let is_64 = (rex & 0x08) != 0;
+    let rex_r = (rex >> 2) & 1;
+    let rex_x = (rex >> 1) & 1;
+    let rex_b = rex & 1;
+    let (reg_low, addr, end) = MemAddr::parse(bytes, idx, rex_x, rex_b)?;
+    if end != bytes.len() {
+        return None;
+    }
+    Some(GprMemLoad {
+        dst: reg_low | (rex_r << 3),
+        is_64,
+        addr,
+    })
+}
+
+/// Rule C: Fold `mov mem, %tmp; cmp/add/sub/and/or/xor %tmp, %dst` into
+/// `cmp/add/sub/and/or/xor mem, %dst` when widths match and `%tmp` is dead afterward.
+fn try_fold_mov_into_alu_or_cmp(
+    region: &[FunctionFragmentInstructionSpan],
+    j: usize,
+    load: GprMemLoad,
+) -> Option<Vec<u8>> {
+    let bytes = &region[j].bytes;
+    let mut idx = 0;
+    let mut rex = 0u8;
+    if idx < bytes.len() && (bytes[idx] & 0xf0) == 0x40 {
+        rex = bytes[idx];
+        idx += 1;
+    }
+    let is_64 = (rex & 0x08) != 0;
+    if is_64 != load.is_64 {
+        return None;
+    }
+    let op = *bytes.get(idx)?;
+    idx += 1;
+    if idx + 1 != bytes.len() {
+        return None;
+    }
+    let modrm = bytes[idx];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let rex_r = (rex >> 2) & 1;
+    let rex_b = rex & 1;
+    let reg = ((modrm >> 3) & 7) | (rex_r << 3);
+    let rm = (modrm & 7) | (rex_b << 3);
+
+    // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
+    let (lhs, rhs) = match op {
+        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 => (rm, reg),
+        0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b => (reg, rm),
+        _ => return None,
+    };
+
+    let (new_op, new_reg) = match op {
+        // `cmp`: computes `lhs - rhs` and writes only RFLAGS.
+        0x39 | 0x3b => {
+            if lhs == rhs {
+                return None;
+            }
+            if rhs == load.dst {
+                // `lhs - mem` -> `CMP r, r/m` (`0x3b`)
+                (0x3b, lhs)
+            } else if lhs == load.dst {
+                // `mem - rhs` -> `CMP r/m, r` (`0x39`)
+                (0x39, rhs)
+            } else {
+                return None;
+            }
+        }
+        // `add`/`or`/`and`/`sub`/`xor`: writes `lhs = lhs OP rhs`.
+        // Only fold when `rhs == load.dst && lhs != load.dst` so `lhs` remains the destination.
+        0x01 | 0x03 if rhs == load.dst && lhs != load.dst => (0x03, lhs),
+        0x09 | 0x0b if rhs == load.dst && lhs != load.dst => (0x0b, lhs),
+        0x21 | 0x23 if rhs == load.dst && lhs != load.dst => (0x23, lhs),
+        0x29 | 0x2b if rhs == load.dst && lhs != load.dst => (0x2b, lhs),
+        0x31 | 0x33 if rhs == load.dst && lhs != load.dst => (0x33, lhs),
+        _ => return None,
+    };
+
+    if !is_gpr_dead_from(region, j + 1, load.dst) {
+        return None;
+    }
+
+    let new_rex_w = u8::from(load.is_64);
+    let new_rex_r = (new_reg >> 3) & 1;
+    let new_rex =
+        0x40 | (new_rex_w << 3) | (new_rex_r << 2) | (load.addr.rex_x << 1) | load.addr.rex_b;
+    let mut out = Vec::with_capacity(9);
+    if new_rex != 0x40 {
+        out.push(new_rex);
+    }
+    out.push(new_op);
+    load.addr.emit(new_reg & 7, &mut out);
+    Some(out)
+}
+
+/// Returns `true` if `bytes` performs a partial (8-bit or 16-bit) GPR write that does
+/// not overwrite all 64 bits of the destination register.
+fn is_partial_gpr_write(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    if bytes[0] == 0x66 {
+        return true;
+    }
+    let op_idx = usize::from((bytes[0] & 0xf0) == 0x40);
+    matches!(bytes.get(op_idx), Some(0x88 | 0x8a))
+}
+
+/// Returns `true` if GPR `reg` (`0..15`, excluding `%rsp`) is provably overwritten
+/// in full by a later instruction in `region[start..]` before any read or barrier.
+fn is_gpr_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize, reg: u8) -> bool {
+    if reg == 4 {
+        return false;
+    }
+    let reg_bit = 1u128 << (reg & 15);
+    let reg_bit16 = 1u16 << (reg & 15);
+    for row in &region[start..] {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let d = decode_x86_64(&row.bytes);
+        if !d.is_barrier {
+            if (d.reads & reg_bit) != 0 {
+                return false;
+            }
+            if (d.writes & reg_bit) != 0 && !is_partial_gpr_write(&row.bytes) {
+                return true;
+            }
+            continue;
+        }
+        // See through recognized VEX SIMD instructions (which never write GPRs and
+        // only read GPRs through their ModRM/SIB memory operands).
+        if let Some(gpr_reads) = decode_vex_simd_gpr_reads(&row.bytes) {
+            if (gpr_reads & reg_bit16) != 0 {
+                return false;
+            }
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+/// Conservatively decode GPR reads for recognized VEX SIMD instructions (which never
+/// write GPRs). Returns `None` for any unrecognized or GPR-writing VEX instruction.
+fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
+    let vex = VexPrefix::parse(bytes)?;
+    let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
+    let modrm = *bytes.get(vex.modrm_idx)?;
+    if (modrm >> 6) == 3 {
+        // Reg-reg `vmovd`/`vmovq` (`0x6e`/`0x7e`) reads or writes a GPR in `r/m`.
+        if vex.map == 1 && matches!(vex.opcode, 0x6e | 0x7e) {
+            return None;
+        }
+        if vex.modrm_idx + 1 + usize::from(expected_imm) == bytes.len() {
+            return Some(0);
+        }
+        return None;
+    }
+    let (_, addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    if end + usize::from(expected_imm) != bytes.len() {
+        return None;
+    }
+    Some(addr.gpr_reads())
+}
+
+/// Returns `true` if XMM/YMM register `vec_reg` (`0..15`) is provably overwritten
+/// in full by a later VEX instruction in `region[start..]` before any read or barrier.
+fn is_vec_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize, vec_reg: u8) -> bool {
+    let bit = 1u16 << (vec_reg & 15);
+    for row in &region[start..] {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let d = decode_x86_64(&row.bytes);
+        if !d.is_barrier {
+            // Pure GPR instruction does not read or write XMM/YMM registers.
+            continue;
+        }
+        if let Some((reads, writes)) = decode_vex_vec_use_def(&row.bytes) {
+            if (reads & bit) != 0 {
+                return false;
+            }
+            if (writes & bit) != 0 {
+                return true;
+            }
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+/// Conservatively decode `(vec_reads_mask, vec_writes_mask)` for common VEX SIMD
+/// loads, stores, and 3-operand ALU ops. Returns `None` for unrecognized instructions.
+fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
+    let vex = VexPrefix::parse(bytes)?;
+    let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
+    let modrm = *bytes.get(vex.modrm_idx)?;
+    let is_reg = (modrm >> 6) == 3;
+    let reg = ((modrm >> 3) & 7) | (vex.r << 3);
+    let rm_reg = (modrm & 7) | (vex.b << 3);
+    if is_reg {
+        if vex.modrm_idx + 1 + usize::from(expected_imm) != bytes.len() {
+            return None;
+        }
+    } else {
+        let (_, _, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+        if end + usize::from(expected_imm) != bytes.len() {
+            return None;
+        }
+    }
+    match (vex.map, vex.opcode) {
+        // Pure stores to memory: read `reg`, write nothing.
+        (1, 0x11 | 0x29 | 0x7f | 0xd6) if !is_reg => Some((1u16 << reg, 0)),
+        // Pure loads from memory (full XMM/YMM overwrite, zero-extending upper lane if 128-bit):
+        (1, 0x10 | 0x28 | 0x6f) if !is_reg && vex.vvvv == 0 => Some((0, 1u16 << reg)),
+        // `vpxor reg, reg, reg` zero-idiom: reads nothing, writes `reg`.
+        (1, 0xef) if is_reg && vex.pp == 1 && vex.vvvv == rm_reg => Some((0, 1u16 << reg)),
+        // 3-operand VEX ALU (reads `vvvv` and `rm_reg` if reg, writes `reg`):
+        (
+            1,
+            0x58..=0x5f
+            | 0x60..=0x69
+            | 0x6c
+            | 0x6d
+            | 0x74..=0x76
+            | 0xd4
+            | 0xd5
+            | 0xd8..=0xe0
+            | 0xe3..=0xef
+            | 0xf4..=0xfe,
+        )
+        | (2, 0x00 | 0x04 | 0x0b | 0x29 | 0x37..=0x40) => {
+            let mut reads = 1u16 << vex.vvvv;
+            if is_reg {
+                reads |= 1u16 << rm_reg;
+            }
+            Some((reads, 1u16 << reg))
+        }
+        _ => None,
+    }
 }
