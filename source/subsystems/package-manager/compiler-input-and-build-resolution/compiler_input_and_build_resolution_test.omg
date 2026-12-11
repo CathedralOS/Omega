@@ -110,3 +110,20 @@ public machine test_rooted_at_fast_path_and_stage_build_edit_plan()
     assert_true(!nested_default.use_dot_fallback);
     assert_true(nested_default.built_entire_tree_request);
 }
+
+public machine test_host_semantic_role_monotonic_uniqueness()
+    satisfies CompilerInputAndBuildResolutionTests::run
+    crashes? Trap
+{
+    let ascending_roles: [u64; 3] = [1u64, 2u64, 5u64];
+    let ascending_result: |cibr|::HostRoleCheckResult = |cibr|::validate_host_semantic_roles_monotonic(@ascending_roles[..], 3u64);
+    assert_true(ascending_result.is_unique && ascending_result.strictly_ascending);
+
+    let unsorted_roles: [u64; 3] = [5u64, 1u64, 3u64];
+    let unsorted_result: |cibr|::HostRoleCheckResult = |cibr|::validate_host_semantic_roles_monotonic(@unsorted_roles[..], 3u64);
+    assert_true(unsorted_result.is_unique && !unsorted_result.strictly_ascending);
+
+    let duplicate_roles: [u64; 3] = [5u64, 1u64, 5u64];
+    let duplicate_result: |cibr|::HostRoleCheckResult = |cibr|::validate_host_semantic_roles_monotonic(@duplicate_roles[..], 3u64);
+    assert_true(!duplicate_result.is_unique);
+}

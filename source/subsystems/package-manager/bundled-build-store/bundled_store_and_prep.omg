@@ -702,3 +702,116 @@ public machine collect_policy_targets(
     copy_req_targets_loop(req_targets, req_len, 0u64, out);
     append_extra_lock_targets_loop(req_targets, req_len, lock_targets, lock_len, 0u64, req_len, out)
 }
+
+// =========================================================================
+// 4. Bundled catalog row uniqueness (`dependencies/source/bundled.rs`)
+// =========================================================================
+
+public data BundledCatalogRow [copy] {
+    name_identifier: u64;
+    directory_identifier: u64;
+}
+
+public data BundledCatalogCheckResult [copy] {
+    is_valid: bool;
+    names_strictly_ascending: bool;
+    conflicting_row_number: u64;
+}
+
+machine catalog_prefix_conflicts(
+    rows: @[BundledCatalogRow],
+    prefix_count: u64,
+    target: BundledCatalogRow,
+    check_name_conflict: bool,
+    probe_index: u64
+) -> bool
+    requires prefix_count <= rows.length
+    requires probe_index <= prefix_count
+    terminates by prefix_count - probe_index
+{
+    transition probe_index < prefix_count {
+        false -> false,
+        true -> {
+            let prior: BundledCatalogRow = rows[probe_index];
+            let dir_conflict: bool = prior.directory_identifier == target.directory_identifier;
+            let name_conflict: bool = check_name_conflict && prior.name_identifier == target.name_identifier;
+            transition dir_conflict || name_conflict {
+                true -> true,
+                false -> catalog_prefix_conflicts(rows, prefix_count, target, check_name_conflict, probe_index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_bundled_catalog_rows(
+    rows: @[BundledCatalogRow],
+    row_count: u64,
+    row_index: u64,
+    names_strictly_ascending: bool
+) -> BundledCatalogCheckResult
+    requires row_count <= rows.length
+    requires row_index >= 1u64
+    requires row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> {
+            BundledCatalogCheckResult {
+                is_valid: true,
+                names_strictly_ascending: names_strictly_ascending,
+                conflicting_row_number: 0u64
+            }
+        },
+        true -> {
+            let previous: BundledCatalogRow = rows[row_index - 1u64];
+            let current: BundledCatalogRow = rows[row_index];
+            let name_still_ascending: bool = names_strictly_ascending && previous.name_identifier < current.name_identifier;
+            transition !name_still_ascending && previous.name_identifier == current.name_identifier {
+                true -> {
+                    BundledCatalogCheckResult {
+                        is_valid: false,
+                        names_strictly_ascending: false,
+                        conflicting_row_number: row_index + 1u64
+                    }
+                },
+                false -> {
+                    transition catalog_prefix_conflicts(rows, row_index, current, !name_still_ascending, 0u64) {
+                        true -> {
+                            BundledCatalogCheckResult {
+                                is_valid: false,
+                                names_strictly_ascending: false,
+                                conflicting_row_number: row_index + 1u64
+                            }
+                        },
+                        false -> {
+                            scan_bundled_catalog_rows(rows, row_count, row_index + 1u64, name_still_ascending)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dependencies/source/bundled.rs::BundledPackages::open`:
+// validates unique directory and package name per row while tracking whether names
+// stay strictly ascending to skip out-of-order map materialization.
+public machine validate_bundled_catalog_rows(
+    rows: @[BundledCatalogRow],
+    row_count: u64
+) -> BundledCatalogCheckResult
+    requires row_count <= rows.length
+{
+    transition row_count <= 1u64 {
+        true -> {
+            BundledCatalogCheckResult {
+                is_valid: true,
+                names_strictly_ascending: true,
+                conflicting_row_number: 0u64
+            }
+        },
+        false -> {
+            scan_bundled_catalog_rows(rows, row_count, 1u64, true)
+        }
+    }
+}
