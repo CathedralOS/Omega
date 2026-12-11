@@ -129,6 +129,37 @@ fn scoped_sources_with_imports(
 }
 
 #[test]
+fn satisfaction_selects_a_requirement_from_the_authored_file_alias() {
+    use source_admission::SourceOrigin;
+    use source_provenance::DependencyScope;
+
+    let traits = "public trait Group { machine run(); }";
+    let check = |source: &str| {
+        scoped_sources_with_imports(
+            &[
+                ("app/group.omg", traits, DependencyScope::Product, SourceOrigin::User),
+                ("app/main.omg", source, DependencyScope::Product, SourceOrigin::User),
+            ],
+            &[("app/main.omg", "app/group.omg", "group")],
+        )
+    };
+    let exact = "use group.omg as group; machine test() satisfies |group|::Group::run {}";
+    check(exact).expect("the selected file declares this requirement");
+    let missing = exact.replace("::run", "::absent");
+    let errors = check(&missing).expect_err("an existing trait must own the named member");
+    let diagnostic = errors
+        .iter()
+        .find(|error| {
+            error.refusal_kind
+                == Some(RefusalKind::Resolution(ResolutionRefusalKind::InvalidSatisfactionTarget))
+                && error.message.contains("Group::absent")
+        })
+        .unwrap_or_else(|| panic!("expected a missing satisfaction target, got {errors:?}"));
+    let span = diagnostic.source_span.expect("the authored member token").span;
+    assert_eq!(&missing[span.start..span.end], "absent");
+}
+
+#[test]
 fn domain_token_homes_keep_distinct_build_and_product_instances() {
     use source_admission::SourceOrigin;
     use source_provenance::DependencyScope;
