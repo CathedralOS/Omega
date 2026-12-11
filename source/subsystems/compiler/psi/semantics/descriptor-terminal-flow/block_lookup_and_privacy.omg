@@ -12,6 +12,7 @@ public const LOOKUP_MODE_SORTED: u32 = 2u32;
 public const PURPOSE_ANALYSIS: u32 = 0u32;
 public const PURPOSE_WRITE_FRAME: u32 = 1u32;
 
+public const SLOT_KIND_ACCESS_ORIGINS: u32 = 0u32;
 public const SLOT_KIND_BORROWED_STORAGE: u32 = 1u32;
 
 public data BlockIndexPair [copy] {

@@ -1,0 +1,133 @@
+/*
+psi/semantics/descriptor-terminal-flow/operations.omg:
+1:1 Omega port of descriptor terminal-flow operation rules from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/operations.rs`:
+- authority derivation propagation vs child-resource borrow formations,
+- erased-lifetime retainer origination on local record/sum constructors,
+- reference/element-view capture storage & reborrow classification,
+- structural array constructor storage shape validation.
+*/
+
+use block_lookup_and_privacy.omg as flow_core;
+use storage_and_writes.omg as storage_writes;
+
+public const FLOW_OPERATION_GENERAL: u8 = 0u8;
+public const FLOW_OPERATION_ESTABLISH_REFERENCE: u8 = 1u8;
+public const FLOW_OPERATION_BORROW_AT: u8 = 2u8;
+public const FLOW_OPERATION_UPGRADE_MUTABILITY: u8 = 3u8;
+public const FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE: u8 = 4u8;
+public const FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW: u8 = 5u8;
+public const FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW: u8 = 6u8;
+public const FLOW_OPERATION_ESTABLISH_RECORD: u8 = 7u8;
+public const FLOW_OPERATION_ESTABLISH_SCALAR_CASE: u8 = 8u8;
+public const FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE: u8 = 9u8;
+
+public const COLLECTION_STORAGE_NONE: u8 = 0u8;
+public const COLLECTION_STORAGE_INLINE: u8 = 1u8;
+public const COLLECTION_STORAGE_BORROWED: u8 = 2u8;
+
+public const ARRAY_SHAPE_OTHER: u8 = 0u8;
+public const ARRAY_SHAPE_SHARED_OR_PLAIN_VIEW: u8 = 1u8;
+public const ARRAY_SHAPE_MUTABLE_VIEW: u8 = 2u8;
+public const ARRAY_SHAPE_FIXED_LITERAL: u8 = 3u8;
+public const ARRAY_SHAPE_FIXED_APPLICATION: u8 = 4u8;
+
+public data ReferenceCaptureFlowDecision [copy] {
+    captures_storage: bool;
+    records_storage_derivation: bool;
+    sets_view_reborrow: bool;
+    view_reborrow_access: u8;
+    forgets_address: bool;
+}
+
+public data StructuralArrayConstructorDecision [copy] {
+    valid: bool;
+    uses_stored_origination: bool;
+}
+
+// Borrowing a carrier slot creates a child resource rather than another
+// spelling of the parent's permission (1:1 port of lines 563-573 in `operations.rs`).
+public machine operation_copies_authority_derivations(
+    operation_kind: u8
+) -> bool
+    reaches none
+{
+    operation_kind != FLOW_OPERATION_ESTABLISH_REFERENCE && operation_kind != FLOW_OPERATION_BORROW_AT && operation_kind != FLOW_OPERATION_UPGRADE_MUTABILITY
+        && operation_kind != FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE && operation_kind != FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW && operation_kind != FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW
+}
+
+// Locally constructed records/sums with erased lifetimes carry no hidden outer
+// borrow beyond their fields, originating the outer retainer slot as `Empty`
+// under `BorrowedStorage` (1:1 port of lines 50-69 in `operations.rs`).
+public machine originates_erased_lifetime_retainer(
+    operation_kind: u8,
+    slot_kind: u32,
+    has_erased_lifetimes: bool,
+    is_borrowed_descriptor: bool
+) -> bool
+    reaches none
+{
+    let is_local_constructor: bool = operation_kind == FLOW_OPERATION_ESTABLISH_RECORD || operation_kind == FLOW_OPERATION_ESTABLISH_SCALAR_CASE
+        || operation_kind == FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE;
+    is_local_constructor && slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && has_erased_lifetimes && !is_borrowed_descriptor
+}
+
+// Classify storage capture, view reborrow, and coordinate preservation for
+// `adapt_reference_capture` (1:1 port of lines 743-805 in `operations.rs`).
+public machine classify_reference_capture_storage(
+    is_element_view: bool,
+    is_mutable_view: bool,
+    collection_storage_kind: u8,
+    is_borrowed_view_source: bool,
+    captured_backing_is_storage_address: bool,
+    preserves_coordinates: bool
+) -> ReferenceCaptureFlowDecision
+    reaches none
+{
+    match !is_element_view {
+        true ->
+            ReferenceCaptureFlowDecision {
+                captures_storage: true,
+                records_storage_derivation: captured_backing_is_storage_address,
+                sets_view_reborrow: false,
+                view_reborrow_access: |storage_writes|::ACCESS_SHARED_BORROW,
+                forgets_address: false
+            },
+        _ -> {
+            let view_access: u8 = match is_mutable_view {
+                true -> |storage_writes|::ACCESS_MUTABLE_BORROW,
+                _ -> |storage_writes|::ACCESS_SHARED_BORROW
+            };
+            let is_reborrow: bool = collection_storage_kind == COLLECTION_STORAGE_BORROWED && is_borrowed_view_source;
+            let captures_storage: bool = collection_storage_kind == COLLECTION_STORAGE_INLINE || (collection_storage_kind == COLLECTION_STORAGE_BORROWED
+                && !is_borrowed_view_source);
+            ReferenceCaptureFlowDecision {
+                captures_storage: captures_storage,
+                records_storage_derivation: captured_backing_is_storage_address && captures_storage,
+                sets_view_reborrow: is_reborrow,
+                view_reborrow_access: view_access,
+                forgets_address: !preserves_coordinates
+            }
+        }
+    }
+}
+
+// Classify structural array construction storage shape (1:1 port of
+// `FlowAdapter::adapt_structural_array`).
+public machine classify_structural_array_constructor(
+    shape_kind: u8,
+    literal_length: u64,
+    element_count: u64
+) -> StructuralArrayConstructorDecision
+    reaches none
+{
+    match shape_kind == ARRAY_SHAPE_SHARED_OR_PLAIN_VIEW || shape_kind == ARRAY_SHAPE_FIXED_APPLICATION {
+        true -> StructuralArrayConstructorDecision { valid: true, uses_stored_origination: true },
+        _ -> {
+            match shape_kind == ARRAY_SHAPE_FIXED_LITERAL && literal_length == element_count {
+                true -> StructuralArrayConstructorDecision { valid: true, uses_stored_origination: false },
+                _ -> StructuralArrayConstructorDecision { valid: false, uses_stored_origination: false }
+            }
+        }
+    }
+}
