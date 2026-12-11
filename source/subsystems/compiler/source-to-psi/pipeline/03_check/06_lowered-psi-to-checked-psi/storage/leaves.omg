@@ -1,0 +1,1328 @@
+// Stage 06 structural place leaf traversal and memoized inline-array-element analysis.
+//
+// 1:1 port of `storage/places/structure/leaves.rs`, upgraded with:
+// - One shared dense `memo` table across the entire leaf walk (no per-node `Vec` allocations).
+// - Iterative flat-stack DFS for both `inline_array_element` and `walk_any_leaf`.
+
+use lineage.omg as lin;
+
+public const FIELD_LEAF: u8 = 0u8;
+public const FIELD_STORED_VIEW: u8 = 1u8;
+public const FIELD_BYTE_SEQ_INVALID: u8 = 2u8;
+public const FIELD_ERASED_INVALID: u8 = 3u8;
+public const FIELD_STRUCTURAL: u8 = 4u8;
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_LEAF_OPAQUE_OR_VIEW: u8 = 1u8;
+public const SHAPE_SYMBOLIC_ARRAY: u8 = 2u8;
+public const SHAPE_LITERAL_ARRAY: u8 = 3u8;
+public const SHAPE_RECORD: u8 = 4u8;
+public const SHAPE_SUM: u8 = 5u8;
+
+public const PLACE_SHAPE_LEAF: u8 = 0u8;
+public const PLACE_SHAPE_ARRAY_WINDOW: u8 = 1u8;
+public const PLACE_SHAPE_TYPED: u8 = 2u8;
+public const PLACE_SHAPE_PAYLOAD: u8 = 3u8;
+
+public const MEMO_UNKNOWN: u8 = 0u8;
+public const MEMO_FALSE: u8 = 1u8;
+public const MEMO_TRUE: u8 = 2u8;
+
+const IFRAME_FIELDS: u8 = 0u8;
+const IFRAME_SUM_DIRECT: u8 = 1u8;
+const IFRAME_SUM_CASES: u8 = 2u8;
+const IFRAME_CASE_FIELDS: u8 = 3u8;
+const IFRAME_ARRAY_WAIT: u8 = 4u8;
+
+const WFRAME_TYPE: u8 = 0u8;
+const WFRAME_FIELDS: u8 = 1u8;
+const WFRAME_SUM_DIRECT: u8 = 2u8;
+const WFRAME_SUM_CASES: u8 = 3u8;
+const WFRAME_ARRAY: u8 = 4u8;
+
+public data FieldDecl [copy] {
+    field_id: u64;
+    erased: bool;
+    kind: u8;
+    nested_type: u64;
+}
+
+public data CaseDecl [copy] {
+    case_id: u64;
+    field_start: u64;
+    field_end: u64;
+}
+
+public data TypeDecl [copy] {
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool;
+    is_shared_view: bool;
+    shape_kind: u8;
+    packed: bool;
+    a: u64;
+    b: u64;
+    c: u64;
+    d: u64;
+}
+
+public data PlaceShape [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+    c: u64;
+}
+
+public data InlineCheckResult [copy] {
+    status: u8;
+    is_inline: bool;
+}
+
+public data LeafWalkResult [copy] {
+    status: u8;
+    matched: bool;
+    visited_count: u64;
+}
+
+data InlineFrame [copy] {
+    kind: u8;
+    owner_type: u64;
+    cur: u64;
+    end: u64;
+    case_cur: u64;
+    case_end: u64;
+}
+
+data WalkFrame [copy] {
+    kind: u8;
+    elem_type: u64;
+    cur: u64;
+    end: u64;
+    case_cur: u64;
+    case_end: u64;
+    path_depth: u64;
+}
+
+machine path_eq(
+    path: @[|lin|::Segment],
+    path_len: u64,
+    target: @[|lin|::Segment],
+    t_start: u64,
+    t_end: u64,
+    idx: u64
+) -> bool
+    requires path_len <= path.length
+    requires t_start <= t_end && t_end <= target.length
+    requires idx <= path_len
+    terminates?
+{
+    match path_len != t_end - t_start {
+        true -> false,
+        false ->
+            match idx < path_len {
+                false -> true,
+                true ->
+                    match |lin|::segment_eq(path[idx], target [t_start + idx]) {
+                        false -> false,
+                        true -> path_eq(path, path_len, target, t_start, t_end, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine path_in_table(
+    path: @[|lin|::Segment],
+    path_len: u64,
+    offsets: @[u64],
+    segs: @[|lin|::Segment],
+    entry_idx: u64,
+    entry_count: u64
+) -> bool
+    requires path_len <= path.length
+    requires entry_idx <= entry_count && entry_count < offsets.length
+    terminates?
+{
+    match entry_idx < entry_count {
+        false -> false,
+        true -> {
+            let s: u64 = offsets[entry_idx];
+            let e: u64 = offsets[entry_idx + 1u64];
+            let hit: bool = match s <= e && e <= segs.length {
+                false -> false,
+                true -> path_eq(path, path_len, segs, s, e, 0u64)
+            };
+            match hit {
+                true -> true,
+                false -> path_in_table(path, path_len, offsets, segs, entry_idx + 1u64, entry_count)
+            }
+        }
+    }
+}
+
+// Tail-recursive flat-stack DFS for `inline_array_element`.
+// `has_child_res` = true means a child frame just completed with `child_ok`.
+// `has_pending` = true means we need to enter `pending_type` now.
+machine inline_dfs_step(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    memo: @mutable [u8],
+    stack: @mutable [InlineFrame],
+    sp: u64,
+    has_pending: bool,
+    pending_type: u64,
+    has_child_res: bool,
+    child_ok: bool
+) -> InlineCheckResult
+    requires decls.length <= memo.length
+    requires sp <= stack.length
+    terminates?
+{
+    match has_pending {
+        true ->
+            match pending_type < decls.length {
+                false -> InlineCheckResult { status: |lin|::STATUS_FOREIGN_IDENTITY, is_inline: false },
+                true -> {
+                    let d: TypeDecl = decls[pending_type];
+                    match d.owns_linear_claim || d.has_nominal_cleanup || d.has_quotient_carrier {
+                        true -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, false),
+                        false ->
+                            match d.shape_kind == SHAPE_PRIMITIVE_SCALAR || d.is_shared_view {
+                                true -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, true),
+                                false -> {
+                                    let cached: u8 = memo[pending_type];
+                                    match cached == MEMO_FALSE {
+                                        true -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, false),
+                                        false ->
+                                            match cached == MEMO_TRUE {
+                                                true -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, true),
+                                                false -> {
+                                                    // Pre-mark MEMO_FALSE so cycles safely evaluate to false.
+                                                    memo[pending_type] = MEMO_FALSE;
+                                                    match d.shape_kind == SHAPE_RECORD {
+                                                        true ->
+                                                            match d.packed {
+                                                                false -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, false),
+                                                                true ->
+                                                                    match d.a <= d.b && d.b <= fields.length {
+                                                                        false -> InlineCheckResult { status: |lin|::STATUS_FOREIGN_IDENTITY, is_inline: false },
+                                                                        true ->
+                                                                            match sp < stack.length {
+                                                                                false ->
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        true,
+                                                                                        false
+                                                                                    ),
+                                                                                true -> {
+                                                                                    stack[sp] = InlineFrame {
+                                                                                        kind: IFRAME_FIELDS,
+                                                                                        owner_type: pending_type,
+                                                                                        cur: d.a,
+                                                                                        end: d.b,
+                                                                                        case_cur: 0u64,
+                                                                                        case_end: 0u64
+                                                                                    };
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp + 1u64,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        false,
+                                                                                        false
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match d.shape_kind == SHAPE_SUM {
+                                                                true ->
+                                                                    match d.a <= d.b && d.b <= fields.length && d.c <= d.d && d.d <= cases.length {
+                                                                        false -> InlineCheckResult { status: |lin|::STATUS_FOREIGN_IDENTITY, is_inline: false },
+                                                                        true ->
+                                                                            match sp < stack.length {
+                                                                                false ->
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        true,
+                                                                                        false
+                                                                                    ),
+                                                                                true -> {
+                                                                                    stack[sp] = InlineFrame {
+                                                                                        kind: IFRAME_SUM_DIRECT,
+                                                                                        owner_type: pending_type,
+                                                                                        cur: d.a,
+                                                                                        end: d.b,
+                                                                                        case_cur: d.c,
+                                                                                        case_end: d.d
+                                                                                    };
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp + 1u64,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        false,
+                                                                                        false
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match d.shape_kind == SHAPE_LITERAL_ARRAY {
+                                                                        true ->
+                                                                            match sp < stack.length {
+                                                                                false ->
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp,
+                                                                                        false,
+                                                                                        0u64,
+                                                                                        true,
+                                                                                        false
+                                                                                    ),
+                                                                                true -> {
+                                                                                    stack[sp] = InlineFrame {
+                                                                                        kind: IFRAME_ARRAY_WAIT,
+                                                                                        owner_type: pending_type,
+                                                                                        cur: 0u64,
+                                                                                        end: 0u64,
+                                                                                        case_cur: 0u64,
+                                                                                        case_end: 0u64
+                                                                                    };
+                                                                                    inline_dfs_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp + 1u64,
+                                                                                        true,
+                                                                                        d.a,
+                                                                                        false,
+                                                                                        false
+                                                                                    )
+                                                                                }
+                                                                            },
+                                                                        false ->
+                                                                            inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, true, false)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            },
+        false ->
+            match sp == 0u64 {
+                true -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: child_ok },
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let frame: InlineFrame = stack[top_idx];
+                    match has_child_res && !child_ok {
+                        true -> {
+                            // Fail fast: leave memo[owner_type] = MEMO_FALSE and propagate false to caller.
+                            inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, false)
+                        },
+                        false ->
+                            match frame.kind == IFRAME_ARRAY_WAIT {
+                                true -> {
+                                    match frame.owner_type < decls.length {
+                                        true -> {
+                                            memo[frame.owner_type] = MEMO_TRUE;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, true)
+                                },
+                                false ->
+                                    match frame.kind == IFRAME_SUM_CASES {
+                                        true ->
+                                            match frame.case_cur < frame.case_end && frame.case_end <= cases.length {
+                                                false -> {
+                                                    match frame.owner_type < decls.length {
+                                                        true -> {
+                                                            memo[frame.owner_type] = MEMO_TRUE;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, true)
+                                                },
+                                                true -> {
+                                                    let c: CaseDecl = cases[frame.case_cur];
+                                                    match c.field_start <= c.field_end && c.field_end <= fields.length {
+                                                        false -> InlineCheckResult { status: |lin|::STATUS_FOREIGN_IDENTITY, is_inline: false },
+                                                        true -> {
+                                                            stack[top_idx] = InlineFrame {
+                                                                kind: IFRAME_CASE_FIELDS,
+                                                                owner_type: frame.owner_type,
+                                                                cur: c.field_start,
+                                                                end: c.field_end,
+                                                                case_cur: frame.case_cur + 1u64,
+                                                                case_end: frame.case_end
+                                                            };
+                                                            inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, false, false)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            // IFRAME_FIELDS, IFRAME_SUM_DIRECT, or IFRAME_CASE_FIELDS: step one field.
+                                            match frame.cur < frame.end && frame.end <= fields.length {
+                                                false ->
+                                                    match frame.kind == IFRAME_SUM_DIRECT || frame.kind == IFRAME_CASE_FIELDS {
+                                                        true -> {
+                                                            stack[top_idx] = InlineFrame {
+                                                                kind: IFRAME_SUM_CASES,
+                                                                owner_type: frame.owner_type,
+                                                                cur: 0u64,
+                                                                end: 0u64,
+                                                                case_cur: frame.case_cur,
+                                                                case_end: frame.case_end
+                                                            };
+                                                            inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, false, false)
+                                                        },
+                                                        false -> {
+                                                            match frame.owner_type < decls.length {
+                                                                true -> {
+                                                                    memo[frame.owner_type] = MEMO_TRUE;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, true)
+                                                        }
+                                                    },
+                                                true -> {
+                                                    let f: FieldDecl = fields[frame.cur];
+                                                    stack[top_idx] = InlineFrame {
+                                                        kind: frame.kind,
+                                                        owner_type: frame.owner_type,
+                                                        cur: frame.cur + 1u64,
+                                                        end: frame.end,
+                                                        case_cur: frame.case_cur,
+                                                        case_end: frame.case_end
+                                                    };
+                                                    match f.erased || f.kind == FIELD_LEAF || f.kind == FIELD_STORED_VIEW {
+                                                        true -> inline_dfs_step(decls, fields, cases, memo, stack, sp, false, 0u64, false, false),
+                                                        false ->
+                                                            match f.kind == FIELD_STRUCTURAL {
+                                                                true ->
+                                                                    inline_dfs_step(decls, fields, cases, memo, stack, sp, true, f.nested_type, false, false),
+                                                                false -> inline_dfs_step(decls, fields, cases, memo, stack, top_idx, false, 0u64, true, false)
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine inline_array_element(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    elem_type: u64,
+    memo: @mutable [u8]
+) -> InlineCheckResult
+    requires decls.length <= memo.length
+    terminates?
+{
+    mutable stack: [InlineFrame; 64];
+    inline_dfs_step(decls, fields, cases, memo, @mutable stack[..], 0u64, true, elem_type, false, false)
+}
+
+machine zero_memo(
+    memo: @mutable [u8],
+    at: u64,
+    end: u64
+)
+    requires at <= end && end <= memo.length
+    terminates?
+{
+    match at < end {
+        false -> {
+        },
+        true -> {
+            memo[at] = MEMO_UNKNOWN;
+            zero_memo(memo, at + 1u64, end)
+        }
+    }
+}
+
+machine visit_leaf(
+    path_buf: @[|lin|::Segment],
+    path_len: u64,
+    target_offsets: @[u64],
+    target_segs: @[|lin|::Segment],
+    target_count: u64,
+    acc: LeafWalkResult
+) -> LeafWalkResult
+    requires path_len <= path_buf.length
+    requires target_count < target_offsets.length
+    terminates?
+{
+    let now_matched: bool = match acc.matched {
+        true -> true,
+        false -> path_in_table(path_buf, path_len, target_offsets, target_segs, 0u64, target_count)
+    };
+    let next_count: u64 = match acc.visited_count < 18446744073709551615u64 {
+        true -> acc.visited_count + 1u64,
+        false -> acc.visited_count
+    };
+    LeafWalkResult {
+        status: acc.status,
+        matched: now_matched,
+        visited_count: next_count
+    }
+}
+
+// Tail-recursive flat-stack leaf walk (`leaves.rs::any_leaf` / `leaves_of` / `field_leaves` / `array_leaves`).
+machine walk_stack_step(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    path_buf: @mutable [|lin|::Segment],
+    est_offsets: @[u64],
+    est_segs: @[|lin|::Segment],
+    est_count: u64,
+    target_offsets: @[u64],
+    target_segs: @[|lin|::Segment],
+    target_count: u64,
+    memo: @mutable [u8],
+    stack: @mutable [WalkFrame],
+    sp: u64,
+    acc: LeafWalkResult
+) -> LeafWalkResult
+    requires decls.length <= memo.length
+    requires est_count < est_offsets.length
+    requires target_count < target_offsets.length
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> acc,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: WalkFrame = stack[top_idx];
+            match frame.path_depth <= path_buf.length {
+                false -> LeafWalkResult {
+                        status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                        matched: acc.matched,
+                        visited_count: acc.visited_count
+                    },
+                true ->
+                    match frame.kind == WFRAME_TYPE {
+                        true ->
+                            match frame.elem_type < decls.length {
+                                false -> LeafWalkResult {
+                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                        matched: acc.matched,
+                                        visited_count: acc.visited_count
+                                    },
+                                true -> {
+                                    let d: TypeDecl = decls[frame.elem_type];
+                                    match d.shape_kind == SHAPE_PRIMITIVE_SCALAR || d.shape_kind == SHAPE_LEAF_OPAQUE_OR_VIEW || d.shape_kind == SHAPE_SYMBOLIC_ARRAY {
+                                        true -> {
+                                            let next_acc: LeafWalkResult = visit_leaf(
+                                                path_buf,
+                                                frame.path_depth,
+                                                target_offsets,
+                                                target_segs,
+                                                target_count,
+                                                acc
+                                            );
+                                            walk_stack_step(
+                                                decls,
+                                                fields,
+                                                cases,
+                                                path_buf,
+                                                est_offsets,
+                                                est_segs,
+                                                est_count,
+                                                target_offsets,
+                                                target_segs,
+                                                target_count,
+                                                memo,
+                                                stack,
+                                                top_idx,
+                                                next_acc
+                                            )
+                                        },
+                                        false ->
+                                            match d.shape_kind == SHAPE_LITERAL_ARRAY {
+                                                true -> {
+                                                    let check: InlineCheckResult = match d.b > 1u64 {
+                                                        true -> inline_array_element(decls, fields, cases, d.a, memo),
+                                                        false -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false }
+                                                    };
+                                                    match check.status == |lin|::STATUS_OK {
+                                                        false -> LeafWalkResult {
+                                                                status: check.status,
+                                                                matched: acc.matched,
+                                                                visited_count: acc.visited_count
+                                                            },
+                                                        true ->
+                                                            match d.b > 1u64 && check.is_inline && path_in_table(
+                                                                    path_buf,
+                                                                    frame.path_depth,
+                                                                    est_offsets,
+                                                                    est_segs,
+                                                                    0u64,
+                                                                    est_count
+                                                                ) {
+                                                                true ->
+                                                                    walk_stack_step(
+                                                                        decls,
+                                                                        fields,
+                                                                        cases,
+                                                                        path_buf,
+                                                                        est_offsets,
+                                                                        est_segs,
+                                                                        est_count,
+                                                                        target_offsets,
+                                                                        target_segs,
+                                                                        target_count,
+                                                                        memo,
+                                                                        stack,
+                                                                        top_idx,
+                                                                        acc
+                                                                    ),
+                                                                false -> {
+                                                                    stack[top_idx] = WalkFrame {
+                                                                        kind: WFRAME_ARRAY,
+                                                                        elem_type: d.a,
+                                                                        cur: 0u64,
+                                                                        end: d.b,
+                                                                        case_cur: 0u64,
+                                                                        case_end: 0u64,
+                                                                        path_depth: frame.path_depth
+                                                                    };
+                                                                    walk_stack_step(
+                                                                        decls,
+                                                                        fields,
+                                                                        cases,
+                                                                        path_buf,
+                                                                        est_offsets,
+                                                                        est_segs,
+                                                                        est_count,
+                                                                        target_offsets,
+                                                                        target_segs,
+                                                                        target_count,
+                                                                        memo,
+                                                                        stack,
+                                                                        sp,
+                                                                        acc
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match d.shape_kind == SHAPE_RECORD {
+                                                        true -> {
+                                                            let check: InlineCheckResult = inline_array_element(decls, fields, cases, frame.elem_type, memo);
+                                                            match check.status == |lin|::STATUS_OK {
+                                                                false ->
+                                                                    LeafWalkResult {
+                                                                        status: check.status,
+                                                                        matched: acc.matched,
+                                                                        visited_count: acc.visited_count
+                                                                    },
+                                                                true ->
+                                                                    match check.is_inline && path_in_table(
+                                                                            path_buf,
+                                                                            frame.path_depth,
+                                                                            est_offsets,
+                                                                            est_segs,
+                                                                            0u64,
+                                                                            est_count
+                                                                        ) {
+                                                                        true ->
+                                                                            walk_stack_step(
+                                                                                decls,
+                                                                                fields,
+                                                                                cases,
+                                                                                path_buf,
+                                                                                est_offsets,
+                                                                                est_segs,
+                                                                                est_count,
+                                                                                target_offsets,
+                                                                                target_segs,
+                                                                                target_count,
+                                                                                memo,
+                                                                                stack,
+                                                                                top_idx,
+                                                                                acc
+                                                                            ),
+                                                                        false ->
+                                                                            match d.a <= d.b && d.b <= fields.length {
+                                                                                false ->
+                                                                                    LeafWalkResult {
+                                                                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                                                        matched: acc.matched,
+                                                                                        visited_count: acc.visited_count
+                                                                                    },
+                                                                                true -> {
+                                                                                    stack[top_idx] = WalkFrame {
+                                                                                        kind: WFRAME_FIELDS,
+                                                                                        elem_type: 0u64,
+                                                                                        cur: d.a,
+                                                                                        end: d.b,
+                                                                                        case_cur: 0u64,
+                                                                                        case_end: 0u64,
+                                                                                        path_depth: frame.path_depth
+                                                                                    };
+                                                                                    walk_stack_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        path_buf,
+                                                                                        est_offsets,
+                                                                                        est_segs,
+                                                                                        est_count,
+                                                                                        target_offsets,
+                                                                                        target_segs,
+                                                                                        target_count,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        sp,
+                                                                                        acc
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match d.shape_kind == SHAPE_SUM {
+                                                                false ->
+                                                                    LeafWalkResult {
+                                                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                                        matched: acc.matched,
+                                                                        visited_count: acc.visited_count
+                                                                    },
+                                                                true -> {
+                                                                    let check: InlineCheckResult = inline_array_element(
+                                                                        decls,
+                                                                        fields,
+                                                                        cases,
+                                                                        frame.elem_type,
+                                                                        memo
+                                                                    );
+                                                                    match check.status == |lin|::STATUS_OK {
+                                                                        false ->
+                                                                            LeafWalkResult {
+                                                                                status: check.status,
+                                                                                matched: acc.matched,
+                                                                                visited_count: acc.visited_count
+                                                                            },
+                                                                        true ->
+                                                                            match check.is_inline && path_in_table(
+                                                                                    path_buf,
+                                                                                    frame.path_depth,
+                                                                                    est_offsets,
+                                                                                    est_segs,
+                                                                                    0u64,
+                                                                                    est_count
+                                                                                ) {
+                                                                                true ->
+                                                                                    walk_stack_step(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        cases,
+                                                                                        path_buf,
+                                                                                        est_offsets,
+                                                                                        est_segs,
+                                                                                        est_count,
+                                                                                        target_offsets,
+                                                                                        target_segs,
+                                                                                        target_count,
+                                                                                        memo,
+                                                                                        stack,
+                                                                                        top_idx,
+                                                                                        acc
+                                                                                    ),
+                                                                                false ->
+                                                                                    match d.a <= d.b && d.b <= fields.length && d.c <= d.d && d.d <= cases.length {
+                                                                                        false ->
+                                                                                            LeafWalkResult {
+                                                                                                status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                                                                matched: acc.matched,
+                                                                                                visited_count: acc.visited_count
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let after_disc: LeafWalkResult = visit_leaf(
+                                                                                                path_buf,
+                                                                                                frame.path_depth,
+                                                                                                target_offsets,
+                                                                                                target_segs,
+                                                                                                target_count,
+                                                                                                acc
+                                                                                            );
+                                                                                            stack[top_idx] = WalkFrame {
+                                                                                                kind: WFRAME_SUM_DIRECT,
+                                                                                                elem_type: 0u64,
+                                                                                                cur: d.a,
+                                                                                                end: d.b,
+                                                                                                case_cur: d.c,
+                                                                                                case_end: d.d,
+                                                                                                path_depth: frame.path_depth
+                                                                                            };
+                                                                                            walk_stack_step(
+                                                                                                decls,
+                                                                                                fields,
+                                                                                                cases,
+                                                                                                path_buf,
+                                                                                                est_offsets,
+                                                                                                est_segs,
+                                                                                                est_count,
+                                                                                                target_offsets,
+                                                                                                target_segs,
+                                                                                                target_count,
+                                                                                                memo,
+                                                                                                stack,
+                                                                                                sp,
+                                                                                                after_disc
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match frame.kind == WFRAME_ARRAY {
+                                true ->
+                                    match frame.cur < frame.end {
+                                        false ->
+                                            walk_stack_step(
+                                                decls,
+                                                fields,
+                                                cases,
+                                                path_buf,
+                                                est_offsets,
+                                                est_segs,
+                                                est_count,
+                                                target_offsets,
+                                                target_segs,
+                                                target_count,
+                                                memo,
+                                                stack,
+                                                top_idx,
+                                                acc
+                                            ),
+                                        true ->
+                                            match frame.path_depth < path_buf.length && sp < stack.length {
+                                                false ->
+                                                    LeafWalkResult {
+                                                        status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                                                        matched: acc.matched,
+                                                        visited_count: acc.visited_count
+                                                    },
+                                                true -> {
+                                                    path_buf[frame.path_depth] = |lin|::seg_fixed_index(frame.cur);
+                                                    stack[top_idx] = WalkFrame {
+                                                        kind: WFRAME_ARRAY,
+                                                        elem_type: frame.elem_type,
+                                                        cur: frame.cur + 1u64,
+                                                        end: frame.end,
+                                                        case_cur: 0u64,
+                                                        case_end: 0u64,
+                                                        path_depth: frame.path_depth
+                                                    };
+                                                    stack[sp] = WalkFrame {
+                                                        kind: WFRAME_TYPE,
+                                                        elem_type: frame.elem_type,
+                                                        cur: 0u64,
+                                                        end: 0u64,
+                                                        case_cur: 0u64,
+                                                        case_end: 0u64,
+                                                        path_depth: frame.path_depth + 1u64
+                                                    };
+                                                    walk_stack_step(
+                                                        decls,
+                                                        fields,
+                                                        cases,
+                                                        path_buf,
+                                                        est_offsets,
+                                                        est_segs,
+                                                        est_count,
+                                                        target_offsets,
+                                                        target_segs,
+                                                        target_count,
+                                                        memo,
+                                                        stack,
+                                                        sp + 1u64,
+                                                        acc
+                                                    )
+                                                }
+                                            }
+                                    },
+                                false ->
+                                    match frame.kind == WFRAME_SUM_CASES {
+                                        true ->
+                                            match frame.case_cur < frame.case_end && frame.case_end <= cases.length {
+                                                false ->
+                                                    walk_stack_step(
+                                                        decls,
+                                                        fields,
+                                                        cases,
+                                                        path_buf,
+                                                        est_offsets,
+                                                        est_segs,
+                                                        est_count,
+                                                        target_offsets,
+                                                        target_segs,
+                                                        target_count,
+                                                        memo,
+                                                        stack,
+                                                        top_idx,
+                                                        acc
+                                                    ),
+                                                true -> {
+                                                    let c: CaseDecl = cases[frame.case_cur];
+                                                    match c.field_start <= c.field_end && c.field_end <= fields.length {
+                                                        false ->
+                                                            LeafWalkResult {
+                                                                status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                                matched: acc.matched,
+                                                                visited_count: acc.visited_count
+                                                            },
+                                                        true ->
+                                                            match frame.path_depth < path_buf.length && sp < stack.length {
+                                                                false ->
+                                                                    LeafWalkResult {
+                                                                        status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                                                                        matched: acc.matched,
+                                                                        visited_count: acc.visited_count
+                                                                    },
+                                                                true -> {
+                                                                    path_buf[frame.path_depth] = |lin|::seg_case(c.case_id);
+                                                                    stack[top_idx] = WalkFrame {
+                                                                        kind: WFRAME_SUM_CASES,
+                                                                        elem_type: 0u64,
+                                                                        cur: 0u64,
+                                                                        end: 0u64,
+                                                                        case_cur: frame.case_cur + 1u64,
+                                                                        case_end: frame.case_end,
+                                                                        path_depth: frame.path_depth
+                                                                    };
+                                                                    stack[sp] = WalkFrame {
+                                                                        kind: WFRAME_FIELDS,
+                                                                        elem_type: 0u64,
+                                                                        cur: c.field_start,
+                                                                        end: c.field_end,
+                                                                        case_cur: 0u64,
+                                                                        case_end: 0u64,
+                                                                        path_depth: frame.path_depth + 1u64
+                                                                    };
+                                                                    walk_stack_step(
+                                                                        decls,
+                                                                        fields,
+                                                                        cases,
+                                                                        path_buf,
+                                                                        est_offsets,
+                                                                        est_segs,
+                                                                        est_count,
+                                                                        target_offsets,
+                                                                        target_segs,
+                                                                        target_count,
+                                                                        memo,
+                                                                        stack,
+                                                                        sp + 1u64,
+                                                                        acc
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            // WFRAME_FIELDS or WFRAME_SUM_DIRECT: step one field.
+                                            match frame.cur < frame.end && frame.end <= fields.length {
+                                                false ->
+                                                    match frame.kind == WFRAME_SUM_DIRECT {
+                                                        true -> {
+                                                            stack[top_idx] = WalkFrame {
+                                                                kind: WFRAME_SUM_CASES,
+                                                                elem_type: 0u64,
+                                                                cur: 0u64,
+                                                                end: 0u64,
+                                                                case_cur: frame.case_cur,
+                                                                case_end: frame.case_end,
+                                                                path_depth: frame.path_depth
+                                                            };
+                                                            walk_stack_step(
+                                                                decls,
+                                                                fields,
+                                                                cases,
+                                                                path_buf,
+                                                                est_offsets,
+                                                                est_segs,
+                                                                est_count,
+                                                                target_offsets,
+                                                                target_segs,
+                                                                target_count,
+                                                                memo,
+                                                                stack,
+                                                                sp,
+                                                                acc
+                                                            )
+                                                        },
+                                                        false ->
+                                                            walk_stack_step(
+                                                                decls,
+                                                                fields,
+                                                                cases,
+                                                                path_buf,
+                                                                est_offsets,
+                                                                est_segs,
+                                                                est_count,
+                                                                target_offsets,
+                                                                target_segs,
+                                                                target_count,
+                                                                memo,
+                                                                stack,
+                                                                top_idx,
+                                                                acc
+                                                            )
+                                                    },
+                                                true -> {
+                                                    let f: FieldDecl = fields[frame.cur];
+                                                    stack[top_idx] = WalkFrame {
+                                                        kind: frame.kind,
+                                                        elem_type: 0u64,
+                                                        cur: frame.cur + 1u64,
+                                                        end: frame.end,
+                                                        case_cur: frame.case_cur,
+                                                        case_end: frame.case_end,
+                                                        path_depth: frame.path_depth
+                                                    };
+                                                    match f.erased {
+                                                        true ->
+                                                            walk_stack_step(
+                                                                decls,
+                                                                fields,
+                                                                cases,
+                                                                path_buf,
+                                                                est_offsets,
+                                                                est_segs,
+                                                                est_count,
+                                                                target_offsets,
+                                                                target_segs,
+                                                                target_count,
+                                                                memo,
+                                                                stack,
+                                                                sp,
+                                                                acc
+                                                            ),
+                                                        false ->
+                                                            match frame.path_depth < path_buf.length {
+                                                                false ->
+                                                                    LeafWalkResult {
+                                                                        status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                                                                        matched: acc.matched,
+                                                                        visited_count: acc.visited_count
+                                                                    },
+                                                                true -> {
+                                                                    path_buf[frame.path_depth] = |lin|::seg_field(f.field_id);
+                                                                    match f.kind == FIELD_LEAF || f.kind == FIELD_STORED_VIEW {
+                                                                        true -> {
+                                                                            let next_acc: LeafWalkResult = visit_leaf(
+                                                                                path_buf,
+                                                                                frame.path_depth + 1u64,
+                                                                                target_offsets,
+                                                                                target_segs,
+                                                                                target_count,
+                                                                                acc
+                                                                            );
+                                                                            walk_stack_step(
+                                                                                decls,
+                                                                                fields,
+                                                                                cases,
+                                                                                path_buf,
+                                                                                est_offsets,
+                                                                                est_segs,
+                                                                                est_count,
+                                                                                target_offsets,
+                                                                                target_segs,
+                                                                                target_count,
+                                                                                memo,
+                                                                                stack,
+                                                                                sp,
+                                                                                next_acc
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            match f.kind == FIELD_STRUCTURAL {
+                                                                                false ->
+                                                                                    LeafWalkResult {
+                                                                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                                                        matched: acc.matched,
+                                                                                        visited_count: acc.visited_count
+                                                                                    },
+                                                                                true ->
+                                                                                    match sp < stack.length {
+                                                                                        false ->
+                                                                                            LeafWalkResult {
+                                                                                                status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                                                                                                matched: acc.matched,
+                                                                                                visited_count: acc.visited_count
+                                                                                            },
+                                                                                        true -> {
+                                                                                            stack[sp] = WalkFrame {
+                                                                                                kind: WFRAME_TYPE,
+                                                                                                elem_type: f.nested_type,
+                                                                                                cur: 0u64,
+                                                                                                end: 0u64,
+                                                                                                case_cur: 0u64,
+                                                                                                case_end: 0u64,
+                                                                                                path_depth: frame.path_depth + 1u64
+                                                                                            };
+                                                                                            walk_stack_step(
+                                                                                                decls,
+                                                                                                fields,
+                                                                                                cases,
+                                                                                                path_buf,
+                                                                                                est_offsets,
+                                                                                                est_segs,
+                                                                                                est_count,
+                                                                                                target_offsets,
+                                                                                                target_segs,
+                                                                                                target_count,
+                                                                                                memo,
+                                                                                                stack,
+                                                                                                sp + 1u64,
+                                                                                                acc
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `leaves.rs::any_leaf` using one mutable path buffer, one shared memo, and one flat stack.
+public machine walk_any_leaf(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    shape: PlaceShape,
+    path_buf: @mutable [|lin|::Segment],
+    initial_len: u64,
+    est_offsets: @[u64],
+    est_segs: @[|lin|::Segment],
+    est_count: u64,
+    target_offsets: @[u64],
+    target_segs: @[|lin|::Segment],
+    target_count: u64,
+    memo: @mutable [u8]
+) -> LeafWalkResult
+    requires initial_len <= path_buf.length
+    requires decls.length <= memo.length
+    requires est_count < est_offsets.length
+    requires target_count < target_offsets.length
+    terminates?
+{
+    zero_memo(memo, 0u64, decls.length);
+    let init: LeafWalkResult = LeafWalkResult {
+        status: |lin|::STATUS_OK,
+        matched: false,
+        visited_count: 0u64
+    };
+    mutable stack: [WalkFrame; 64];
+    match shape.kind == PLACE_SHAPE_LEAF {
+        true -> visit_leaf(path_buf, initial_len, target_offsets, target_segs, target_count, init),
+        false ->
+            match shape.kind == PLACE_SHAPE_ARRAY_WINDOW {
+                true ->
+                    match shape.b <= shape.c {
+                        false -> LeafWalkResult {
+                                status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                matched: false,
+                                visited_count: 0u64
+                            },
+                        true -> {
+                            let popped_len: u64 = match initial_len > 0u64 {
+                                true -> initial_len - 1u64,
+                                false -> 0u64
+                            };
+                            let check: InlineCheckResult = match shape.c - shape.b > 1u64 {
+                                true -> inline_array_element(decls, fields, cases, shape.a, memo),
+                                false -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false }
+                            };
+                            match check.status == |lin|::STATUS_OK {
+                                false -> LeafWalkResult { status: check.status, matched: false, visited_count: 0u64 },
+                                true ->
+                                    match shape.c - shape.b > 1u64 && check.is_inline && path_in_table(
+                                            path_buf,
+                                            popped_len,
+                                            est_offsets,
+                                            est_segs,
+                                            0u64,
+                                            est_count
+                                        ) {
+                                        true -> init,
+                                        false -> {
+                                            stack[0u64] = WalkFrame {
+                                                kind: WFRAME_ARRAY,
+                                                elem_type: shape.a,
+                                                cur: shape.b,
+                                                end: shape.c,
+                                                case_cur: 0u64,
+                                                case_end: 0u64,
+                                                path_depth: popped_len
+                                            };
+                                            walk_stack_step(
+                                                decls,
+                                                fields,
+                                                cases,
+                                                path_buf,
+                                                est_offsets,
+                                                est_segs,
+                                                est_count,
+                                                target_offsets,
+                                                target_segs,
+                                                target_count,
+                                                memo,
+                                                @mutable stack[..],
+                                                1u64,
+                                                init
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match shape.kind == PLACE_SHAPE_TYPED {
+                        true -> {
+                            stack[0u64] = WalkFrame {
+                                kind: WFRAME_TYPE,
+                                elem_type: shape.a,
+                                cur: 0u64,
+                                end: 0u64,
+                                case_cur: 0u64,
+                                case_end: 0u64,
+                                path_depth: initial_len
+                            };
+                            walk_stack_step(
+                                decls,
+                                fields,
+                                cases,
+                                path_buf,
+                                est_offsets,
+                                est_segs,
+                                est_count,
+                                target_offsets,
+                                target_segs,
+                                target_count,
+                                memo,
+                                @mutable stack[..],
+                                1u64,
+                                init
+                            )
+                        },
+                        false ->
+                            match shape.kind == PLACE_SHAPE_PAYLOAD && shape.a < cases.length {
+                                false -> LeafWalkResult {
+                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                        matched: false,
+                                        visited_count: 0u64
+                                    },
+                                true -> {
+                                    let c: CaseDecl = cases[shape.a];
+                                    match c.field_start <= c.field_end && c.field_end <= fields.length {
+                                        false -> LeafWalkResult {
+                                                status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                matched: false,
+                                                visited_count: 0u64
+                                            },
+                                        true -> {
+                                            stack[0u64] = WalkFrame {
+                                                kind: WFRAME_FIELDS,
+                                                elem_type: 0u64,
+                                                cur: c.field_start,
+                                                end: c.field_end,
+                                                case_cur: 0u64,
+                                                case_end: 0u64,
+                                                path_depth: initial_len
+                                            };
+                                            walk_stack_step(
+                                                decls,
+                                                fields,
+                                                cases,
+                                                path_buf,
+                                                est_offsets,
+                                                est_segs,
+                                                est_count,
+                                                target_offsets,
+                                                target_segs,
+                                                target_count,
+                                                memo,
+                                                @mutable stack[..],
+                                                1u64,
+                                                init
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

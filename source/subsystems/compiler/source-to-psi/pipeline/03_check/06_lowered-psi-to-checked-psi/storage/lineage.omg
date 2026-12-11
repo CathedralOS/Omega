@@ -1,0 +1,1592 @@
+// Stage 06 place lineage resolution, sorted storage-address family overlap,
+// and two-pass CSR StorageBoundaries construction.
+//
+// 1:1 port of `storage/places/lineage.rs` and `descriptor_locations::may_overlap`,
+// upgraded with O(1) single-address, sorted shortest-prefix, and sorted
+// identical-prefix fast paths plus flat two-pass CSR boundary tables.
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_FIXED_RANGE: u8 = 3u8;
+public const SEG_RUNTIME_INDEX: u8 = 4u8;
+public const SEG_ANY_ELEMENT: u8 = 5u8;
+public const SEG_EXTENT: u8 = 6u8;
+public const SEG_REFERENT: u8 = 7u8;
+
+public const ORD_LESS: u8 = 0u8;
+public const ORD_EQUAL: u8 = 1u8;
+public const ORD_GREATER: u8 = 2u8;
+
+public const PLACE_ROOT: u8 = 0u8;
+public const PLACE_PROJECTION: u8 = 1u8;
+
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_FOREIGN_IDENTITY: u8 = 1u8;
+public const STATUS_BUFFER_TOO_SMALL: u8 = 2u8;
+
+public const ORIGIN_OTHER: u8 = 0u8;
+public const ORIGIN_STORAGE_CONTENT: u8 = 1u8;
+public const ORIGIN_STORAGE_CASE: u8 = 2u8;
+
+public data Segment [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+}
+
+public data PlaceOrigin [copy] {
+    kind: u8;
+    root_or_parent: u64;
+    segment: Segment;
+}
+
+public data LineageResult [copy] {
+    status: u8;
+    root: u64;
+    seg_len: u64;
+}
+
+public data OverlappingFields [copy] {
+    field_count: u64;
+    edge_count: u64;
+}
+
+public data AddressFamily [copy] {
+    count: u64;
+}
+
+public data BoundaryOrigin [copy] {
+    kind: u8;
+    place: u64;
+    has_after: bool;
+    after_call: u64;
+    case_id: u64;
+}
+
+public data CaseName [copy] {
+    place: u64;
+    case_id: u64;
+    value_id: u64;
+}
+
+public data CallContent [copy] {
+    place: u64;
+    value_id: u64;
+}
+
+public data StorageBoundariesResult [copy] {
+    status: u8;
+    entry_case_count: u64;
+    call_content_count: u64;
+    call_case_count: u64;
+}
+
+public machine seg_field(
+    field_id: u64
+) -> Segment {
+    Segment { kind: SEG_FIELD, a: field_id, b: 0u64 }
+}
+
+public machine seg_case(
+    case_id: u64
+) -> Segment {
+    Segment { kind: SEG_CASE, a: case_id, b: 0u64 }
+}
+
+public machine seg_fixed_index(
+    idx: u64
+) -> Segment {
+    Segment { kind: SEG_FIXED_INDEX, a: idx, b: 0u64 }
+}
+
+public machine seg_fixed_range(
+    start: u64,
+    end: u64
+) -> Segment {
+    Segment { kind: SEG_FIXED_RANGE, a: start, b: end }
+}
+
+public machine seg_runtime_index(
+    selector: u64
+) -> Segment {
+    Segment { kind: SEG_RUNTIME_INDEX, a: selector, b: 0u64 }
+}
+
+public machine seg_any_element(
+) -> Segment {
+    Segment { kind: SEG_ANY_ELEMENT, a: 0u64, b: 0u64 }
+}
+
+public machine seg_extent(
+) -> Segment {
+    Segment { kind: SEG_EXTENT, a: 0u64, b: 0u64 }
+}
+
+public machine seg_referent(
+) -> Segment {
+    Segment { kind: SEG_REFERENT, a: 0u64, b: 0u64 }
+}
+
+public machine compare_u64(
+    a: u64,
+    b: u64
+) -> u8 {
+    match a < b {
+        true -> ORD_LESS,
+        false ->
+            match a > b {
+                true -> ORD_GREATER,
+                false -> ORD_EQUAL
+            }
+    }
+}
+
+public machine compare_segment(
+    x: Segment,
+    y: Segment
+) -> u8 {
+    match x.kind < y.kind {
+        true -> ORD_LESS,
+        false ->
+            match x.kind > y.kind {
+                true -> ORD_GREATER,
+                false -> {
+                    let ord_a: u8 = compare_u64(x.a, y.a);
+                    match ord_a == ORD_EQUAL {
+                        true -> compare_u64(x.b, y.b),
+                        false -> ord_a
+                    }
+                }
+            }
+    }
+}
+
+public machine segment_eq(
+    x: Segment,
+    y: Segment
+) -> bool {
+    x.kind == y.kind && x.a == y.a && x.b == y.b
+}
+
+machine compare_root_native(
+    ra: u64,
+    na: bool,
+    rb: u64,
+    nb: bool
+) -> u8 {
+    let ord_r: u8 = compare_u64(ra, rb);
+    match ord_r == ORD_EQUAL {
+        false -> ord_r,
+        true ->
+            match na == nb {
+                true -> ORD_EQUAL,
+                false ->
+                    match na {
+                        false -> ORD_LESS,
+                        true -> ORD_GREATER
+                    }
+            }
+    }
+}
+
+machine search_u64_sorted(
+    siblings: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> bool
+    requires limit <= siblings.length
+    requires lo <= hi
+    requires hi <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u64 = siblings[mid];
+            match val == target {
+                true -> true,
+                false ->
+                    match val < target {
+                        true -> search_u64_sorted(siblings, target, mid + 1u64, hi, limit),
+                        false -> search_u64_sorted(siblings, target, lo, mid, limit)
+                    }
+            }
+        }
+    }
+}
+
+public machine fields_intersects(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    a: u64,
+    b: u64
+) -> bool
+    terminates?
+{
+    match a == b {
+        true -> true,
+        false ->
+            match fields.edge_count == 0u64 {
+                true -> false,
+                false ->
+                    match a < fields.field_count && a + 1u64 < field_offsets.length {
+                        false -> false,
+                        true -> {
+                            let start: u64 = field_offsets[a];
+                            let end: u64 = field_offsets[a + 1u64];
+                            match start <= end && end <= field_siblings.length {
+                                false -> false,
+                                true -> search_u64_sorted(field_siblings, b, start, end, end)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine is_dynamic_index(
+    seg: Segment
+) -> bool {
+    seg.kind == SEG_RUNTIME_INDEX || seg.kind == SEG_ANY_ELEMENT
+}
+
+machine is_any_element_index(
+    seg: Segment
+) -> bool {
+    seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX || seg.kind == SEG_ANY_ELEMENT
+}
+
+machine is_fixed_or_runtime_index(
+    seg: Segment
+) -> bool {
+    seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX
+}
+
+// Exact 1:1 port of `descriptor_locations::may_overlap`.
+public machine may_overlap_paths(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    left: @[Segment],
+    ls: u64,
+    le: u64,
+    right: @[Segment],
+    rs: u64,
+    re: u64
+) -> bool
+    requires ls <= le && le <= left.length
+    requires rs <= re && re <= right.length
+    terminates?
+{
+    match ls < le && rs < re {
+        false -> true,
+        true -> {
+            let l: Segment = left[ls];
+            let r: Segment = right[rs];
+            match segment_eq(l, r) {
+                true -> may_overlap_paths(fields, field_offsets, field_siblings, left, ls + 1u64, le, right, rs + 1u64, re),
+                false ->
+                    match l.kind == SEG_FIELD && r.kind == SEG_FIELD {
+                        true -> fields_intersects(fields, field_offsets, field_siblings, l.a, r.a),
+                        false ->
+                            match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_RANGE {
+                                true -> l.a >= l.b || r.a >= r.b || (l.a < r.b && r.a < l.b),
+                                false ->
+                                    match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_INDEX {
+                                        true -> l.a >= l.b || (r.a >= l.a && r.a < l.b),
+                                        false ->
+                                            match l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_RANGE {
+                                                true -> r.a >= r.b || (l.a >= r.a && l.a < r.b),
+                                                false ->
+                                                    match (is_dynamic_index(l) && is_any_element_index(r)) || (l.kind == SEG_FIXED_INDEX && is_dynamic_index(r)) {
+                                                        true ->
+                                                            may_overlap_paths(fields, field_offsets, field_siblings, left, ls + 1u64, le, right, rs + 1u64, re),
+                                                        false ->
+                                                            match (l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_INDEX) || (l.kind == SEG_EXTENT
+                                                                    && is_fixed_or_runtime_index(r)) || (is_fixed_or_runtime_index(l) && r.kind == SEG_EXTENT) {
+                                                                true -> false,
+                                                                false -> true
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine single_segment_may_overlap_empty_fields(
+    l: Segment,
+    r: Segment
+) -> bool {
+    match segment_eq(l, r) {
+        true -> true,
+        false ->
+            match l.kind == SEG_FIELD && r.kind == SEG_FIELD {
+                true -> false,
+                false ->
+                    match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_RANGE {
+                        true -> l.a >= l.b || r.a >= r.b || (l.a < r.b && r.a < l.b),
+                        false ->
+                            match l.kind == SEG_FIXED_RANGE && r.kind == SEG_FIXED_INDEX {
+                                true -> l.a >= l.b || (r.a >= l.a && r.a < l.b),
+                                false ->
+                                    match l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_RANGE {
+                                        true -> r.a >= r.b || (l.a >= r.a && l.a < r.b),
+                                        false ->
+                                            match (l.kind == SEG_FIXED_INDEX && r.kind == SEG_FIXED_INDEX) || (l.kind == SEG_EXTENT && is_fixed_or_runtime_index(r))
+                                                    || (is_fixed_or_runtime_index(l) && r.kind == SEG_EXTENT) {
+                                                true -> false,
+                                                false -> true
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine reverse_segments_step(
+    out: @mutable [Segment],
+    lo: u64,
+    hi: u64
+)
+    requires lo <= hi && hi <= out.length
+    terminates?
+{
+    match lo < hi {
+        false -> {
+        },
+        true -> {
+            let back: u64 = hi - 1u64;
+            match lo < back {
+                false -> {
+                },
+                true -> {
+                    let tmp: Segment = out[lo];
+                    out[lo] = out[back];
+                    out[back] = tmp;
+                    reverse_segments_step(out, lo + 1u64, back)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_lineage_step(
+    places: @[PlaceOrigin],
+    at: u64,
+    remaining: u64,
+    out: @mutable [Segment],
+    written: u64
+) -> LineageResult
+    requires written <= out.length
+    ensures result.seg_len <= out.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> LineageResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, seg_len: 0u64 },
+        false ->
+            match at < places.length {
+                false -> LineageResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, seg_len: 0u64 },
+                true -> {
+                    let row: PlaceOrigin = places[at];
+                    match row.kind == PLACE_ROOT {
+                        true -> {
+                            reverse_segments_step(out, 0u64, written);
+                            LineageResult {
+                                status: STATUS_OK,
+                                root: row.root_or_parent,
+                                seg_len: written
+                            }
+                        },
+                        false ->
+                            match written < out.length {
+                                false -> LineageResult { status: STATUS_BUFFER_TOO_SMALL, root: 0u64, seg_len: 0u64 },
+                                true -> {
+                                    out[written] = row.segment;
+                                    resolve_lineage_step(places, row.root_or_parent, remaining - 1u64, out, written + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `lineage::lineage(places, place)`.
+public machine resolve_lineage(
+    places: @[PlaceOrigin],
+    place: u64,
+    out: @mutable [Segment]
+) -> LineageResult
+    ensures result.seg_len <= out.length
+    terminates?
+{
+    resolve_lineage_step(places, place, places.length, out, 0u64)
+}
+
+machine addr_len(
+    seg_offsets: @[u64],
+    idx: u64
+) -> u64
+    requires seg_offsets.length > 0u64 && idx < seg_offsets.length - 1u64
+{
+    let s: u64 = seg_offsets[idx];
+    let e: u64 = seg_offsets[idx + 1u64];
+    match s <= e {
+        true -> e - s,
+        false -> 0u64
+    }
+}
+
+machine addr_seg(
+    seg_offsets: @[u64],
+    segments: @[Segment],
+    idx: u64,
+    depth: u64
+) -> Segment
+    requires idx < seg_offsets.length
+{
+    let s: u64 = seg_offsets[idx];
+    match s <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
+        false -> seg_any_element(),
+        true -> {
+            let pos: u64 = s + depth;
+            match pos < segments.length {
+                true -> segments[pos],
+                false -> seg_any_element()
+            }
+        }
+    }
+}
+
+machine partition_same_root(
+    roots: @[u64],
+    natives: @[bool],
+    target_root: u64,
+    target_native: bool,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> u64
+    requires limit <= roots.length && limit <= natives.length
+    requires lo <= hi && hi <= limit
+    ensures result >= lo && result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match roots[mid] == target_root && natives[mid] == target_native {
+                true -> partition_same_root(roots, natives, target_root, target_native, mid + 1u64, hi, limit),
+                false -> partition_same_root(roots, natives, target_root, target_native, lo, mid, limit)
+            }
+        }
+    }
+}
+
+machine partition_same_seg(
+    seg_offsets: @[u64],
+    segments: @[Segment],
+    depth: u64,
+    target: Segment,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> u64
+    requires limit < seg_offsets.length
+    requires lo <= hi && hi <= limit
+    ensures result >= lo && result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match segment_eq(addr_seg(seg_offsets, segments, mid, depth), target) {
+                true -> partition_same_seg(seg_offsets, segments, depth, target, mid + 1u64, hi, limit),
+                false -> partition_same_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+            }
+        }
+    }
+}
+
+machine partition_less_seg(
+    seg_offsets: @[u64],
+    segments: @[Segment],
+    depth: u64,
+    target: Segment,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> u64
+    requires limit < seg_offsets.length
+    requires lo <= hi && hi <= limit
+    ensures result >= lo && result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match compare_segment(addr_seg(seg_offsets, segments, mid, depth), target) == ORD_LESS {
+                true -> partition_less_seg(seg_offsets, segments, depth, target, mid + 1u64, hi, limit),
+                false -> partition_less_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+            }
+        }
+    }
+}
+
+machine any_seg_overlaps_first(
+    seg_offsets: @[u64],
+    segments: @[Segment],
+    depth: u64,
+    first: Segment,
+    at: u64,
+    end: u64
+) -> bool
+    requires at <= end && end < seg_offsets.length
+    terminates?
+{
+    match at < end {
+        false -> false,
+        true -> {
+            let seg: Segment = addr_seg(seg_offsets, segments, at, depth);
+            match segment_eq(seg, first) {
+                true -> any_seg_overlaps_first(seg_offsets, segments, depth, first, at + 1u64, end),
+                false ->
+                    match single_segment_may_overlap_empty_fields(first, seg) {
+                        true -> true,
+                        false -> any_seg_overlaps_first(seg_offsets, segments, depth, first, at + 1u64, end)
+                    }
+            }
+        }
+    }
+}
+
+machine check_field_siblings_in_right(
+    field_siblings: @[u64],
+    sib_at: u64,
+    sib_end: u64,
+    r_offsets: @[u64],
+    r_segs: @[Segment],
+    r_start: u64,
+    r_end: u64,
+    depth: u64
+) -> bool
+    requires sib_at <= sib_end && sib_end <= field_siblings.length
+    requires r_start <= r_end && r_end < r_offsets.length
+    terminates?
+{
+    match sib_at < sib_end {
+        false -> false,
+        true -> {
+            let other: Segment = seg_field(field_siblings[sib_at]);
+            let pos: u64 = partition_less_seg(r_offsets, r_segs, depth, other, r_start, r_end, r_end);
+            match pos < r_end && segment_eq(addr_seg(r_offsets, r_segs, pos, depth), other) {
+                true -> true,
+                false -> check_field_siblings_in_right(field_siblings, sib_at + 1u64, sib_end, r_offsets, r_segs, r_start, r_end, depth)
+            }
+        }
+    }
+}
+
+machine check_overlapping_field_groups(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    l_offsets: @[u64],
+    l_segs: @[Segment],
+    l_at: u64,
+    l_end: u64,
+    r_offsets: @[u64],
+    r_segs: @[Segment],
+    r_start: u64,
+    r_end: u64,
+    depth: u64
+) -> bool
+    requires l_at <= l_end && l_end < l_offsets.length
+    requires r_start <= r_end && r_end < r_offsets.length
+    terminates?
+{
+    match l_at < l_end {
+        false -> false,
+        true -> {
+            let seg: Segment = addr_seg(l_offsets, l_segs, l_at, depth);
+            let matched: bool = match seg.kind == SEG_FIELD && seg.a < fields.field_count && seg.a + 1u64 < field_offsets.length {
+                false -> false,
+                true -> {
+                    let s0: u64 = field_offsets[seg.a];
+                    let s1: u64 = field_offsets[seg.a + 1u64];
+                    match s0 <= s1 && s1 <= field_siblings.length {
+                        false -> false,
+                        true -> check_field_siblings_in_right(field_siblings, s0, s1, r_offsets, r_segs, r_start, r_end, depth)
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> {
+                    let next_l: u64 = partition_same_seg(l_offsets, l_segs, depth, seg, l_at + 1u64, l_end, l_end);
+                    check_overlapping_field_groups(
+                        fields,
+                        field_offsets,
+                        field_siblings,
+                        l_offsets,
+                        l_segs,
+                        next_l,
+                        l_end,
+                        r_offsets,
+                        r_segs,
+                        r_start,
+                        r_end,
+                        depth
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine clamped_advance(
+    start: u64,
+    depth: u64,
+    end: u64
+) -> u64
+    requires start <= end
+    ensures result <= end
+{
+    match start <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
+        false -> end,
+        true -> {
+            let cand: u64 = start + depth;
+            match cand <= end {
+                true -> cand,
+                false -> end
+            }
+        }
+    }
+}
+
+data OverlapFrame [copy] {
+    ls: u64;
+    le: u64;
+    rs: u64;
+    re: u64;
+    depth: u64;
+    merging: bool;
+    li: u64;
+    ri: u64;
+}
+
+// Tail-recursive flat-stack prefix-partitioned overlap on sorted families.
+machine overlap_paths_step(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    l_offsets: @[u64],
+    l_segs: @[Segment],
+    r_offsets: @[u64],
+    r_segs: @[Segment],
+    stack: @mutable [OverlapFrame],
+    sp: u64
+) -> bool
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> false,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: OverlapFrame = stack[top_idx];
+            match frame.ls < frame.le && frame.le < l_offsets.length && frame.rs < frame.re && frame.re < r_offsets.length {
+                false -> true,
+                true ->
+                    match frame.merging {
+                        true -> {
+                            // Continue two-pointer merge of equal segment groups at `frame.depth`.
+                            match frame.li < frame.le && frame.ri < frame.re {
+                                false -> overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, top_idx),
+                                true -> {
+                                    let a: Segment = addr_seg(l_offsets, l_segs, frame.li, frame.depth);
+                                    let b: Segment = addr_seg(r_offsets, r_segs, frame.ri, frame.depth);
+                                    let l_next: u64 = partition_same_seg(l_offsets, l_segs, frame.depth, a, frame.li + 1u64, frame.le, frame.le);
+                                    let r_next: u64 = partition_same_seg(r_offsets, r_segs, frame.depth, b, frame.ri + 1u64, frame.re, frame.re);
+                                    let seg_ord: u8 = compare_segment(a, b);
+                                    match seg_ord == ORD_LESS {
+                                        true -> {
+                                            stack[top_idx] = OverlapFrame {
+                                                ls: frame.ls,
+                                                le: frame.le,
+                                                rs: frame.rs,
+                                                re: frame.re,
+                                                depth: frame.depth,
+                                                merging: true,
+                                                li: l_next,
+                                                ri: frame.ri
+                                            };
+                                            overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
+                                        },
+                                        false ->
+                                            match seg_ord == ORD_GREATER {
+                                                true -> {
+                                                    stack[top_idx] = OverlapFrame {
+                                                        ls: frame.ls,
+                                                        le: frame.le,
+                                                        rs: frame.rs,
+                                                        re: frame.re,
+                                                        depth: frame.depth,
+                                                        merging: true,
+                                                        li: frame.li,
+                                                        ri: r_next
+                                                    };
+                                                    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
+                                                },
+                                                false ->
+                                                    match sp < stack.length && frame.depth < 18446744073709551615u64 {
+                                                        false -> true,
+                                                        true -> {
+                                                            stack[top_idx] = OverlapFrame {
+                                                                ls: frame.ls,
+                                                                le: frame.le,
+                                                                rs: frame.rs,
+                                                                re: frame.re,
+                                                                depth: frame.depth,
+                                                                merging: true,
+                                                                li: l_next,
+                                                                ri: r_next
+                                                            };
+                                                            stack[sp] = OverlapFrame {
+                                                                ls: frame.li,
+                                                                le: l_next,
+                                                                rs: frame.ri,
+                                                                re: r_next,
+                                                                depth: frame.depth + 1u64,
+                                                                merging: false,
+                                                                li: frame.li,
+                                                                ri: frame.ri
+                                                            };
+                                                            overlap_paths_step(
+                                                                fields,
+                                                                field_offsets,
+                                                                field_siblings,
+                                                                l_offsets,
+                                                                l_segs,
+                                                                r_offsets,
+                                                                r_segs,
+                                                                stack,
+                                                                sp + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match frame.le - frame.ls == 1u64 && frame.re - frame.rs == 1u64 {
+                                true -> {
+                                    let l0: u64 = l_offsets[frame.ls];
+                                    let l1: u64 = l_offsets[frame.ls + 1u64];
+                                    let r0: u64 = r_offsets[frame.rs];
+                                    let r1: u64 = r_offsets[frame.rs + 1u64];
+                                    let hit: bool = match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                                        false -> true,
+                                        true -> {
+                                            let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
+                                            let r_cur: u64 = clamped_advance(r0, frame.depth, r1);
+                                            may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, r1)
+                                        }
+                                    };
+                                    match hit {
+                                        true -> true,
+                                        false -> overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, top_idx)
+                                    }
+                                },
+                                false -> {
+                                    // O(1) shortest-prefix check via sorted start element.
+                                    let l_first_len: u64 = addr_len(l_offsets, frame.ls);
+                                    let r_first_len: u64 = addr_len(r_offsets, frame.rs);
+                                    match l_first_len <= frame.depth || r_first_len <= frame.depth {
+                                        true -> true,
+                                        false -> {
+                                            let first: Segment = addr_seg(l_offsets, l_segs, frame.ls, frame.depth);
+                                            let l_last: Segment = addr_seg(l_offsets, l_segs, frame.le - 1u64, frame.depth);
+                                            let r_first: Segment = addr_seg(r_offsets, r_segs, frame.rs, frame.depth);
+                                            let r_last: Segment = addr_seg(r_offsets, r_segs, frame.re - 1u64, frame.depth);
+                                            // O(1) identical-segment fast path via sorted endpoints.
+                                            match segment_eq(first, l_last) && segment_eq(first, r_first) && segment_eq(first, r_last) {
+                                                true -> {
+                                                    stack[top_idx] = OverlapFrame {
+                                                        ls: frame.ls,
+                                                        le: frame.le,
+                                                        rs: frame.rs,
+                                                        re: frame.re,
+                                                        depth: frame.depth + 1u64,
+                                                        merging: false,
+                                                        li: frame.ls,
+                                                        ri: frame.rs
+                                                    };
+                                                    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, stack, sp)
+                                                },
+                                                false -> {
+                                                    let direct_hit: bool = any_seg_overlaps_first(l_offsets, l_segs, frame.depth, first, frame.ls, frame.le)
+                                                        || any_seg_overlaps_first(r_offsets, r_segs, frame.depth, first, frame.rs, frame.re);
+                                                    match direct_hit {
+                                                        true -> true,
+                                                        false -> {
+                                                            let field_hit: bool = match fields.edge_count > 0u64 {
+                                                                true ->
+                                                                    check_overlapping_field_groups(
+                                                                        fields,
+                                                                        field_offsets,
+                                                                        field_siblings,
+                                                                        l_offsets,
+                                                                        l_segs,
+                                                                        frame.ls,
+                                                                        frame.le,
+                                                                        r_offsets,
+                                                                        r_segs,
+                                                                        frame.rs,
+                                                                        frame.re,
+                                                                        frame.depth
+                                                                    ),
+                                                                false -> false
+                                                            };
+                                                            match field_hit {
+                                                                true -> true,
+                                                                false -> {
+                                                                    stack[top_idx] = OverlapFrame {
+                                                                        ls: frame.ls,
+                                                                        le: frame.le,
+                                                                        rs: frame.rs,
+                                                                        re: frame.re,
+                                                                        depth: frame.depth,
+                                                                        merging: true,
+                                                                        li: frame.ls,
+                                                                        ri: frame.rs
+                                                                    };
+                                                                    overlap_paths_step(
+                                                                        fields,
+                                                                        field_offsets,
+                                                                        field_siblings,
+                                                                        l_offsets,
+                                                                        l_segs,
+                                                                        r_offsets,
+                                                                        r_segs,
+                                                                        stack,
+                                                                        sp
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine overlap_paths(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    l_offsets: @[u64],
+    l_segs: @[Segment],
+    ls: u64,
+    le: u64,
+    r_offsets: @[u64],
+    r_segs: @[Segment],
+    rs: u64,
+    re: u64,
+    depth: u64,
+    _depth_budget: u64
+) -> bool
+    requires ls < le && le < l_offsets.length
+    requires rs < re && re < r_offsets.length
+    terminates?
+{
+    mutable stack: [OverlapFrame; 64];
+    stack[0u64] = OverlapFrame {
+        ls: ls,
+        le: le,
+        rs: rs,
+        re: re,
+        depth: depth,
+        merging: false,
+        li: ls,
+        ri: rs
+    };
+    overlap_paths_step(fields, field_offsets, field_siblings, l_offsets, l_segs, r_offsets, r_segs, @mutable stack[..], 1u64)
+}
+
+machine overlap_root_groups(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    l_roots: @[u64],
+    l_natives: @[bool],
+    l_offsets: @[u64],
+    l_segs: @[Segment],
+    li: u64,
+    l_count: u64,
+    r_roots: @[u64],
+    r_natives: @[bool],
+    r_offsets: @[u64],
+    r_segs: @[Segment],
+    ri: u64,
+    r_count: u64,
+    max_depth: u64
+) -> bool
+    requires li <= l_count && l_count <= l_roots.length && l_count <= l_natives.length && l_count < l_offsets.length
+    requires ri <= r_count && r_count <= r_roots.length && r_count <= r_natives.length && r_count < r_offsets.length
+    terminates?
+{
+    match li < l_count && ri < r_count {
+        false -> false,
+        true -> {
+            let lr: u64 = l_roots[li];
+            let ln: bool = l_natives[li];
+            let rr: u64 = r_roots[ri];
+            let rn: bool = r_natives[ri];
+            let l_next: u64 = partition_same_root(l_roots, l_natives, lr, ln, li + 1u64, l_count, l_count);
+            let r_next: u64 = partition_same_root(r_roots, r_natives, rr, rn, ri + 1u64, r_count, r_count);
+            let root_ord: u8 = compare_root_native(lr, ln, rr, rn);
+            match root_ord == ORD_LESS {
+                true ->
+                    overlap_root_groups(
+                        fields,
+                        field_offsets,
+                        field_siblings,
+                        l_roots,
+                        l_natives,
+                        l_offsets,
+                        l_segs,
+                        l_next,
+                        l_count,
+                        r_roots,
+                        r_natives,
+                        r_offsets,
+                        r_segs,
+                        ri,
+                        r_count,
+                        max_depth
+                    ),
+                false ->
+                    match root_ord == ORD_GREATER {
+                        true ->
+                            overlap_root_groups(
+                                fields,
+                                field_offsets,
+                                field_siblings,
+                                l_roots,
+                                l_natives,
+                                l_offsets,
+                                l_segs,
+                                li,
+                                l_count,
+                                r_roots,
+                                r_natives,
+                                r_offsets,
+                                r_segs,
+                                r_next,
+                                r_count,
+                                max_depth
+                            ),
+                        false ->
+                            match overlap_paths(
+                                    fields,
+                                    field_offsets,
+                                    field_siblings,
+                                    l_offsets,
+                                    l_segs,
+                                    li,
+                                    l_next,
+                                    r_offsets,
+                                    r_segs,
+                                    ri,
+                                    r_next,
+                                    0u64,
+                                    max_depth
+                                ) {
+                                true -> true,
+                                false ->
+                                    overlap_root_groups(
+                                        fields,
+                                        field_offsets,
+                                        field_siblings,
+                                        l_roots,
+                                        l_natives,
+                                        l_offsets,
+                                        l_segs,
+                                        l_next,
+                                        l_count,
+                                        r_roots,
+                                        r_natives,
+                                        r_offsets,
+                                        r_segs,
+                                        r_next,
+                                        r_count,
+                                        max_depth
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `lineage::overlap` with O(1) single-address fast path.
+public machine overlap_families(
+    fields: OverlappingFields,
+    field_offsets: @[u64],
+    field_siblings: @[u64],
+    left: AddressFamily,
+    l_roots: @[u64],
+    l_natives: @[bool],
+    l_offsets: @[u64],
+    l_segs: @[Segment],
+    right: AddressFamily,
+    r_roots: @[u64],
+    r_natives: @[bool],
+    r_offsets: @[u64],
+    r_segs: @[Segment]
+) -> bool
+    requires left.count <= l_roots.length && left.count <= l_natives.length && left.count < l_offsets.length
+    requires right.count <= r_roots.length && right.count <= r_natives.length && right.count < r_offsets.length
+    terminates?
+{
+    match left.count == 1u64 && right.count == 1u64 {
+        true ->
+            match l_roots[0u64] == r_roots[0u64] && l_natives[0u64] == r_natives[0u64] {
+                false -> false,
+                true -> {
+                    let l0: u64 = l_offsets[0u64];
+                    let l1: u64 = l_offsets[1u64];
+                    let r0: u64 = r_offsets[0u64];
+                    let r1: u64 = r_offsets[1u64];
+                    match l0 <= l1 && l1 <= l_segs.length && r0 <= r1 && r1 <= r_segs.length {
+                        false -> true,
+                        true -> may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l0, l1, r_segs, r0, r1)
+                    }
+                }
+            },
+        false ->
+            overlap_root_groups(
+                fields,
+                field_offsets,
+                field_siblings,
+                l_roots,
+                l_natives,
+                l_offsets,
+                l_segs,
+                0u64,
+                left.count,
+                r_roots,
+                r_natives,
+                r_offsets,
+                r_segs,
+                0u64,
+                right.count,
+                0u64
+            )
+    }
+}
+
+machine content_key_gt(
+    prev_place: u64,
+    prev_has_after: bool,
+    prev_after: u64,
+    place: u64,
+    has_after: bool,
+    after: u64
+) -> bool {
+    match place > prev_place {
+        true -> true,
+        false ->
+            match place < prev_place {
+                true -> false,
+                false ->
+                    match prev_has_after {
+                        false -> has_after,
+                        true ->
+                            match has_after {
+                                false -> false,
+                                true -> after > prev_after
+                            }
+                    }
+            }
+    }
+}
+
+machine case_key_gt(
+    prev_place: u64,
+    prev_has_after: bool,
+    prev_after: u64,
+    prev_case: u64,
+    place: u64,
+    has_after: bool,
+    after: u64,
+    case_id: u64
+) -> bool {
+    match content_key_gt(prev_place, prev_has_after, prev_after, place, has_after, after) {
+        true -> true,
+        false ->
+            match place == prev_place && has_after == prev_has_after && (!has_after || after == prev_after) {
+                true -> case_id > prev_case,
+                false -> false
+            }
+    }
+}
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    at: u64,
+    end: u64
+)
+    requires at <= end && end <= buf.length
+    terminates?
+{
+    match at < end {
+        false -> {
+        },
+        true -> {
+            buf[at] = 0u64;
+            zero_u64_slice(buf, at + 1u64, end)
+        }
+    }
+}
+
+machine boundaries_pass1(
+    origins: @[BoundaryOrigin],
+    idx: u64,
+    place_count: u64,
+    op_count: u64,
+    has_prev_content: bool,
+    prev_c_place: u64,
+    prev_c_has_after: bool,
+    prev_c_after: u64,
+    has_prev_case: bool,
+    prev_k_place: u64,
+    prev_k_has_after: bool,
+    prev_k_after: u64,
+    prev_k_case: u64,
+    entry_values: @mutable [u64],
+    entry_cases: @mutable [CaseName],
+    entry_case_count: u64,
+    call_content_counts: @mutable [u64],
+    call_case_counts: @mutable [u64],
+    total_call_contents: u64,
+    total_call_cases: u64
+) -> StorageBoundariesResult
+    requires idx <= origins.length
+    requires total_call_contents <= idx
+    requires total_call_cases <= idx
+    requires place_count <= entry_values.length
+    requires entry_case_count <= entry_cases.length
+    requires op_count <= call_content_counts.length
+    requires op_count <= call_case_counts.length
+    ensures result.entry_case_count <= entry_cases.length
+    terminates?
+{
+    match idx < origins.length {
+        false ->
+            StorageBoundariesResult {
+                status: STATUS_OK,
+                entry_case_count: entry_case_count,
+                call_content_count: total_call_contents,
+                call_case_count: total_call_cases
+            },
+        true -> {
+            let row: BoundaryOrigin = origins[idx];
+            match row.kind == ORIGIN_STORAGE_CONTENT {
+                true -> {
+                    let order_ok: bool = !has_prev_content || content_key_gt(
+                        prev_c_place,
+                        prev_c_has_after,
+                        prev_c_after,
+                        row.place,
+                        row.has_after,
+                        row.after_call
+                    );
+                    match !order_ok || row.place >= place_count {
+                        true ->
+                            StorageBoundariesResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                entry_case_count: 0u64,
+                                call_content_count: 0u64,
+                                call_case_count: 0u64
+                            },
+                        false ->
+                            match row.has_after {
+                                false -> {
+                                    entry_values[row.place] = idx + 1u64;
+                                    boundaries_pass1(
+                                        origins,
+                                        idx + 1u64,
+                                        place_count,
+                                        op_count,
+                                        true,
+                                        row.place,
+                                        false,
+                                        0u64,
+                                        has_prev_case,
+                                        prev_k_place,
+                                        prev_k_has_after,
+                                        prev_k_after,
+                                        prev_k_case,
+                                        entry_values,
+                                        entry_cases,
+                                        entry_case_count,
+                                        call_content_counts,
+                                        call_case_counts,
+                                        total_call_contents,
+                                        total_call_cases
+                                    )
+                                },
+                                true ->
+                                    match row.after_call < op_count {
+                                        false ->
+                                            StorageBoundariesResult {
+                                                status: STATUS_FOREIGN_IDENTITY,
+                                                entry_case_count: 0u64,
+                                                call_content_count: 0u64,
+                                                call_case_count: 0u64
+                                            },
+                                        true -> {
+                                            let cur_cc: u64 = call_content_counts[row.after_call];
+                                            match cur_cc < origins.length {
+                                                true -> {
+                                                    call_content_counts[row.after_call] = cur_cc + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            boundaries_pass1(
+                                                origins,
+                                                idx + 1u64,
+                                                place_count,
+                                                op_count,
+                                                true,
+                                                row.place,
+                                                true,
+                                                row.after_call,
+                                                has_prev_case,
+                                                prev_k_place,
+                                                prev_k_has_after,
+                                                prev_k_after,
+                                                prev_k_case,
+                                                entry_values,
+                                                entry_cases,
+                                                entry_case_count,
+                                                call_content_counts,
+                                                call_case_counts,
+                                                total_call_contents + 1u64,
+                                                total_call_cases
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match row.kind == ORIGIN_STORAGE_CASE {
+                        true -> {
+                            let order_ok: bool = !has_prev_case || case_key_gt(
+                                prev_k_place,
+                                prev_k_has_after,
+                                prev_k_after,
+                                prev_k_case,
+                                row.place,
+                                row.has_after,
+                                row.after_call,
+                                row.case_id
+                            );
+                            match !order_ok || row.place >= place_count {
+                                true ->
+                                    StorageBoundariesResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        entry_case_count: 0u64,
+                                        call_content_count: 0u64,
+                                        call_case_count: 0u64
+                                    },
+                                false ->
+                                    match row.has_after {
+                                        false ->
+                                            match entry_case_count < entry_cases.length {
+                                                false ->
+                                                    StorageBoundariesResult {
+                                                        status: STATUS_BUFFER_TOO_SMALL,
+                                                        entry_case_count: 0u64,
+                                                        call_content_count: 0u64,
+                                                        call_case_count: 0u64
+                                                    },
+                                                true -> {
+                                                    entry_cases[entry_case_count] = CaseName { place: row.place, case_id: row.case_id, value_id: idx };
+                                                    boundaries_pass1(
+                                                        origins,
+                                                        idx + 1u64,
+                                                        place_count,
+                                                        op_count,
+                                                        has_prev_content,
+                                                        prev_c_place,
+                                                        prev_c_has_after,
+                                                        prev_c_after,
+                                                        true,
+                                                        row.place,
+                                                        false,
+                                                        0u64,
+                                                        row.case_id,
+                                                        entry_values,
+                                                        entry_cases,
+                                                        entry_case_count + 1u64,
+                                                        call_content_counts,
+                                                        call_case_counts,
+                                                        total_call_contents,
+                                                        total_call_cases
+                                                    )
+                                                }
+                                            },
+                                        true ->
+                                            match row.after_call < op_count {
+                                                false ->
+                                                    StorageBoundariesResult {
+                                                        status: STATUS_FOREIGN_IDENTITY,
+                                                        entry_case_count: 0u64,
+                                                        call_content_count: 0u64,
+                                                        call_case_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let cur_ck: u64 = call_case_counts[row.after_call];
+                                                    match cur_ck < origins.length {
+                                                        true -> {
+                                                            call_case_counts[row.after_call] = cur_ck + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    boundaries_pass1(
+                                                        origins,
+                                                        idx + 1u64,
+                                                        place_count,
+                                                        op_count,
+                                                        has_prev_content,
+                                                        prev_c_place,
+                                                        prev_c_has_after,
+                                                        prev_c_after,
+                                                        true,
+                                                        row.place,
+                                                        true,
+                                                        row.after_call,
+                                                        row.case_id,
+                                                        entry_values,
+                                                        entry_cases,
+                                                        entry_case_count,
+                                                        call_content_counts,
+                                                        call_case_counts,
+                                                        total_call_contents,
+                                                        total_call_cases + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        },
+                        false ->
+                            boundaries_pass1(
+                                origins,
+                                idx + 1u64,
+                                place_count,
+                                op_count,
+                                has_prev_content,
+                                prev_c_place,
+                                prev_c_has_after,
+                                prev_c_after,
+                                has_prev_case,
+                                prev_k_place,
+                                prev_k_has_after,
+                                prev_k_after,
+                                prev_k_case,
+                                entry_values,
+                                entry_cases,
+                                entry_case_count,
+                                call_content_counts,
+                                call_case_counts,
+                                total_call_contents,
+                                total_call_cases
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    counts: @[u64],
+    offsets: @mutable [u64],
+    cursors: @mutable [u64],
+    at: u64,
+    op_count: u64,
+    acc: u64
+)
+    requires at <= op_count && op_count <= counts.length
+    requires op_count < offsets.length && op_count <= cursors.length
+    terminates?
+{
+    match at < op_count {
+        false -> {
+            offsets[at] = acc;
+        },
+        true -> {
+            offsets[at] = acc;
+            cursors[at] = acc;
+            let c: u64 = counts[at];
+            let next_acc: u64 = match c <= 18446744073709551615u64 - acc {
+                true -> acc + c,
+                false -> 18446744073709551615u64
+            };
+            prefix_sum_offsets(counts, offsets, cursors, at + 1u64, op_count, next_acc)
+        }
+    }
+}
+
+machine boundaries_pass2(
+    origins: @[BoundaryOrigin],
+    idx: u64,
+    op_count: u64,
+    call_content_cursors: @mutable [u64],
+    call_contents: @mutable [CallContent],
+    call_case_cursors: @mutable [u64],
+    call_cases: @mutable [CaseName]
+)
+    requires idx <= origins.length
+    requires op_count <= call_content_cursors.length
+    requires op_count <= call_case_cursors.length
+    terminates?
+{
+    match idx < origins.length {
+        false -> {
+        },
+        true -> {
+            let row: BoundaryOrigin = origins[idx];
+            match row.kind == ORIGIN_STORAGE_CONTENT && row.has_after && row.after_call < op_count {
+                true -> {
+                    let pos: u64 = call_content_cursors[row.after_call];
+                    match pos < call_contents.length {
+                        true -> {
+                            call_contents[pos] = CallContent { place: row.place, value_id: idx };
+                            call_content_cursors[row.after_call] = pos + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                    match row.kind == ORIGIN_STORAGE_CASE && row.has_after && row.after_call < op_count {
+                        true -> {
+                            let pos: u64 = call_case_cursors[row.after_call];
+                            match pos < call_cases.length {
+                                true -> {
+                                    call_cases[pos] = CaseName { place: row.place, case_id: row.case_id, value_id: idx };
+                                    call_case_cursors[row.after_call] = pos + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                }
+            };
+            boundaries_pass2(origins, idx + 1u64, op_count, call_content_cursors, call_contents, call_case_cursors, call_cases)
+        }
+    }
+}
+
+// Two-pass flat CSR port of `StorageBoundaries::form`.
+public machine form_storage_boundaries(
+    origins: @[BoundaryOrigin],
+    place_count: u64,
+    op_count: u64,
+    entry_values: @mutable [u64],
+    entry_cases: @mutable [CaseName],
+    call_content_counts: @mutable [u64],
+    call_content_offsets: @mutable [u64],
+    call_content_cursors: @mutable [u64],
+    call_contents: @mutable [CallContent],
+    call_case_counts: @mutable [u64],
+    call_case_offsets: @mutable [u64],
+    call_case_cursors: @mutable [u64],
+    call_cases: @mutable [CaseName]
+) -> StorageBoundariesResult
+    requires place_count <= entry_values.length
+    requires op_count <= call_content_counts.length
+    requires op_count < call_content_offsets.length
+    requires op_count <= call_content_cursors.length
+    requires op_count <= call_case_counts.length
+    requires op_count < call_case_offsets.length
+    requires op_count <= call_case_cursors.length
+    ensures result.entry_case_count <= entry_cases.length
+    terminates?
+{
+    zero_u64_slice(entry_values, 0u64, place_count);
+    zero_u64_slice(call_content_counts, 0u64, op_count);
+    zero_u64_slice(call_case_counts, 0u64, op_count);
+    let pass1: StorageBoundariesResult = boundaries_pass1(
+        origins,
+        0u64,
+        place_count,
+        op_count,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        entry_values,
+        entry_cases,
+        0u64,
+        call_content_counts,
+        call_case_counts,
+        0u64,
+        0u64
+    );
+    match pass1.status == STATUS_OK {
+        false -> pass1,
+        true ->
+            match pass1.call_content_count <= call_contents.length && pass1.call_case_count <= call_cases.length {
+                false -> StorageBoundariesResult {
+                        status: STATUS_BUFFER_TOO_SMALL,
+                        entry_case_count: 0u64,
+                        call_content_count: 0u64,
+                        call_case_count: 0u64
+                    },
+                true -> {
+                    prefix_sum_offsets(call_content_counts, call_content_offsets, call_content_cursors, 0u64, op_count, 0u64);
+                    prefix_sum_offsets(call_case_counts, call_case_offsets, call_case_cursors, 0u64, op_count, 0u64);
+                    boundaries_pass2(origins, 0u64, op_count, call_content_cursors, call_contents, call_case_cursors, call_cases);
+                    pass1
+                }
+            }
+    }
+}
