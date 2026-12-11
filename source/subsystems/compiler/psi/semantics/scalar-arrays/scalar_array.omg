@@ -66,9 +66,7 @@ public data LeafPathResult [copy] {
 
 public machine is_plain_packed_type(
     ty: ScalarArrayTypeRow
-) -> bool
-    terminates?
-{
+) -> bool {
     ty.is_copyable && !ty.owns_linear_claim && !ty.has_restriction && !ty.has_requires && !ty.has_quotient && !ty.has_cleanup
 }
 
@@ -78,7 +76,7 @@ machine find_sa_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -94,9 +92,7 @@ machine find_sa_type_step(
 public machine packed_op_lane_spec(
     op: u16,
     role: u8
-) -> LaneSpec
-    terminates?
-{
+) -> LaneSpec {
     let is_first_or_second: bool = role == ROLE_INPUT || role == ROLE_RIGHT_INPUT;
     let is_third_or_result: bool = role == ROLE_THIRD_INPUT || role == ROLE_RESULT;
     transition op {
@@ -356,9 +352,7 @@ public machine validate_packed_array_role(
     root: u32,
     op: u16,
     role: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let spec: LaneSpec = packed_op_lane_spec(op, role);
     transition !spec.valid {
         true -> false,
@@ -405,7 +399,7 @@ machine collect_dims_step(
     overflowed: bool
 ) -> LeafCountResult
     requires depth <= dims.length
-    terminates?
+    terminates by steps_left
 {
     transition steps_left == 0u64 {
         true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
@@ -504,7 +498,7 @@ machine count_dims_depth_step(
     depth: u64
 ) -> u64
     requires depth <= 16u64
-    terminates?
+    terminates by steps_left
 {
     transition steps_left == 0u64 {
         true -> 0u64,
@@ -537,7 +531,7 @@ machine decompose_ordinal_step(
 ) -> bool
     requires pos <= dims.length
     requires dims.length <= out_indices.length
-    terminates?
+    terminates by pos
 {
     transition pos == 0u64 {
         true -> true,
@@ -559,9 +553,7 @@ public machine scalar_array_leaf_count(
     types: @[ScalarArrayTypeRow],
     root: u32,
     dims_scratch: @mutable [u64]
-) -> LeafCountResult
-    terminates?
-{
+) -> LeafCountResult {
     collect_dims_step(types, root, types.length, dims_scratch, 0u64, 1u64, false, false)
 }
 
@@ -573,7 +565,6 @@ public machine scalar_array_leaf_path(
     out_indices: @mutable [u64]
 ) -> LeafPathResult
     requires dims_scratch.length <= out_indices.length
-    terminates?
 {
     let info: LeafCountResult = collect_dims_step(types, root, types.length, dims_scratch, 0u64, 1u64, false, false);
     transition !info.valid || ordinal >= info.count {

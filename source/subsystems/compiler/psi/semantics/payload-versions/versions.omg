@@ -48,7 +48,7 @@ machine values_contain_loop(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates?
+    terminates by values.length - idx
 {
     transition (idx == values.length) {
         true -> false,
@@ -69,7 +69,7 @@ machine slice_intersects_values_loop(
 ) -> bool
     requires idx <= end
     requires end <= ids.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end || values.length == 0u64) {
         true -> false,
@@ -85,9 +85,7 @@ machine slice_intersects_values_loop(
 machine join_version_state(
     existing: u8,
     arrival: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (existing == STATE_UNSEEN) {
         true -> {
             transition (arrival) {
@@ -110,9 +108,7 @@ machine slice_redefs_if_active(
     start: u64,
     len: u64,
     values: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (active && len > 0u64 && start <= ids.length && len <= ids.length - start) {
         true -> slice_intersects_values_loop(ids, start, start + len, values),
         false -> false
@@ -121,9 +117,7 @@ machine slice_redefs_if_active(
 
 machine initial_version_state(
     start_kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (start_kind == START_ENTRY) {
         true -> STATE_TRUE,
         false -> STATE_FALSE
@@ -147,7 +141,7 @@ machine propagate_capture_edges_loop(
     requires versions.length == queued.length
     requires q_tail <= queue.length
     ensures result <= queue.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> q_tail,
@@ -198,7 +192,7 @@ machine capture_bfs_loop(
     requires queued.length == steps.length
     requires q_head <= q_tail
     requires q_tail <= queue.length
-    terminates?
+    terminates by fuel
 {
     transition (q_head == q_tail || fuel == 0u64) {
         true -> VER_OK_TRUE,
@@ -276,7 +270,6 @@ public machine solve_scalar_capture(
 ) -> u8
     requires versions.length == steps.length
     requires queued.length == steps.length
-    terminates?
 {
     transition (entry_step >= steps.length || source_step >= steps.length || obs_step >= steps.length || queue.length == 0u64) {
         true -> VER_ERR_ABSENT,
@@ -313,7 +306,7 @@ machine propagate_version_edges_loop(
     requires versions.length == queued.length
     requires q_tail <= queue.length
     ensures result <= queue.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> q_tail,
@@ -361,7 +354,7 @@ machine version_bfs_loop(
     requires queued.length == steps.length
     requires q_head <= q_tail
     requires q_tail <= queue.length
-    terminates?
+    terminates by fuel
 {
     transition (q_head == q_tail || fuel == 0u64) {
         true -> VER_OK_TRUE,
@@ -424,7 +417,6 @@ public machine version_flow_from(
 ) -> u8
     requires versions.length == steps.length
     requires queued.length == steps.length
-    terminates?
 {
     transition (entry_step >= steps.length || obs_step >= steps.length || (start_kind != START_ENTRY && start_step >= steps.length) || queue.length == 0u64) {
         true -> VER_ERR_ABSENT,

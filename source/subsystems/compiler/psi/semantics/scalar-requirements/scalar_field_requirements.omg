@@ -33,18 +33,14 @@ public data ScalarDomainZeroSpec [copy] {
 // Mirrors `scalar_field_requires_evidence`.
 public machine scalar_field_requires_evidence(
     field: ScalarFieldSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     field.kind == SF_BOUNDED_INTEGER || field.kind == SF_REFINED_SCALAR
 }
 
 // Mirrors `scalar_field_requires_initialization_evidence`.
 public machine scalar_field_requires_initialization_evidence(
     field: ScalarFieldSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     scalar_field_requires_evidence(field) || field.kind == SF_ATOMIC_BOUNDED_INTEGER
 }
 
@@ -54,9 +50,7 @@ public machine scalar_field_accepts_literal(
     lit_carrier_kind: u8,
     lit_carrier_tag: u32,
     lit_value: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     let valid_lit: bool = lit_carrier_kind == CARRIER_BOOL || lit_carrier_kind == CARRIER_INT || lit_carrier_kind == CARRIER_FLOAT;
     let same_carrier: bool = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
     transition !valid_lit || !same_carrier {
@@ -82,9 +76,7 @@ public machine scalar_field_accepts_literal(
 // Mirrors `scalar_field_accepts_zero` with the unconstrained fast-path.
 public machine scalar_field_accepts_zero(
     field: ScalarFieldSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     transition field.carrier_kind == CARRIER_NONE || field.carrier_kind == CARRIER_CALLABLE {
         true -> false,
         false -> {
@@ -100,9 +92,7 @@ public machine scalar_field_accepts_zero(
 public machine scalar_field_entails(
     established: ScalarFieldSpec,
     required: ScalarFieldSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     let same_carrier: bool = established.carrier_kind != CARRIER_NONE && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
     transition !same_carrier {
         true -> false,
@@ -128,9 +118,7 @@ public machine scalar_field_entails(
 // Mirrors `scalar_domain_admits_zero`.
 public machine scalar_domain_admits_zero(
     domain: ScalarDomainZeroSpec
-) -> bool
-    terminates?
-{
+) -> bool {
     transition domain.has_establishment_routes {
         true -> false,
         false -> {

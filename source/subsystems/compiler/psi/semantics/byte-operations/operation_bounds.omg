@@ -30,9 +30,7 @@ public machine byte_sequence_access_width(
     is_unsigned: bool,
     is_address: bool,
     bits: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let op_ok: bool = (op_kind == OP_BYTE_READ && !result_has_qualifications) || op_kind == OP_BYTE_WRITE;
     transition op_ok && is_integer && is_unsigned && !is_address {
         false -> 0u64,
@@ -52,9 +50,7 @@ public machine classify_operation_safety_goal(
     op_kind: u8,
     access_width: u64,
     operands_are_u64: bool
-) -> SafetyGoalResult
-    terminates?
-{
+) -> SafetyGoalResult {
     transition op_kind {
         0u8 -> {
             transition access_width == 0u64 || !operands_are_u64 {

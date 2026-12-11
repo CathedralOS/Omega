@@ -59,7 +59,7 @@ machine find_callable_decl_step(
 ) -> u64
     requires idx <= len
     requires len <= bindings.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> bindings.length,
@@ -85,7 +85,7 @@ machine map_provider_edges_step(
     requires idx <= providers_len
     requires providers_len <= providers.length
     requires providers_len <= out.length
-    terminates?
+    terminates by providers_len - idx
 {
     transition idx == providers_len {
         true -> SC_OK,
@@ -122,7 +122,6 @@ public machine resolve_proof_provider_edges(
 ) -> u8
     requires bindings_len <= bindings.length
     requires providers_len <= providers.length
-    terminates?
 {
     transition providers_len <= out.length {
         false -> SC_ERR_CAPACITY,
@@ -140,7 +139,7 @@ machine collect_obs_range_step(
     requires idx <= end
     requires end <= obs.length
     requires out_len <= out_apps.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
@@ -187,7 +186,7 @@ machine collect_ranges_step(
     requires idx <= ranges_len
     requires ranges_len <= ranges.length
     requires out_len <= out_apps.length
-    terminates?
+    terminates by ranges_len - idx
 {
     transition idx == ranges_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
@@ -255,7 +254,7 @@ machine collect_completions_step(
     requires idx <= comps_len
     requires comps_len <= comps.length
     requires out_len <= out_apps.length
-    terminates?
+    terminates by comps_len - idx
 {
     transition idx == comps_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
@@ -299,7 +298,6 @@ public machine collect_condition_applications(
 ) -> CollectCountResult
     requires ranges_len <= ranges.length
     requires comps_len <= comps.length
-    terminates?
 {
     let r1: CollectCountResult = collect_ranges_step(ranges, 0u64, ranges_len, obs, out_apps, 0u64, 0u64);
     transition r1.status != SC_OK {

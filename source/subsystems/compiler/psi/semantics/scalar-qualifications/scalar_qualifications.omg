@@ -115,11 +115,12 @@ public machine u64_slice_strictly_ascending_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (len <= 1u64 || idx >= len - 1u64 || start >= items.length || len > items.length - start) {
-        true -> true,
-        false -> {
+    transition (len > 1u64 && start < items.length && len <= items.length - start && idx < len - 1u64 && idx < items.length - start) {
+        false -> true,
+        true -> {
             let pos: u64 = start + idx;
             let next: u64 = pos + 1u64;
             transition (next >= items.length) {
@@ -141,7 +142,8 @@ public machine sets_canonical_loop(
     dom_pool: @[u64],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= set_count
+    terminates by set_count - idx
 {
     transition (idx >= set_count || idx >= sets.length) {
         true -> true,
@@ -170,7 +172,8 @@ public machine domains_sorted_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition (count <= 1u64 || idx >= count - 1u64 || count > domains.length) {
         true -> true,
@@ -189,7 +192,8 @@ public machine find_domain_idx_loop(
     id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition (idx >= count || idx >= domains.length) {
         true -> count,
@@ -209,7 +213,8 @@ public machine u64_contains_loop(
     target: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || start >= items.length || len > items.length - start) {
         true -> false,
@@ -230,7 +235,8 @@ public machine u64_slices_equal_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -257,7 +263,8 @@ public machine any_erased_loop(
     dst_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= src_len
+    terminates by src_len - idx
 {
     transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
@@ -281,7 +288,8 @@ public machine any_erased_access_rules_loop(
     dst_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= src_len
+    terminates by src_len - idx
 {
     transition (idx >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
@@ -317,7 +325,8 @@ public machine validate_added_coercion_domains_loop(
     completion_count: u64,
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= dst_len
+    terminates by dst_len - idx
 {
     transition (idx >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
         true -> COERCION_OK,
@@ -419,9 +428,7 @@ public machine validate_scalar_coercion(
     invariant_count: u64,
     completion_domains: @[u64],
     completion_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let same_doms: bool = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
     transition (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
         true -> COERCION_CARRIER_OR_NOOP,

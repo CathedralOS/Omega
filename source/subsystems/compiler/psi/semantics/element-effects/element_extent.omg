@@ -67,7 +67,7 @@ machine find_elem_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -88,7 +88,7 @@ machine find_live_field_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> fields.length,
@@ -110,7 +110,7 @@ machine check_allowed_segs_step(
 ) -> bool
     requires idx <= len
     requires len <= path.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> true,
@@ -128,9 +128,7 @@ machine check_allowed_segs_step(
 machine resolve_primitive_leaf(
     types: @[ElemTypeRow],
     type_id: u32
-) -> ElemLeafResult
-    terminates?
-{
+) -> ElemLeafResult {
     let pos: u64 = find_elem_type_step(types, 0u64, type_id);
     transition pos < types.length {
         false -> ElemLeafResult {
@@ -166,7 +164,7 @@ machine walk_prefix_step(
 ) -> u64
     requires idx <= prefix_len
     requires prefix_len <= path.length
-    terminates?
+    terminates by prefix_len - idx
 {
     let tpos: u64 = find_elem_type_step(types, 0u64, current);
     transition tpos < types.length {
@@ -235,7 +233,6 @@ public machine element_view_leaf(
     len: u64
 ) -> ElemLeafResult
     requires len <= path.length
-    terminates?
 {
     transition !check_allowed_segs_step(path, 0u64, len, true) {
         true -> ElemLeafResult {
@@ -354,7 +351,6 @@ public machine element_view_read_scalar(
     len: u64
 ) -> ElemLeafResult
     requires len <= path.length
-    terminates?
 {
     transition !check_allowed_segs_step(path, 0u64, len, false) {
         true -> ElemLeafResult {
@@ -370,9 +366,7 @@ public machine element_view_read_scalar(
 public machine byte_predicate_whole_admitted(
     types: @[ElemTypeRow],
     tip_type: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let pos: u64 = find_elem_type_step(types, 0u64, tip_type);
     transition pos < types.length {
         false -> false,

@@ -50,9 +50,7 @@ public data TransferPlanResult [copy] {
 public machine step_may_match_segment(
     step: ContentsStep,
     seg: PathSegment
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (step.kind == STEP_ADDRESS) {
         true -> {
             step.seg_kind == seg.seg_kind && step.id_or_element == seg.id
@@ -68,7 +66,7 @@ machine is_exact_loop(
     idx: u64
 ) -> bool
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition (idx == steps.length) {
         true -> true,
@@ -83,9 +81,7 @@ machine is_exact_loop(
 
 public machine is_exact_location(
     steps: @[ContentsStep]
-) -> bool
-    terminates?
-{
+) -> bool {
     is_exact_loop(steps, 0u64)
 }
 
@@ -95,7 +91,7 @@ machine symbolic_scan_loop(
     saw_selector: bool
 ) -> bool
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition (idx == steps.length) {
         true -> saw_selector,
@@ -112,9 +108,7 @@ machine symbolic_scan_loop(
 // Single-pass `is_symbolic_location`: has at least one `STEP_ELEMENT_SELECT` and no `STEP_ELEMENT_ANY`.
 public machine is_symbolic_location(
     steps: @[ContentsStep]
-) -> bool
-    terminates?
-{
+) -> bool {
     symbolic_scan_loop(steps, 0u64, false)
 }
 
@@ -125,7 +119,7 @@ machine match_segments_loop(
 ) -> bool
     requires steps.length == path.length
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition (idx == steps.length) {
         true -> true,
@@ -143,9 +137,7 @@ public machine selects_inline_slot(
     steps: @[ContentsStep],
     loc_root: u64,
     loc_path: @[PathSegment]
-) -> bool
-    terminates?
-{
+) -> bool {
     // Cheap root and length checks before scanning `steps`.
     transition (query_root != loc_root || steps.length != loc_path.length) {
         true -> false,
@@ -165,7 +157,7 @@ machine strip_selectors_loop(
 )
     requires out.length >= steps.length
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition (idx == steps.length) {
         true -> {
@@ -198,7 +190,6 @@ public machine without_selectors(
     out: @mutable [ContentsStep]
 )
     requires out.length >= steps.length
-    terminates?
 {
     strip_selectors_loop(steps, 0u64, out)
 }
@@ -208,7 +199,7 @@ machine packet_storage_loop(
     idx: u64
 ) -> bool
     requires idx <= steps.length
-    terminates?
+    terminates by steps.length - idx
 {
     transition (idx == steps.length) {
         true -> true,
@@ -224,9 +215,7 @@ machine packet_storage_loop(
 
 public machine can_identify_packet_storage(
     steps: @[ContentsStep]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (is_exact_location(steps) || is_symbolic_location(steps)) {
         true -> true,
         false -> packet_storage_loop(steps, 0u64)
@@ -235,9 +224,7 @@ public machine can_identify_packet_storage(
 
 public machine plan_descriptor_contents_transfers(
     input: TransferCheckInput
-) -> TransferPlanResult
-    terminates?
-{
+) -> TransferPlanResult {
     transition (input.slot_count == 0u64 && input.unknown_count == 0u64) {
         true -> TransferPlanResult { valid: true, transfer_count: 0u64 },
         false -> {

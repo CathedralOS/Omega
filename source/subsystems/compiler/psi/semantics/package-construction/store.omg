@@ -38,9 +38,7 @@ public data CheckedStoreInput [copy] {
 // 1:1 with `store::checked_store`.
 public machine validate_checked_store(
     inp: CheckedStoreInput
-) -> u8
-    terminates?
-{
+) -> u8 {
     let op_ok: bool = (inp.op_kind == STORE_OP_STRUCTURAL && inp.structural_value_owned_whole) || (inp.op_kind == STORE_OP_SCALAR_CALLABLE && inp.scalar_is_callable_no_range);
     transition op_ok {
         false -> STORE_ERR_OP_KIND,

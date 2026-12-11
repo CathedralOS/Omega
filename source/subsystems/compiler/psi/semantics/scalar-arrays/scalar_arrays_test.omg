@@ -3,8 +3,7 @@ use scalar_observations.omg as so;
 
 public trait PsiSemanticsScalarArraysTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine packed_simd_lane_and_plain_type_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
-    terminates?
 {
     mutable types: [|sa|::ScalarArrayTypeRow; 6];
     // 1: u8 primitive
@@ -146,7 +144,6 @@ machine packed_simd_lane_and_plain_type_test()
 machine scalar_array_leaf_count_and_path_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
-    terminates?
 {
     // 1: u8 primitive; 2: [u8; 4]; 3: [[u8; 4]; 3] (12 leaves); 4: [[u8; 4]; 0] (0 leaves)
     mutable types: [|sa|::ScalarArrayTypeRow; 4];
@@ -249,7 +246,6 @@ machine scalar_array_leaf_count_and_path_test()
 machine scalar_read_endpoint_and_alignment_test()
     satisfies PsiSemanticsScalarArraysTests::run
     crashes? Trap
-    terminates?
 {
     // Alignment bounds: fresh inline clamps floor to cap; exact match gives known alignment.
     let eq: |so|::KnownAlignment = |so|::known_storage_alignment(true, 16u64, true, 8u64);

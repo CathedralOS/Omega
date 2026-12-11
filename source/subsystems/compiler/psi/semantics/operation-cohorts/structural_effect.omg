@@ -77,9 +77,7 @@ public data StructuralEffectRowLookup [copy] {
 // Mirrors `StructuralEffectLeafSchema::required_result_multiplicity`.
 public machine required_result_multiplicity(
     frontier: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition frontier == SE_FRONTIER_NATIVE_BACKING_REF || frontier == SE_FRONTIER_CAPTURES_LOAN_REF {
         true -> MULT_AFFINE,
         false -> MULT_UNCHANGED
@@ -89,9 +87,7 @@ public machine required_result_multiplicity(
 // Mirrors `structural_effect_leaf` goal derivation from action/tag.
 public machine structural_effect_goal_for_tag(
     tag: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition tag {
         3u16 -> SE_GOAL_BYTE_LENGTH_WITHIN_OWNER_CAP,
         4u16 -> SE_GOAL_BYTE_LENGTH_WITHIN_FIELD_CAP,
@@ -107,9 +103,7 @@ public machine structural_effect_goal_for_tag(
 // Mirrors O(1) `StructuralEffectSemanticRow::for_tag(tag)`.
 public machine structural_effect_row_for_tag(
     tag: u16
-) -> StructuralEffectRowLookup
-    terminates?
-{
+) -> StructuralEffectRowLookup {
     let goal: u8 = structural_effect_goal_for_tag(tag);
     transition tag {
         0u16 ->
@@ -259,9 +253,7 @@ public machine structural_effect_row_for_tag(
 
 public machine is_pure_structural_effect_tag(
     tag: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let lookup: StructuralEffectRowLookup = structural_effect_row_for_tag(tag);
     lookup.found && lookup.row.external_effect == SE_EXT_NONE
 }
@@ -273,7 +265,7 @@ machine reject_unexpected_se_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> SE_OK,
@@ -297,7 +289,7 @@ machine find_exact_se_row_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -335,7 +327,7 @@ machine validate_all_se_tags_step(
 ) -> u8
     requires len <= rows.length
     requires tag_idx <= SE_COHORT_COUNT
-    terminates?
+    terminates by SE_COHORT_COUNT - tag_idx
 {
     transition tag_idx == SE_COHORT_COUNT {
         true -> SE_OK,
@@ -354,7 +346,6 @@ public machine validate_structural_effect_semantic_rows(
     len: u64
 ) -> u8
     requires len <= rows.length
-    terminates?
 {
     let unexpected: u8 = reject_unexpected_se_step(rows, 0u64, len);
     transition unexpected != SE_OK {
@@ -385,9 +376,7 @@ public data DescriptorCoordinate [copy] {
 machine segs_equal(
     left: StructuralPathSeg,
     right: StructuralPathSeg
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.kind != right.kind {
         true -> false,
         false -> {
@@ -409,7 +398,7 @@ machine compare_coord_paths_step(
     requires len <= segs.length - left_start
     requires right_start <= segs.length
     requires len <= segs.length - right_start
-    terminates?
+    terminates by len - offset
 {
     transition offset == len {
         true -> true,
@@ -428,9 +417,7 @@ public machine same_descriptor_coordinate(
     segs: @[StructuralPathSeg],
     left: DescriptorCoordinate,
     right: DescriptorCoordinate
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.place != right.place || left.access != right.access || left.path_len != right.path_len {
         true -> false,
         false -> {

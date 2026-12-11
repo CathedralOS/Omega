@@ -45,7 +45,7 @@ machine find_unique_arr_type_step(
 ) -> UniqueTypeHit
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
@@ -66,9 +66,7 @@ machine find_unique_arr_type_step(
 machine access_admits_referent(
     outer: u8,
     ceiling: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition outer == ARR_ACCESS_SHARED {
         true -> {
             ceiling == ARR_ACCESS_SHARED || ceiling == ARR_ACCESS_MUTABLE
@@ -86,9 +84,7 @@ machine access_admits_referent(
 
 machine is_reading_borrow(
     access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     access == ARR_ACCESS_SHARED || access == ARR_ACCESS_MUTABLE
 }
 
@@ -96,9 +92,7 @@ machine is_reading_borrow(
 machine view_descriptor_matches(
     param: ArrivalParamRow,
     decl: ArrivalTypeRow
-) -> bool
-    terminates?
-{
+) -> bool {
     let reading: bool = is_reading_borrow(param.access);
     let mult_ok: bool = param.multiplicity == ARR_MULT_UNRESTRICTED || param.multiplicity == ARR_MULT_AFFINE;
     let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
@@ -113,9 +107,7 @@ machine view_descriptor_matches(
 machine borrowed_storage_ceiling_for_decl(
     param: ArrivalParamRow,
     decl: ArrivalTypeRow
-) -> u8
-    terminates?
-{
+) -> u8 {
     let borrowed_ok: bool = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
         && decl.has_stored_ref_access;
     transition !borrowed_ok {
@@ -142,7 +134,6 @@ public machine descriptor_parameter_access(
     types_len: u64
 ) -> u8
     requires types_len <= types.length
-    terminates?
 {
     let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_len, param.structural_type_id, 0u64, 0u64);
     transition hit.unique && hit.index < types_len {

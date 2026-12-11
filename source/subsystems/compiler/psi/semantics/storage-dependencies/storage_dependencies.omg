@@ -42,7 +42,7 @@ machine find_type_node_step(
 ) -> u64
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> len,
@@ -63,7 +63,7 @@ machine contains_u64_step(
 ) -> bool
     requires idx <= len
     requires len <= items.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -83,7 +83,7 @@ machine shift_right_u64(
 ) -> bool
     requires insert_at <= pos
     requires pos < out.length
-    terminates?
+    terminates by pos - insert_at
 {
     transition pos == insert_at {
         true -> true,
@@ -103,7 +103,7 @@ machine insert_sorted_unique_u64(
 ) -> u64
     requires idx <= len
     requires len <= out.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -149,7 +149,7 @@ machine push_fields_step(
     requires idx <= end
     requires end <= fields.length
     requires sp <= pending.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> sp,
@@ -178,7 +178,6 @@ machine push_fields_checked(
     sp: u64
 ) -> u64
     requires sp <= pending.length
-    terminates?
 {
     transition decl.fields_start <= fields.length {
         false -> sp,
@@ -200,7 +199,7 @@ machine copy_roots_step(
     requires idx <= len
     requires len <= roots.length
     requires len <= pending.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> len,
@@ -217,7 +216,6 @@ machine maybe_insert_extent_app(
     out_len: u64
 ) -> u64
     requires out_len <= out_apps.length
-    terminates?
 {
     transition decl.shape_kind == SHAPE_FIXED_ARRAY && decl.has_extent_app {
         true -> insert_sorted_unique_u64(out_apps, 0u64, out_len, decl.extent_app_id),
@@ -241,7 +239,7 @@ machine extent_dfs_loop(
     requires sp <= pending.length
     requires vis_len <= visited.length
     requires out_len <= out_apps.length
-    terminates?
+    terminates by budget
 {
     transition sp == 0u64 || budget == 0u64 {
         true -> ExtentDepsResult { status: EXTENT_OK, count: out_len },
@@ -333,7 +331,6 @@ public machine inline_storage_extent_dependencies(
     requires roots_len <= roots.length
     requires roots_len <= 16u64
     requires types_len <= types.length
-    terminates?
 {
     mutable pending: [u64; 32];
     mutable visited: [u64; 32];
@@ -351,7 +348,6 @@ public machine observed_field_carrier(
     types_len: u64
 ) -> u64
     requires types_len <= types.length
-    terminates?
 {
     let pos: u64 = find_type_node_step(types, 0u64, types_len, carrier_id);
     transition pos < types_len {
@@ -378,7 +374,6 @@ public machine element_view_carrier(
     types_len: u64
 ) -> ElementCarrierLookup
     requires types_len <= types.length
-    terminates?
 {
     let pos: u64 = find_type_node_step(types, 0u64, types_len, descriptor_type);
     transition pos < types_len {

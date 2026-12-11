@@ -3,8 +3,7 @@ use structural_effect.omg as se;
 
 public trait PsiSemanticsOperationCohortsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine proof_bearing_scalar_cohort_and_policy_test()
     satisfies PsiSemanticsOperationCohortsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|pb|::ProofBearingScalarRow; 12];
     rows[0u64] = |pb|::proof_bearing_scalar_row_for_tag(|pb|::PB_TAG_INTEGER_EXACT_CAST).row;
@@ -78,7 +76,6 @@ machine proof_bearing_scalar_cohort_and_policy_test()
 machine structural_effect_cohort_and_multiplicity_test()
     satisfies PsiSemanticsOperationCohortsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|se|::StructuralEffectRow; 12];
     rows[0u64] = |se|::structural_effect_row_for_tag(|se|::SE_TAG_BORROW_AT).row;
@@ -135,7 +132,6 @@ machine structural_effect_cohort_and_multiplicity_test()
 machine descriptor_coordinate_equality_test()
     satisfies PsiSemanticsOperationCohortsTests::run
     crashes? Trap
-    terminates?
 {
     mutable segs: [|se|::StructuralPathSeg; 5];
     segs[0u64] = |se|::StructuralPathSeg {
