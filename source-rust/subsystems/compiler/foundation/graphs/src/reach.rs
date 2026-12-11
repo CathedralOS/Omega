@@ -67,19 +67,41 @@ pub fn resolve<T: Ord + Clone>(
     while head < ready.len() {
         let position = ready[head];
         head += 1;
-        let mut resolved = std::mem::take(&mut rows[position].fixed);
-        resolved.sort_unstable();
-        resolved.dedup();
+        // Gather from already-canonicalized children once `position` is ready rather than
+        // repeatedly extending every parent `Vec` during child notification.
+        if rows[position].fixed.is_empty() && rows[position].dependencies.len() == 1 {
+            if let Some(dependency) = rows[position].dependencies[0] {
+                let inherited = rows[dependency].fixed.clone();
+                rows[position].fixed = inherited;
+            }
+        } else {
+            let mut resolved = std::mem::take(&mut rows[position].fixed);
+            if !rows[position].dependencies.is_empty() {
+                let additional: usize = rows[position]
+                    .dependencies
+                    .iter()
+                    .flatten()
+                    .map(|&dependency| rows[dependency].fixed.len())
+                    .sum();
+                resolved.reserve(additional);
+                for dependency in rows[position].dependencies.iter().flatten().copied() {
+                    resolved.extend_from_slice(&rows[dependency].fixed);
+                }
+            }
+            if resolved.len() > 1 {
+                resolved.sort_unstable();
+                resolved.dedup();
+            }
+            rows[position].fixed = resolved;
+        }
         let edge_start = parent_offsets[position];
         let edge_end = parent_offsets[position + 1];
         for &parent in &parent_edges[edge_start..edge_end] {
-            rows[parent].fixed.extend(resolved.iter().cloned());
             remaining[parent] -= 1;
             if remaining[parent] == 0 {
                 ready.push(parent);
             }
         }
-        rows[position].fixed = resolved;
     }
     if head != count {
         return Err(ReachResolutionError::Unresolved(
@@ -128,6 +150,17 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(result[0], [1, 2, 3]);
+    }
+
+    #[test]
+    fn pass_through_chain_preserves_canonical_child_order() {
+        let result = resolve(vec![
+            row(&[], &[Some(1)]),
+            row(&[], &[Some(2)]),
+            row(&[9, 3, 9, 1], &[]),
+        ])
+        .unwrap();
+        assert_eq!(result, [vec![1, 3, 9], vec![1, 3, 9], vec![1, 3, 9]]);
     }
 
     #[test]

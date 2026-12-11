@@ -56,24 +56,22 @@ public data InputEntryProbe [copy] {
 public machine compiler_identity_equals(
     a: @CompilerIdentity,
     b: @CompilerIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     cmp_bytes(@a.bytes, @b.bytes, 0u64)
 
     machine cmp_bytes(
         x: @[u8; 32],
         y: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= COMPILER_IDENTITY_BYTES
-        terminates?
+        requires byte_index <= COMPILER_IDENTITY_BYTES
+        terminates by COMPILER_IDENTITY_BYTES - byte_index
     {
-        transition i < COMPILER_IDENTITY_BYTES {
+        transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
-                transition x[i] != y[i] {
+                transition x[byte_index] != y[byte_index] {
                     true -> false,
-                    _ -> cmp_bytes(x, y, i + 1u64)
+                    _ -> cmp_bytes(x, y, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -83,23 +81,21 @@ public machine compiler_identity_equals(
 
 public machine compiler_identity_is_zero(
     id: @CompilerIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     all_zero(@id.bytes, 0u64)
 
     machine all_zero(
         x: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= COMPILER_IDENTITY_BYTES
-        terminates?
+        requires byte_index <= COMPILER_IDENTITY_BYTES
+        terminates by COMPILER_IDENTITY_BYTES - byte_index
     {
-        transition i < COMPILER_IDENTITY_BYTES {
+        transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
-                transition x[i] != 0u8 {
+                transition x[byte_index] != 0u8 {
                     true -> false,
-                    _ -> all_zero(x, i + 1u64)
+                    _ -> all_zero(x, byte_index + 1u64)
                 }
             },
             _ -> true
@@ -111,9 +107,7 @@ public machine compiler_identity_is_zero(
 // compiler input paths hash identically across host platforms.
 public machine normalize_relative_path_separators(
     path: @mutable PathBytes
-)
-    terminates?
-{
+) {
     let n: u64 = match path.len <= MAX_PATH_BYTES {
         true -> path.len,
         _ -> MAX_PATH_BYTES
@@ -122,22 +116,22 @@ public machine normalize_relative_path_separators(
 
     machine replace_slashes(
         buf: @mutable [u8; 128],
-        i: u64,
+        byte_index: u64,
         n: u64
     )
-        requires i <= n && n <= MAX_PATH_BYTES
-        terminates?
+        requires byte_index <= n && n <= MAX_PATH_BYTES
+        terminates by n - byte_index
     {
-        transition i < n {
+        transition byte_index < n {
             true -> {
-                match buf[i] == 92u8 {
+                match buf[byte_index] == 92u8 {
                     true -> {
-                        buf[i] = 47u8;
+                        buf[byte_index] = 47u8;
                     },
                     _ -> {
                     }
                 };
-                replace_slashes(buf, i + 1u64, n)
+                replace_slashes(buf, byte_index + 1u64, n)
             },
             _ -> {
             }

@@ -39,16 +39,16 @@ machine push_byte(
 machine copy_file_bytes(
     src: @[u8; 128],
     dst: @mutable [u8; 128],
-    i: u64,
+    byte_index: u64,
     n: u64
 )
-    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
-    terminates?
+    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates by n - byte_index
 {
-    transition i < n {
+    transition byte_index < n {
         true -> {
-            dst[i] = src[i];
-            copy_file_bytes(src, dst, i + 1u64, n)
+            dst[byte_index] = src[byte_index];
+            copy_file_bytes(src, dst, byte_index + 1u64, n)
         },
         _ -> {
         }
@@ -58,17 +58,17 @@ machine copy_file_bytes(
 machine equal_file_bytes(
     a: @[u8; 128],
     b: @[u8; 128],
-    i: u64,
+    byte_index: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
-    terminates?
+    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates by n - byte_index
 {
-    transition i < n {
+    transition byte_index < n {
         true -> {
-            transition a[i] != b[i] {
+            transition a[byte_index] != b[byte_index] {
                 true -> false,
-                _ -> equal_file_bytes(a, b, i + 1u64, n)
+                _ -> equal_file_bytes(a, b, byte_index + 1u64, n)
             }
         },
         _ -> true
@@ -81,9 +81,7 @@ public machine check_site_init(
     file_len: u64,
     line: u32,
     column: u32
-)
-    terminates?
-{
+) {
     let n: u64 = match file_len <= CHECK_SITE_MAX_FILE_BYTES {
         true -> file_len,
         _ -> CHECK_SITE_MAX_FILE_BYTES
@@ -97,9 +95,7 @@ public machine check_site_init(
 public machine check_site_equals(
     a: @CompilerCheckSite,
     b: @CompilerCheckSite
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.line != b.line || a.column != b.column || a.file_len != b.file_len {
         true -> false,
         _ -> {
@@ -115,16 +111,16 @@ public machine check_site_equals(
 machine push_file_slice(
     out: @mutable CheckSiteRendered,
     file: @[u8; 128],
-    i: u64,
+    byte_index: u64,
     n: u64
 )
-    requires i <= n && n <= CHECK_SITE_MAX_FILE_BYTES
-    terminates?
+    requires byte_index <= n && n <= CHECK_SITE_MAX_FILE_BYTES
+    terminates by n - byte_index
 {
-    transition i < n {
+    transition byte_index < n {
         true -> {
-            push_byte(out, file[i]);
-            push_file_slice(out, file, i + 1u64, n)
+            push_byte(out, file[byte_index]);
+            push_file_slice(out, file, byte_index + 1u64, n)
         },
         _ -> {
         }
@@ -134,9 +130,7 @@ machine push_file_slice(
 machine push_u32_decimal(
     out: @mutable CheckSiteRendered,
     value: u32
-)
-    terminates?
-{
+) {
     transition value == 0u32 {
         true -> push_byte(out, 48u8),
         _ -> {
@@ -153,7 +147,7 @@ machine push_u32_decimal(
     ) -> u64
         requires count <= 10u64
         ensures result <= 10u64
-        terminates?
+        terminates by 10u64 - count
     {
         transition rem > 0u32 && count < 10u64 {
             true -> {
@@ -171,13 +165,13 @@ machine push_u32_decimal(
         remaining: u64
     )
         requires remaining <= 10u64
-        terminates?
+        terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                push_byte(out, digits[idx]);
-                emit_reverse(out, digits, idx)
+                let digit_index: u64 = remaining - 1u64;
+                push_byte(out, digits[digit_index]);
+                emit_reverse(out, digits, digit_index)
             },
             _ -> {
             }
@@ -254,9 +248,7 @@ public machine check_site_format(
     site: @CompilerCheckSite,
     reveal_sites: bool,
     out: @mutable CheckSiteRendered
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     transition reveal_sites {
         true -> {

@@ -12,15 +12,13 @@ public trait CompilerIdentityTests {
     machine run(
         bufs: @mutable CompilerIdentityTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CompilerIdentityTestFn = machine(bufs: @mutable CompilerIdentityTestBufs) crashes? Trap terminates?;
+public data CompilerIdentityTestFn = machine(bufs: @mutable CompilerIdentityTestBufs) crashes? Trap;
 
 public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CompilerIdentityTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ public machine test_cargo_outputs_and_input_classification(
 )
     satisfies CompilerIdentityTests::run
     crashes? Trap
-    terminates?
 {
     // 32-byte identity comparison and zero check
     require_true(|ci|::compiler_identity_is_zero(@bufs.id_a));
@@ -198,7 +195,6 @@ public machine test_cargo_env_prefix_matching(
 )
     satisfies CompilerIdentityTests::run
     crashes? Trap
-    terminates?
 {
     // "CARGO_CFG_X" (11 bytes)
     bufs.path.len = 11u64;

@@ -8,11 +8,10 @@ public data BudgetTestBufs {
     try_col: |par|::TryCollectTracker;
 }
 
-public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap terminates?;
+public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
 
 public machine with_budget_bufs<const Test: BudgetTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: BudgetTestBufs;
     Test(@mutable bufs);
@@ -22,8 +21,7 @@ public trait WorkerBudgetTests {
     machine run(
         bufs: @mutable BudgetTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -45,7 +43,6 @@ public machine test_host_workers_and_pool_deque_order(
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(|wb|::default_host_workers(0u64) == 1u64);
     require_ok(|wb|::default_host_workers(1u64) == 1u64);
@@ -94,7 +91,6 @@ public machine test_indexed_batch_and_chunk_planning(
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
-    terminates?
 {
     let _w: u64 = bufs.pool.workers;
     let p_empty: |wb|::BatchPlan = |wb|::plan_indexed_batch(0u64, 4u64, 4u64);
@@ -134,7 +130,6 @@ public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
-    terminates?
 {
     |wb|::scope_init(@mutable bufs.scope);
     require_ok(bufs.scope.pending == 1u64 && !bufs.scope.done);

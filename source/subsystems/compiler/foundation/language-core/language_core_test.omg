@@ -16,8 +16,7 @@ use language-core/register_operations.omg as ro;
 
 public trait LanguageCoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -49,16 +48,16 @@ machine bytes_eq(
     machine cmp(
         a: @[u8],
         b: @[u8],
-        idx: u64
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, idx <= a.length
+        requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - idx
+        terminates by a.length - byte_index
     {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            byte_index >= a.length -> true,
+            a[byte_index] != b[byte_index] -> false,
+            _ -> cmp(a, b, byte_index + 1u64)
         }
     }
 }
@@ -67,7 +66,6 @@ machine bytes_eq(
 machine test_atomic_orderings_and_compare_exchange_schemas()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     let load_ok: bool = |at|::memory_ordering_valid_for_load(|at|::MEM_NO_ORDERING) && |at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE)
         && |at|::memory_ordering_valid_for_load(|at|::MEM_GLOBAL_ORDER) && !|at|::memory_ordering_valid_for_load(|at|::MEM_PUBLISH) && !|at|::memory_ordering_valid_for_load(|at|::MEM_RECEIVE_PUBLISH);
@@ -141,7 +139,6 @@ machine test_atomic_orderings_and_compare_exchange_schemas()
 machine test_byte_predicates_float_ops_and_builtin_functions()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     // Byte predicates: valid ASCII, valid multi-byte UTF-8, invalid UTF-8 (overlong/surrogate/truncated), NUL, empty.
     mutable utf8_ok_buf: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8]; // U+1F600
@@ -192,46 +189,47 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
     require_true(bp_ok && float_ok && bf_ok);
 
     machine walk_float_ops(
-        idx: u64
+        operation_index: u64
     )
-        requires idx <= |fo|::CANONICAL_FLOAT_OPERATION_COUNT
+        requires operation_index <= |fo|::CANONICAL_FLOAT_OPERATION_COUNT
         crashes? Trap
-        terminates?
+        terminates by |fo|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
     {
-        transition idx >= |fo|::CANONICAL_FLOAT_OPERATION_COUNT {
+        transition operation_index >= |fo|::CANONICAL_FLOAT_OPERATION_COUNT {
             true -> {
             },
             _ -> {
-                let row: |fo|::FloatOperationEntry = |fo|::float_operation_at(idx);
-                let row_name: @[u8] = |fo|::float_operation_name(idx);
+                let row: |fo|::FloatOperationEntry = |fo|::float_operation_at(operation_index);
+                let row_name: @[u8] = |fo|::float_operation_name(operation_index);
                 let back: |fo|::FloatOperationEntry = |fo|::float_declaration_lookup(row_name);
                 let ext: |fo|::FloatOperationEntry = |fo|::canonical_float_operation_name(row_name);
-                require_true(row.found && row.name_len == row_name.length && back.found && back.index == idx && ext.found && ext.index == idx);
-                walk_float_ops(idx + 1u64)
+                require_true(row.found && row.name_len == row_name.length && back.found && back.index == operation_index && ext.found && ext.index == operation_index);
+                walk_float_ops(operation_index + 1u64)
             }
         }
     }
 
     machine walk_builtins(
-        ord: u64,
+        builtin_ordinal: u64,
         float_cnt: u64,
         asm_cnt: u64
     )
-        requires ord <= |bf|::BUILTIN_FUNCTION_COUNT, float_cnt <= ord, asm_cnt <= ord
+        requires builtin_ordinal <= |bf|::BUILTIN_FUNCTION_COUNT, float_cnt <= builtin_ordinal, asm_cnt <= builtin_ordinal
         crashes? Trap
-        terminates?
+        terminates by |bf|::BUILTIN_FUNCTION_COUNT - builtin_ordinal
     {
-        transition ord >= |bf|::BUILTIN_FUNCTION_COUNT {
+        transition builtin_ordinal >= |bf|::BUILTIN_FUNCTION_COUNT {
             true -> require_true(float_cnt == 50u64 && asm_cnt == 63u64),
             _ -> {
-                let r: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(ord);
-                let nm: @[u8] = |bf|::builtin_fn_name(ord);
+                let r: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_ordinal(builtin_ordinal);
+                let nm: @[u8] = |bf|::builtin_fn_name(builtin_ordinal);
                 let back: |bf|::BuiltinFunctionResult = |bf|::builtin_fn_from_name(nm);
-                let is_f: bool = |bf|::builtin_fn_is_float_family(ord);
-                let is_a: bool = |bf|::builtin_fn_is_asm_intrinsic(ord);
+                let is_f: bool = |bf|::builtin_fn_is_float_family(builtin_ordinal);
+                let is_a: bool = |bf|::builtin_fn_is_asm_intrinsic(builtin_ordinal);
                 let starts_asm: bool = nm.length >= 4u64 && bytes_eq(@nm[0..4], "asm#");
                 let starts_float: bool = nm.length >= 6u64 && bytes_eq(@nm[0..6], "float#");
-                require_true(r.found && r.ordinal == ord && nm.length > 0u64 && back.found && back.ordinal == ord && is_a == starts_asm && is_f == starts_float);
+                require_true(r.found && r.ordinal == builtin_ordinal && nm.length > 0u64 && back.found && back.ordinal == builtin_ordinal && is_a == starts_asm
+                    && is_f == starts_float);
                 let next_f: u64 = match is_f {
                     true -> float_cnt + 1u64,
                     _ -> float_cnt
@@ -240,7 +238,7 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
                     true -> asm_cnt + 1u64,
                     _ -> asm_cnt
                 };
-                walk_builtins(ord + 1u64, next_f, next_a)
+                walk_builtins(builtin_ordinal + 1u64, next_f, next_a)
             }
         }
     }
@@ -250,7 +248,6 @@ machine test_byte_predicates_float_ops_and_builtin_functions()
 machine test_source_semantics_contracts_and_places()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     // CallableContractAxes
     let open_axes: |ss|::CallableContractAxes = |ss|::callable_axes_open();
@@ -339,21 +336,21 @@ machine test_source_semantics_contracts_and_places()
     require_true(axes_ok && ack_ok && ref_carry_ok && place_ok);
 
     machine walk_ops(
-        op: u64
+        operator_index: u64
     )
-        requires op <= |ss|::OP_COUNT
+        requires operator_index <= |ss|::OP_COUNT
         crashes? Trap
-        terminates?
+        terminates by |ss|::OP_COUNT - operator_index
     {
-        transition op >= |ss|::OP_COUNT {
+        transition operator_index >= |ss|::OP_COUNT {
             true -> {
             },
             _ -> {
-                let op8: u8 = op as u8;
+                let op8: u8 = operator_index as u8;
                 let sym: @[u8] = |ss|::operator_symbol(op8);
                 let back: |ss|::OperatorSpellingResult = |ss|::operator_from_symbol(sym);
                 require_true(sym.length > 0u64 && back.found && back.op == op8);
-                walk_ops(op + 1u64)
+                walk_ops(operator_index + 1u64)
             }
         }
     }
@@ -363,7 +360,6 @@ machine test_source_semantics_contracts_and_places()
 machine test_build_ops_and_bundled_files()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     walk_build_ops(0u64);
     walk_bundled_files(0u64, 0u64);
@@ -396,37 +392,37 @@ machine test_build_ops_and_bundled_files()
     require_true(proto_ok && ops_ok);
 
     machine walk_build_ops(
-        idx: u64
+        operation_index: u64
     )
-        requires idx <= |bo|::BUILD_OP_CALL_TARGET_COUNT
+        requires operation_index <= |bo|::BUILD_OP_CALL_TARGET_COUNT
         crashes? Trap
-        terminates?
+        terminates by |bo|::BUILD_OP_CALL_TARGET_COUNT - operation_index
     {
-        transition idx >= |bo|::BUILD_OP_CALL_TARGET_COUNT {
+        transition operation_index >= |bo|::BUILD_OP_CALL_TARGET_COUNT {
             true -> {
             },
             _ -> {
-                let row: |bo|::BuildOperationResult = |bo|::build_op_all_at(idx);
+                let row: |bo|::BuildOperationResult = |bo|::build_op_all_at(operation_index);
                 let sp: @[u8] = |bo|::build_op_authored_spelling(row.op);
                 let back: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(sp);
                 require_true(row.found && sp.length > 0u64 && back.found && back.op == row.op);
-                walk_build_ops(idx + 1u64)
+                walk_build_ops(operation_index + 1u64)
             }
         }
     }
 
     machine walk_bundled_files(
-        idx: u64,
+        file_index: u64,
         pinned_cnt: u64
     )
-        requires idx <= |bfiles|::BUNDLED_FILE_COUNT, pinned_cnt <= idx
+        requires file_index <= |bfiles|::BUNDLED_FILE_COUNT, pinned_cnt <= file_index
         crashes? Trap
-        terminates?
+        terminates by |bfiles|::BUNDLED_FILE_COUNT - file_index
     {
-        transition idx >= |bfiles|::BUNDLED_FILE_COUNT {
+        transition file_index >= |bfiles|::BUNDLED_FILE_COUNT {
             true -> require_true(pinned_cnt == 17u64),
             _ -> {
-                let f8: u8 = idx as u8;
+                let f8: u8 = file_index as u8;
                 let rel: @[u8] = |bfiles|::bundled_file_core_relative_path(f8);
                 let back: |bfiles|::BundledFileResult = |bfiles|::bundled_file_from_core_relative_path(rel);
                 require_true(rel.length > 0u64 && back.found && back.file == f8);
@@ -434,28 +430,28 @@ machine test_build_ops_and_bundled_files()
                     true -> pinned_cnt + 1u64,
                     _ -> pinned_cnt
                 };
-                walk_bundled_files(idx + 1u64, next_p)
+                walk_bundled_files(file_index + 1u64, next_p)
             }
         }
     }
 
     machine walk_companions(
-        idx: u64
+        companion_index: u64
     )
-        requires idx <= |bfiles|::COMPANION_COUNT
+        requires companion_index <= |bfiles|::COMPANION_COUNT
         crashes? Trap
-        terminates?
+        terminates by |bfiles|::COMPANION_COUNT - companion_index
     {
-        transition idx >= |bfiles|::COMPANION_COUNT {
+        transition companion_index >= |bfiles|::COMPANION_COUNT {
             true -> {
             },
             _ -> {
-                let c8: u8 = idx as u8;
+                let c8: u8 = companion_index as u8;
                 let dir: @[u8] = |bfiles|::companion_package_directory(c8);
                 let rel: @[u8] = |bfiles|::companion_package_relative_path(c8);
                 let back: |bfiles|::BuildCompanionResult = |bfiles|::companion_from_package_path(dir, rel);
                 require_true(dir.length > 0u64 && rel.length > 0u64 && back.found && back.companion == c8);
-                walk_companions(idx + 1u64)
+                walk_companions(companion_index + 1u64)
             }
         }
     }
@@ -465,7 +461,6 @@ machine test_build_ops_and_bundled_files()
 machine test_native_arch_and_scratch_registers()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     let t_mac_arm: |na|::TargetPlatformResult = |na|::target_platform("macos_arm64");
     let t_win_x64: |na|::TargetPlatformResult = |na|::target_platform("windows_x86_64");
@@ -508,29 +503,29 @@ machine test_native_arch_and_scratch_registers()
     require_true(arch_ok && sr_ok);
 
     machine walk_scratch(
-        slot: u64
+        slot_index: u64
     )
-        requires slot <= |sr|::ASM_SCRATCH_SLOT_COUNT
+        requires slot_index <= |sr|::ASM_SCRATCH_SLOT_COUNT
         crashes? Trap
-        terminates?
+        terminates by |sr|::ASM_SCRATCH_SLOT_COUNT - slot_index
     {
-        transition slot >= |sr|::ASM_SCRATCH_SLOT_COUNT {
+        transition slot_index >= |sr|::ASM_SCRATCH_SLOT_COUNT {
             true -> {
             },
             _ -> {
-                let nm: @[u8] = |sr|::asm_scratch_name(slot);
+                let nm: @[u8] = |sr|::asm_scratch_name(slot_index);
                 let res: |sr|::ScratchRegisterResult = |sr|::scratch_register(nm);
-                let clob: @[u8] = |sr|::asm_scratch_clobber_name(slot);
-                let ok: bool = match slot < |sr|::ASM_ZERO_FLAG_SLOT {
-                    true -> res.found && res.slot == slot && res.target == |sr|::ASM_TARGET_X86_64 && clob.length > 0u64,
+                let clob: @[u8] = |sr|::asm_scratch_clobber_name(slot_index);
+                let ok: bool = match slot_index < |sr|::ASM_ZERO_FLAG_SLOT {
+                    true -> res.found && res.slot == slot_index && res.target == |sr|::ASM_TARGET_X86_64 && clob.length > 0u64,
                     _ ->
-                        match slot >= |sr|::ASM_ARM_REGISTER_START {
-                            true -> res.found && res.slot == slot && res.target == |sr|::ASM_TARGET_AARCH64 && clob.length > 0u64,
+                        match slot_index >= |sr|::ASM_ARM_REGISTER_START {
+                            true -> res.found && res.slot == slot_index && res.target == |sr|::ASM_TARGET_AARCH64 && clob.length > 0u64,
                             _ -> !res.found && clob.length == 0u64
                         }
                 };
                 require_true(nm.length > 0u64 && ok);
-                walk_scratch(slot + 1u64)
+                walk_scratch(slot_index + 1u64)
             }
         }
     }
@@ -540,7 +535,6 @@ machine test_native_arch_and_scratch_registers()
 machine test_register_operations_and_hardware_contracts()
     satisfies LanguageCoreTests::run
     crashes? Trap
-    terminates?
 {
     // Verify all 14 system registers: read/write intrinsics, catalog tags, admission, authority.
     walk_sysregs(0u64);
@@ -586,17 +580,17 @@ machine test_register_operations_and_hardware_contracts()
     require_true(ops_ok && arch_preds_ok);
 
     machine walk_sysregs(
-        id: u64
+        register_index: u64
     )
-        requires id <= |ro|::SYSREG_COUNT
+        requires register_index <= |ro|::SYSREG_COUNT
         crashes? Trap
-        terminates?
+        terminates by |ro|::SYSREG_COUNT - register_index
     {
-        transition id >= |ro|::SYSREG_COUNT {
+        transition register_index >= |ro|::SYSREG_COUNT {
             true -> {
             },
             _ -> {
-                let id8: u8 = id as u8;
+                let id8: u8 = register_index as u8;
                 let rd_op: |ro|::AsmRegisterOperation = |ro|::regop_with_sub(|ro|::REGOP_SYSTEM_READ, id8);
                 let rd_name: @[u8] = |ro|::sysreg_read_intrinsic_name(id8);
                 let rd_by_name: |ro|::AsmRegisterOpResult = |ro|::regop_from_intrinsic_name(rd_name);
@@ -614,7 +608,7 @@ machine test_register_operations_and_hardware_contracts()
                 };
                 require_true(rd_by_name.found && |ro|::regop_same(rd_by_name.op, rd_op) && rd_by_tag.found && |ro|::regop_same(rd_by_tag.op, rd_op)
                     && |ro|::regop_is_admitted(wr_op) == writable && wr_ok);
-                walk_sysregs(id + 1u64)
+                walk_sysregs(register_index + 1u64)
             }
         }
     }
