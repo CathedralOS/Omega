@@ -14,9 +14,11 @@ pub(in super::super) fn fingerprint(bytes: &[u8]) -> CanonicalSourceClosureSubje
 
 pub(super) struct Encoder<'budget> {
     bytes: Vec<u8>,
+    length: usize,
     budget: &'budget mut Budget,
     maximum: usize,
     reserved: usize,
+    counting: bool,
     failed: bool,
 }
 
@@ -24,9 +26,23 @@ impl<'budget> Encoder<'budget> {
     pub(super) fn new(budget: &'budget mut Budget, maximum: usize) -> Self {
         Self {
             bytes: Vec::new(),
+            length: 0,
             budget,
             maximum,
             reserved: 0,
+            counting: false,
+            failed: false,
+        }
+    }
+
+    pub(super) fn counting(budget: &'budget mut Budget, maximum: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            length: 0,
+            budget,
+            maximum,
+            reserved: 0,
+            counting: true,
             failed: false,
         }
     }
@@ -53,14 +69,17 @@ impl<'budget> Encoder<'budget> {
             return;
         }
         let Some(required) = self
-            .bytes
-            .len()
+            .length
             .checked_add(bytes.len())
             .filter(|length| *length <= self.maximum)
         else {
             self.failed = true;
             return;
         };
+        if self.counting {
+            self.length = required;
+            return;
+        }
         if required > self.reserved {
             let capacity = self
                 .reserved
@@ -79,6 +98,7 @@ impl<'budget> Encoder<'budget> {
             self.reserved = capacity;
         }
         self.bytes.extend_from_slice(bytes);
+        self.length = required;
     }
 
     pub(super) fn byte(&mut self, value: u8) {

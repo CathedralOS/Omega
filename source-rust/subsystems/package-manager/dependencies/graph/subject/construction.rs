@@ -195,6 +195,31 @@ impl CanonicalSourceClosureSubject {
         limits: CanonicalSourceClosureSubjectLimits,
         budget: &mut Budget,
     ) -> Result<Self, CanonicalSourceClosureSubjectError> {
+        Self::finish_with_catalog(
+            target_profile,
+            root,
+            packages,
+            package_navigations,
+            package_dependency_projections,
+            dependency_requests,
+            Vec::new(),
+            limits,
+            budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_with_catalog(
+        target_profile: TargetProfile,
+        root: CanonicalRootSourceSelection,
+        packages: Vec<ResolvedSourceIdentity>,
+        package_navigations: Vec<PackageSourceNavigation>,
+        package_dependency_projections: Vec<DependencyProjections>,
+        dependency_requests: Vec<CanonicalDependencySourceSelection>,
+        catalog_dependencies: Vec<super::CanonicalCatalogDependency>,
+        limits: CanonicalSourceClosureSubjectLimits,
+        budget: &mut Budget,
+    ) -> Result<Self, CanonicalSourceClosureSubjectError> {
         let limits = limits.compiler_bounded();
         validate_subject(
             &root,
@@ -205,19 +230,7 @@ impl CanonicalSourceClosureSubject {
             limits,
             budget,
         )?;
-        let canonical_bytes = encode_subject(
-            target_profile,
-            &root,
-            &packages,
-            &package_navigations,
-            &package_dependency_projections,
-            &dependency_requests,
-            &[],
-            limits,
-            budget,
-        )?;
-        let fingerprint = fingerprint(&canonical_bytes);
-        Ok(Self {
+        let mut subject = Self {
             target_profile,
             root,
             packages,
@@ -225,11 +238,30 @@ impl CanonicalSourceClosureSubject {
             package_dependency_projections,
             dependency_requests,
             catalog_dependencies: Vec::new(),
-            canonical_bytes,
-            fingerprint,
-        })
+            canonical_bytes: Vec::new(),
+            fingerprint: super::CanonicalSourceClosureSubjectFingerprint([0u8; 32]),
+        };
+        if !catalog_dependencies.is_empty() {
+            super::catalog::validate(&subject, &catalog_dependencies, limits, budget)?;
+            subject.catalog_dependencies = catalog_dependencies;
+        }
+        let canonical_bytes = encode_subject(
+            subject.target_profile,
+            &subject.root,
+            &subject.packages,
+            &subject.package_navigations,
+            &subject.package_dependency_projections,
+            &subject.dependency_requests,
+            &subject.catalog_dependencies,
+            limits,
+            budget,
+        )?;
+        subject.fingerprint = fingerprint(&canonical_bytes);
+        subject.canonical_bytes = canonical_bytes;
+        Ok(subject)
     }
 
+    #[cfg(test)]
     pub(super) fn with_catalog_dependencies(
         mut self,
         dependencies: Vec<super::CanonicalCatalogDependency>,

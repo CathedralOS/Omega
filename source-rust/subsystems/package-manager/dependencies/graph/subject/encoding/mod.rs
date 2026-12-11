@@ -15,4 +15,4 @@ mod selection;
 mod source;
 
 pub(super) use framing::fingerprint;
-pub(super) use selection::encode_subject;
+pub(super) use selection::{encode_subject, validate_subject_encoding};

@@ -184,4 +184,15 @@ public machine test_subject_selection_and_envelope_encoding()
     assert_true(|sse|::encode_reach(@mutable enc2, @svc_lens, 2u64, 64u64) == |fs|::ENC_OK);
     // 23 + 4 (count) + (4 + 3) + (4 + 5) = 43 bytes
     assert_true(enc2.len == 43u64);
+
+    // Zero-allocation counting encoder matches exact byte length and enforces record limits
+    // without reserving capacity or charging allocation budget.
+    mutable count_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(256u64);
+    assert_true(|sse|::encode_subject_envelope(@mutable count_enc, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
+    assert_true(count_enc.len == enc.len);
+    assert_true(count_enc.reserved == 0u64 && count_enc.budget_used == 0u64);
+
+    mutable tight_count: |fs|::BoundedEncoder = |fs|::encoder_counting(16u64);
+    assert_true(|sse|::encode_subject_envelope(@mutable tight_count, 5u64, root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+    assert_true(tight_count.reserved == 0u64 && tight_count.budget_used == 0u64);
 }

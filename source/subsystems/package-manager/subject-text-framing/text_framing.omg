@@ -1569,6 +1569,63 @@ public machine reader_bytes(
     }
 }
 
+// Mirrors `Reader::borrowed_or_owned_str` zero-allocation fast path when a quoted ASCII
+// field has no escapes (0 budget charged, 0 pass-2 decodes), falling back to pass-2 decode
+// with budget charge only when escapes are present.
+public machine reader_borrowed_or_owned_bytes(
+    r: @mutable ReaderState,
+    maximum: u64
+) -> BytesResult {
+    transition (r.err != ERR_OK) {
+        true -> BytesResult { bytes: empty_bytes32(), err: r.err },
+        false -> {
+            reader_skip_whitespace(r);
+            transition (r.position < r.len && r.len <= 160u64 && r.buf[r.position] == 34u8) {
+                true -> {
+                    r.position = r.position + 1u64;
+                    let start: u64 = r.position;
+                    let scan_rem: u64 = r.len - start + 1u64;
+                    let scanned: NumberResult = scan_quoted_len_loop(r, maximum, 0u64, scan_rem);
+                    transition (scanned.err != ERR_OK) {
+                        true -> BytesResult { bytes: empty_bytes32(), err: scanned.err },
+                        false -> {
+                            let length: u64 = scanned.value;
+                            let end: u64 = r.position;
+                            mutable out: Bytes32 = empty_bytes32();
+                            transition (end > start && end - 1u64 - start == length && length <= 32u64) {
+                                true -> {
+                                    fast_copy_bytes_loop(r, @mutable out, start, 0u64, length);
+                                    out.len = length;
+                                    BytesResult { bytes: out, err: ERR_OK }
+                                },
+                                false -> {
+                                    transition (length <= r.budget_limit && r.budget_used <= r.budget_limit - length) {
+                                        true -> {
+                                            r.budget_used = r.budget_used + length;
+                                            r.position = start;
+                                            let pass2_rem: u64 = r.len - start + 1u64;
+                                            pass2_decode_loop(r, @mutable out, pass2_rem);
+                                            BytesResult { bytes: out, err: r.err }
+                                        },
+                                        false -> {
+                                            r.err = ERR_BUDGET_EXCEEDED;
+                                            BytesResult { bytes: empty_bytes32(), err: ERR_BUDGET_EXCEEDED }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    r.err = ERR_EXPECTED_QUOTE;
+                    BytesResult { bytes: empty_bytes32(), err: ERR_EXPECTED_QUOTE }
+                }
+            }
+        }
+    }
+}
+
 public machine reader_finish(
     r: @mutable ReaderState
 ) -> u64 {

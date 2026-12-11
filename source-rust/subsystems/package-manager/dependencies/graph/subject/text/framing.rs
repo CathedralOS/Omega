@@ -292,6 +292,41 @@ impl<'text> Reader<'text> {
             .map_err(|_| Error::new("source-closure identity or request requires UTF-8"))
     }
 
+    pub(super) fn borrowed_or_owned_str(
+        &mut self,
+        maximum: usize,
+    ) -> Result<std::borrow::Cow<'text, str>, Error> {
+        self.whitespace();
+        if self.text.get(self.position) != Some(&b'"') {
+            return Err(Error::new("expected quoted source-closure byte string"));
+        }
+        self.position += 1;
+        let start = self.position;
+        let mut length = 0usize;
+        while self.decoded_byte()?.is_some() {
+            if length == maximum {
+                return Err(Error::new(
+                    "source-closure text field exceeds its byte limit",
+                ));
+            }
+            length += 1;
+        }
+        let end = self.position;
+        if end - 1 - start == length {
+            let text = std::str::from_utf8(&self.text[start..start + length])
+                .map_err(|_| Error::new("source-closure identity or request requires UTF-8"))?;
+            return Ok(std::borrow::Cow::Borrowed(text));
+        }
+        let mut bytes = self.budget.reserve(length)?;
+        self.position = start;
+        while let Some(byte) = self.decoded_byte()? {
+            bytes.push(byte);
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| Error::new("source-closure identity or request requires UTF-8"))?;
+        Ok(std::borrow::Cow::Owned(text))
+    }
+
     pub(super) fn finish(&mut self) -> Result<(), Error> {
         self.whitespace();
         if self.position == self.text.len() {

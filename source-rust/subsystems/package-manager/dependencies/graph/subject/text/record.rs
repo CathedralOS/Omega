@@ -27,7 +27,7 @@ impl CanonicalSourceClosureSubject {
     pub fn canonical_text(&self, limits: Limits) -> Result<String, Error> {
         let limits = limits.compiler_bounded();
         self.validate_recovery_limits(limits)?;
-        super::super::encoding::encode_subject(
+        super::super::encoding::validate_subject_encoding(
             self.target_profile,
             &self.root,
             &self.packages,
@@ -153,10 +153,10 @@ impl CanonicalSourceClosureSubject {
             ));
         }
         reader.expect("target")?;
-        let target = reader.string(limits.maximum_identity_bytes)?;
+        let target = reader.borrowed_or_owned_str(limits.maximum_identity_bytes)?;
         let target = TargetProfile::ALL
             .into_iter()
-            .find(|profile| profile.identity().as_str() == target)
+            .find(|profile| profile.identity().as_str() == target.as_ref())
             .ok_or_else(|| Error::new("unknown text target-profile identity"))?;
         let root = read_root(reader, limits)?;
         reader.expect("packages")?;
@@ -254,19 +254,17 @@ impl CanonicalSourceClosureSubject {
         reader.budget.usage.authored_dependency_requests +=
             total_authored + catalog_dependencies.len();
         reader.budget.usage.dependency_requests += edges.len() + catalog_dependencies.len();
-        let subject = Self::finish(
+        Self::finish_with_catalog(
             target,
             root,
             packages,
             navigations,
             projections,
             edges,
+            catalog_dependencies,
             limits,
             &mut reader.budget,
-        )?;
-        let subject =
-            subject.with_catalog_dependencies(catalog_dependencies, limits, &mut reader.budget)?;
-        Ok(subject)
+        )
     }
 }
 
@@ -322,7 +320,7 @@ fn read_reach(reader: &mut Reader<'_>, limits: Limits) -> Result<DependencyReach
 
 fn read_purpose(reader: &mut Reader<'_>) -> Result<DependencyPurpose, Error> {
     reader.expect("purpose")?;
-    match reader.string(64)?.as_str() {
+    match reader.borrowed_or_owned_str(64)?.as_ref() {
         "product" => Ok(DependencyPurpose::Product),
         "build" => Ok(DependencyPurpose::Build),
         _ => Err(Error::new("unknown text dependency purpose")),
