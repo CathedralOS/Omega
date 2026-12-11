@@ -22,15 +22,17 @@
 
 #[cfg(test)]
 pub(crate) mod cost_calibrator;
-#[cfg(test)]
-mod dag_tests;
 #[cfg(any(test, feature = "dag-profile"))]
 mod dag_oracle;
 #[cfg(feature = "dag-profile")]
 mod dag_profile;
+#[cfg(test)]
+mod dag_tests;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
 mod known_bits;
+#[cfg(test)]
+mod region_benchmarks;
 pub(crate) mod rewrites;
 
 use operation_evidence::value_ranges::MachineValueRanges;
@@ -269,7 +271,10 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 .any(|bs| bs.block == function.blocks[block_idx].id)
         {
             #[cfg(feature = "dag-profile")]
-            eprintln!("DAG settlement {}", function.blocks[block_idx].instructions.len());
+            eprintln!(
+                "DAG settlement {}",
+                function.blocks[block_idx].instructions.len()
+            );
             continue;
         }
         let block_len = function.blocks[block_idx].instructions.len();
@@ -296,7 +301,12 @@ pub(crate) fn optimize_function_aegraph_with_model(
             })
         else {
             #[cfg(feature = "dag-profile")]
-            profile.report(&function.blocks[block_idx].instructions, &mem_inst_ids, &is_edge_transfer_arg, &def_count);
+            profile.report(
+                &function.blocks[block_idx].instructions,
+                &mem_inst_ids,
+                &is_edge_transfer_arg,
+                &def_count,
+            );
             continue;
         };
 
@@ -416,7 +426,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &mut profile,
             ) {
                 #[cfg(feature = "dag-profile")]
-                profile.emitted += 1;
+                {
+                    profile.emitted += 1;
+                }
                 let out = new_block_insts.get_or_insert_with(|| {
                     let mut v = Vec::with_capacity(block_len);
                     v.extend_from_slice(&function.blocks[block_idx].instructions[..start]);
@@ -429,10 +441,31 @@ pub(crate) fn optimize_function_aegraph_with_model(
         }
 
         #[cfg(feature = "dag-profile")]
-        if let Some(joined) = profile.report(&function.blocks[block_idx].instructions, &mem_inst_ids, &is_edge_transfer_arg, &def_count) {
+        if let Some(joined) = profile.report(
+            &function.blocks[block_idx].instructions,
+            &mem_inst_ids,
+            &is_edge_transfer_arg,
+            &def_count,
+        ) {
             // Private scratch and an early return before emission. The replay
             // is solely a comparison of graph costs, never a legal schedule.
-            let _ = optimize_pure_region(&joined, None, vreg_cap, &total_uses, &known_consts, &entry_ranges, &is_vec128, &emit_rows, model, gpr64_class, &mut 0, &mut 0, &mut Vec::new(), &mut RegionScratch::new(vreg_cap), &mut profile);
+            let _ = optimize_pure_region(
+                &joined,
+                None,
+                vreg_cap,
+                &total_uses,
+                &known_consts,
+                &entry_ranges,
+                &is_vec128,
+                &emit_rows,
+                model,
+                gpr64_class,
+                &mut 0,
+                &mut 0,
+                &mut Vec::new(),
+                &mut RegionScratch::new(vreg_cap),
+                &mut profile,
+            );
         }
         if let Some(insts) = new_block_insts {
             function.blocks[block_idx].instructions = insts;
