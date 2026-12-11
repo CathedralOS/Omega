@@ -53,33 +53,30 @@ machine bsearch_pkg_loop(
     pkgs: @[LockedPackageRow; 16],
     key_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= 16u64 && span <= 16u64 - lo
+    terminates by span
 {
-    transition (fuel == 0u64) {
+    match span == 0u64 {
         true -> NO_IDX,
         false -> {
-            transition (lo < hi && hi <= 16u64) {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < 16u64 - lo {
                 false -> NO_IDX,
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    transition (mid < hi && mid < 16u64) {
-                        false -> NO_IDX,
-                        true -> {
-                            let mk: u64 = pkgs[mid].key_id;
-                            transition (mk == key_id) {
-                                true -> mid,
+                    let mid: u64 = lo + half;
+                    let mk: u64 = pkgs[mid].key_id;
+                    transition (mk == key_id) {
+                        true -> mid,
+                        false -> {
+                            transition (mk < key_id) {
+                                true -> {
+                                    bsearch_pkg_loop(pkgs, key_id, mid + 1u64, span_minus_one - half)
+                                },
                                 false -> {
-                                    transition (mk < key_id) {
-                                        true -> {
-                                            bsearch_pkg_loop(pkgs, key_id, mid + 1u64, hi, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            bsearch_pkg_loop(pkgs, key_id, lo, mid, fuel - 1u64)
-                                        }
-                                    }
+                                    bsearch_pkg_loop(pkgs, key_id, lo, half)
                                 }
                             }
                         }
@@ -134,33 +131,30 @@ machine bsearch_edge_loop(
     purpose: u64,
     ordinal: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    span: u64
 ) -> u64
-    terminates by fuel
+    requires lo <= 32u64 && span <= 32u64
+    terminates by span
 {
-    transition (fuel == 0u64) {
+    match span == 0u64 {
         true -> NO_IDX,
         false -> {
-            transition (lo < hi && hi <= 32u64) {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            match half <= span_minus_one && mid < 32u64 {
                 false -> NO_IDX,
                 true -> {
-                    let mid: u64 = lo + ((hi - lo) / 2u64);
-                    transition (mid < hi && mid < 32u64) {
-                        false -> NO_IDX,
-                        true -> {
-                            let c: u64 = cmp_edge_key(edges[mid], req_key, purpose, ordinal);
-                            transition (c == 1u64) {
-                                true -> mid,
+                    let c: u64 = cmp_edge_key(edges[mid], req_key, purpose, ordinal);
+                    transition (c == 1u64) {
+                        true -> mid,
+                        false -> {
+                            transition (c == 0u64) {
+                                true -> {
+                                    bsearch_edge_loop(edges, req_key, purpose, ordinal, mid + 1u64, span_minus_one - half)
+                                },
                                 false -> {
-                                    transition (c == 0u64) {
-                                        true -> {
-                                            bsearch_edge_loop(edges, req_key, purpose, ordinal, mid + 1u64, hi, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            bsearch_edge_loop(edges, req_key, purpose, ordinal, lo, mid, fuel - 1u64)
-                                        }
-                                    }
+                                    bsearch_edge_loop(edges, req_key, purpose, ordinal, lo, half)
                                 }
                             }
                         }
@@ -179,13 +173,18 @@ machine check_locked_request(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    let eidx: u64 = bsearch_edge_loop(edges, req_key, purpose, ordinal, 0u64, edge_len, 8u64);
-    transition (eidx < 32u64) {
+    transition (edge_len <= 32u64) {
         false -> ADM_ERR_OCCURRENCE_ABSENT,
         true -> {
-            transition (edges[eidx].request_hash == request_hash) {
-                true -> ADM_OK,
-                false -> ADM_ERR_REQUEST_DIFFERS
+            let eidx: u64 = bsearch_edge_loop(edges, req_key, purpose, ordinal, 0u64, edge_len);
+            transition (eidx < 32u64) {
+                false -> ADM_ERR_OCCURRENCE_ABSENT,
+                true -> {
+                    transition (edges[eidx].request_hash == request_hash) {
+                        true -> ADM_OK,
+                        false -> ADM_ERR_REQUEST_DIFFERS
+                    }
+                }
             }
         }
     }
@@ -206,22 +205,27 @@ public machine admit_locked_source_request(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    let pidx: u64 = bsearch_pkg_loop(pkgs, actual_key, 0u64, pkg_len, 6u64);
-    transition (pidx < 16u64) {
+    transition (pkg_len <= 16u64) {
         false -> ADM_ERR_REQUESTER_ABSENT,
         true -> {
-            let exp: LockedPackageRow = pkgs[pidx];
-            let mutable_root: bool = is_main_graph && actual_key == root_key;
-            transition (!mutable_root && actual_resolution != exp.resolution_id) {
-                true -> ADM_ERR_CONTENT_DIFFERS,
-                false -> {
-                    transition (actual_nav != exp.nav_id) {
-                        true -> ADM_ERR_NAV_DIFFERS,
+            let pidx: u64 = bsearch_pkg_loop(pkgs, actual_key, 0u64, pkg_len);
+            transition (pidx < 16u64) {
+                false -> ADM_ERR_REQUESTER_ABSENT,
+                true -> {
+                    let exp: LockedPackageRow = pkgs[pidx];
+                    let mutable_root: bool = is_main_graph && actual_key == root_key;
+                    transition (!mutable_root && actual_resolution != exp.resolution_id) {
+                        true -> ADM_ERR_CONTENT_DIFFERS,
                         false -> {
-                            transition (actual_proj_hash != exp.projection_hash) {
-                                true -> ADM_ERR_PROJ_DIFFERS,
+                            transition (actual_nav != exp.nav_id) {
+                                true -> ADM_ERR_NAV_DIFFERS,
                                 false -> {
-                                    check_locked_request(edges, edge_len, actual_key, purpose, ordinal, request_hash)
+                                    transition (actual_proj_hash != exp.projection_hash) {
+                                        true -> ADM_ERR_PROJ_DIFFERS,
+                                        false -> {
+                                            check_locked_request(edges, edge_len, actual_key, purpose, ordinal, request_hash)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -269,40 +273,35 @@ machine scan_origin_matches(
     lineage: u64,
     nav_id: u64,
     idx: u64,
-    acc: OriginScan,
-    fuel: u64
+    acc: OriginScan
 ) -> OriginScan
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> acc,
-        false -> {
-            transition (idx < pkg_len && idx < 16u64) {
-                false -> acc,
+    transition (idx < pkg_len && idx < 16u64) {
+        false -> acc,
+        true -> {
+            let p: LockedPackageRow = pkgs[idx];
+            let matches: bool = p.lineage == lineage && p.nav_id == nav_id;
+            transition (!matches) {
                 true -> {
-                    let p: LockedPackageRow = pkgs[idx];
-                    let matches: bool = p.lineage == lineage && p.nav_id == nav_id;
-                    transition (!matches) {
+                    scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, acc)
+                },
+                false -> {
+                    transition (acc.match_count == 0u64) {
                         true -> {
-                            scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, acc, fuel - 1u64)
+                            let next_acc: OriginScan = OriginScan { match_count: 1u64, distinct_owner: false, first_idx: idx };
+                            scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, next_acc)
                         },
                         false -> {
-                            transition (acc.match_count == 0u64) {
-                                true -> {
-                                    let next_acc: OriginScan = OriginScan { match_count: 1u64, distinct_owner: false, first_idx: idx };
-                                    scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, next_acc, fuel - 1u64)
-                                },
-                                false -> {
-                                    let is_diff: bool = owner_differs(pkgs, acc.first_idx, p);
-                                    let next_count: u64 = sat_inc16(acc.match_count);
-                                    let next_acc: OriginScan = OriginScan {
-                                        match_count: next_count,
-                                        distinct_owner: acc.distinct_owner || is_diff,
-                                        first_idx: acc.first_idx
-                                    };
-                                    scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, next_acc, fuel - 1u64)
-                                }
-                            }
+                            let is_diff: bool = owner_differs(pkgs, acc.first_idx, p);
+                            let next_count: u64 = sat_inc16(acc.match_count);
+                            let next_acc: OriginScan = OriginScan {
+                                match_count: next_count,
+                                distinct_owner: acc.distinct_owner || is_diff,
+                                first_idx: acc.first_idx
+                            };
+                            scan_origin_matches(pkgs, pkg_len, lineage, nav_id, idx + 1u64, next_acc)
                         }
                     }
                 }
@@ -317,24 +316,19 @@ machine find_catalog_match(
     lineage: u64,
     nav_id: u64,
     ordinal: u64,
-    idx: u64,
-    fuel: u64
+    idx: u64
 ) -> u64
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> NO_IDX,
-        false -> {
-            transition (idx < cat_len && idx < 16u64) {
-                false -> NO_IDX,
-                true -> {
-                    let c: LockedCatalogRow = cats[idx];
-                    transition (c.observer_lineage == lineage && c.observer_nav == nav_id && c.ordinal == ordinal) {
-                        true -> idx,
-                        false -> {
-                            find_catalog_match(cats, cat_len, lineage, nav_id, ordinal, idx + 1u64, fuel - 1u64)
-                        }
-                    }
+    transition (idx < cat_len && idx < 16u64) {
+        false -> NO_IDX,
+        true -> {
+            let c: LockedCatalogRow = cats[idx];
+            transition (c.observer_lineage == lineage && c.observer_nav == nav_id && c.ordinal == ordinal) {
+                true -> idx,
+                false -> {
+                    find_catalog_match(cats, cat_len, lineage, nav_id, ordinal, idx + 1u64)
                 }
             }
         }
@@ -357,10 +351,10 @@ public machine admit_locked_issued_source_request(
     request_hash: u64
 ) -> u64 {
     let init_s: OriginScan = OriginScan { match_count: 0u64, distinct_owner: false, first_idx: NO_IDX };
-    let scan: OriginScan = scan_origin_matches(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s, 17u64);
+    let scan: OriginScan = scan_origin_matches(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s);
     transition (scan.match_count == 0u64) {
         true -> {
-            let cidx: u64 = find_catalog_match(cats, cat_len, origin_lineage, origin_nav, ordinal, 0u64, 17u64);
+            let cidx: u64 = find_catalog_match(cats, cat_len, origin_lineage, origin_nav, ordinal, 0u64);
             transition (cidx < 16u64) {
                 false -> ADM_ERR_REQUESTER_ABSENT,
                 true -> {
@@ -397,41 +391,31 @@ machine scan_build_activation_loop(
     origin_nav: u64,
     origin_resolution: u64,
     idx: u64,
-    saw_recorded: bool,
-    fuel: u64
+    saw_recorded: bool
 ) -> u64
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> {
+    transition (idx < pkg_len && idx < 16u64) {
+        false -> {
             transition (saw_recorded) {
                 true -> ADM_ERR_STALE_RECORDED,
                 false -> ADM_ERR_UNRECORDED_BUILD
             }
         },
-        false -> {
-            transition (idx < pkg_len && idx < 16u64) {
-                false -> {
-                    transition (saw_recorded) {
-                        true -> ADM_ERR_STALE_RECORDED,
-                        false -> ADM_ERR_UNRECORDED_BUILD
-                    }
-                },
+        true -> {
+            let p: LockedPackageRow = pkgs[idx];
+            transition (p.lineage == origin_lineage && p.nav_id == origin_nav) {
                 true -> {
-                    let p: LockedPackageRow = pkgs[idx];
-                    transition (p.lineage == origin_lineage && p.nav_id == origin_nav) {
-                        true -> {
-                            transition (p.resolution_id == origin_resolution) {
-                                true -> ADM_OK,
-                                false -> {
-                                    scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, idx + 1u64, true, fuel - 1u64)
-                                }
-                            }
-                        },
+                    transition (p.resolution_id == origin_resolution) {
+                        true -> ADM_OK,
                         false -> {
-                            scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, idx + 1u64, saw_recorded, fuel - 1u64)
+                            scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, idx + 1u64, true)
                         }
                     }
+                },
+                false -> {
+                    scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, idx + 1u64, saw_recorded)
                 }
             }
         }
@@ -445,5 +429,5 @@ public machine admit_locked_build_activation(
     origin_nav: u64,
     origin_resolution: u64
 ) -> u64 {
-    scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, 0u64, false, 17u64)
+    scan_build_activation_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, 0u64, false)
 }
