@@ -12,18 +12,31 @@ use super::{
     CatalogObserver,
 };
 use crate::declarations::dependencies::read::DependencyPurpose;
-use crate::declarations::{AliasName, BuildDeclarationKind};
+use crate::declarations::{AliasName, BuildDeclarationKind, PackageKey};
 use crate::resolution::graph::{
     ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure, ResolvedSourceIdentity,
 };
 use crate::resolution::source::{CatalogInput, PackageSourceNavigation};
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::iter::once;
+
+type CatalogCoordinateKey = (CatalogObserver, Option<usize>, DependencyPurpose, usize);
 
 impl CanonicalCatalogDependency {
     fn coordinate(&self) -> (&CatalogObserver, Option<usize>, DependencyPurpose, usize) {
         (
             &self.observer,
+            self.preparation.as_ref().map(|stage| stage.ordinal),
+            self.purpose,
+            self.ordinal,
+        )
+    }
+
+    fn owned_coordinate(&self) -> CatalogCoordinateKey {
+        (
+            self.observer.clone(),
             self.preparation.as_ref().map(|stage| stage.ordinal),
             self.purpose,
             self.ordinal,
@@ -36,7 +49,7 @@ fn record_catalog_inputs<'a>(
     inputs: &'a [CatalogInput],
     target_profile: target::TargetProfile,
     limits: Limits,
-    dependencies: &mut Vec<CanonicalCatalogDependency>,
+    dependencies: &mut BTreeMap<CatalogCoordinateKey, CanonicalCatalogDependency>,
     pending: &mut Vec<&'a ResolvedPackageSourceClosure>,
 ) -> Result<(), Error> {
     for input in inputs {
@@ -54,22 +67,21 @@ fn record_catalog_inputs<'a>(
             max_reach: input.request.max_reach.clone(),
             provider,
         };
-        let target_coordinate = dependency.coordinate();
-        let lookup =
-            dependencies.binary_search_by(|previous| previous.coordinate().cmp(&target_coordinate));
-        match lookup {
-            Ok(existing_index) => {
-                if dependencies[existing_index] != dependency {
+        let key = dependency.owned_coordinate();
+        let current_count = dependencies.len();
+        match dependencies.entry(key) {
+            Entry::Occupied(existing) => {
+                if existing.get() != &dependency {
                     return Err(Error::new(
                         "catalog observations disagree on executed source custody",
                     ));
                 }
             }
-            Err(insert_index) => {
-                if dependencies.len() >= limits.maximum_dependency_requests {
+            Entry::Vacant(slot) => {
+                if current_count >= limits.maximum_dependency_requests {
                     return Err(Error::new("catalog execution exceeds its dependency limit"));
                 }
-                dependencies.insert(insert_index, dependency);
+                slot.insert(dependency);
                 pending.push(&graph.closure);
             }
         }
@@ -82,7 +94,8 @@ pub(super) fn project(
     limits: Limits,
 ) -> Result<Vec<CanonicalCatalogDependency>, Error> {
     let mut pending = vec![target.source_closure()];
-    let mut dependencies: Vec<CanonicalCatalogDependency> = Vec::new();
+    let mut dependencies: BTreeMap<CatalogCoordinateKey, CanonicalCatalogDependency> =
+        BTreeMap::new();
     let mut position = 0;
     while let Some(closure) = pending.get(position).copied() {
         position += 1;
@@ -124,7 +137,7 @@ pub(super) fn project(
             }
         }
     }
-    Ok(dependencies)
+    Ok(dependencies.into_values().collect())
 }
 
 fn collect_anchored_member_pairs<'a>(
@@ -180,6 +193,55 @@ fn has_anchored_member_linear(
         })
 }
 
+fn collect_package_graph_memberships<'a>(
+    subject: &'a CanonicalSourceClosureSubject,
+    dependencies: &'a [CanonicalCatalogDependency],
+    budget: &mut Budget,
+) -> Result<Vec<(&'a PackageKey, usize)>, Error> {
+    let total_entries = once(subject)
+        .chain(dependencies.iter().map(|row| &row.provider))
+        .map(|graph| graph.packages.len())
+        .sum();
+    let mut memberships = budget.reserve::<(&'a PackageKey, usize)>(total_entries)?;
+    for (graph_index, graph) in once(subject)
+        .chain(dependencies.iter().map(|row| &row.provider))
+        .enumerate()
+    {
+        for package in &graph.packages {
+            memberships.push((package.key(), graph_index));
+        }
+    }
+    if memberships.len() > 1 && !memberships.is_sorted() {
+        memberships.sort_unstable();
+    }
+    Ok(memberships)
+}
+
+fn graph_matches_member_ledger(
+    graph: &CanonicalSourceClosureSubject,
+    member_key: &PackageKey,
+    dependency: &CanonicalCatalogDependency,
+    expected_alias: &str,
+    selected: &ResolvedSourceIdentity,
+) -> bool {
+    graph
+        .dependency_requests
+        .binary_search_by(|recorded| {
+            recorded
+                .requester
+                .cmp(member_key)
+                .then(recorded.purpose.cmp(&dependency.purpose))
+                .then(recorded.dependency_index.cmp(&dependency.ordinal))
+        })
+        .ok()
+        .map(|recorded_index| &graph.dependency_requests[recorded_index])
+        .is_some_and(|recorded| {
+            recorded.request == dependency.request
+                && recorded.alias.as_str() == expected_alias
+                && recorded.selected == *selected
+        })
+}
+
 pub(super) fn validate(
     subject: &CanonicalSourceClosureSubject,
     dependencies: &[CanonicalCatalogDependency],
@@ -195,6 +257,7 @@ pub(super) fn validate(
     let mut previous_anchored_workspace: Option<(&SourceLineage, &ImmutableSourceResolution)> =
         None;
     let mut anchored_member_pairs: Option<Vec<(&SourceLineage, &ImmutableSourceResolution)>> = None;
+    let mut package_graphs: Option<Vec<(&PackageKey, usize)>> = None;
     for dependency in dependencies {
         if !dependency.provider.catalog_dependencies.is_empty()
             || dependency.provider.target_profile != subject.target_profile
@@ -286,25 +349,48 @@ pub(super) fn validate(
                 .explicit_alias()
                 .map(AliasName::as_str)
                 .unwrap_or_else(|| selected.key().name().as_str());
-            for graph in once(subject).chain(dependencies.iter().map(|entry| &entry.provider)) {
-                if ResolvedSourceIdentity::index_in(&graph.packages, member.key()).is_some() {
-                    let matches = graph
-                        .dependency_requests
-                        .binary_search_by(|recorded| {
-                            recorded
-                                .requester
-                                .cmp(member.key())
-                                .then(recorded.purpose.cmp(&dependency.purpose))
-                                .then(recorded.dependency_index.cmp(&dependency.ordinal))
-                        })
-                        .ok()
-                        .map(|recorded_index| &graph.dependency_requests[recorded_index])
-                        .is_some_and(|recorded| {
-                            recorded.request == dependency.request
-                                && recorded.alias.as_str() == expected_alias
-                                && recorded.selected == *selected
-                        });
-                    if !matches {
+            if dependencies.len() > 1 {
+                let memberships = match package_graphs.as_deref() {
+                    Some(memberships) => memberships,
+                    None => {
+                        let built =
+                            collect_package_graph_memberships(subject, dependencies, budget)?;
+                        package_graphs.insert(built).as_slice()
+                    }
+                };
+                let start = memberships.partition_point(|(key, _)| *key < member.key());
+                for &(key, graph_index) in &memberships[start..] {
+                    if key != member.key() {
+                        break;
+                    }
+                    let graph = if graph_index == 0 {
+                        subject
+                    } else {
+                        &dependencies[graph_index - 1].provider
+                    };
+                    if !graph_matches_member_ledger(
+                        graph,
+                        member.key(),
+                        dependency,
+                        expected_alias,
+                        selected,
+                    ) {
+                        return Err(Error::new(
+                            "catalog execution disagrees with the same package's complete dependency ledger",
+                        ));
+                    }
+                }
+            } else {
+                for graph in once(subject).chain(dependencies.iter().map(|entry| &entry.provider)) {
+                    if ResolvedSourceIdentity::index_in(&graph.packages, member.key()).is_some()
+                        && !graph_matches_member_ledger(
+                            graph,
+                            member.key(),
+                            dependency,
+                            expected_alias,
+                            selected,
+                        )
+                    {
                         return Err(Error::new(
                             "catalog execution disagrees with the same package's complete dependency ledger",
                         ));
