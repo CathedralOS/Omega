@@ -5021,6 +5021,10 @@ public machine lower_call_by_id_ex(
     terminates?
 {
     transition {
+        callee_id == 0 && mono.err_code != 0 -> {
+            _ = |psi|::fail_machine_kind(ir, mono.err_code, mono.err_pos);
+            |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 }
+        },
         callee_id == 0 || callee_id >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 142, pos),
         !allow_bnd && (prog.sat_row_count > 0 || prog.decls[callee_id].const_val > 0) && |lcor|::is_boundary_conformer(prog, callee_id) ->
             fail_direct_bnd(mono, pos, ir),
