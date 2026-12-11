@@ -360,7 +360,7 @@ Audit of the existing Omega-written compiler shows most of the flat data-layout
 foundation is already built (`lexer.omg` 1.9k, `program.omg` 4.4k,
 `arena_slab.omg` 0.9k, `psi/psi.omg` 2.9k, `psi_opt.omg` 1.6k, `regalloc.omg`
 1.9k, plus container emitters and verifiers). The migration work concentrates on
-splitting **four monolith files** and closing **four concrete code gaps**:
+splitting **four monolith files** and closing the remaining code gaps:
 
 ### Monolith Split Targets
 
@@ -370,6 +370,12 @@ splitting **four monolith files** and closing **four concrete code gaps**:
 | `source-to-psi/check.omg` | 16,636 | `03_check/06_lowered-psi-to-checked-psi` (alongside `bounded_proof.omg`, `private_progress.omg`, `math-kernel/`) |
 | `source-to-psi/index.omg` | 10,614 | `00_ingest/01_token-stream-to-parsed-program` (headers) + `00_ingest/02_parsed-program-to-resolved-program` |
 | `psi-to-native/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/01`, `02_allocate/03` (with `regalloc.omg`), and `03_emit/05` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
+
+The hosted native driver routes ARM64 targets (`2`, `3`, `5`) and x86-64
+targets (`1`, `4`, `6`) through the same `01_select` → `02_allocate` →
+`03_emit` stages. Allocation computes the caller-owned `RegAllocPlan` once
+using `representations/regalloc_plan.omg`. The target emitter consumes it by
+immutable reference with the target's ABI.
 
 ### Concrete Code Gaps to Close First
 
@@ -382,10 +388,6 @@ splitting **four monolith files** and closing **four concrete code gaps**:
    currently splits checking (`check_body`) and optimization (`optimize_body`)
    into two separate entry points. Unify them into one
    `lower -> check -> [optional psi_opt + self-check] -> publish` flow.
-3. **Unify ARM64 and x86-64 register allocation:** `psi-to-native/driver/driver.omg`
-   passes `plan: @mutable RegAllocPlan` for x86-64 targets (`1`, `4`, `6`) but
-   bypasses it for ARM64 (`2`, `3`, `5`). Route both architectures through the
-   same `01_select` -> `02_allocate` (`regalloc.omg`) -> `03_emit` seam.
-4. **Wire `--stats` into `driver.omg` before splitting files:** Record per-stage
+3. **Wire `--stats` into `driver.omg` before splitting files:** Record per-stage
    time, MB/s, allocated/peak bytes, decl/inst/spec counts, and minor page
    faults on every migration PR.
