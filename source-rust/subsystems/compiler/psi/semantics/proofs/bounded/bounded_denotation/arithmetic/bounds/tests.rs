@@ -10,41 +10,41 @@ use terminal_psi::{IntegerAffineWitness, ProofNode, ProofRule};
 #[test]
 fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     let i16_ty = IntegerType::new(IntegerSign::Signed, 16).unwrap();
-    let a_id = ValueId::new(1).unwrap();
-    let b_id = ValueId::new(2).unwrap();
-    let r_id = ValueId::new(3).unwrap();
-    let a = ScalarTerm::value(a_id, ScalarType::Integer(i16_ty));
-    let b = ScalarTerm::value(b_id, ScalarType::Integer(i16_ty));
-    let r = ScalarTerm::value(r_id, ScalarType::Integer(i16_ty));
+    let dividend_id = ValueId::new(1).unwrap();
+    let divisor_id = ValueId::new(2).unwrap();
+    let result_id = ValueId::new(3).unwrap();
+    let dividend = ScalarTerm::value(dividend_id, ScalarType::Integer(i16_ty));
+    let divisor = ScalarTerm::value(divisor_id, ScalarType::Integer(i16_ty));
+    let result = ScalarTerm::value(result_id, ScalarType::Integer(i16_ty));
     let lit = |v: i128| ScalarTerm::integer(i16_ty, IntegerValue::Signed(v)).unwrap();
     let ctx = PropositionContext::from_value_types([
-        (a_id, ScalarType::Integer(i16_ty)),
-        (b_id, ScalarType::Integer(i16_ty)),
-        (r_id, ScalarType::Integer(i16_ty)),
+        (dividend_id, ScalarType::Integer(i16_ty)),
+        (divisor_id, ScalarType::Integer(i16_ty)),
+        (result_id, ScalarType::Integer(i16_ty)),
     ])
     .unwrap();
 
     let quot_def = Proposition::Equal(
-        r.clone(),
+        result.clone(),
         ScalarTerm::ExactIntegerDivide {
             scalar_type: i16_ty,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
+            left: Box::new(dividend.clone()),
+            right: Box::new(divisor.clone()),
         },
     );
     let witness = IntegerAffineWitness {
-        root: a.clone(),
-        target: r.clone(),
+        root: dividend.clone(),
+        target: result.clone(),
         definition_axioms: vec![0],
         literal_axioms: vec![None],
     };
 
-    // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < b): only {a, b, r, quot_def} in closure.
+    // 1. Quotient <= dividend (with L = 2 >= 0 and 0 < divisor): only {dividend, divisor, result, quot_def} in closure.
     let p_le = Proposition::Conjunction(vec![
-        Proposition::LessOrEqual(lit(2), a.clone()),
-        Proposition::LessThan(lit(0), b.clone()),
+        Proposition::LessOrEqual(lit(2), dividend.clone()),
+        Proposition::LessThan(lit(0), divisor.clone()),
     ]);
-    let g_le = Proposition::LessOrEqual(r.clone(), a.clone());
+    let g_le = Proposition::LessOrEqual(result.clone(), dividend.clone());
     let proof_le = ProofNode {
         conclusion: g_le.clone(),
         rule: ProofRule::IntegerAffineBound {
@@ -70,15 +70,15 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
     assert_eq!(
         proof_evidence_assumption_closure(&d_le.arena, &d_le.proof_evidence).len(),
         3,
-        "only a, b, and r may appear as signature assumptions"
+        "only dividend, divisor, and result may appear as signature assumptions"
     );
 
-    // 2. Quotient < dividend (0 < a and 1 < b): zero rule_instance or law axioms.
+    // 2. Quotient < dividend (0 < dividend and 1 < divisor): zero rule_instance or law axioms.
     let p_lt = Proposition::Conjunction(vec![
-        Proposition::LessThan(lit(0), a.clone()),
-        Proposition::LessThan(lit(1), b.clone()),
+        Proposition::LessThan(lit(0), dividend.clone()),
+        Proposition::LessThan(lit(1), divisor.clone()),
     ]);
-    let g_lt = Proposition::LessThan(r.clone(), a.clone());
+    let g_lt = Proposition::LessThan(result.clone(), dividend.clone());
     let proof_lt = ProofNode {
         conclusion: g_lt.clone(),
         rule: ProofRule::IntegerAffineBound {
@@ -126,29 +126,31 @@ fn quotient_and_remainder_dividend_bounds_derive_without_rule_axioms() {
 
     // 4. Remainder within dividend (both upper clamping negative U -> 0 and lower clamping positive L -> 0).
     let rem_def = Proposition::Equal(
-        r.clone(),
+        result.clone(),
         ScalarTerm::ExactIntegerRemainder {
             scalar_type: i16_ty,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
+            left: Box::new(dividend.clone()),
+            right: Box::new(divisor.clone()),
         },
     );
     for (div_bound, goal) in [
         (
-            Proposition::LessOrEqual(a.clone(), lit(-5)),
-            Proposition::LessOrEqual(r.clone(), lit(0)),
+            Proposition::LessOrEqual(dividend.clone(), lit(-5)),
+            Proposition::LessOrEqual(result.clone(), lit(0)),
         ),
         (
-            Proposition::LessOrEqual(lit(5), a.clone()),
-            Proposition::LessOrEqual(lit(0), r.clone()),
+            Proposition::LessOrEqual(lit(5), dividend.clone()),
+            Proposition::LessOrEqual(lit(0), result.clone()),
         ),
         (
-            Proposition::LessOrEqual(lit(-9), a.clone()),
-            Proposition::LessOrEqual(lit(-9), r.clone()),
+            Proposition::LessOrEqual(lit(-9), dividend.clone()),
+            Proposition::LessOrEqual(lit(-9), result.clone()),
         ),
     ] {
-        let p_rem =
-            Proposition::Conjunction(vec![div_bound, Proposition::LessThan(b.clone(), lit(-1))]);
+        let p_rem = Proposition::Conjunction(vec![
+            div_bound,
+            Proposition::LessThan(divisor.clone(), lit(-1)),
+        ]);
         let proof_rem = ProofNode {
             conclusion: goal.clone(),
             rule: ProofRule::IntegerAffineBound {
