@@ -176,72 +176,86 @@ impl FlowAdapter<'_> {
                 .payload_scalar_definitions
                 .insert(position, vec![result.id]);
         }
-        let scalar_store = match &operation.kind {
+        match &operation.kind {
             OperationKind::WriteOnlyPrimitiveStore {
                 destination,
                 path,
                 value,
                 ..
-            } => Some((*destination, path.as_slice(), None, *value)),
+            } => {
+                if let Some(destination) = self.location(*destination, path, None) {
+                    step.scalar_value_stores.push((destination.clone(), *value));
+                    if self.scalar_premises
+                        && let Some(value) = self.scalar_expression(*value)
+                    {
+                        self.graph
+                            .scalar_payload_writes
+                            .entry(position)
+                            .or_default()
+                            .push((destination, value));
+                    }
+                }
+            }
             OperationKind::StructuralScalarFieldStore {
                 destination,
                 path,
                 field,
                 value,
                 ..
-            } => Some((*destination, path.as_slice(), Some(*field), *value)),
-            _ => None,
-        };
-        if let Some((destination, path, field, source)) = scalar_store
-            && let Some(destination) = self.location(destination, path, field)
-        {
-            step.scalar_value_stores.push((destination.clone(), source));
-            if self.scalar_premises
-                && let Some(value) = self.scalar_expression(source)
-            {
-                self.graph
-                    .scalar_payload_writes
-                    .entry(position)
-                    .or_default()
-                    .push((destination, value));
+            } => {
+                if let Some(destination) = self.location(*destination, path, Some(*field)) {
+                    step.scalar_value_stores.push((destination.clone(), *value));
+                    if self.scalar_premises
+                        && let Some(value) = self.scalar_expression(*value)
+                    {
+                        self.graph
+                            .scalar_payload_writes
+                            .entry(position)
+                            .or_default()
+                            .push((destination, value));
+                    }
+                }
             }
-        }
-        if let OperationKind::ScalarStructuralField {
-            source,
-            path,
-            field,
-        }
-        | OperationKind::BooleanStructuralField {
-            source,
-            path,
-            field,
-        } = &operation.kind
-            && let Some(location) = self
-                .zeroed_cases
-                .types()
-                .canonical_descriptor_location_with_field(
-                    *source,
-                    *self.graph.place_types.get(source)?,
-                    path,
-                    Some(*field),
-                )
-            && let Some(result) = operation.result.scalar_ref()
-        {
-            self.graph
-                .scalar_payload_reads
-                .entry(position)
-                .or_default()
-                .push((location, ScalarTerm::value(result.id, result.scalar_type)));
-        }
-        if let OperationKind::PrimitiveScalarRead { source, path } = &operation.kind
-            && let Some(location) = self.location(*source, path, None)
-            && let Some(result) = operation.result.scalar_ref()
-        {
-            self.graph
-                .scalar_payload_reads
-                .entry(position)
-                .or_default()
-                .push((location, ScalarTerm::value(result.id, result.scalar_type)));
+            OperationKind::ScalarStructuralField {
+                source,
+                path,
+                field,
+            }
+            | OperationKind::BooleanStructuralField {
+                source,
+                path,
+                field,
+            } => {
+                if let Some(result) = operation.result.scalar_ref()
+                    && let Some(location) = self
+                        .zeroed_cases
+                        .types()
+                        .canonical_descriptor_location_with_field(
+                            *source,
+                            *self.graph.place_types.get(source)?,
+                            path,
+                            Some(*field),
+                        )
+                {
+                    self.graph
+                        .scalar_payload_reads
+                        .entry(position)
+                        .or_default()
+                        .push((location, ScalarTerm::value(result.id, result.scalar_type)));
+                }
+            }
+            OperationKind::PrimitiveScalarRead { source, path } => {
+                if let Some(result) = operation.result.scalar_ref()
+                    && let Some(location) = self.location(*source, path, None)
+                {
+                    self.graph
+                        .scalar_payload_reads
+                        .entry(position)
+                        .or_default()
+                        .push((location, ScalarTerm::value(result.id, result.scalar_type)));
+                }
+            }
+            _ => {}
         }
         Some(())
     }
@@ -257,46 +271,52 @@ impl FlowAdapter<'_> {
         // reducing them to roots spuriously extends those loans.
         for (used, access) in operation.kind.storage_uses() {
             use terminal_psi::StructuralStorageUse;
-            let (root, selected) = match used {
-                StructuralStorageUse::Place(root) => (root, Some(DescriptorLocation::whole(root))),
-                StructuralStorageUse::Projection(projection) => (
-                    projection.root,
-                    self.location(projection.root, projection.path, projection.field)
-                        .or_else(|| {
-                            // No location names the element a runtime index
-                            // selects; the containing array covers every
-                            // element that index may select.
-                            let at = projection.path.iter().position(|segment| {
-                                matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
-                            })?;
-                            self.location(projection.root, &projection.path[..at], None)
-                        }),
-                ),
+            let root = match used {
+                StructuralStorageUse::Place(root)
+                | StructuralStorageUse::Canonical { root, .. }
+                | StructuralStorageUse::ObservedField { root, .. } => root,
+                StructuralStorageUse::Projection(projection)
+                | StructuralStorageUse::Element {
+                    descriptor: projection,
+                    ..
+                } => projection.root,
+                StructuralStorageUse::Type(_) => continue,
+            };
+            let root_type = self.graph.place_types.get(&root).copied();
+            let selected = match used {
+                StructuralStorageUse::Place(_) => Some(DescriptorLocation::whole(root)),
+                StructuralStorageUse::Projection(projection) => {
+                    root_type.and_then(|root_type| {
+                        types
+                            .descriptor_location(root, root_type, projection.path, projection.field)
+                            .or_else(|| {
+                                // No location names the element a runtime index
+                                // selects; the containing array covers every
+                                // element that index may select.
+                                let at = projection.path.iter().position(|segment| {
+                                    matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
+                                })?;
+                                types.descriptor_location(
+                                    root,
+                                    root_type,
+                                    &projection.path[..at],
+                                    None,
+                                )
+                            })
+                    })
+                }
                 StructuralStorageUse::Element {
                     descriptor: projection,
                     ..
-                } => (
-                    projection.root,
-                    self.location(projection.root, projection.path, projection.field),
-                ),
-                StructuralStorageUse::Canonical { root, path } => (
-                    root,
-                    types.canonical_descriptor_location(
-                        root,
-                        *self.graph.place_types.get(&root)?,
-                        path,
-                    ),
-                ),
-                StructuralStorageUse::ObservedField { root, path, field } => (
-                    root,
-                    types.canonical_descriptor_location_with_field(
-                        root,
-                        *self.graph.place_types.get(&root)?,
-                        path,
-                        Some(field),
-                    ),
-                ),
-                StructuralStorageUse::Type(_) => continue,
+                } => root_type.and_then(|root_type| {
+                    types.descriptor_location(root, root_type, projection.path, projection.field)
+                }),
+                StructuralStorageUse::Canonical { path, .. } => {
+                    types.canonical_descriptor_location(root, root_type?, path)
+                }
+                StructuralStorageUse::ObservedField { path, field, .. } => types
+                    .canonical_descriptor_location_with_field(root, root_type?, path, Some(field)),
+                StructuralStorageUse::Type(_) => unreachable!(),
             };
             let exposed = match operation.kind {
                 OperationKind::StorageAddress { .. } => None,
@@ -318,58 +338,45 @@ impl FlowAdapter<'_> {
             if !value_only {
                 self.local_homes.observe(root, None);
             }
-            if let Some(selected) = selected {
-                let access = access.map(|access| {
-                    (
-                        access,
-                        descriptor_storage_use_source_indexed(
-                            types,
-                            self.graph.place_types.get(&root).copied(),
-                            &operation.kind,
-                            used,
-                            |value| self.scalar_expression(value),
-                        ),
-                    )
-                });
-                step.inputs.push((Some(selected), access));
-            } else {
-                // A scalar access uses its reference to address
-                // storage; it cannot carry a descriptor out of this
-                // operation. Keep observing the root and retain the
-                // exact memory query. Unknown or descriptor-bearing
-                // selections still retain authority conservatively.
-                let primitive = access.is_some()
-                    && match used {
-                        StructuralStorageUse::Projection(projection) => {
-                            crate::primitive_operation_projection_type(
-                                types,
-                                *self.graph.place_types.get(&root)?,
-                                projection,
-                            )
-                            .is_some()
-                        }
-                        _ => false,
-                    };
-                // An indexed structural copy inventories the selected value
-                // below. The address used to read it is a distinct input.
-                if !matches!(operation.kind, OperationKind::StructuralLeafCopy { .. }) {
-                    step.may_escape |= !primitive;
+            let selected = match selected {
+                Some(selected) => selected,
+                None => {
+                    // A scalar access uses its reference to address
+                    // storage; it cannot carry a descriptor out of this
+                    // operation. Keep observing the root and retain the
+                    // exact memory query. Unknown or descriptor-bearing
+                    // selections still retain authority conservatively.
+                    let primitive = access.is_some()
+                        && match used {
+                            StructuralStorageUse::Projection(projection) => {
+                                crate::primitive_operation_projection_type(
+                                    types, root_type?, projection,
+                                )
+                                .is_some()
+                            }
+                            _ => false,
+                        };
+                    // An indexed structural copy inventories the selected value
+                    // below. The address used to read it is a distinct input.
+                    if !matches!(operation.kind, OperationKind::StructuralLeafCopy { .. }) {
+                        step.may_escape |= !primitive;
+                    }
+                    DescriptorLocation::whole(root)
                 }
-                let selected = DescriptorLocation::whole(root);
-                let access = access.map(|access| {
-                    (
-                        access,
-                        descriptor_storage_use_source_indexed(
-                            types,
-                            self.graph.place_types.get(&root).copied(),
-                            &operation.kind,
-                            used,
-                            |value| self.scalar_expression(value),
-                        ),
-                    )
-                });
-                step.inputs.push((Some(selected), access));
-            }
+            };
+            let access = access.map(|access| {
+                (
+                    access,
+                    descriptor_storage_use_source_indexed(
+                        types,
+                        root_type,
+                        &operation.kind,
+                        used,
+                        |value| self.scalar_expression(value),
+                    ),
+                )
+            });
+            step.inputs.push((Some(selected), access));
         }
         Some(())
     }
