@@ -867,8 +867,9 @@ pub(crate) fn structural_argument(
         && (prepared.parameters.iter().any(|parameter| {
             parameter.place == argument.place && parameter.access != StructuralAccess::Owned
         }) || live.block_views.contains(argument.place));
-    if !view
-        && (live.address_joins.contains(argument.place) || invocation_projection)
+    // A projection through an incoming borrow uses its occurrence's storage
+    // geometry even when the selected field is itself a typed view.
+    if (invocation_projection || !view && live.address_joins.contains(argument.place))
         && argument.access != StructuralAccess::Owned
     {
         return super::borrowed_calls::storage_argument(
