@@ -1,0 +1,590 @@
+// Pure-Omega port of lowered-program static signature formal columns,
+// boundary formal lane validation, static record instance resolution, and
+// operand-law classification (commutativity, associativity, distributivity).
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/contracts.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/mathematics.rs`
+
+public const NO_VALUE_ID: u64 = 0u64;
+
+public const FORMAL_NONE: u8 = 0u8;
+public const FORMAL_RUNTIME: u8 = 1u8;
+public const FORMAL_ERASED: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+public const LAW_NONE: u8 = 0u8;
+public const LAW_COMMUTES: u8 = 1u8;
+public const LAW_ASSOCIATES_LEFT_FIRST: u8 = 2u8;
+public const LAW_ASSOCIATES_RIGHT_FIRST: u8 = 3u8;
+public const LAW_DISTRIBUTES: u8 = 4u8;
+
+public const TERM_PI: u8 = 0u8;
+public const TERM_ID: u8 = 1u8;
+public const TERM_APPLY: u8 = 2u8;
+public const TERM_CONST: u8 = 3u8;
+public const TERM_VAR: u8 = 4u8;
+
+public data FormalShape [copy] {
+    kind: u8;
+    erased_width: u64;
+}
+
+public data BoundaryFormalRow [copy] {
+    is_record: bool;
+    expected_structural: bool;
+}
+
+public data BorrowedFormal [copy] {
+    position: u64;
+    access: u8;
+}
+
+public data StructuralFormal [copy] {
+    position: u64;
+    place_id: u64;
+    access: u8;
+}
+
+public data RecordInstanceRow [copy] {
+    declaring_trait: u32;
+    requirement: u32;
+    signature: u32;
+    arg_hash: u64;
+    machine_id: u64;
+}
+
+public data RecordInstanceSelection [copy] {
+    found: bool;
+    machine_id: u64;
+}
+
+public data TermNode [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+    c: u64;
+}
+
+public data OperandLawResult [copy] {
+    kind: u8;
+    operation: u32;
+    over: u32;
+    from_left: bool;
+    product_first: bool;
+}
+
+// 1:1 port of `FormalScalars::new`.
+public machine classify_formal_scalar(
+    scalar: bool,
+    erased: bool,
+    has_borrow: bool,
+    borrowed_width: u64
+) -> FormalShape
+    reaches none
+{
+    match erased {
+        true -> {
+            let width: u64 = match has_borrow {
+                true -> borrowed_width,
+                false ->
+                    match scalar {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+            };
+            match width > 0u64 {
+                true -> FormalShape { kind: FORMAL_ERASED, erased_width: width },
+                false -> FormalShape { kind: FORMAL_NONE, erased_width: 0u64 }
+            }
+        },
+        false ->
+            match scalar && !has_borrow {
+                true -> FormalShape { kind: FORMAL_RUNTIME, erased_width: 0u64 },
+                false -> FormalShape { kind: FORMAL_NONE, erased_width: 0u64 }
+            }
+    }
+}
+
+// 1:1 port of `formal_value_columns`: assigns runtime formal value IDs from 1,
+// reserves 1 ID for a value result when `value_result` is true, and assigns
+// erased observation IDs in source-formal order after the result.
+public machine assign_formal_value_columns(
+    shapes: @[FormalShape],
+    value_result: bool,
+    out: @mutable [u64]
+) -> bool
+    reaches none
+{
+    match shapes.length == out.length {
+        false -> false,
+        true -> {
+            let total_runtime: u64 = count_runtime(shapes, 0u64, 0u64);
+            let result_slot: u64 = match value_result {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match total_runtime <= 1000000000u64 {
+                false -> false,
+                true -> {
+                    let erased_base: u64 = total_runtime + result_slot;
+                    fill_columns(shapes, out, 0u64, 0u64, erased_base)
+                }
+            }
+        }
+    }
+
+    machine count_runtime(
+        ss: @[FormalShape],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= ss.length
+        requires acc <= idx
+        reaches none
+        terminates by ss.length - idx
+    {
+        match idx < ss.length {
+            false -> acc,
+            true ->
+                match ss[idx].kind == FORMAL_RUNTIME {
+                    true -> count_runtime(ss, idx + 1u64, acc + 1u64),
+                    false -> count_runtime(ss, idx + 1u64, acc)
+                }
+        }
+    }
+
+    machine fill_columns(
+        ss: @[FormalShape],
+        dst: @mutable [u64],
+        idx: u64,
+        next_runtime: u64,
+        next_erased: u64
+    ) -> bool
+        requires ss.length == dst.length
+        requires idx <= ss.length
+        requires next_runtime <= idx
+        reaches none
+        terminates by ss.length - idx
+    {
+        match idx < ss.length {
+            false -> true,
+            true -> {
+                let shape: FormalShape = ss[idx];
+                match shape.kind == FORMAL_RUNTIME {
+                    true -> {
+                        let id: u64 = next_runtime + 1u64;
+                        dst[idx] = id;
+                        fill_columns(ss, dst, idx + 1u64, id, next_erased)
+                    },
+                    false ->
+                        match shape.kind == FORMAL_ERASED {
+                            true ->
+                                match shape.erased_width <= 1000000000u64 && next_erased <= 1000000000u64 {
+                                    false -> false,
+                                    true -> {
+                                        dst[idx] = next_erased + 1u64;
+                                        fill_columns(ss, dst, idx + 1u64, next_runtime, next_erased + shape.erased_width)
+                                    }
+                                },
+                            false -> {
+                                dst[idx] = NO_VALUE_ID;
+                                fill_columns(ss, dst, idx + 1u64, next_runtime, next_erased)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 linear-cursor port of `StaticSignature::validate_boundary_predicates`
+// formal-lane and borrow-access agreement.
+public machine validate_boundary_formal_lanes(
+    erased_empty: bool,
+    rows: @[BoundaryFormalRow],
+    borrowed: @[BorrowedFormal],
+    structural: @[StructuralFormal]
+) -> bool
+    reaches none
+{
+    match erased_empty {
+        false -> false,
+        true -> step(rows, borrowed, structural, 0u64, 0u64, 0u64)
+    }
+
+    machine advance_borrowed(
+        bs: @[BorrowedFormal],
+        cursor: u64,
+        position: u64
+    ) -> u64
+        requires cursor <= bs.length
+        ensures result <= bs.length
+        reaches none
+        terminates by bs.length - cursor
+    {
+        match cursor < bs.length {
+            false -> cursor,
+            true ->
+                match bs[cursor].position < position {
+                    true -> advance_borrowed(bs, cursor + 1u64, position),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine step(
+        rs: @[BoundaryFormalRow],
+        bs: @[BorrowedFormal],
+        ss: @[StructuralFormal],
+        pos: u64,
+        b_cur: u64,
+        lane: u64
+    ) -> bool
+        requires pos <= rs.length
+        requires b_cur <= bs.length
+        requires lane <= ss.length
+        reaches none
+        terminates by rs.length - pos
+    {
+        match pos < rs.length {
+            false -> lane == ss.length,
+            true -> {
+                let nb: u64 = advance_borrowed(bs, b_cur, pos);
+                let has_b: bool = nb < bs.length && bs[nb].position == pos;
+                let row: BoundaryFormalRow = rs[pos];
+                let is_place: bool = has_b || row.is_record;
+                match is_place == row.expected_structural {
+                    false -> false,
+                    true ->
+                        match row.expected_structural {
+                            false -> step(rs, bs, ss, pos + 1u64, nb, lane),
+                            true ->
+                                match lane < ss.length {
+                                    false -> false,
+                                    true -> {
+                                        let formal: StructuralFormal = ss[lane];
+                                        let expected_access: u8 = match has_b {
+                                            true -> bs[nb].access,
+                                            false -> ACCESS_OWNED
+                                        };
+                                        let ok_lane: bool = formal.position == lane && formal.place_id == lane + 1u64 && formal.access == expected_access;
+                                        match ok_lane {
+                                            false -> false,
+                                            true -> step(rs, bs, ss, pos + 1u64, nb, lane + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `StaticRecordBinding::instance`: selects a unique matching
+// instance and fails closed on 0 or >1 matches.
+public machine select_unique_static_record_instance(
+    rows: @[RecordInstanceRow],
+    declaring_trait: u32,
+    requirement: u32,
+    signature: u32,
+    arg_hash: u64
+) -> RecordInstanceSelection
+    reaches none
+{
+    scan(rows, declaring_trait, requirement, signature, arg_hash, 0u64, false, 0u64)
+
+    machine scan(
+        rs: @[RecordInstanceRow],
+        dt: u32,
+        req: u32,
+        sig: u32,
+        ah: u64,
+        idx: u64,
+        found_one: bool,
+        found_machine: u64
+    ) -> RecordInstanceSelection
+        requires idx <= rs.length
+        reaches none
+        terminates by rs.length - idx
+    {
+        match idx < rs.length {
+            false ->
+                match found_one {
+                    true -> RecordInstanceSelection { found: true, machine_id: found_machine },
+                    false -> RecordInstanceSelection { found: false, machine_id: 0u64 }
+                },
+            true -> {
+                let row: RecordInstanceRow = rs[idx];
+                let hits: bool = row.declaring_trait == dt && row.requirement == req && row.signature == sig && row.arg_hash == ah;
+                match hits {
+                    false -> scan(rs, dt, req, sig, ah, idx + 1u64, found_one, found_machine),
+                    true ->
+                        match found_one {
+                            true -> RecordInstanceSelection { found: false, machine_id: 0u64 },
+                            false -> scan(rs, dt, req, sig, ah, idx + 1u64, true, row.machine_id)
+                        }
+                }
+            }
+        }
+    }
+}
+
+data AppliedPair [copy] {
+    ok: bool;
+    op: u32;
+    first: u64;
+    second: u64;
+}
+
+// Zero-allocation 1:1 port of `mathematics::operand_law` over a flat TermNode
+// slice (each node carries `kind` and child indices `a`, `b`, `c`).
+public machine classify_operand_law(
+    nodes: @[TermNode],
+    statement: u64
+) -> OperandLawResult
+    reaches none
+{
+    let none_law: OperandLawResult = OperandLawResult {
+        kind: LAW_NONE,
+        operation: 0u32,
+        over: 0u32,
+        from_left: false,
+        product_first: false
+    };
+    peel_pi(nodes, statement, 0u64, 0u64, 0u64, 0u64, nodes.length, none_law)
+
+    machine is_var(
+        ns: @[TermNode],
+        idx: u64,
+        var_index: u64
+    ) -> bool
+        reaches none
+    {
+        match idx < ns.length {
+            false -> false,
+            true -> ns[idx].kind == TERM_VAR && ns[idx].a == var_index
+        }
+    }
+
+    machine match_applied(
+        ns: @[TermNode],
+        idx: u64
+    ) -> AppliedPair
+        reaches none
+    {
+        let fail: AppliedPair = AppliedPair { ok: false, op: 0u32, first: 0u64, second: 0u64 };
+        match idx < ns.length && ns[idx].kind == TERM_APPLY {
+            false -> fail,
+            true -> {
+                let fn1: u64 = ns[idx].a;
+                let second: u64 = ns[idx].b;
+                match fn1 < ns.length && ns[fn1].kind == TERM_APPLY {
+                    false -> fail,
+                    true -> {
+                        let head: u64 = ns[fn1].a;
+                        let first: u64 = ns[fn1].b;
+                        match head < ns.length && ns[head].kind == TERM_CONST && ns[head].a <= 4294967295u64 {
+                            false -> fail,
+                            true -> AppliedPair {
+                                    ok: true,
+                                    op: ns[head].a as u32,
+                                    first: first,
+                                    second: second
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine over_formals(
+        ns: @[TermNode],
+        idx: u64,
+        op: u32,
+        f1: u64,
+        f2: u64
+    ) -> bool
+        reaches none
+    {
+        let ap: AppliedPair = match_applied(ns, idx);
+        ap.ok && ap.op == op && is_var(ns, ap.first, f1) && is_var(ns, ap.second, f2)
+    }
+
+    machine check_dist(
+        ns: @[TermNode],
+        product: u64,
+        sum: u64,
+        product_first: bool,
+        none_res: OperandLawResult
+    ) -> OperandLawResult
+        reaches none
+    {
+        let p: AppliedPair = match_applied(ns, product);
+        let s: AppliedPair = match_applied(ns, sum);
+        match p.ok && s.ok && p.op != s.op {
+            false -> none_res,
+            true ->
+                match is_var(ns, p.first, 2u64) && over_formals(ns, p.second, s.op, 1u64, 0u64) && over_formals(ns, s.first, p.op, 2u64, 1u64)
+                        && over_formals(ns, s.second, p.op, 2u64, 0u64) {
+                    true -> OperandLawResult {
+                            kind: LAW_DISTRIBUTES,
+                            operation: p.op,
+                            over: s.op,
+                            from_left: true,
+                            product_first: product_first
+                        },
+                    false ->
+                        match over_formals(ns, p.first, s.op, 2u64, 1u64) && is_var(ns, p.second, 0u64) && over_formals(ns, s.first, p.op, 2u64, 0u64)
+                                && over_formals(ns, s.second, p.op, 1u64, 0u64) {
+                            true -> OperandLawResult {
+                                    kind: LAW_DISTRIBUTES,
+                                    operation: p.op,
+                                    over: s.op,
+                                    from_left: false,
+                                    product_first: product_first
+                                },
+                            false -> none_res
+                        }
+                }
+        }
+    }
+
+    machine classify_body(
+        ns: @[TermNode],
+        body: u64,
+        count: u64,
+        d0: u64,
+        d1: u64,
+        d2: u64,
+        none_res: OperandLawResult
+    ) -> OperandLawResult
+        reaches none
+    {
+        match count >= 2u64 && count <= 3u64 && body < ns.length && ns[body].kind == TERM_ID {
+            false -> none_res,
+            true -> {
+                let ty: u64 = ns[body].a;
+                let left: u64 = ns[body].b;
+                let right: u64 = ns[body].c;
+                let domains_ok: bool = d0 == ty && d1 == ty && (count == 2u64 || d2 == ty);
+                match domains_ok {
+                    false -> none_res,
+                    true ->
+                        match count == 2u64 {
+                            true -> {
+                                let lp: AppliedPair = match_applied(ns, left);
+                                match lp.ok && is_var(ns, lp.first, 1u64) && is_var(ns, lp.second, 0u64) && over_formals(ns, right, lp.op, 0u64, 1u64) {
+                                    true -> OperandLawResult {
+                                            kind: LAW_COMMUTES,
+                                            operation: lp.op,
+                                            over: 0u32,
+                                            from_left: false,
+                                            product_first: false
+                                        },
+                                    false -> none_res
+                                }
+                            },
+                            false -> {
+                                let d_lr: OperandLawResult = check_dist(ns, left, right, true, none_res);
+                                match d_lr.kind != LAW_NONE {
+                                    true -> d_lr,
+                                    false -> {
+                                        let d_rl: OperandLawResult = check_dist(ns, right, left, false, none_res);
+                                        match d_rl.kind != LAW_NONE {
+                                            true -> d_rl,
+                                            false -> {
+                                                let lp: AppliedPair = match_applied(ns, left);
+                                                match lp.ok {
+                                                    false -> none_res,
+                                                    true -> {
+                                                        let op: u32 = lp.op;
+                                                        let l_left: bool = is_var(ns, lp.second, 0u64) && over_formals(ns, lp.first, op, 2u64, 1u64);
+                                                        let l_right: bool = is_var(ns, lp.first, 2u64) && over_formals(ns, lp.second, op, 1u64, 0u64);
+                                                        let rp: AppliedPair = match_applied(ns, right);
+                                                        match rp.ok && rp.op == op {
+                                                            false -> none_res,
+                                                            true -> {
+                                                                let r_right: bool = is_var(ns, rp.first, 2u64) && over_formals(ns, rp.second, op, 1u64, 0u64);
+                                                                let r_left: bool = is_var(ns, rp.second, 0u64) && over_formals(ns, rp.first, op, 2u64, 1u64);
+                                                                match l_left && r_right {
+                                                                    true ->
+                                                                        OperandLawResult {
+                                                                            kind: LAW_ASSOCIATES_LEFT_FIRST,
+                                                                            operation: op,
+                                                                            over: 0u32,
+                                                                            from_left: false,
+                                                                            product_first: false
+                                                                        },
+                                                                    false ->
+                                                                        match l_right && r_left {
+                                                                            true ->
+                                                                                OperandLawResult {
+                                                                                    kind: LAW_ASSOCIATES_RIGHT_FIRST,
+                                                                                    operation: op,
+                                                                                    over: 0u32,
+                                                                                    from_left: false,
+                                                                                    product_first: false
+                                                                                },
+                                                                            false -> none_res
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine peel_pi(
+        ns: @[TermNode],
+        cur: u64,
+        count: u64,
+        d0: u64,
+        d1: u64,
+        d2: u64,
+        fuel: u64,
+        none_res: OperandLawResult
+    ) -> OperandLawResult
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 || cur >= ns.length {
+            true -> none_res,
+            false ->
+                match ns[cur].kind == TERM_PI {
+                    false -> classify_body(ns, cur, count, d0, d1, d2, none_res),
+                    true ->
+                        match count == 3u64 {
+                            true -> none_res,
+                            false -> {
+                                let dom: u64 = ns[cur].a;
+                                let cod: u64 = ns[cur].b;
+                                match count == 0u64 {
+                                    true -> peel_pi(ns, cod, 1u64, dom, d1, d2, fuel - 1u64, none_res),
+                                    false ->
+                                        match count == 1u64 {
+                                            true -> peel_pi(ns, cod, 2u64, d0, dom, d2, fuel - 1u64, none_res),
+                                            false -> peel_pi(ns, cod, 3u64, d0, d1, dom, fuel - 1u64, none_res)
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}

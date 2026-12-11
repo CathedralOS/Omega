@@ -227,49 +227,101 @@ impl StaticSignature {
         if self.requires.is_empty() && self.ensures.is_empty() {
             return Ok(());
         }
-        let same_formals = self.erased.is_empty()
-            && boundary.has_valid_parameter_order()
-            && self.parameters.len() == boundary.parameter_order.len()
-            && boundary
-                .parameter_order
-                .iter()
-                .enumerate()
-                .all(|(position, kind)| {
-                    self.is_place(position) == (*kind == BoundaryParameterKind::Structural)
-                })
-            && boundary
-                .parameter_positions(BoundaryParameterKind::Structural)
-                .zip(&boundary.structural_parameters)
-                .enumerate()
-                .all(|(lane, (position, formal))| {
-                    let access = match self.borrowed(position).map(|formal| formal.access) {
-                        None => StructuralAccess::Owned,
-                        Some(ReferenceAccess::Shared) => StructuralAccess::SharedBorrow,
-                        Some(ReferenceAccess::Mutable) => StructuralAccess::MutableBorrow,
-                        Some(ReferenceAccess::WriteOnly) => StructuralAccess::WriteOnlyBorrow,
-                    };
-                    formal.position as usize == lane
-                        && formal.place.get() == u64::from(formal.position) + 1
-                        && formal.access == access
-                });
-        if !same_formals {
+        if !self.erased.is_empty()
+            || !boundary.has_valid_parameter_order()
+            || self.parameters.len() != boundary.parameter_order.len()
+        {
+            return Err("the predicate's original parameter positions and borrow modes");
+        }
+        let mut borrowed_cursor = 0usize;
+        let mut structural_lane = 0usize;
+        for (position, &kind) in boundary.parameter_order.iter().enumerate() {
+            while borrowed_cursor < self.borrowed.len()
+                && self.borrowed[borrowed_cursor].position < position
+            {
+                borrowed_cursor += 1;
+            }
+            let borrowed = self
+                .borrowed
+                .get(borrowed_cursor)
+                .filter(|formal| formal.position == position);
+            let is_place = borrowed.is_some()
+                || matches!(self.parameters[position], StaticValueType::Record(_));
+            let expected_structural = kind == BoundaryParameterKind::Structural;
+            if is_place != expected_structural {
+                return Err("the predicate's original parameter positions and borrow modes");
+            }
+            if expected_structural {
+                let Some(formal) = boundary.structural_parameters.get(structural_lane) else {
+                    return Err("the predicate's original parameter positions and borrow modes");
+                };
+                let access = match borrowed.map(|formal| formal.access) {
+                    None => StructuralAccess::Owned,
+                    Some(ReferenceAccess::Shared) => StructuralAccess::SharedBorrow,
+                    Some(ReferenceAccess::Mutable) => StructuralAccess::MutableBorrow,
+                    Some(ReferenceAccess::WriteOnly) => StructuralAccess::WriteOnlyBorrow,
+                };
+                if formal.position as usize != structural_lane
+                    || formal.place.get() != u64::from(formal.position) + 1
+                    || formal.access != access
+                {
+                    return Err("the predicate's original parameter positions and borrow modes");
+                }
+                structural_lane += 1;
+            }
+        }
+        if structural_lane != boundary.structural_parameters.len() {
             return Err("the predicate's original parameter positions and borrow modes");
         }
         Ok(())
     }
 
     pub fn formal_values(&self) -> Vec<Option<ValueId>> {
-        formal_value_columns(
-            self.parameters.iter().enumerate().map(|(position, value)| {
-                let borrowed = self.borrowed(position);
-                FormalScalars::new(
-                    value.is_value(),
-                    self.is_erased(position),
-                    borrowed.map(|formal| formal.proof_scalars.len()),
-                )
-            }),
-            self.result.is_some_and(StaticValueType::is_value),
-        )
+        if self.parameters.is_empty() {
+            return Vec::new();
+        }
+        let mut output = Vec::with_capacity(self.parameters.len());
+        let mut next_relevant = 0u64;
+        let mut next_erased_offset = 0u64;
+        let mut erased_slots = Vec::new();
+        let mut erased_cursor = 0usize;
+        let mut borrowed_cursor = 0usize;
+        for (position, value) in self.parameters.iter().enumerate() {
+            while erased_cursor < self.erased.len() && self.erased[erased_cursor] < position {
+                erased_cursor += 1;
+            }
+            let is_erased = self.erased.get(erased_cursor) == Some(&position);
+            while borrowed_cursor < self.borrowed.len()
+                && self.borrowed[borrowed_cursor].position < position
+            {
+                borrowed_cursor += 1;
+            }
+            let borrowed_width = self
+                .borrowed
+                .get(borrowed_cursor)
+                .filter(|formal| formal.position == position)
+                .map(|formal| formal.proof_scalars.len());
+            match FormalScalars::new(value.is_value(), is_erased, borrowed_width) {
+                FormalScalars::None => output.push(None),
+                FormalScalars::Runtime => {
+                    next_relevant += 1;
+                    output.push(ValueId::new(next_relevant));
+                }
+                FormalScalars::Erased(width) => {
+                    erased_slots.push((output.len(), next_erased_offset));
+                    next_erased_offset += width.get() as u64;
+                    output.push(None);
+                }
+            }
+        }
+        if !erased_slots.is_empty() {
+            let value_result = self.result.is_some_and(StaticValueType::is_value);
+            let erased_base = next_relevant + u64::from(value_result);
+            for (slot, offset) in erased_slots {
+                output[slot] = ValueId::new(erased_base + offset + 1);
+            }
+        }
+        output
     }
 }
 
@@ -392,6 +444,9 @@ pub fn scoped_requirement_addresses<'a>(
     machines: &[terminal_psi::TerminalMachine],
     schemas: &'a [StaticSchemaQuestion],
 ) -> IdTable<MachineId, &'a [usize]> {
+    if machines.is_empty() || schemas.is_empty() {
+        return IdTable::default();
+    }
     let instances = schemas
         .iter()
         .flat_map(|schema| &schema.requirements)
@@ -411,7 +466,12 @@ fn indexed_addresses<'a>(
     instances: impl Iterator<Item = (MachineId, &'a [usize])>,
 ) -> IdTable<MachineId, &'a [usize]> {
     let mut rows: Vec<_> = instances.collect();
-    rows.sort_unstable_by_key(|(machine, _)| *machine);
+    if rows.is_empty() {
+        return IdTable::default();
+    }
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|(machine, _)| *machine);
+    }
     // Repeated ownership, even by an empty or identical instance, cannot
     // establish that an invocation's address ends at this call.
     let unique = rows
