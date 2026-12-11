@@ -2851,7 +2851,15 @@ fn insert_module_late_vzeroupper(
         may_dirty_ymm[i] = func
             .virtual_registers
             .iter()
-            .any(|vr| vr.class == vec256_class);
+            .any(|vr| vr.class == vec256_class)
+            || func.instructions().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::ZeroBytes
+                        | SelectedInstructionKind::CopyBytes
+                        | SelectedInstructionKind::StreamingCopy
+                )
+            });
         for block in &func.blocks {
             for inst in &block.instructions {
                 if let Some(m) = direct_call_target(&inst.kind)

@@ -1334,23 +1334,33 @@ pub fn x86_64_register_constraint_catalog(
         crate::X86_64_STREAMING_COPY,
         super::operand_lane(5, 3),
     );
-    for name in ["xmm0", "xmm1"] {
+    for name in ["ymm0", "xmm1"] {
         streaming_copy
             .clobbers
             .extend(view(name).units.iter().copied());
     }
     streaming_copy.clobbers = sorted_units(streaming_copy.clobbers);
     constraints.push(streaming_copy);
-    constraints.push(condition_clobbering_row(
+    let mut copy_bytes = condition_clobbering_row(
         RegisterConstraintId(0),
         X86_64_COPY_BYTES,
         super::operand_lane(5, 3),
-    ));
-    constraints.push(condition_clobbering_row(
+    );
+    copy_bytes
+        .clobbers
+        .extend(view("ymm0").units.iter().copied());
+    copy_bytes.clobbers = sorted_units(copy_bytes.clobbers);
+    constraints.push(copy_bytes);
+    let mut zero_bytes = condition_clobbering_row(
         RegisterConstraintId(0),
         X86_64_ZERO_BYTES,
         super::operand_lane(3, 2),
-    ));
+    );
+    zero_bytes
+        .clobbers
+        .extend(view("ymm0").units.iter().copied());
+    zero_bytes.clobbers = sorted_units(zero_bytes.clobbers);
+    constraints.push(zero_bytes);
     for (key, input_count) in [
         (X86_64_LOAD_ENCODED_SCALAR, 2),
         (X86_64_STORE_ENCODED_SCALAR, 3),

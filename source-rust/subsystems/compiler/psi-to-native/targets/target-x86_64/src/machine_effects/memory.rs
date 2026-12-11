@@ -837,9 +837,9 @@ pub(super) fn declaration(
                 count_operand: 2,
             },
             if semantic == Semantic::StreamingCopy {
-                crate::encoder_resolved(120, Some(160))
+                crate::encoder_resolved(154, Some(200))
             } else {
-                Size::ExactBytes(60)
+                Size::ExactBytes(94)
             },
         ),
         Semantic::ZeroBytes => (
@@ -851,7 +851,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            Size::ExactBytes(54),
+            Size::ExactBytes(85),
         ),
         Semantic::LoadEncodedScalar => (
             MachineMemoryEffect::ReadEncodedScalarV1,

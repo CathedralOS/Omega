@@ -1,15 +1,24 @@
 use super::*;
 
-fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 60] {
+fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
+    let x_inv = u8::from((index >> 3) == 0);
+    let b_inv = u8::from((base >> 3) == 0);
+    [0xc4, 0x81 | (x_inv << 6) | (b_inv << 5), 0x7e]
+}
+
+fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] {
     let src_sib = ((cursor & 7) << 3) | (src & 7);
     let dst_sib = ((cursor & 7) << 3) | (dst & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
-    // 8-byte QWORD loop followed by 1-byte tail; preserves src, dst, and count.
+    let src_vex = vex3_ymm0_sib(cursor, src);
+    let dst_vex = vex3_ymm0_sib(cursor, dst);
+    // 32-byte AVX vector loop followed by 8-byte QWORD loop and 1-byte tail;
+    // preserves src, dst, and count; clobbers condition_flags and ymm0.
     [
-        // mov cursor32, 8 (6B, offsets 0..6)
+        // mov cursor32, 32 (6B, offsets 0..6)
         rex(false, 0, 0, cursor),
         0xb8 | (cursor & 7),
-        8,
+        32,
         0,
         0,
         0,
@@ -17,70 +26,113 @@ fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 60] {
         cmp_cc[0],
         cmp_cc[1],
         cmp_cc[2],
-        // ja word_done (+21 -> 32) (2B, offsets 9..11)
+        // ja vec_done (+25 -> 36) (2B, offsets 9..11)
+        0x77,
+        25,
+        // vec_loop (11): vmovdqu ymm0, YMMWORD PTR [src + cursor - 32] (7B, offsets 11..18)
+        src_vex[0],
+        src_vex[1],
+        src_vex[2],
+        0x6f,
+        modrm(1, 0, 4),
+        src_sib,
+        (-32i8) as u8,
+        // vmovdqu YMMWORD PTR [dst + cursor - 32], ymm0 (7B, offsets 18..25)
+        dst_vex[0],
+        dst_vex[1],
+        dst_vex[2],
+        0x7f,
+        modrm(1, 0, 4),
+        dst_sib,
+        (-32i8) as u8,
+        // add cursor, 32 (4B, offsets 25..29)
+        rex64(0, 0, cursor),
+        0x83,
+        modrm(3, 0, cursor),
+        32,
+        // jc vec_done (+5 -> 36) (2B, offsets 29..31)
+        0x72,
+        5,
+        // cmp cursor, count (3B, offsets 31..34)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // jbe vec_loop (-25 -> 11) (2B, offsets 34..36)
+        0x76,
+        (-25i8) as u8,
+        // vec_done (36): sub cursor, 24 (4B, offsets 36..40)
+        rex64(0, 0, cursor),
+        0x83,
+        modrm(3, 5, cursor),
+        24,
+        // cmp cursor, count (3B, offsets 40..43)
+        cmp_cc[0],
+        cmp_cc[1],
+        cmp_cc[2],
+        // ja word_done (+21 -> 66) (2B, offsets 43..45)
         0x77,
         21,
-        // word_loop (11): mov tmp, QWORD PTR [src + cursor - 8] (5B, offsets 11..16)
+        // word_loop (45): mov tmp, QWORD PTR [src + cursor - 8] (5B, offsets 45..50)
         rex64(tmp, cursor, src),
         0x8b,
         modrm(1, tmp, 4),
         src_sib,
         (-8i8) as u8,
-        // mov QWORD PTR [dst + cursor - 8], tmp (5B, offsets 16..21)
+        // mov QWORD PTR [dst + cursor - 8], tmp (5B, offsets 50..55)
         rex64(tmp, cursor, dst),
         0x89,
         modrm(1, tmp, 4),
         dst_sib,
         (-8i8) as u8,
-        // add cursor, 8 (4B, offsets 21..25)
+        // add cursor, 8 (4B, offsets 55..59)
         rex64(0, 0, cursor),
         0x83,
         modrm(3, 0, cursor),
         8,
-        // jc word_done (+5 -> 32) (2B, offsets 25..27)
+        // jc word_done (+5 -> 66) (2B, offsets 59..61)
         0x72,
         5,
-        // cmp cursor, count (3B, offsets 27..30)
+        // cmp cursor, count (3B, offsets 61..64)
         cmp_cc[0],
         cmp_cc[1],
         cmp_cc[2],
-        // jbe word_loop (-21 -> 11) (2B, offsets 30..32)
+        // jbe word_loop (-21 -> 45) (2B, offsets 64..66)
         0x76,
         (-21i8) as u8,
-        // word_done (32): sub cursor, 8 (4B, offsets 32..36)
+        // word_done (66): sub cursor, 8 (4B, offsets 66..70)
         rex64(0, 0, cursor),
         0x83,
         modrm(3, 5, cursor),
         8,
-        // cmp cursor, count (3B, offsets 36..39)
+        // cmp cursor, count (3B, offsets 70..73)
         cmp_cc[0],
         cmp_cc[1],
         cmp_cc[2],
-        // jae done (+19 -> 60) (2B, offsets 39..41)
+        // jae done (+19 -> 94) (2B, offsets 73..75)
         0x73,
         19,
-        // byte_loop (41): movzx tmp, BYTE PTR [src + cursor + 0] (6B, offsets 41..47)
+        // byte_loop (75): movzx tmp, BYTE PTR [src + cursor + 0] (6B, offsets 75..81)
         rex64(tmp, cursor, src),
         0x0f,
         0xb6,
         modrm(1, tmp, 4),
         src_sib,
         0,
-        // mov BYTE PTR [dst + cursor + 0], tmp_b (5B, offsets 47..52)
+        // mov BYTE PTR [dst + cursor + 0], tmp_b (5B, offsets 81..86)
         rex(false, tmp, cursor, dst),
         0x88,
         modrm(1, tmp, 4),
         dst_sib,
         0,
-        // inc cursor (3B, offsets 52..55)
+        // inc cursor (3B, offsets 86..89)
         rex64(0, 0, cursor),
         0xff,
         modrm(3, 0, cursor),
-        // cmp cursor, count (3B, offsets 55..58)
+        // cmp cursor, count (3B, offsets 89..92)
         cmp_cc[0],
         cmp_cc[1],
         cmp_cc[2],
-        // jb byte_loop (-19 -> 41) (2B, offsets 58..60)
+        // jb byte_loop (-19 -> 75) (2B, offsets 92..94)
         0x72,
         (-19i8) as u8,
     ]
@@ -187,24 +239,28 @@ fn finish(
             count_operand: 2,
         },
     )?;
-    if streaming {
-        for name in ["xmm0", "xmm1"] {
-            let view = physical
-                .model()
-                .view_named(name)
-                .ok_or(Error::NonCanonicalPhysicalModel)?;
-            encoded
-                .footprint
-                .encoded
-                .implicit_unit_clobbers
-                .extend(&view.units);
-        }
+    let clobber_names: &[&str] = if streaming {
+        &["ymm0", "xmm1"]
+    } else {
+        &["ymm0"]
+    };
+    for name in clobber_names {
+        let view = physical
+            .model()
+            .view_named(name)
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
         encoded
             .footprint
             .encoded
             .implicit_unit_clobbers
-            .sort_unstable();
+            .extend(&view.units);
     }
+    encoded
+        .footprint
+        .encoded
+        .implicit_unit_clobbers
+        .sort_unstable();
+    encoded.footprint.encoded.implicit_unit_clobbers.dedup();
     Ok(encoded)
 }
 
