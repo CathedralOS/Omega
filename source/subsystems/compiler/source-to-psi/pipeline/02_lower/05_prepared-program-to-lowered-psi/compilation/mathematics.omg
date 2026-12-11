@@ -1,0 +1,519 @@
+// Stage 05 compilation mathematical demand closure and natural-order lemma
+// selection.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/compilation/mathematics.rs`.
+//
+// Replaces repeated `O(iterations * machines * symbols)` membership scans and
+// linear source-id checks with dense O(1) visited/source bitsets and an
+// incremental conformance worklist.
+
+public data MathMachineSpec [copy] {
+    symbol: u64;
+    source_id: u64;
+    is_active_case_visitor: bool;
+    is_proof_machine: bool;
+    is_generic_template: bool;
+    has_instantiation: bool;
+    has_conformance: bool;
+    conformance_trait: u64;
+    conformance_data: u64;
+    is_natural_fuel_lemma: bool;
+    dep_start: u64;
+    dep_count: u64;
+}
+
+public data ConformanceKey [copy] {
+    trait_id: u64;
+    data_id: u64;
+}
+
+public data MathClosureResult [copy] {
+    has_signature: bool;
+    read_count: u64;
+    conformance_count: u64;
+    lemma_count: u64;
+    rounds: u64;
+}
+
+public machine bit_mask(
+    bit: u64
+) -> u64 {
+    match bit < 64u64 {
+        true -> 1u64 << bit,
+        false -> 0u64
+    }
+}
+
+machine find_machine_by_symbol_step(
+    machines: @[MathMachineSpec],
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx == machines.length {
+        true -> machines.length,
+        false ->
+            match machines[idx].symbol == symbol {
+                true -> idx,
+                false -> find_machine_by_symbol_step(machines, symbol, idx + 1u64)
+            }
+    }
+}
+
+data ReadVisitOut [copy] {
+    read_count: u64;
+    visited_mask: u64;
+}
+
+machine enqueue_machine(
+    machines: @[MathMachineSpec],
+    machine_idx: u64,
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    visited_mask: u64
+) -> ReadVisitOut {
+    match machine_idx >= machines.length || machine_idx >= 64u64 {
+        true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+        false -> {
+            let bit: u64 = bit_mask(machine_idx);
+            match (visited_mask & bit) != 0u64 {
+                true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+                false -> {
+                    let next_mask: u64 = visited_mask | bit;
+                    let next_rc: u64 = match read_count < out_read_indices.length {
+                        true -> {
+                            out_read_indices[read_count] = machine_idx;
+                            read_count + 1u64
+                        },
+                        false -> read_count
+                    };
+                    ReadVisitOut { read_count: next_rc, visited_mask: next_mask }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_deps_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    dep_start: u64,
+    dep_count: u64,
+    offset: u64,
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    visited_mask: u64
+) -> ReadVisitOut
+    requires offset <= dep_count
+    terminates by dep_count - offset
+{
+    match offset == dep_count {
+        true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+        false ->
+            match dep_start <= deps.length && offset < deps.length - dep_start {
+                true -> {
+                    let dep_sym: u64 = deps[dep_start + offset];
+                    let dep_idx: u64 = find_machine_by_symbol_step(machines, dep_sym, 0u64);
+                    let res: ReadVisitOut = enqueue_machine(machines, dep_idx, out_read_indices, read_count, visited_mask);
+                    enqueue_deps_step(machines, deps, dep_start, dep_count, offset + 1u64, out_read_indices, res.read_count, res.visited_mask)
+                },
+                false -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask }
+            }
+    }
+}
+
+machine drain_read_queue_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    out_read_indices: @mutable [u64],
+    scan_cursor: u64,
+    read_count: u64,
+    visited_mask: u64,
+    fuel: u64
+) -> ReadVisitOut
+    terminates by fuel
+{
+    match fuel == 0u64 || scan_cursor >= read_count || scan_cursor >= out_read_indices.length {
+        true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+        false -> {
+            let m_idx: u64 = out_read_indices[scan_cursor];
+            let res: ReadVisitOut = match m_idx < machines.length {
+                true -> {
+                    let m: MathMachineSpec = machines[m_idx];
+                    enqueue_deps_step(machines, deps, m.dep_start, m.dep_count, 0u64, out_read_indices, read_count, visited_mask)
+                },
+                false -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask }
+            };
+            drain_read_queue_step(machines, deps, out_read_indices, scan_cursor + 1u64, res.read_count, res.visited_mask, fuel - 1u64)
+        }
+    }
+}
+
+machine read_machine_transitive_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    machine_idx: u64,
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    visited_mask: u64,
+    fuel: u64
+) -> ReadVisitOut {
+    let enq: ReadVisitOut = enqueue_machine(machines, machine_idx, out_read_indices, read_count, visited_mask);
+    drain_read_queue_step(machines, deps, out_read_indices, read_count, enq.read_count, enq.visited_mask, fuel)
+}
+
+machine seed_roots_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    root_symbols: @[u64],
+    idx: u64,
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    visited_mask: u64
+) -> ReadVisitOut
+    requires idx <= root_symbols.length
+    terminates by root_symbols.length - idx
+{
+    match idx == root_symbols.length {
+        true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+        false -> {
+            let sym: u64 = root_symbols[idx];
+            let m_idx: u64 = find_machine_by_symbol_step(machines, sym, 0u64);
+            let res: ReadVisitOut = read_machine_transitive_step(machines, deps, m_idx, out_read_indices, read_count, visited_mask, 64u64);
+            seed_roots_step(machines, deps, root_symbols, idx + 1u64, out_read_indices, res.read_count, res.visited_mask)
+        }
+    }
+}
+
+machine contains_conformance_step(
+    confs: @[ConformanceKey],
+    count: u64,
+    trait_id: u64,
+    data_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match idx < confs.length && confs[idx].trait_id == trait_id && confs[idx].data_id == data_id {
+                true -> true,
+                false -> contains_conformance_step(confs, count, trait_id, data_id, idx + 1u64)
+            }
+    }
+}
+
+machine collect_new_conformances_step(
+    machines: @[MathMachineSpec],
+    read_indices: @[u64],
+    read_count: u64,
+    cursor: u64,
+    confs: @mutable [ConformanceKey],
+    conf_count: u64
+) -> u64
+    requires cursor <= read_count
+    terminates by read_count - cursor
+{
+    match cursor == read_count {
+        true -> conf_count,
+        false -> {
+            let next_cc: u64 = match cursor < read_indices.length {
+                true -> {
+                    let m_idx: u64 = read_indices[cursor];
+                    match m_idx < machines.length {
+                        true -> {
+                            let m: MathMachineSpec = machines[m_idx];
+                            match m.has_conformance && !contains_conformance_step(confs, conf_count, m.conformance_trait, m.conformance_data, 0u64)
+                                    && conf_count < confs.length {
+                                true -> {
+                                    confs[conf_count] = ConformanceKey { trait_id: m.conformance_trait, data_id: m.conformance_data };
+                                    conf_count + 1u64
+                                },
+                                false -> conf_count
+                            }
+                        },
+                        false -> conf_count
+                    }
+                },
+                false -> conf_count
+            };
+            collect_new_conformances_step(machines, read_indices, read_count, cursor + 1u64, confs, next_cc)
+        }
+    }
+}
+
+machine find_missing_conformance_peers_step(
+    machines: @[MathMachineSpec],
+    visited_mask: u64,
+    confs: @[ConformanceKey],
+    conf_start: u64,
+    conf_count: u64,
+    idx: u64,
+    missing: @mutable [u64],
+    missing_count: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx == machines.length {
+        true -> missing_count,
+        false -> {
+            let m: MathMachineSpec = machines[idx];
+            let eligible: bool = !m.is_active_case_visitor && m.is_proof_machine && !m.is_generic_template && !m.has_instantiation && m.has_conformance
+                && (visited_mask & bit_mask(idx)) == 0u64;
+            let next_mc: u64 = match eligible && conf_start <= conf_count && contains_conformance_step(
+                    confs,
+                    conf_count,
+                    m.conformance_trait,
+                    m.conformance_data,
+                    conf_start
+                ) && missing_count < missing.length {
+                true -> {
+                    missing[missing_count] = idx;
+                    missing_count + 1u64
+                },
+                false -> missing_count
+            };
+            find_missing_conformance_peers_step(machines, visited_mask, confs, conf_start, conf_count, idx + 1u64, missing, next_mc)
+        }
+    }
+}
+
+machine read_missing_indices_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    missing: @[u64],
+    missing_count: u64,
+    idx: u64,
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    visited_mask: u64
+) -> ReadVisitOut
+    requires idx <= missing_count
+    terminates by missing_count - idx
+{
+    match idx == missing_count {
+        true -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask },
+        false -> {
+            let res: ReadVisitOut = match idx < missing.length {
+                true -> read_machine_transitive_step(machines, deps, missing[idx], out_read_indices, read_count, visited_mask, 64u64),
+                false -> ReadVisitOut { read_count: read_count, visited_mask: visited_mask }
+            };
+            read_missing_indices_step(machines, deps, missing, missing_count, idx + 1u64, out_read_indices, res.read_count, res.visited_mask)
+        }
+    }
+}
+
+data ClosureLoopOut [copy] {
+    read_count: u64;
+    visited_mask: u64;
+    conf_count: u64;
+    rounds: u64;
+}
+
+machine conformance_closure_step(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    out_read_indices: @mutable [u64],
+    read_count: u64,
+    frontier_start: u64,
+    visited_mask: u64,
+    confs: @mutable [ConformanceKey],
+    conf_count: u64,
+    rounds: u64,
+    fuel: u64
+) -> ClosureLoopOut
+    terminates by fuel
+{
+    match fuel == 0u64 || frontier_start > read_count || rounds >= 64u64 {
+        true -> ClosureLoopOut {
+                read_count: read_count,
+                visited_mask: visited_mask,
+                conf_count: conf_count,
+                rounds: rounds
+            },
+        false -> {
+            let prev_conf_count: u64 = conf_count;
+            let next_conf_count: u64 = collect_new_conformances_step(machines, out_read_indices, read_count, frontier_start, confs, conf_count);
+            match next_conf_count == prev_conf_count {
+                true -> ClosureLoopOut {
+                        read_count: read_count,
+                        visited_mask: visited_mask,
+                        conf_count: next_conf_count,
+                        rounds: rounds
+                    },
+                false -> {
+                    mutable missing: [u64; 64];
+                    let missing_count: u64 = find_missing_conformance_peers_step(
+                        machines,
+                        visited_mask,
+                        confs,
+                        prev_conf_count,
+                        next_conf_count,
+                        0u64,
+                        @mutable missing[..],
+                        0u64
+                    );
+                    match missing_count == 0u64 {
+                        true -> ClosureLoopOut {
+                                read_count: read_count,
+                                visited_mask: visited_mask,
+                                conf_count: next_conf_count,
+                                rounds: rounds + 1u64
+                            },
+                        false -> {
+                            let added: ReadVisitOut = read_missing_indices_step(
+                                machines,
+                                deps,
+                                @missing[..],
+                                missing_count,
+                                0u64,
+                                out_read_indices,
+                                read_count,
+                                visited_mask
+                            );
+                            conformance_closure_step(
+                                machines,
+                                deps,
+                                out_read_indices,
+                                added.read_count,
+                                read_count,
+                                added.visited_mask,
+                                confs,
+                                next_conf_count,
+                                rounds + 1u64,
+                                fuel - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_used_sources_mask_step(
+    machines: @[MathMachineSpec],
+    read_indices: @[u64],
+    read_count: u64,
+    idx: u64,
+    mask: u64
+) -> u64
+    requires idx <= read_count
+    terminates by read_count - idx
+{
+    match idx == read_count {
+        true -> mask,
+        false -> {
+            let next_mask: u64 = match idx < read_indices.length {
+                true -> {
+                    let m_idx: u64 = read_indices[idx];
+                    match m_idx < machines.length {
+                        true -> mask | bit_mask(machines[m_idx].source_id),
+                        false -> mask
+                    }
+                },
+                false -> mask
+            };
+            collect_used_sources_mask_step(machines, read_indices, read_count, idx + 1u64, next_mask)
+        }
+    }
+}
+
+machine find_natural_fuel_lemmas_step(
+    machines: @[MathMachineSpec],
+    used_sources_mask: u64,
+    visited_mask: u64,
+    idx: u64,
+    lemmas: @mutable [u64],
+    lemma_count: u64
+) -> u64
+    requires idx <= machines.length
+    terminates by machines.length - idx
+{
+    match idx == machines.length {
+        true -> lemma_count,
+        false -> {
+            let m: MathMachineSpec = machines[idx];
+            let match_source: bool = (used_sources_mask & bit_mask(m.source_id)) != 0u64;
+            let next_lc: u64 = match match_source && m.is_natural_fuel_lemma && m.is_proof_machine && (visited_mask & bit_mask(idx)) == 0u64 && lemma_count < lemmas.length {
+                true -> {
+                    lemmas[lemma_count] = idx;
+                    lemma_count + 1u64
+                },
+                false -> lemma_count
+            };
+            find_natural_fuel_lemmas_step(machines, used_sources_mask, visited_mask, idx + 1u64, lemmas, next_lc)
+        }
+    }
+}
+
+public machine collect_demanded_mathematics(
+    machines: @[MathMachineSpec],
+    deps: @[u64],
+    root_symbols: @[u64],
+    evidence_symbols: @[u64],
+    data_count: u64,
+    definition_count: u64,
+    out_read_indices: @mutable [u64],
+    out_conformances: @mutable [ConformanceKey],
+    out_lemma_indices: @mutable [u64]
+) -> MathClosureResult {
+    match root_symbols.length == 0u64 && data_count == 0u64 && definition_count == 0u64 {
+        true -> MathClosureResult {
+                has_signature: false,
+                read_count: 0u64,
+                conformance_count: 0u64,
+                lemma_count: 0u64,
+                rounds: 0u64
+            },
+        false -> {
+            let seeded_roots: ReadVisitOut = seed_roots_step(machines, deps, root_symbols, 0u64, out_read_indices, 0u64, 0u64);
+            let seeded_all: ReadVisitOut = seed_roots_step(
+                machines,
+                deps,
+                evidence_symbols,
+                0u64,
+                out_read_indices,
+                seeded_roots.read_count,
+                seeded_roots.visited_mask
+            );
+            let closed: ClosureLoopOut = conformance_closure_step(
+                machines,
+                deps,
+                out_read_indices,
+                seeded_all.read_count,
+                0u64,
+                seeded_all.visited_mask,
+                out_conformances,
+                0u64,
+                0u64,
+                64u64
+            );
+            let used_sources: u64 = collect_used_sources_mask_step(machines, out_read_indices, closed.read_count, 0u64, 0u64);
+            let lemma_count: u64 = find_natural_fuel_lemmas_step(machines, used_sources, closed.visited_mask, 0u64, out_lemma_indices, 0u64);
+            let final_read: ReadVisitOut = read_missing_indices_step(
+                machines,
+                deps,
+                out_lemma_indices,
+                lemma_count,
+                0u64,
+                out_read_indices,
+                closed.read_count,
+                closed.visited_mask
+            );
+            MathClosureResult {
+                has_signature: true,
+                read_count: final_read.read_count,
+                conformance_count: closed.conf_count,
+                lemma_count: lemma_count,
+                rounds: closed.rounds
+            }
+        }
+    }
+}

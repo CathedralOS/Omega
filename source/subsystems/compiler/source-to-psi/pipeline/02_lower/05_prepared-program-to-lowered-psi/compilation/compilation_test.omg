@@ -1,0 +1,785 @@
+use identity_tables.omg as idt;
+use mathematics.omg as math;
+
+public data Trap {}
+
+public trait Stage05CompilationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_u64_at(
+    slice: @[u64],
+    idx: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match idx < slice.length && slice[idx] == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_identity_flattening_and_scalar_lowering()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    let decl_add: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
+        kind: |idt|::DECL_SOURCE,
+        decl_id: 10u64,
+        has_supplier: true,
+        supplier: 1u64
+    };
+    let scalar_u64: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 64u64 };
+
+    mutable nodes: [|idt|::ScalarTermNode; 4];
+    nodes[0u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_VALUE,
+        scalar_type: 64u64,
+        value_id: 7u64,
+        decl: decl_add,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    nodes[1u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_LITERAL,
+        scalar_type: 64u64,
+        value_id: 0u64,
+        decl: decl_add,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    nodes[2u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_DECL_APP,
+        scalar_type: 64u64,
+        value_id: 0u64,
+        decl: decl_add,
+        arg_start: 0u64,
+        arg_count: 2u64
+    };
+    nodes[3u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_COMPUTED,
+        scalar_type: 64u64,
+        value_id: 0u64,
+        decl: decl_add,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    mutable node_args: [u64; 2];
+    node_args[0u64] = 0u64;
+    node_args[1u64] = 1u64;
+
+    mutable in_values: [|idt|::ClauseValue; 2];
+    in_values[0u64] = |idt|::ClauseValue {
+        carrier: scalar_u64,
+        op_kind: |idt|::OP_SCALAR,
+        scalar_node: 2u64,
+        decl: decl_add,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 0u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    in_values[1u64] = |idt|::ClauseValue {
+        carrier: scalar_u64,
+        op_kind: |idt|::OP_APPLICATION,
+        scalar_node: 0u64,
+        decl: decl_add,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 2u64,
+        input_root: 0u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    mutable in_args: [u64; 2];
+    in_args[0u64] = 0u64;
+    in_args[1u64] = 0u64;
+
+    let span: |idt|::ClauseIdentitySpan = |idt|::ClauseIdentitySpan {
+        value_start: 0u64,
+        value_count: 2u64,
+        left: 1u64,
+        right: 0u64,
+        is_float_meaning: false
+    };
+    require_true(|idt|::identity_needs_flatten(@in_values[..], @nodes[..], span));
+
+    mutable out_values: [|idt|::ClauseValue; 16];
+    mutable out_args: [u64; 16];
+    let prop_decl: |idt|::PropositionRecord = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: span,
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+    let flat: |idt|::FlattenResult = |idt|::identity_from_proposition(
+        prop_decl,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64
+    );
+    require_true(flat.ok);
+    require_true(flat.value_count == 4u64);
+    require_true(flat.left == 3u64);
+    require_true(flat.right == 2u64);
+    require_true(out_values[2u64].op_kind == |idt|::OP_APPLICATION);
+    require_true(out_values[3u64].op_kind == |idt|::OP_APPLICATION);
+    let arg_base: u64 = out_values[3u64].arg_start;
+    check_u64_at(@out_args[..], arg_base, 2u64);
+    match arg_base < 15u64 {
+        true -> check_u64_at(@out_args[..], arg_base + 1u64, 2u64),
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let float_prop: |idt|::PropositionRecord = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: |idt|::ClauseIdentitySpan {
+            value_start: 0u64,
+            value_count: 2u64,
+            left: 1u64,
+            right: 0u64,
+            is_float_meaning: true
+        },
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+    let float_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+        float_prop,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64
+    );
+    require_true(!float_res.ok);
+
+    let eq_prop: |idt|::PropositionRecord = |idt|::PropositionRecord {
+        kind: |idt|::PROP_EQUAL,
+        identity: span,
+        left_scalar: 2u64,
+        right_scalar: 0u64
+    };
+    let eq_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+        eq_prop,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64
+    );
+    require_true(eq_res.ok);
+    require_true(eq_res.value_count == 4u64);
+    require_true(eq_res.left == 2u64);
+    require_true(eq_res.right == 3u64);
+
+    let plain_eq: |idt|::PropositionRecord = |idt|::PropositionRecord {
+        kind: |idt|::PROP_EQUAL,
+        identity: span,
+        left_scalar: 0u64,
+        right_scalar: 1u64
+    };
+    let plain_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+        plain_eq,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64
+    );
+    require_true(!plain_res.ok);
+
+    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 0u64));
+    require_true(!|idt|::mentions_value(@nodes[..], @node_args[..], 1u64));
+    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 2u64));
+    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 3u64));
+}
+
+public machine test_identity_table_forwarded_binders_and_laws()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    let abs_t: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_ABSTRACT, id: 1u64 };
+    let scalar_u64: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 64u64 };
+    let op_add_sup1: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
+        kind: |idt|::DECL_SOURCE,
+        decl_id: 20u64,
+        has_supplier: true,
+        supplier: 100u64
+    };
+    let op_builtin: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
+        kind: |idt|::DECL_BUILT_IN,
+        decl_id: 99u64,
+        has_supplier: false,
+        supplier: 0u64
+    };
+
+    mutable applied_ops: [|idt|::IdentityOperation; 2];
+    applied_ops[0u64] = |idt|::IdentityOperation {
+        decl: op_add_sup1,
+        domain_start: 0u64,
+        domain_count: 2u64,
+        result: abs_t
+    };
+    applied_ops[1u64] = |idt|::IdentityOperation {
+        decl: op_builtin,
+        domain_start: 2u64,
+        domain_count: 1u64,
+        result: scalar_u64
+    };
+    mutable applied_domains: [|idt|::ClauseCarrier; 3];
+    applied_domains[0u64] = abs_t;
+    applied_domains[1u64] = abs_t;
+    applied_domains[2u64] = scalar_u64;
+
+    mutable binding_instances: [u64; 3];
+    binding_instances[0u64] = 500u64;
+    binding_instances[1u64] = 501u64;
+    binding_instances[2u64] = 500u64;
+
+    mutable bindings: [|idt|::StaticBindingSpec; 1];
+    bindings[0u64] = |idt|::StaticBindingSpec {
+        parameter: 100u64,
+        applied_start: 0u64,
+        applied_count: 2u64,
+        instance_start: 0u64,
+        instance_count: 3u64
+    };
+
+    mutable forwards: [|idt|::ForwardedBinderSpec; 1];
+    forwards[0u64] = |idt|::ForwardedBinderSpec { from_supplier: 100u64, to_supplier: 200u64 };
+
+    mutable nodes: [|idt|::ScalarTermNode; 2];
+    nodes[0u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_VALUE,
+        scalar_type: 64u64,
+        value_id: 42u64,
+        decl: op_builtin,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    nodes[1u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_COMPUTED,
+        scalar_type: 64u64,
+        value_id: 0u64,
+        decl: op_builtin,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    mutable node_args: [u64; 1];
+
+    mutable in_values: [|idt|::ClauseValue; 7];
+    in_values[0u64] = |idt|::ClauseValue {
+        carrier: abs_t,
+        op_kind: |idt|::OP_INPUT,
+        scalar_node: 0u64,
+        decl: op_builtin,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 10u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    in_values[1u64] = |idt|::ClauseValue {
+        carrier: scalar_u64,
+        op_kind: |idt|::OP_SCALAR,
+        scalar_node: 0u64,
+        decl: op_builtin,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 0u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    in_values[2u64] = |idt|::ClauseValue {
+        carrier: abs_t,
+        op_kind: |idt|::OP_APPLICATION,
+        scalar_node: 0u64,
+        decl: op_add_sup1,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 2u64,
+        input_root: 0u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    in_values[3u64] = |idt|::ClauseValue {
+        carrier: abs_t,
+        op_kind: |idt|::OP_INPUT,
+        scalar_node: 0u64,
+        decl: op_builtin,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 10u64,
+        input_has_path: true,
+        formal_pos: 0u64
+    };
+    in_values[4u64] = in_values[0u64];
+    in_values[5u64] = |idt|::ClauseValue {
+        carrier: scalar_u64,
+        op_kind: |idt|::OP_SCALAR,
+        scalar_node: 1u64,
+        decl: op_builtin,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 0u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    in_values[6u64] = in_values[0u64];
+
+    mutable in_args: [u64; 2];
+    in_args[0u64] = 0u64;
+    in_args[1u64] = 1u64;
+
+    mutable ensures: [|idt|::PropositionRecord; 3];
+    ensures [0u64] = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: |idt|::ClauseIdentitySpan {
+            value_start: 0u64,
+            value_count: 3u64,
+            left: 0u64,
+            right: 2u64,
+            is_float_meaning: false
+        },
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+    ensures [1u64] = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: |idt|::ClauseIdentitySpan {
+            value_start: 3u64,
+            value_count: 2u64,
+            left: 0u64,
+            right: 1u64,
+            is_float_meaning: false
+        },
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+    ensures [2u64] = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: |idt|::ClauseIdentitySpan {
+            value_start: 5u64,
+            value_count: 2u64,
+            left: 0u64,
+            right: 1u64,
+            is_float_meaning: false
+        },
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+
+    mutable structural_params: [u64; 1];
+    structural_params[0u64] = 10u64;
+    mutable scalar_params: [u64; 2];
+    scalar_params[0u64] = 41u64;
+    scalar_params[1u64] = 42u64;
+
+    mutable contracts: [|idt|::LawContractSpec; 2];
+    contracts[0u64] = |idt|::LawContractSpec {
+        instance: 500u64,
+        requires_count: 0u64,
+        structural_start: 0u64,
+        structural_count: 1u64,
+        scalar_param_start: 0u64,
+        scalar_param_count: 2u64,
+        ensures_start: 0u64,
+        ensures_count: 3u64
+    };
+    contracts[1u64] = |idt|::LawContractSpec {
+        instance: 501u64,
+        requires_count: 1u64,
+        structural_start: 0u64,
+        structural_count: 1u64,
+        scalar_param_start: 0u64,
+        scalar_param_count: 2u64,
+        ensures_start: 0u64,
+        ensures_count: 1u64
+    };
+
+    mutable out_suppliers: [u64; 8];
+    mutable out_carriers: [|idt|::ClauseCarrier; 16];
+    mutable out_ops: [|idt|::IdentityOperation; 16];
+    mutable out_op_domains: [|idt|::ClauseCarrier; 32];
+    mutable out_laws: [|idt|::IdentityLaw; 8];
+    mutable out_law_formals: [|idt|::ClauseCarrier; 16];
+    mutable out_law_values: [|idt|::ClauseValue; 64];
+    mutable out_law_args: [u64; 64];
+
+    let res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form(
+        3u64,
+        7u64,
+        @bindings[..],
+        @applied_ops[..],
+        @applied_domains[..],
+        @binding_instances[..],
+        @forwards[..],
+        @contracts[..],
+        @structural_params[..],
+        @scalar_params[..],
+        @ensures [..],
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_suppliers[..],
+        @mutable out_carriers[..],
+        @mutable out_ops[..],
+        @mutable out_op_domains[..],
+        @mutable out_laws[..],
+        @mutable out_law_formals[..],
+        @mutable out_law_values[..],
+        @mutable out_law_args[..]
+    );
+    require_true(res.has_table);
+    require_true(res.form_decl == 3u64);
+    require_true(res.form_index == 7u64);
+    require_true(res.supplier_count == 1u64);
+    check_u64_at(@out_suppliers[..], 0u64, 100u64);
+    require_true(res.carrier_count == 2u64);
+    require_true(res.op_count == 4u64);
+    require_true(out_ops[2u64].decl.supplier == 200u64);
+    require_true(res.law_count == 1u64);
+    require_true(out_laws[0u64].instance == 500u64);
+    require_true(out_laws[0u64].clause == 0u64);
+    require_true(out_laws[0u64].formal_count == 2u64);
+    require_true(|idt|::carrier_eq(out_law_formals[0u64], abs_t));
+    require_true(|idt|::carrier_eq(out_law_formals[1u64], scalar_u64));
+    require_true(out_law_values[0u64].op_kind == |idt|::OP_FORMAL);
+    require_true(out_law_values[0u64].formal_pos == 0u64);
+    require_true(out_law_values[1u64].op_kind == |idt|::OP_FORMAL);
+    require_true(out_law_values[1u64].formal_pos == 1u64);
+
+    let empty_slice: @[|idt|::StaticBindingSpec] = @bindings[0u64..0u64];
+    let empty_res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form(
+        0u64,
+        0u64,
+        empty_slice,
+        @applied_ops[..],
+        @applied_domains[..],
+        @binding_instances[..],
+        @forwards[..],
+        @contracts[..],
+        @structural_params[..],
+        @scalar_params[..],
+        @ensures [..],
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_suppliers[..],
+        @mutable out_carriers[..],
+        @mutable out_ops[..],
+        @mutable out_op_domains[..],
+        @mutable out_laws[..],
+        @mutable out_law_formals[..],
+        @mutable out_law_values[..],
+        @mutable out_law_args[..]
+    );
+    require_true(!empty_res.has_table);
+}
+
+public machine test_mathematics_conformance_closure()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    mutable machines: [|math|::MathMachineSpec; 7];
+    machines[0u64] = |math|::MathMachineSpec {
+        symbol: 10u64,
+        source_id: 1u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 100u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[1u64] = |math|::MathMachineSpec {
+        symbol: 11u64,
+        source_id: 1u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 100u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 1u64
+    };
+    machines[2u64] = |math|::MathMachineSpec {
+        symbol: 12u64,
+        source_id: 2u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 2u64,
+        conformance_data: 200u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[3u64] = |math|::MathMachineSpec {
+        symbol: 13u64,
+        source_id: 2u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 2u64,
+        conformance_data: 200u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[4u64] = |math|::MathMachineSpec {
+        symbol: 14u64,
+        source_id: 1u64,
+        is_active_case_visitor: true,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 100u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[5u64] = |math|::MathMachineSpec {
+        symbol: 15u64,
+        source_id: 1u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: true,
+        has_instantiation: false,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 100u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[6u64] = |math|::MathMachineSpec {
+        symbol: 16u64,
+        source_id: 1u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: true,
+        has_conformance: true,
+        conformance_trait: 1u64,
+        conformance_data: 100u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+
+    mutable deps: [u64; 1];
+    deps[0u64] = 12u64;
+    mutable roots: [u64; 1];
+    roots[0u64] = 10u64;
+    let empty_u64: @[u64] = @roots[0u64..0u64];
+
+    mutable out_read: [u64; 16];
+    mutable out_confs: [|math|::ConformanceKey; 16];
+    mutable out_lemmas: [u64; 16];
+
+    let empty_res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+        @machines[..],
+        @deps[..],
+        empty_u64,
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..]
+    );
+    require_true(!empty_res.has_signature);
+    require_true(empty_res.read_count == 0u64);
+
+    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        empty_u64,
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..]
+    );
+    require_true(res.has_signature);
+    require_true(res.read_count == 4u64);
+    require_true(res.conformance_count == 2u64);
+    require_true(res.lemma_count == 0u64);
+    require_true(res.rounds == 2u64);
+    check_u64_at(@out_read[..], 0u64, 0u64);
+    check_u64_at(@out_read[..], 1u64, 1u64);
+    check_u64_at(@out_read[..], 2u64, 2u64);
+    check_u64_at(@out_read[..], 3u64, 3u64);
+}
+
+public machine test_mathematics_natural_fuel_lemmas()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    mutable machines: [|math|::MathMachineSpec; 5];
+    machines[0u64] = |math|::MathMachineSpec {
+        symbol: 100u64,
+        source_id: 3u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: false,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[1u64] = |math|::MathMachineSpec {
+        symbol: 101u64,
+        source_id: 3u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: true,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[2u64] = |math|::MathMachineSpec {
+        symbol: 102u64,
+        source_id: 3u64,
+        is_active_case_visitor: false,
+        is_proof_machine: false,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: true,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[3u64] = |math|::MathMachineSpec {
+        symbol: 103u64,
+        source_id: 9u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: true,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+    machines[4u64] = |math|::MathMachineSpec {
+        symbol: 104u64,
+        source_id: 3u64,
+        is_active_case_visitor: false,
+        is_proof_machine: true,
+        is_generic_template: false,
+        has_instantiation: false,
+        has_conformance: false,
+        conformance_trait: 0u64,
+        conformance_data: 0u64,
+        is_natural_fuel_lemma: true,
+        dep_start: 0u64,
+        dep_count: 0u64
+    };
+
+    mutable deps: [u64; 1];
+    mutable roots: [u64; 1];
+    roots[0u64] = 100u64;
+    mutable evidence: [u64; 1];
+    evidence[0u64] = 104u64;
+
+    mutable out_read: [u64; 16];
+    mutable out_confs: [|math|::ConformanceKey; 16];
+    mutable out_lemmas: [u64; 16];
+
+    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+        @machines[..],
+        @deps[..],
+        @roots[..],
+        @evidence[..],
+        0u64,
+        0u64,
+        @mutable out_read[..],
+        @mutable out_confs[..],
+        @mutable out_lemmas[..]
+    );
+    require_true(res.has_signature);
+    require_true(res.lemma_count == 1u64);
+    check_u64_at(@out_lemmas[..], 0u64, 1u64);
+    require_true(res.read_count == 3u64);
+    check_u64_at(@out_read[..], 0u64, 0u64);
+    check_u64_at(@out_read[..], 1u64, 4u64);
+    check_u64_at(@out_read[..], 2u64, 1u64);
+}

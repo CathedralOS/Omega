@@ -1,0 +1,2723 @@
+// Stage 05 compilation identity-table construction.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/compilation/identity_tables.rs`.
+//
+// Collects per-generic-check-form abstract carriers, trait operations (including
+// forwarded-binder supplier renamings), and equational laws over formals using
+// flat caller-owned CSR buffers and bitset-assisted formal extraction.
+
+public const CARRIER_ABSTRACT: u8 = 1u8;
+public const CARRIER_SCALAR: u8 = 2u8;
+public const CARRIER_SUM: u8 = 3u8;
+
+public data ClauseCarrier [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public const DECL_SOURCE: u8 = 1u8;
+public const DECL_BUILT_IN: u8 = 2u8;
+
+public data ClauseDeclaration [copy] {
+    kind: u8;
+    decl_id: u64;
+    has_supplier: bool;
+    supplier: u64;
+}
+
+// Flat node representation for `ScalarTerm` trees.
+public const SCALAR_VALUE: u8 = 1u8;
+public const SCALAR_LITERAL: u8 = 2u8;
+public const SCALAR_DECL_APP: u8 = 3u8;
+public const SCALAR_COMPUTED: u8 = 4u8;
+
+public data ScalarTermNode [copy] {
+    kind: u8;
+    scalar_type: u64;
+    value_id: u64;
+    decl: ClauseDeclaration;
+    arg_start: u64;
+    arg_count: u64;
+}
+
+// Flat representation for `ClauseOperand` inside a `ClauseIdentity`.
+public const OP_SCALAR: u8 = 1u8;
+public const OP_APPLICATION: u8 = 2u8;
+public const OP_CONSTRUCTION: u8 = 3u8;
+public const OP_CASE_TEST: u8 = 4u8;
+public const OP_INPUT: u8 = 5u8;
+public const OP_PROJECTED_INPUT: u8 = 6u8;
+public const OP_FORMAL: u8 = 7u8;
+public const OP_MATH_APP: u8 = 8u8;
+public const OP_FLOAT_MEANING: u8 = 9u8;
+
+public data ClauseValue [copy] {
+    carrier: ClauseCarrier;
+    op_kind: u8;
+    scalar_node: u64;
+    decl: ClauseDeclaration;
+    case_id: u64;
+    subject: u64;
+    arg_start: u64;
+    arg_count: u64;
+    input_root: u64;
+    input_has_path: bool;
+    formal_pos: u64;
+}
+
+public data ClauseIdentitySpan [copy] {
+    value_start: u64;
+    value_count: u64;
+    left: u64;
+    right: u64;
+    is_float_meaning: bool;
+}
+
+public const PROP_DECL_IDENTITY: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+public const PROP_OTHER: u8 = 3u8;
+
+public data PropositionRecord [copy] {
+    kind: u8;
+    identity: ClauseIdentitySpan;
+    left_scalar: u64;
+    right_scalar: u64;
+}
+
+public data IdentityOperation [copy] {
+    decl: ClauseDeclaration;
+    domain_start: u64;
+    domain_count: u64;
+    result: ClauseCarrier;
+}
+
+public data IdentityLaw [copy] {
+    instance: u64;
+    clause: u64;
+    has_supplier: bool;
+    supplier: u64;
+    formal_start: u64;
+    formal_count: u64;
+    value_start: u64;
+    value_count: u64;
+    left: u64;
+    right: u64;
+}
+
+public data StaticBindingSpec [copy] {
+    parameter: u64;
+    applied_start: u64;
+    applied_count: u64;
+    instance_start: u64;
+    instance_count: u64;
+}
+
+public data ForwardedBinderSpec [copy] {
+    from_supplier: u64;
+    to_supplier: u64;
+}
+
+public data LawContractSpec [copy] {
+    instance: u64;
+    requires_count: u64;
+    structural_start: u64;
+    structural_count: u64;
+    scalar_param_start: u64;
+    scalar_param_count: u64;
+    ensures_start: u64;
+    ensures_count: u64;
+}
+
+public data InstanceSupplierPair [copy] {
+    machine: u64;
+    supplier: u64;
+}
+
+public data FlattenResult [copy] {
+    ok: bool;
+    value_start: u64;
+    value_count: u64;
+    left: u64;
+    right: u64;
+    next_val_cursor: u64;
+    next_arg_cursor: u64;
+}
+
+public data TableBuildResult [copy] {
+    has_table: bool;
+    form_decl: u64;
+    form_index: u64;
+    supplier_count: u64;
+    carrier_count: u64;
+    op_count: u64;
+    domain_count: u64;
+    law_count: u64;
+    law_formal_count: u64;
+    law_value_count: u64;
+    law_arg_count: u64;
+}
+
+public machine carrier_eq(
+    a: ClauseCarrier,
+    b: ClauseCarrier
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+public machine decl_eq(
+    a: ClauseDeclaration,
+    b: ClauseDeclaration
+) -> bool {
+    a.kind == b.kind && a.decl_id == b.decl_id && a.has_supplier == b.has_supplier && a.supplier == b.supplier
+}
+
+public machine bit_mask(
+    bit: u64
+) -> u64 {
+    match bit < 64u64 {
+        true -> 1u64 << bit,
+        false -> 0u64
+    }
+}
+
+public machine has_declaration_application(
+    nodes: @[ScalarTermNode],
+    node_idx: u64
+) -> bool {
+    match node_idx < nodes.length {
+        true -> nodes[node_idx].kind == SCALAR_DECL_APP,
+        false -> false
+    }
+}
+
+machine push_u64_slice_step(
+    src: @[u64],
+    src_start: u64,
+    count: u64,
+    offset: u64,
+    dst: @mutable [u64],
+    sp: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> sp,
+        false -> {
+            let next_sp: u64 = match src_start <= src.length && offset < src.length - src_start && sp < dst.length {
+                true -> {
+                    dst[sp] = src[src_start + offset];
+                    sp + 1u64
+                },
+                false -> sp
+            };
+            push_u64_slice_step(src, src_start, count, offset + 1u64, dst, next_sp)
+        }
+    }
+}
+
+machine mentions_value_loop(
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> true,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    match top_idx < stack.length {
+                        true -> {
+                            let node_idx: u64 = stack[top_idx];
+                            match node_idx >= nodes.length {
+                                true -> true,
+                                false -> {
+                                    let node: ScalarTermNode = nodes[node_idx];
+                                    match node.kind == SCALAR_VALUE {
+                                        true -> true,
+                                        false ->
+                                            match node.kind == SCALAR_LITERAL {
+                                                true -> mentions_value_loop(nodes, node_args, stack, top_idx, fuel - 1u64),
+                                                false ->
+                                                    match node.kind == SCALAR_DECL_APP {
+                                                        true ->
+                                                            match top_idx <= stack.length && node.arg_count <= stack.length - top_idx {
+                                                                true -> {
+                                                                    let next_sp: u64 = push_u64_slice_step(
+                                                                        node_args,
+                                                                        node.arg_start,
+                                                                        node.arg_count,
+                                                                        0u64,
+                                                                        stack,
+                                                                        top_idx
+                                                                    );
+                                                                    mentions_value_loop(nodes, node_args, stack, next_sp, fuel - 1u64)
+                                                                },
+                                                                false -> true
+                                                            },
+                                                        false -> true
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> true
+                    }
+                }
+            }
+    }
+}
+
+public machine mentions_value(
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    node_idx: u64
+) -> bool {
+    mutable stack: [u64; 64];
+    stack[0u64] = node_idx;
+    mentions_value_loop(nodes, node_args, @mutable stack[..], 1u64, 128u64)
+}
+
+data LowerScalarStepOut [copy] {
+    ok: bool;
+    position: u64;
+    next_val_cursor: u64;
+    next_arg_cursor: u64;
+}
+
+machine lower_fail(
+    vc: u64,
+    ac: u64
+) -> LowerScalarStepOut {
+    LowerScalarStepOut {
+        ok: false,
+        position: 0u64,
+        next_val_cursor: vc,
+        next_arg_cursor: ac
+    }
+}
+
+machine copy_u64_range_step(
+    src: @[u64],
+    src_base: u64,
+    dst: @mutable [u64],
+    dst_base: u64,
+    count: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match src_base <= src.length && offset < src.length - src_base && dst_base <= dst.length && offset < dst.length - dst_base {
+                true -> {
+                    dst[dst_base + offset] = src[src_base + offset];
+                },
+                false -> {
+                }
+            };
+            copy_u64_range_step(src, src_base, dst, dst_base, count, offset + 1u64)
+        }
+    }
+}
+
+machine lower_scalar_postorder_loop(
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    frame_node: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    frame_buf_base: @mutable [u64],
+    arg_buf: @mutable [u64],
+    sp: u64,
+    arg_sp: u64,
+    has_child_pos: bool,
+    child_pos: u64,
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    fuel: u64
+) -> LowerScalarStepOut
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> LowerScalarStepOut {
+                ok: has_child_pos,
+                position: child_pos,
+                next_val_cursor: val_cursor,
+                next_arg_cursor: arg_cursor
+            },
+        false ->
+            match fuel == 0u64 || val_cursor < val_base {
+                true -> lower_fail(val_cursor, arg_cursor),
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    match top < frame_node.length && top < frame_next_arg.length && top < frame_buf_base.length {
+                        true -> {
+                            let node_idx: u64 = frame_node[top];
+                            match node_idx >= nodes.length {
+                                true -> lower_fail(val_cursor, arg_cursor),
+                                false -> {
+                                    let node: ScalarTermNode = nodes[node_idx];
+                                    match node.kind == SCALAR_DECL_APP {
+                                        true -> {
+                                            let cur_arg: u64 = frame_next_arg[top];
+                                            let buf_base: u64 = frame_buf_base[top];
+                                            match has_child_pos && cur_arg > 0u64 {
+                                                true -> {
+                                                    let slot_idx: u64 = cur_arg - 1u64;
+                                                    match buf_base <= 128u64 && slot_idx <= 128u64 {
+                                                        true -> {
+                                                            let dst_idx: u64 = buf_base + slot_idx;
+                                                            match dst_idx < arg_buf.length {
+                                                                true -> {
+                                                                    arg_buf[dst_idx] = child_pos;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match cur_arg < node.arg_count {
+                                                true ->
+                                                    match node.arg_start <= node_args.length && cur_arg < node_args.length - node.arg_start && sp < frame_node.length
+                                                            && sp < frame_next_arg.length && sp < frame_buf_base.length {
+                                                        true -> {
+                                                            let child_node: u64 = node_args[node.arg_start + cur_arg];
+                                                            let child_buf_len: u64 = match child_node < nodes.length && nodes[child_node].kind == SCALAR_DECL_APP {
+                                                                true -> nodes[child_node].arg_count,
+                                                                false -> 0u64
+                                                            };
+                                                            match arg_sp <= arg_buf.length && child_buf_len <= arg_buf.length - arg_sp {
+                                                                true -> {
+                                                                    frame_next_arg[top] = cur_arg + 1u64;
+                                                                    frame_node[sp] = child_node;
+                                                                    frame_next_arg[sp] = 0u64;
+                                                                    frame_buf_base[sp] = arg_sp;
+                                                                    lower_scalar_postorder_loop(
+                                                                        nodes,
+                                                                        node_args,
+                                                                        out_values,
+                                                                        out_args,
+                                                                        frame_node,
+                                                                        frame_next_arg,
+                                                                        frame_buf_base,
+                                                                        arg_buf,
+                                                                        sp + 1u64,
+                                                                        arg_sp + child_buf_len,
+                                                                        false,
+                                                                        0u64,
+                                                                        val_base,
+                                                                        val_cursor,
+                                                                        arg_cursor,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> lower_fail(val_cursor, arg_cursor)
+                                                            }
+                                                        },
+                                                        false -> lower_fail(val_cursor, arg_cursor)
+                                                    },
+                                                false ->
+                                                    match arg_cursor <= out_args.length && node.arg_count <= out_args.length - arg_cursor && val_cursor < out_values.length {
+                                                        true -> {
+                                                            _ = copy_u64_range_step(arg_buf, buf_base, out_args, arg_cursor, node.arg_count, 0u64);
+                                                            let pos: u64 = val_cursor - val_base;
+                                                            out_values[val_cursor] = ClauseValue {
+                                                                carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
+                                                                op_kind: OP_APPLICATION,
+                                                                scalar_node: 0u64,
+                                                                decl: node.decl,
+                                                                case_id: 0u64,
+                                                                subject: 0u64,
+                                                                arg_start: arg_cursor,
+                                                                arg_count: node.arg_count,
+                                                                input_root: 0u64,
+                                                                input_has_path: false,
+                                                                formal_pos: 0u64
+                                                            };
+                                                            lower_scalar_postorder_loop(
+                                                                nodes,
+                                                                node_args,
+                                                                out_values,
+                                                                out_args,
+                                                                frame_node,
+                                                                frame_next_arg,
+                                                                frame_buf_base,
+                                                                arg_buf,
+                                                                top,
+                                                                buf_base,
+                                                                true,
+                                                                pos,
+                                                                val_base,
+                                                                val_cursor + 1u64,
+                                                                arg_cursor + node.arg_count,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> lower_fail(val_cursor, arg_cursor)
+                                                    }
+                                            }
+                                        },
+                                        false ->
+                                            match val_cursor < out_values.length {
+                                                true -> {
+                                                    let pos: u64 = val_cursor - val_base;
+                                                    out_values[val_cursor] = ClauseValue {
+                                                        carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
+                                                        op_kind: OP_SCALAR,
+                                                        scalar_node: node_idx,
+                                                        decl: ClauseDeclaration {
+                                                            kind: 0u8,
+                                                            decl_id: 0u64,
+                                                            has_supplier: false,
+                                                            supplier: 0u64
+                                                        },
+                                                        case_id: 0u64,
+                                                        subject: 0u64,
+                                                        arg_start: 0u64,
+                                                        arg_count: 0u64,
+                                                        input_root: 0u64,
+                                                        input_has_path: false,
+                                                        formal_pos: 0u64
+                                                    };
+                                                    let restore_arg_sp: u64 = frame_buf_base[top];
+                                                    lower_scalar_postorder_loop(
+                                                        nodes,
+                                                        node_args,
+                                                        out_values,
+                                                        out_args,
+                                                        frame_node,
+                                                        frame_next_arg,
+                                                        frame_buf_base,
+                                                        arg_buf,
+                                                        top,
+                                                        restore_arg_sp,
+                                                        true,
+                                                        pos,
+                                                        val_base,
+                                                        val_cursor + 1u64,
+                                                        arg_cursor,
+                                                        fuel - 1u64
+                                                    )
+                                                },
+                                                false -> lower_fail(val_cursor, arg_cursor)
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> lower_fail(val_cursor, arg_cursor)
+                    }
+                }
+            }
+    }
+}
+
+machine lower_scalar_identity_term_step(
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    node_idx: u64,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    fuel: u64
+) -> LowerScalarStepOut {
+    match node_idx >= nodes.length {
+        true -> lower_fail(val_cursor, arg_cursor),
+        false -> {
+            let root_arg_len: u64 = match nodes[node_idx].kind == SCALAR_DECL_APP {
+                true -> nodes[node_idx].arg_count,
+                false -> 0u64
+            };
+            match root_arg_len > 128u64 {
+                true -> lower_fail(val_cursor, arg_cursor),
+                false -> {
+                    mutable frame_node: [u64; 32];
+                    mutable frame_next_arg: [u64; 32];
+                    mutable frame_buf_base: [u64; 32];
+                    mutable arg_buf: [u64; 128];
+                    frame_node[0u64] = node_idx;
+                    frame_next_arg[0u64] = 0u64;
+                    frame_buf_base[0u64] = 0u64;
+                    lower_scalar_postorder_loop(
+                        nodes,
+                        node_args,
+                        out_values,
+                        out_args,
+                        @mutable frame_node[..],
+                        @mutable frame_next_arg[..],
+                        @mutable frame_buf_base[..],
+                        @mutable arg_buf[..],
+                        1u64,
+                        root_arg_len,
+                        false,
+                        0u64,
+                        val_base,
+                        val_cursor,
+                        arg_cursor,
+                        fuel
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine identity_has_scalar_decl_app_step(
+    in_values: @[ClauseValue],
+    nodes: @[ScalarTermNode],
+    val_start: u64,
+    val_count: u64,
+    offset: u64
+) -> bool
+    requires offset <= val_count
+    terminates by val_count - offset
+{
+    match offset == val_count {
+        true -> false,
+        false ->
+            match val_start <= in_values.length && offset < in_values.length - val_start {
+                true -> {
+                    let v: ClauseValue = in_values[val_start + offset];
+                    match v.op_kind == OP_SCALAR && has_declaration_application(nodes, v.scalar_node) {
+                        true -> true,
+                        false -> identity_has_scalar_decl_app_step(in_values, nodes, val_start, val_count, offset + 1u64)
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+public machine identity_needs_flatten(
+    in_values: @[ClauseValue],
+    nodes: @[ScalarTermNode],
+    span: ClauseIdentitySpan
+) -> bool {
+    identity_has_scalar_decl_app_step(in_values, nodes, span.value_start, span.value_count, 0u64)
+}
+
+machine copy_remapped_args_step(
+    in_args: @[u64],
+    in_arg_start: u64,
+    remap_pos: @[u64],
+    out_args: @mutable [u64],
+    out_arg_start: u64,
+    count: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match in_arg_start <= in_args.length && offset < in_args.length - in_arg_start && out_arg_start <= out_args.length && offset < out_args.length - out_arg_start {
+                true -> {
+                    let arg_slot: u64 = in_args[in_arg_start + offset];
+                    match arg_slot < remap_pos.length {
+                        true -> {
+                            out_args[out_arg_start + offset] = remap_pos[arg_slot];
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            copy_remapped_args_step(in_args, in_arg_start, remap_pos, out_args, out_arg_start, count, offset + 1u64)
+        }
+    }
+}
+
+machine copy_identity_postorder_loop(
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    span: ClauseIdentitySpan,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    remap_present: @mutable [bool],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    sp: u64,
+    root_slot: u64,
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    fuel: u64
+) -> LowerScalarStepOut
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true ->
+            match root_slot < remap_present.length && root_slot < remap_pos.length && remap_present[root_slot] {
+                true -> LowerScalarStepOut {
+                        ok: true,
+                        position: remap_pos[root_slot],
+                        next_val_cursor: val_cursor,
+                        next_arg_cursor: arg_cursor
+                    },
+                false -> lower_fail(val_cursor, arg_cursor)
+            },
+        false ->
+            match fuel == 0u64 || val_cursor < val_base {
+                true -> lower_fail(val_cursor, arg_cursor),
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    match top < frame_slot.length && top < frame_next_arg.length {
+                        true -> {
+                            let slot: u64 = frame_slot[top];
+                            match slot >= span.value_count || slot >= remap_present.length || slot >= remap_pos.length || span.value_start > in_values.length
+                                    || slot >= in_values.length - span.value_start {
+                                true -> lower_fail(val_cursor, arg_cursor),
+                                false ->
+                                    match remap_present[slot] {
+                                        true ->
+                                            copy_identity_postorder_loop(
+                                                in_values,
+                                                in_args,
+                                                nodes,
+                                                node_args,
+                                                span,
+                                                out_values,
+                                                out_args,
+                                                remap_present,
+                                                remap_pos,
+                                                frame_slot,
+                                                frame_next_arg,
+                                                top,
+                                                root_slot,
+                                                val_base,
+                                                val_cursor,
+                                                arg_cursor,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {
+                                            let value: ClauseValue = in_values[span.value_start + slot];
+                                            match value.op_kind == OP_SCALAR && has_declaration_application(nodes, value.scalar_node) {
+                                                true -> {
+                                                    let lowered: LowerScalarStepOut = lower_scalar_identity_term_step(
+                                                        nodes,
+                                                        node_args,
+                                                        value.scalar_node,
+                                                        out_values,
+                                                        out_args,
+                                                        val_base,
+                                                        val_cursor,
+                                                        arg_cursor,
+                                                        64u64
+                                                    );
+                                                    match lowered.ok {
+                                                        true -> {
+                                                            remap_present[slot] = true;
+                                                            remap_pos[slot] = lowered.position;
+                                                            copy_identity_postorder_loop(
+                                                                in_values,
+                                                                in_args,
+                                                                nodes,
+                                                                node_args,
+                                                                span,
+                                                                out_values,
+                                                                out_args,
+                                                                remap_present,
+                                                                remap_pos,
+                                                                frame_slot,
+                                                                frame_next_arg,
+                                                                top,
+                                                                root_slot,
+                                                                val_base,
+                                                                lowered.next_val_cursor,
+                                                                lowered.next_arg_cursor,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> lowered
+                                                    }
+                                                },
+                                                false ->
+                                                    match value.op_kind == OP_APPLICATION || value.op_kind == OP_CONSTRUCTION {
+                                                        true -> {
+                                                            let cur_arg: u64 = frame_next_arg[top];
+                                                            match cur_arg < value.arg_count {
+                                                                true ->
+                                                                    match value.arg_start <= in_args.length && cur_arg < in_args.length - value.arg_start
+                                                                            && sp < frame_slot.length && sp < frame_next_arg.length {
+                                                                        true -> {
+                                                                            let arg_slot: u64 = in_args[value.arg_start + cur_arg];
+                                                                            frame_next_arg[top] = cur_arg + 1u64;
+                                                                            let need_push: bool = arg_slot >= remap_present.length || !remap_present[arg_slot];
+                                                                            match need_push {
+                                                                                true -> {
+                                                                                    frame_slot[sp] = arg_slot;
+                                                                                    frame_next_arg[sp] = 0u64;
+                                                                                    copy_identity_postorder_loop(
+                                                                                        in_values,
+                                                                                        in_args,
+                                                                                        nodes,
+                                                                                        node_args,
+                                                                                        span,
+                                                                                        out_values,
+                                                                                        out_args,
+                                                                                        remap_present,
+                                                                                        remap_pos,
+                                                                                        frame_slot,
+                                                                                        frame_next_arg,
+                                                                                        sp + 1u64,
+                                                                                        root_slot,
+                                                                                        val_base,
+                                                                                        val_cursor,
+                                                                                        arg_cursor,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false ->
+                                                                                    copy_identity_postorder_loop(
+                                                                                        in_values,
+                                                                                        in_args,
+                                                                                        nodes,
+                                                                                        node_args,
+                                                                                        span,
+                                                                                        out_values,
+                                                                                        out_args,
+                                                                                        remap_present,
+                                                                                        remap_pos,
+                                                                                        frame_slot,
+                                                                                        frame_next_arg,
+                                                                                        sp,
+                                                                                        root_slot,
+                                                                                        val_base,
+                                                                                        val_cursor,
+                                                                                        arg_cursor,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                            }
+                                                                        },
+                                                                        false -> lower_fail(val_cursor, arg_cursor)
+                                                                    },
+                                                                false ->
+                                                                    match arg_cursor <= out_args.length && value.arg_count <= out_args.length - arg_cursor
+                                                                            && val_cursor < out_values.length {
+                                                                        true -> {
+                                                                            _ = copy_remapped_args_step(
+                                                                                in_args,
+                                                                                value.arg_start,
+                                                                                remap_pos,
+                                                                                out_args,
+                                                                                arg_cursor,
+                                                                                value.arg_count,
+                                                                                0u64
+                                                                            );
+                                                                            let pos: u64 = val_cursor - val_base;
+                                                                            out_values[val_cursor] = ClauseValue {
+                                                                                carrier: value.carrier,
+                                                                                op_kind: value.op_kind,
+                                                                                scalar_node: value.scalar_node,
+                                                                                decl: value.decl,
+                                                                                case_id: value.case_id,
+                                                                                subject: value.subject,
+                                                                                arg_start: arg_cursor,
+                                                                                arg_count: value.arg_count,
+                                                                                input_root: value.input_root,
+                                                                                input_has_path: value.input_has_path,
+                                                                                formal_pos: value.formal_pos
+                                                                            };
+                                                                            remap_present[slot] = true;
+                                                                            remap_pos[slot] = pos;
+                                                                            copy_identity_postorder_loop(
+                                                                                in_values,
+                                                                                in_args,
+                                                                                nodes,
+                                                                                node_args,
+                                                                                span,
+                                                                                out_values,
+                                                                                out_args,
+                                                                                remap_present,
+                                                                                remap_pos,
+                                                                                frame_slot,
+                                                                                frame_next_arg,
+                                                                                top,
+                                                                                root_slot,
+                                                                                val_base,
+                                                                                val_cursor + 1u64,
+                                                                                arg_cursor + value.arg_count,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> lower_fail(val_cursor, arg_cursor)
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match value.op_kind == OP_CASE_TEST {
+                                                                true -> {
+                                                                    let subj: u64 = value.subject;
+                                                                    let subj_done: bool = subj < remap_present.length && remap_present[subj];
+                                                                    match !subj_done {
+                                                                        true ->
+                                                                            match sp < frame_slot.length && sp < frame_next_arg.length {
+                                                                                true -> {
+                                                                                    frame_slot[sp] = subj;
+                                                                                    frame_next_arg[sp] = 0u64;
+                                                                                    copy_identity_postorder_loop(
+                                                                                        in_values,
+                                                                                        in_args,
+                                                                                        nodes,
+                                                                                        node_args,
+                                                                                        span,
+                                                                                        out_values,
+                                                                                        out_args,
+                                                                                        remap_present,
+                                                                                        remap_pos,
+                                                                                        frame_slot,
+                                                                                        frame_next_arg,
+                                                                                        sp + 1u64,
+                                                                                        root_slot,
+                                                                                        val_base,
+                                                                                        val_cursor,
+                                                                                        arg_cursor,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> lower_fail(val_cursor, arg_cursor)
+                                                                            },
+                                                                        false ->
+                                                                            match subj < remap_pos.length && val_cursor < out_values.length {
+                                                                                true -> {
+                                                                                    let pos: u64 = val_cursor - val_base;
+                                                                                    out_values[val_cursor] = ClauseValue {
+                                                                                        carrier: value.carrier,
+                                                                                        op_kind: OP_CASE_TEST,
+                                                                                        scalar_node: 0u64,
+                                                                                        decl: value.decl,
+                                                                                        case_id: value.case_id,
+                                                                                        subject: remap_pos[subj],
+                                                                                        arg_start: 0u64,
+                                                                                        arg_count: 0u64,
+                                                                                        input_root: 0u64,
+                                                                                        input_has_path: false,
+                                                                                        formal_pos: 0u64
+                                                                                    };
+                                                                                    remap_present[slot] = true;
+                                                                                    remap_pos[slot] = pos;
+                                                                                    copy_identity_postorder_loop(
+                                                                                        in_values,
+                                                                                        in_args,
+                                                                                        nodes,
+                                                                                        node_args,
+                                                                                        span,
+                                                                                        out_values,
+                                                                                        out_args,
+                                                                                        remap_present,
+                                                                                        remap_pos,
+                                                                                        frame_slot,
+                                                                                        frame_next_arg,
+                                                                                        top,
+                                                                                        root_slot,
+                                                                                        val_base,
+                                                                                        val_cursor + 1u64,
+                                                                                        arg_cursor,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> lower_fail(val_cursor, arg_cursor)
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match val_cursor < out_values.length {
+                                                                        true -> {
+                                                                            let pos: u64 = val_cursor - val_base;
+                                                                            out_values[val_cursor] = value;
+                                                                            remap_present[slot] = true;
+                                                                            remap_pos[slot] = pos;
+                                                                            copy_identity_postorder_loop(
+                                                                                in_values,
+                                                                                in_args,
+                                                                                nodes,
+                                                                                node_args,
+                                                                                span,
+                                                                                out_values,
+                                                                                out_args,
+                                                                                remap_present,
+                                                                                remap_pos,
+                                                                                frame_slot,
+                                                                                frame_next_arg,
+                                                                                top,
+                                                                                root_slot,
+                                                                                val_base,
+                                                                                val_cursor + 1u64,
+                                                                                arg_cursor,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> lower_fail(val_cursor, arg_cursor)
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> lower_fail(val_cursor, arg_cursor)
+                    }
+                }
+            }
+    }
+}
+
+machine copy_identity_value_step(
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    span: ClauseIdentitySpan,
+    slot: u64,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    remap_present: @mutable [bool],
+    remap_pos: @mutable [u64],
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    fuel: u64
+) -> LowerScalarStepOut {
+    mutable frame_slot: [u64; 64];
+    mutable frame_next_arg: [u64; 64];
+    frame_slot[0u64] = slot;
+    frame_next_arg[0u64] = 0u64;
+    copy_identity_postorder_loop(
+        in_values,
+        in_args,
+        nodes,
+        node_args,
+        span,
+        out_values,
+        out_args,
+        remap_present,
+        remap_pos,
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        1u64,
+        slot,
+        val_base,
+        val_cursor,
+        arg_cursor,
+        fuel
+    )
+}
+
+machine flatten_fail(
+    vc: u64,
+    ac: u64
+) -> FlattenResult {
+    FlattenResult {
+        ok: false,
+        value_start: vc,
+        value_count: 0u64,
+        left: 0u64,
+        right: 0u64,
+        next_val_cursor: vc,
+        next_arg_cursor: ac
+    }
+}
+
+public machine flatten_identity(
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    span: ClauseIdentitySpan,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    val_cursor: u64,
+    arg_cursor: u64
+) -> FlattenResult {
+    match span.value_count > 64u64 {
+        true -> flatten_fail(val_cursor, arg_cursor),
+        false -> {
+            mutable remap_present: [bool; 64];
+            mutable remap_pos: [u64; 64];
+            let left_res: LowerScalarStepOut = copy_identity_value_step(
+                in_values,
+                in_args,
+                nodes,
+                node_args,
+                span,
+                span.left,
+                out_values,
+                out_args,
+                @mutable remap_present[..],
+                @mutable remap_pos[..],
+                val_cursor,
+                val_cursor,
+                arg_cursor,
+                128u64
+            );
+            match !left_res.ok {
+                true -> flatten_fail(val_cursor, arg_cursor),
+                false -> {
+                    let right_res: LowerScalarStepOut = copy_identity_value_step(
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        span,
+                        span.right,
+                        out_values,
+                        out_args,
+                        @mutable remap_present[..],
+                        @mutable remap_pos[..],
+                        val_cursor,
+                        left_res.next_val_cursor,
+                        left_res.next_arg_cursor,
+                        128u64
+                    );
+                    match right_res.ok && right_res.next_val_cursor >= val_cursor {
+                        true ->
+                            FlattenResult {
+                                ok: true,
+                                value_start: val_cursor,
+                                value_count: right_res.next_val_cursor - val_cursor,
+                                left: left_res.position,
+                                right: right_res.position,
+                                next_val_cursor: right_res.next_val_cursor,
+                                next_arg_cursor: right_res.next_arg_cursor
+                            },
+                        false -> flatten_fail(val_cursor, arg_cursor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine identity_from_proposition(
+    prop: PropositionRecord,
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    val_cursor: u64,
+    arg_cursor: u64
+) -> FlattenResult {
+    match prop.kind == PROP_DECL_IDENTITY {
+        true ->
+            match prop.identity.is_float_meaning {
+                true -> flatten_fail(val_cursor, arg_cursor),
+                false -> flatten_identity(in_values, in_args, nodes, node_args, prop.identity, out_values, out_args, val_cursor, arg_cursor)
+            },
+        false ->
+            match prop.kind == PROP_EQUAL && (has_declaration_application(nodes, prop.left_scalar) || has_declaration_application(nodes, prop.right_scalar)) {
+                true -> {
+                    let left_res: LowerScalarStepOut = lower_scalar_identity_term_step(
+                        nodes,
+                        node_args,
+                        prop.left_scalar,
+                        out_values,
+                        out_args,
+                        val_cursor,
+                        val_cursor,
+                        arg_cursor,
+                        64u64
+                    );
+                    match !left_res.ok {
+                        true -> flatten_fail(val_cursor, arg_cursor),
+                        false -> {
+                            let right_res: LowerScalarStepOut = lower_scalar_identity_term_step(
+                                nodes,
+                                node_args,
+                                prop.right_scalar,
+                                out_values,
+                                out_args,
+                                val_cursor,
+                                left_res.next_val_cursor,
+                                left_res.next_arg_cursor,
+                                64u64
+                            );
+                            match right_res.ok && right_res.next_val_cursor >= val_cursor {
+                                true ->
+                                    FlattenResult {
+                                        ok: true,
+                                        value_start: val_cursor,
+                                        value_count: right_res.next_val_cursor - val_cursor,
+                                        left: left_res.position,
+                                        right: right_res.position,
+                                        next_val_cursor: right_res.next_val_cursor,
+                                        next_arg_cursor: right_res.next_arg_cursor
+                                    },
+                                false -> flatten_fail(val_cursor, arg_cursor)
+                            }
+                        }
+                    }
+                },
+                false -> flatten_fail(val_cursor, arg_cursor)
+            }
+    }
+}
+
+machine contains_u64_step(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match idx < items.length && items[idx] == target {
+                true -> true,
+                false -> contains_u64_step(items, count, target, idx + 1u64)
+            }
+    }
+}
+
+machine add_supplier(
+    suppliers: @mutable [u64],
+    count: u64,
+    sup: u64
+) -> u64 {
+    match contains_u64_step(suppliers, count, sup, 0u64) {
+        true -> count,
+        false ->
+            match count < suppliers.length {
+                true -> {
+                    suppliers[count] = sup;
+                    count + 1u64
+                },
+                false -> count
+            }
+    }
+}
+
+machine contains_carrier_step(
+    carriers: @[ClauseCarrier],
+    count: u64,
+    target: ClauseCarrier,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match idx < carriers.length && carrier_eq(carriers[idx], target) {
+                true -> true,
+                false -> contains_carrier_step(carriers, count, target, idx + 1u64)
+            }
+    }
+}
+
+machine add_carrier(
+    carriers: @mutable [ClauseCarrier],
+    count: u64,
+    c: ClauseCarrier
+) -> u64 {
+    match contains_carrier_step(carriers, count, c, 0u64) {
+        true -> count,
+        false ->
+            match count < carriers.length {
+                true -> {
+                    carriers[count] = c;
+                    count + 1u64
+                },
+                false -> count
+            }
+    }
+}
+
+machine domains_equal_step(
+    domains_a: @[ClauseCarrier],
+    start_a: u64,
+    domains_b: @[ClauseCarrier],
+    start_b: u64,
+    count: u64,
+    offset: u64
+) -> bool
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> true,
+        false ->
+            match start_a <= domains_a.length && offset < domains_a.length - start_a && start_b <= domains_b.length && offset < domains_b.length - start_b
+                    && carrier_eq(domains_a[start_a + offset], domains_b[start_b + offset]) {
+                true -> domains_equal_step(domains_a, start_a, domains_b, start_b, count, offset + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine contains_operation_step(
+    ops: @[IdentityOperation],
+    op_domains: @[ClauseCarrier],
+    op_count: u64,
+    cand_decl: ClauseDeclaration,
+    cand_domains: @[ClauseCarrier],
+    cand_domain_start: u64,
+    cand_domain_count: u64,
+    cand_result: ClauseCarrier,
+    idx: u64
+) -> bool
+    requires idx <= op_count
+    terminates by op_count - idx
+{
+    match idx == op_count {
+        true -> false,
+        false ->
+            match idx < ops.length {
+                true -> {
+                    let existing: IdentityOperation = ops[idx];
+                    match decl_eq(existing.decl, cand_decl) && carrier_eq(existing.result, cand_result) && existing.domain_count == cand_domain_count
+                            && domains_equal_step(op_domains, existing.domain_start, cand_domains, cand_domain_start, cand_domain_count, 0u64) {
+                        true -> true,
+                        false ->
+                            contains_operation_step(
+                                ops,
+                                op_domains,
+                                op_count,
+                                cand_decl,
+                                cand_domains,
+                                cand_domain_start,
+                                cand_domain_count,
+                                cand_result,
+                                idx + 1u64
+                            )
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+data AddOpOut [copy] {
+    carrier_count: u64;
+    op_count: u64;
+    domain_count: u64;
+}
+
+machine add_domain_carriers_step(
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    src_domains: @[ClauseCarrier],
+    domain_start: u64,
+    domain_count: u64,
+    offset: u64
+) -> u64
+    requires offset <= domain_count
+    terminates by domain_count - offset
+{
+    match offset == domain_count {
+        true -> carrier_count,
+        false -> {
+            let next_cc: u64 = match domain_start <= src_domains.length && offset < src_domains.length - domain_start {
+                true -> add_carrier(carriers, carrier_count, src_domains[domain_start + offset]),
+                false -> carrier_count
+            };
+            add_domain_carriers_step(carriers, next_cc, src_domains, domain_start, domain_count, offset + 1u64)
+        }
+    }
+}
+
+machine copy_domains_step(
+    src_domains: @[ClauseCarrier],
+    src_start: u64,
+    dst_domains: @mutable [ClauseCarrier],
+    dst_start: u64,
+    count: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match src_start <= src_domains.length && offset < src_domains.length - src_start && dst_start <= dst_domains.length && offset < dst_domains.length - dst_start {
+                true -> {
+                    dst_domains[dst_start + offset] = src_domains[src_start + offset];
+                },
+                false -> {
+                }
+            };
+            copy_domains_step(src_domains, src_start, dst_domains, dst_start, count, offset + 1u64)
+        }
+    }
+}
+
+machine add_operation(
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64,
+    cand_decl: ClauseDeclaration,
+    src_domains: @[ClauseCarrier],
+    src_domain_start: u64,
+    src_domain_count: u64,
+    cand_result: ClauseCarrier
+) -> AddOpOut {
+    let cc1: u64 = add_domain_carriers_step(carriers, carrier_count, src_domains, src_domain_start, src_domain_count, 0u64);
+    let cc2: u64 = add_carrier(carriers, cc1, cand_result);
+    match contains_operation_step(ops, op_domains, op_count, cand_decl, src_domains, src_domain_start, src_domain_count, cand_result, 0u64) {
+        true -> AddOpOut {
+                carrier_count: cc2,
+                op_count: op_count,
+                domain_count: domain_count
+            },
+        false ->
+            match op_count < ops.length && domain_count <= op_domains.length && src_domain_count <= op_domains.length - domain_count {
+                true -> {
+                    _ = copy_domains_step(src_domains, src_domain_start, op_domains, domain_count, src_domain_count, 0u64);
+                    ops[op_count] = IdentityOperation {
+                        decl: cand_decl,
+                        domain_start: domain_count,
+                        domain_count: src_domain_count,
+                        result: cand_result
+                    };
+                    AddOpOut {
+                        carrier_count: cc2,
+                        op_count: op_count + 1u64,
+                        domain_count: domain_count + src_domain_count
+                    }
+                },
+                false -> AddOpOut {
+                        carrier_count: cc2,
+                        op_count: op_count,
+                        domain_count: domain_count
+                    }
+            }
+    }
+}
+
+machine gather_app_domains_step(
+    values: @[ClauseValue],
+    val_start: u64,
+    val_count: u64,
+    args: @[u64],
+    arg_start: u64,
+    arg_count: u64,
+    out_domains: @mutable [ClauseCarrier],
+    offset: u64,
+    written: u64
+) -> u64
+    requires offset <= arg_count
+    terminates by arg_count - offset
+{
+    match offset == arg_count {
+        true -> written,
+        false -> {
+            let next_written: u64 = match arg_start <= args.length && offset < args.length - arg_start {
+                true -> {
+                    let arg_pos: u64 = args[arg_start + offset];
+                    match val_start <= 1048576u64 && arg_pos < val_count && val_count <= 1048576u64 {
+                        true -> {
+                            let v_idx: u64 = val_start + arg_pos;
+                            match v_idx < values.length && written < out_domains.length {
+                                true -> {
+                                    out_domains[written] = values[v_idx].carrier;
+                                    written + 1u64
+                                },
+                                false -> written
+                            }
+                        },
+                        false -> written
+                    }
+                },
+                false -> written
+            };
+            gather_app_domains_step(values, val_start, val_count, args, arg_start, arg_count, out_domains, offset + 1u64, next_written)
+        }
+    }
+}
+
+machine add_identity_values_step(
+    values: @[ClauseValue],
+    args: @[u64],
+    nodes: @[ScalarTermNode],
+    val_start: u64,
+    val_count: u64,
+    offset: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64
+) -> AddOpOut
+    requires offset <= val_count
+    terminates by val_count - offset
+{
+    match offset == val_count {
+        true -> AddOpOut {
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count
+            },
+        false ->
+            match val_start <= values.length && offset < values.length - val_start {
+                true -> {
+                    let v: ClauseValue = values[val_start + offset];
+                    let cc1: u64 = add_carrier(carriers, carrier_count, v.carrier);
+                    let step_out: AddOpOut = match v.op_kind == OP_APPLICATION {
+                        true -> {
+                            mutable tmp_domains: [ClauseCarrier; 16];
+                            let dcount: u64 = gather_app_domains_step(
+                                values,
+                                val_start,
+                                val_count,
+                                args,
+                                v.arg_start,
+                                v.arg_count,
+                                @mutable tmp_domains[..],
+                                0u64,
+                                0u64
+                            );
+                            add_operation(carriers, cc1, ops, op_count, op_domains, domain_count, v.decl, @tmp_domains[..], 0u64, dcount, v.carrier)
+                        },
+                        false ->
+                            match v.op_kind == OP_SCALAR && v.scalar_node < nodes.length {
+                                true -> {
+                                    let sc: ClauseCarrier = ClauseCarrier { kind: CARRIER_SCALAR, id: nodes[v.scalar_node].scalar_type };
+                                    AddOpOut {
+                                        carrier_count: add_carrier(carriers, cc1, sc),
+                                        op_count: op_count,
+                                        domain_count: domain_count
+                                    }
+                                },
+                                false -> AddOpOut {
+                                        carrier_count: cc1,
+                                        op_count: op_count,
+                                        domain_count: domain_count
+                                    }
+                            }
+                    };
+                    add_identity_values_step(
+                        values,
+                        args,
+                        nodes,
+                        val_start,
+                        val_count,
+                        offset + 1u64,
+                        carriers,
+                        step_out.carrier_count,
+                        ops,
+                        step_out.op_count,
+                        op_domains,
+                        step_out.domain_count
+                    )
+                },
+                false -> AddOpOut {
+                        carrier_count: carrier_count,
+                        op_count: op_count,
+                        domain_count: domain_count
+                    }
+            }
+    }
+}
+
+machine find_u64_in_slice_step(
+    items: @[u64],
+    start: u64,
+    count: u64,
+    target: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false ->
+            match start <= items.length && offset < items.length - start && items[start + offset] == target {
+                true -> offset,
+                false -> find_u64_in_slice_step(items, start, count, target, offset + 1u64)
+            }
+    }
+}
+
+machine collect_mentioned_scalar_mask_step(
+    values: @[ClauseValue],
+    val_start: u64,
+    val_count: u64,
+    nodes: @[ScalarTermNode],
+    scalar_params: @[u64],
+    sp_start: u64,
+    sp_count: u64,
+    offset: u64,
+    mask: u64
+) -> u64
+    requires offset <= val_count
+    terminates by val_count - offset
+{
+    match offset == val_count {
+        true -> mask,
+        false -> {
+            let next_mask: u64 = match val_start <= values.length && offset < values.length - val_start {
+                true -> {
+                    let v: ClauseValue = values[val_start + offset];
+                    match v.op_kind == OP_SCALAR && v.scalar_node < nodes.length {
+                        true -> {
+                            let node: ScalarTermNode = nodes[v.scalar_node];
+                            match node.kind == SCALAR_VALUE {
+                                true -> {
+                                    let pos: u64 = find_u64_in_slice_step(scalar_params, sp_start, sp_count, node.value_id, 0u64);
+                                    match pos < sp_count {
+                                        true -> mask | bit_mask(pos),
+                                        false -> mask
+                                    }
+                                },
+                                false -> mask
+                            }
+                        },
+                        false -> mask
+                    }
+                },
+                false -> mask
+            };
+            collect_mentioned_scalar_mask_step(values, val_start, val_count, nodes, scalar_params, sp_start, sp_count, offset + 1u64, next_mask)
+        }
+    }
+}
+
+machine compact_named_scalars_step(
+    scalar_params: @[u64],
+    sp_start: u64,
+    sp_count: u64,
+    mask: u64,
+    offset: u64,
+    out_scalars: @mutable [u64],
+    written: u64
+) -> u64
+    requires offset <= sp_count
+    requires written <= offset
+    terminates by sp_count - offset
+{
+    match offset == sp_count {
+        true -> written,
+        false -> {
+            let next_written: u64 = match (mask & bit_mask(offset)) != 0u64 && sp_start <= scalar_params.length && offset < scalar_params.length - sp_start
+                    && written < out_scalars.length {
+                true -> {
+                    out_scalars[written] = scalar_params[sp_start + offset];
+                    written + 1u64
+                },
+                false -> written
+            };
+            compact_named_scalars_step(scalar_params, sp_start, sp_count, mask, offset + 1u64, out_scalars, next_written)
+        }
+    }
+}
+
+machine rewrite_law_values_step(
+    values: @mutable [ClauseValue],
+    val_start: u64,
+    val_count: u64,
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    structural_params: @[u64],
+    struct_start: u64,
+    struct_count: u64,
+    named_scalars: @[u64],
+    named_scalar_count: u64,
+    formal_present: @mutable [bool],
+    formal_carriers: @mutable [ClauseCarrier],
+    offset: u64
+) -> bool
+    requires offset <= val_count
+    terminates by val_count - offset
+{
+    match offset == val_count {
+        true -> true,
+        false ->
+            match val_start <= values.length && offset < values.length - val_start {
+                true -> {
+                    let v: ClauseValue = values[val_start + offset];
+                    match v.op_kind == OP_INPUT {
+                        true ->
+                            match v.input_has_path {
+                                true -> false,
+                                false -> {
+                                    let pos: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, v.input_root, 0u64);
+                                    match pos < struct_count && pos < formal_present.length && pos < formal_carriers.length {
+                                        true -> {
+                                            let clash: bool = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                            match clash {
+                                                true -> false,
+                                                false -> {
+                                                    formal_present[pos] = true;
+                                                    formal_carriers[pos] = v.carrier;
+                                                    values[val_start + offset] = ClauseValue {
+                                                        carrier: v.carrier,
+                                                        op_kind: OP_FORMAL,
+                                                        scalar_node: 0u64,
+                                                        decl: v.decl,
+                                                        case_id: 0u64,
+                                                        subject: 0u64,
+                                                        arg_start: 0u64,
+                                                        arg_count: 0u64,
+                                                        input_root: 0u64,
+                                                        input_has_path: false,
+                                                        formal_pos: pos
+                                                    };
+                                                    rewrite_law_values_step(
+                                                        values,
+                                                        val_start,
+                                                        val_count,
+                                                        nodes,
+                                                        node_args,
+                                                        structural_params,
+                                                        struct_start,
+                                                        struct_count,
+                                                        named_scalars,
+                                                        named_scalar_count,
+                                                        formal_present,
+                                                        formal_carriers,
+                                                        offset + 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            },
+                        false ->
+                            match v.op_kind == OP_SCALAR {
+                                true ->
+                                    match v.scalar_node < nodes.length {
+                                        true -> {
+                                            let node: ScalarTermNode = nodes[v.scalar_node];
+                                            match node.kind == SCALAR_VALUE {
+                                                true -> {
+                                                    let rel: u64 = find_u64_in_slice_step(named_scalars, 0u64, named_scalar_count, node.value_id, 0u64);
+                                                    match rel < named_scalar_count && struct_count <= formal_present.length && rel < formal_present.length - struct_count
+                                                            && struct_count <= formal_carriers.length && rel < formal_carriers.length - struct_count {
+                                                        true -> {
+                                                            let pos: u64 = struct_count + rel;
+                                                            let clash: bool = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                                            match clash {
+                                                                true -> false,
+                                                                false -> {
+                                                                    formal_present[pos] = true;
+                                                                    formal_carriers[pos] = v.carrier;
+                                                                    values[val_start + offset] = ClauseValue {
+                                                                        carrier: v.carrier,
+                                                                        op_kind: OP_FORMAL,
+                                                                        scalar_node: 0u64,
+                                                                        decl: v.decl,
+                                                                        case_id: 0u64,
+                                                                        subject: 0u64,
+                                                                        arg_start: 0u64,
+                                                                        arg_count: 0u64,
+                                                                        input_root: 0u64,
+                                                                        input_has_path: false,
+                                                                        formal_pos: pos
+                                                                    };
+                                                                    rewrite_law_values_step(
+                                                                        values,
+                                                                        val_start,
+                                                                        val_count,
+                                                                        nodes,
+                                                                        node_args,
+                                                                        structural_params,
+                                                                        struct_start,
+                                                                        struct_count,
+                                                                        named_scalars,
+                                                                        named_scalar_count,
+                                                                        formal_present,
+                                                                        formal_carriers,
+                                                                        offset + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> false
+                                                    }
+                                                },
+                                                false ->
+                                                    match mentions_value(nodes, node_args, v.scalar_node) {
+                                                        true -> false,
+                                                        false ->
+                                                            rewrite_law_values_step(
+                                                                values,
+                                                                val_start,
+                                                                val_count,
+                                                                nodes,
+                                                                node_args,
+                                                                structural_params,
+                                                                struct_start,
+                                                                struct_count,
+                                                                named_scalars,
+                                                                named_scalar_count,
+                                                                formal_present,
+                                                                formal_carriers,
+                                                                offset + 1u64
+                                                            )
+                                                    }
+                                            }
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match v.op_kind == OP_FORMAL || v.op_kind == OP_PROJECTED_INPUT {
+                                        true -> false,
+                                        false ->
+                                            rewrite_law_values_step(
+                                                values,
+                                                val_start,
+                                                val_count,
+                                                nodes,
+                                                node_args,
+                                                structural_params,
+                                                struct_start,
+                                                struct_count,
+                                                named_scalars,
+                                                named_scalar_count,
+                                                formal_present,
+                                                formal_carriers,
+                                                offset + 1u64
+                                            )
+                                    }
+                            }
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+machine all_present_step(
+    flags: @[bool],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match idx < flags.length && flags[idx] {
+                true -> all_present_step(flags, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public data BuildLawOut [copy] {
+    ok: bool;
+    formal_count: u64;
+}
+
+public machine build_law_over_values(
+    contract: LawContractSpec,
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    values: @mutable [ClauseValue],
+    val_start: u64,
+    val_count: u64,
+    out_formals: @mutable [ClauseCarrier],
+    formal_cursor: u64
+) -> BuildLawOut {
+    let mask: u64 = collect_mentioned_scalar_mask_step(
+        values,
+        val_start,
+        val_count,
+        nodes,
+        scalar_params,
+        contract.scalar_param_start,
+        contract.scalar_param_count,
+        0u64,
+        0u64
+    );
+    mutable named_scalars: [u64; 32];
+    let named_count: u64 = compact_named_scalars_step(
+        scalar_params,
+        contract.scalar_param_start,
+        contract.scalar_param_count,
+        mask,
+        0u64,
+        @mutable named_scalars[..],
+        0u64
+    );
+    match contract.structural_count > 32u64 || named_count > 32u64 {
+        true -> BuildLawOut { ok: false, formal_count: 0u64 },
+        false -> {
+            let total_formals: u64 = contract.structural_count + named_count;
+            mutable formal_present: [bool; 64];
+            mutable formal_carriers: [ClauseCarrier; 64];
+            let rewrote: bool = rewrite_law_values_step(
+                values,
+                val_start,
+                val_count,
+                nodes,
+                node_args,
+                structural_params,
+                contract.structural_start,
+                contract.structural_count,
+                @named_scalars[..],
+                named_count,
+                @mutable formal_present[..],
+                @mutable formal_carriers[..],
+                0u64
+            );
+            match rewrote && all_present_step(@formal_present[..], total_formals, 0u64) && formal_cursor <= out_formals.length && total_formals <= out_formals.length - formal_cursor {
+                true -> {
+                    _ = copy_domains_step(@formal_carriers[..], 0u64, out_formals, formal_cursor, total_formals, 0u64);
+                    BuildLawOut { ok: true, formal_count: total_formals }
+                },
+                false -> BuildLawOut { ok: false, formal_count: 0u64 }
+            }
+        }
+    }
+}
+
+machine contains_pair_step(
+    pairs: @[InstanceSupplierPair],
+    count: u64,
+    machine_id: u64,
+    supplier: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match idx < pairs.length && pairs[idx].machine == machine_id && pairs[idx].supplier == supplier {
+                true -> true,
+                false -> contains_pair_step(pairs, count, machine_id, supplier, idx + 1u64)
+            }
+    }
+}
+
+machine insert_pair_sorted_step(
+    pairs: @mutable [InstanceSupplierPair],
+    count: u64,
+    pos: u64,
+    machine_id: u64,
+    supplier: u64
+) -> u64
+    requires pos <= count
+    requires count < pairs.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            pairs[0u64] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
+            count + 1u64
+        },
+        false -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: InstanceSupplierPair = pairs[prev_idx];
+            let less: bool = machine_id < prev.
+            machine ||(
+                machine_id == prev.machine && supplier < prev.supplier
+            );
+            match less {
+                true -> {
+                    pairs[pos] = prev;
+                    insert_pair_sorted_step(pairs, count, prev_idx, machine_id, supplier)
+                },
+                false -> {
+                    pairs[pos] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
+                    count + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine add_instance_pair(
+    pairs: @mutable [InstanceSupplierPair],
+    count: u64,
+    machine_id: u64,
+    supplier: u64
+) -> u64 {
+    match contains_pair_step(pairs, count, machine_id, supplier, 0u64) {
+        true -> count,
+        false ->
+            match count < pairs.length {
+                true -> insert_pair_sorted_step(pairs, count, count, machine_id, supplier),
+                false -> count
+            }
+    }
+}
+
+data BindingsLoopOut [copy] {
+    supplier_count: u64;
+    carrier_count: u64;
+    op_count: u64;
+    domain_count: u64;
+    pair_count: u64;
+}
+
+machine process_binding_ops_step(
+    applied_ops: @[IdentityOperation],
+    applied_domains: @[ClauseCarrier],
+    start: u64,
+    count: u64,
+    offset: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64
+) -> AddOpOut
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> AddOpOut {
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count
+            },
+        false ->
+            match start <= applied_ops.length && offset < applied_ops.length - start {
+                true -> {
+                    let op: IdentityOperation = applied_ops[start + offset];
+                    let res: AddOpOut = add_operation(
+                        carriers,
+                        carrier_count,
+                        ops,
+                        op_count,
+                        op_domains,
+                        domain_count,
+                        op.decl,
+                        applied_domains,
+                        op.domain_start,
+                        op.domain_count,
+                        op.result
+                    );
+                    process_binding_ops_step(
+                        applied_ops,
+                        applied_domains,
+                        start,
+                        count,
+                        offset + 1u64,
+                        carriers,
+                        res.carrier_count,
+                        ops,
+                        res.op_count,
+                        op_domains,
+                        res.domain_count
+                    )
+                },
+                false -> AddOpOut {
+                        carrier_count: carrier_count,
+                        op_count: op_count,
+                        domain_count: domain_count
+                    }
+            }
+    }
+}
+
+machine process_binding_instances_step(
+    binding_instances: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    supplier: u64,
+    pairs: @mutable [InstanceSupplierPair],
+    pair_count: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> pair_count,
+        false -> {
+            let next_pc: u64 = match start <= binding_instances.length && offset < binding_instances.length - start {
+                true -> add_instance_pair(pairs, pair_count, binding_instances[start + offset], supplier),
+                false -> pair_count
+            };
+            process_binding_instances_step(binding_instances, start, count, offset + 1u64, supplier, pairs, next_pc)
+        }
+    }
+}
+
+machine process_bindings_step(
+    bindings: @[StaticBindingSpec],
+    applied_ops: @[IdentityOperation],
+    applied_domains: @[ClauseCarrier],
+    binding_instances: @[u64],
+    idx: u64,
+    suppliers: @mutable [u64],
+    supplier_count: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64,
+    pairs: @mutable [InstanceSupplierPair],
+    pair_count: u64
+) -> BindingsLoopOut
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx == bindings.length {
+        true ->
+            BindingsLoopOut {
+                supplier_count: supplier_count,
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count,
+                pair_count: pair_count
+            },
+        false -> {
+            let b: StaticBindingSpec = bindings[idx];
+            let next_sc: u64 = add_supplier(suppliers, supplier_count, b.parameter);
+            let op_res: AddOpOut = process_binding_ops_step(
+                applied_ops,
+                applied_domains,
+                b.applied_start,
+                b.applied_count,
+                0u64,
+                carriers,
+                carrier_count,
+                ops,
+                op_count,
+                op_domains,
+                domain_count
+            );
+            let next_pc: u64 = process_binding_instances_step(binding_instances, b.instance_start, b.instance_count, 0u64, b.parameter, pairs, pair_count);
+            process_bindings_step(
+                bindings,
+                applied_ops,
+                applied_domains,
+                binding_instances,
+                idx + 1u64,
+                suppliers,
+                next_sc,
+                carriers,
+                op_res.carrier_count,
+                ops,
+                op_res.op_count,
+                op_domains,
+                op_res.domain_count,
+                pairs,
+                next_pc
+            )
+        }
+    }
+}
+
+machine apply_one_forward_step(
+    from_sup: u64,
+    to_sup: u64,
+    base_op_count: u64,
+    idx: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64
+) -> AddOpOut
+    requires idx <= base_op_count
+    terminates by base_op_count - idx
+{
+    match idx == base_op_count {
+        true -> AddOpOut {
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count
+            },
+        false ->
+            match idx < ops.length {
+                true -> {
+                    let existing: IdentityOperation = ops[idx];
+                    let step_out: AddOpOut = match existing.decl.kind == DECL_SOURCE && existing.decl.has_supplier && existing.decl.supplier == from_sup {
+                        true -> {
+                            let renamed_decl: ClauseDeclaration = ClauseDeclaration {
+                                kind: DECL_SOURCE,
+                                decl_id: existing.decl.decl_id,
+                                has_supplier: true,
+                                supplier: to_sup
+                            };
+                            mutable dom_copy: [ClauseCarrier; 16];
+                            let copy_len: u64 = match existing.domain_count <= 16u64 {
+                                true -> existing.domain_count,
+                                false -> 16u64
+                            };
+                            _ = copy_domains_step(op_domains, existing.domain_start, @mutable dom_copy[..], 0u64, copy_len, 0u64);
+                            add_operation(
+                                carriers,
+                                carrier_count,
+                                ops,
+                                op_count,
+                                op_domains,
+                                domain_count,
+                                renamed_decl,
+                                @dom_copy[..],
+                                0u64,
+                                copy_len,
+                                existing.result
+                            )
+                        },
+                        false -> AddOpOut {
+                                carrier_count: carrier_count,
+                                op_count: op_count,
+                                domain_count: domain_count
+                            }
+                    };
+                    apply_one_forward_step(
+                        from_sup,
+                        to_sup,
+                        base_op_count,
+                        idx + 1u64,
+                        carriers,
+                        step_out.carrier_count,
+                        ops,
+                        step_out.op_count,
+                        op_domains,
+                        step_out.domain_count
+                    )
+                },
+                false -> AddOpOut {
+                        carrier_count: carrier_count,
+                        op_count: op_count,
+                        domain_count: domain_count
+                    }
+            }
+    }
+}
+
+machine process_forwards_step(
+    forwards: @[ForwardedBinderSpec],
+    idx: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64
+) -> AddOpOut
+    requires idx <= forwards.length
+    terminates by forwards.length - idx
+{
+    match idx == forwards.length {
+        true -> AddOpOut {
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count
+            },
+        false -> {
+            let fwd: ForwardedBinderSpec = forwards[idx];
+            let step_out: AddOpOut = apply_one_forward_step(
+                fwd.from_supplier,
+                fwd.to_supplier,
+                op_count,
+                0u64,
+                carriers,
+                carrier_count,
+                ops,
+                op_count,
+                op_domains,
+                domain_count
+            );
+            process_forwards_step(forwards, idx + 1u64, carriers, step_out.carrier_count, ops, step_out.op_count, op_domains, step_out.domain_count)
+        }
+    }
+}
+
+machine find_contract_step(
+    contracts: @[LawContractSpec],
+    instance: u64,
+    idx: u64
+) -> u64
+    requires idx <= contracts.length
+    terminates by contracts.length - idx
+{
+    match idx == contracts.length {
+        true -> contracts.length,
+        false ->
+            match contracts[idx].instance == instance {
+                true -> idx,
+                false -> find_contract_step(contracts, instance, idx + 1u64)
+            }
+    }
+}
+
+data LawLoopOut [copy] {
+    carrier_count: u64;
+    op_count: u64;
+    domain_count: u64;
+    law_count: u64;
+    law_formal_count: u64;
+    law_value_count: u64;
+    law_arg_count: u64;
+}
+
+machine copy_clause_values_step(
+    src: @[ClauseValue],
+    src_start: u64,
+    dst: @mutable [ClauseValue],
+    dst_start: u64,
+    count: u64,
+    offset: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match src_start <= src.length && offset < src.length - src_start && dst_start <= dst.length && offset < dst.length - dst_start {
+                true -> {
+                    dst[dst_start + offset] = src[src_start + offset];
+                },
+                false -> {
+                }
+            };
+            copy_clause_values_step(src, src_start, dst, dst_start, count, offset + 1u64)
+        }
+    }
+}
+
+machine process_contract_ensures_step(
+    contract: LawContractSpec,
+    ensures_count: u64,
+    supplier: u64,
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    ensures: @[PropositionRecord],
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    clause_idx: u64,
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64,
+    out_laws: @mutable [IdentityLaw],
+    law_count: u64,
+    out_law_formals: @mutable [ClauseCarrier],
+    law_formal_count: u64,
+    out_law_values: @mutable [ClauseValue],
+    law_value_count: u64,
+    out_law_args: @mutable [u64],
+    law_arg_count: u64
+) -> LawLoopOut
+    requires clause_idx <= ensures_count
+    terminates by ensures_count - clause_idx
+{
+    match clause_idx == ensures_count {
+        true ->
+            LawLoopOut {
+                carrier_count: carrier_count,
+                op_count: op_count,
+                domain_count: domain_count,
+                law_count: law_count,
+                law_formal_count: law_formal_count,
+                law_value_count: law_value_count,
+                law_arg_count: law_arg_count
+            },
+        false ->
+            match contract.ensures_start <= ensures.length && clause_idx < ensures.length - contract.ensures_start {
+                true -> {
+                    let prop: PropositionRecord = ensures [contract.ensures_start + clause_idx];
+                    let flat: FlattenResult = identity_from_proposition(
+                        prop,
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        out_law_values,
+                        out_law_args,
+                        law_value_count,
+                        law_arg_count
+                    );
+                    let unchanged: LawLoopOut = LawLoopOut {
+                        carrier_count: carrier_count,
+                        op_count: op_count,
+                        domain_count: domain_count,
+                        law_count: law_count,
+                        law_formal_count: law_formal_count,
+                        law_value_count: law_value_count,
+                        law_arg_count: law_arg_count
+                    };
+                    let next_state: LawLoopOut = match flat.ok {
+                        true -> {
+                            mutable scratch_values: [ClauseValue; 64];
+                            let copy_ok: bool = flat.value_count <= 64u64 && flat.value_start <= out_law_values.length && flat.value_count <= out_law_values.length - flat.value_start;
+                            match copy_ok {
+                                true -> {
+                                    _ = copy_clause_values_step(out_law_values, flat.value_start, @mutable scratch_values[..], 0u64, flat.value_count, 0u64);
+                                    let law_res: BuildLawOut = build_law_over_values(
+                                        contract,
+                                        structural_params,
+                                        scalar_params,
+                                        nodes,
+                                        node_args,
+                                        out_law_values,
+                                        flat.value_start,
+                                        flat.value_count,
+                                        out_law_formals,
+                                        law_formal_count
+                                    );
+                                    match law_res.ok && law_count < out_laws.length && law_formal_count <= out_law_formals.length && law_res.formal_count <= out_law_formals.length - law_formal_count {
+                                        true -> {
+                                            let id_added: AddOpOut = add_identity_values_step(
+                                                @scratch_values[..],
+                                                out_law_args,
+                                                nodes,
+                                                0u64,
+                                                flat.value_count,
+                                                0u64,
+                                                carriers,
+                                                carrier_count,
+                                                ops,
+                                                op_count,
+                                                op_domains,
+                                                domain_count
+                                            );
+                                            let cc_final: u64 = add_domain_carriers_step(
+                                                carriers,
+                                                id_added.carrier_count,
+                                                out_law_formals,
+                                                law_formal_count,
+                                                law_res.formal_count,
+                                                0u64
+                                            );
+                                            out_laws[law_count] = IdentityLaw {
+                                                instance: contract.instance,
+                                                clause: clause_idx,
+                                                has_supplier: true,
+                                                supplier: supplier,
+                                                formal_start: law_formal_count,
+                                                formal_count: law_res.formal_count,
+                                                value_start: flat.value_start,
+                                                value_count: flat.value_count,
+                                                left: flat.left,
+                                                right: flat.right
+                                            };
+                                            LawLoopOut {
+                                                carrier_count: cc_final,
+                                                op_count: id_added.op_count,
+                                                domain_count: id_added.domain_count,
+                                                law_count: law_count + 1u64,
+                                                law_formal_count: law_formal_count + law_res.formal_count,
+                                                law_value_count: flat.next_val_cursor,
+                                                law_arg_count: flat.next_arg_cursor
+                                            }
+                                        },
+                                        false -> unchanged
+                                    }
+                                },
+                                false -> unchanged
+                            }
+                        },
+                        false -> unchanged
+                    };
+                    process_contract_ensures_step(
+                        contract,
+                        ensures_count,
+                        supplier,
+                        structural_params,
+                        scalar_params,
+                        ensures,
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        clause_idx + 1u64,
+                        carriers,
+                        next_state.carrier_count,
+                        ops,
+                        next_state.op_count,
+                        op_domains,
+                        next_state.domain_count,
+                        out_laws,
+                        next_state.law_count,
+                        out_law_formals,
+                        next_state.law_formal_count,
+                        out_law_values,
+                        next_state.law_value_count,
+                        out_law_args,
+                        next_state.law_arg_count
+                    )
+                },
+                false ->
+                    LawLoopOut {
+                        carrier_count: carrier_count,
+                        op_count: op_count,
+                        domain_count: domain_count,
+                        law_count: law_count,
+                        law_formal_count: law_formal_count,
+                        law_value_count: law_value_count,
+                        law_arg_count: law_arg_count
+                    }
+            }
+    }
+}
+
+machine process_instance_pairs_step(
+    pairs: @[InstanceSupplierPair],
+    pair_count: u64,
+    idx: u64,
+    contracts: @[LawContractSpec],
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    ensures: @[PropositionRecord],
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    carriers: @mutable [ClauseCarrier],
+    carrier_count: u64,
+    ops: @mutable [IdentityOperation],
+    op_count: u64,
+    op_domains: @mutable [ClauseCarrier],
+    domain_count: u64,
+    out_laws: @mutable [IdentityLaw],
+    law_count: u64,
+    out_law_formals: @mutable [ClauseCarrier],
+    law_formal_count: u64,
+    out_law_values: @mutable [ClauseValue],
+    law_value_count: u64,
+    out_law_args: @mutable [u64],
+    law_arg_count: u64
+) -> LawLoopOut
+    requires idx <= pair_count
+    terminates by pair_count - idx
+{
+    let unchanged: LawLoopOut = LawLoopOut {
+        carrier_count: carrier_count,
+        op_count: op_count,
+        domain_count: domain_count,
+        law_count: law_count,
+        law_formal_count: law_formal_count,
+        law_value_count: law_value_count,
+        law_arg_count: law_arg_count
+    };
+    match idx == pair_count {
+        true -> unchanged,
+        false ->
+            match idx < pairs.length {
+                true -> {
+                    let pair: InstanceSupplierPair = pairs[idx];
+                    let cidx: u64 = find_contract_step(contracts, pair.machine, 0u64);
+                    let next_state: LawLoopOut = match cidx < contracts.length {
+                        true -> {
+                            let contract: LawContractSpec = contracts[cidx];
+                            match contract.requires_count == 0u64 {
+                                true ->
+                                    process_contract_ensures_step(
+                                        contract,
+                                        contract.ensures_count,
+                                        pair.supplier,
+                                        structural_params,
+                                        scalar_params,
+                                        ensures,
+                                        in_values,
+                                        in_args,
+                                        nodes,
+                                        node_args,
+                                        0u64,
+                                        carriers,
+                                        carrier_count,
+                                        ops,
+                                        op_count,
+                                        op_domains,
+                                        domain_count,
+                                        out_laws,
+                                        law_count,
+                                        out_law_formals,
+                                        law_formal_count,
+                                        out_law_values,
+                                        law_value_count,
+                                        out_law_args,
+                                        law_arg_count
+                                    ),
+                                false -> unchanged
+                            }
+                        },
+                        false -> unchanged
+                    };
+                    process_instance_pairs_step(
+                        pairs,
+                        pair_count,
+                        idx + 1u64,
+                        contracts,
+                        structural_params,
+                        scalar_params,
+                        ensures,
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        carriers,
+                        next_state.carrier_count,
+                        ops,
+                        next_state.op_count,
+                        op_domains,
+                        next_state.domain_count,
+                        out_laws,
+                        next_state.law_count,
+                        out_law_formals,
+                        next_state.law_formal_count,
+                        out_law_values,
+                        next_state.law_value_count,
+                        out_law_args,
+                        next_state.law_arg_count
+                    )
+                },
+                false -> unchanged
+            }
+    }
+}
+
+public machine build_identity_table_of_form(
+    form_decl: u64,
+    form_index: u64,
+    bindings: @[StaticBindingSpec],
+    applied_ops: @[IdentityOperation],
+    applied_domains: @[ClauseCarrier],
+    binding_instances: @[u64],
+    forwards: @[ForwardedBinderSpec],
+    contracts: @[LawContractSpec],
+    structural_params: @[u64],
+    scalar_params: @[u64],
+    ensures: @[PropositionRecord],
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    out_suppliers: @mutable [u64],
+    out_carriers: @mutable [ClauseCarrier],
+    out_ops: @mutable [IdentityOperation],
+    out_op_domains: @mutable [ClauseCarrier],
+    out_laws: @mutable [IdentityLaw],
+    out_law_formals: @mutable [ClauseCarrier],
+    out_law_values: @mutable [ClauseValue],
+    out_law_args: @mutable [u64]
+) -> TableBuildResult {
+    match bindings.length == 0u64 {
+        true ->
+            TableBuildResult {
+                has_table: false,
+                form_decl: form_decl,
+                form_index: form_index,
+                supplier_count: 0u64,
+                carrier_count: 0u64,
+                op_count: 0u64,
+                domain_count: 0u64,
+                law_count: 0u64,
+                law_formal_count: 0u64,
+                law_value_count: 0u64,
+                law_arg_count: 0u64
+            },
+        false -> {
+            mutable pairs: [InstanceSupplierPair; 64];
+            let b_res: BindingsLoopOut = process_bindings_step(
+                bindings,
+                applied_ops,
+                applied_domains,
+                binding_instances,
+                0u64,
+                out_suppliers,
+                0u64,
+                out_carriers,
+                0u64,
+                out_ops,
+                0u64,
+                out_op_domains,
+                0u64,
+                @mutable pairs[..],
+                0u64
+            );
+            let f_res: AddOpOut = process_forwards_step(
+                forwards,
+                0u64,
+                out_carriers,
+                b_res.carrier_count,
+                out_ops,
+                b_res.op_count,
+                out_op_domains,
+                b_res.domain_count
+            );
+            let l_res: LawLoopOut = process_instance_pairs_step(
+                @pairs[..],
+                b_res.pair_count,
+                0u64,
+                contracts,
+                structural_params,
+                scalar_params,
+                ensures,
+                in_values,
+                in_args,
+                nodes,
+                node_args,
+                out_carriers,
+                f_res.carrier_count,
+                out_ops,
+                f_res.op_count,
+                out_op_domains,
+                f_res.domain_count,
+                out_laws,
+                0u64,
+                out_law_formals,
+                0u64,
+                out_law_values,
+                0u64,
+                out_law_args,
+                0u64
+            );
+            TableBuildResult {
+                has_table: true,
+                form_decl: form_decl,
+                form_index: form_index,
+                supplier_count: b_res.supplier_count,
+                carrier_count: l_res.carrier_count,
+                op_count: l_res.op_count,
+                domain_count: l_res.domain_count,
+                law_count: l_res.law_count,
+                law_formal_count: l_res.law_formal_count,
+                law_value_count: l_res.law_value_count,
+                law_arg_count: l_res.law_arg_count
+            }
+        }
+    }
+}
