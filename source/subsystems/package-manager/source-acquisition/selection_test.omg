@@ -70,6 +70,24 @@ public machine test_source_capture_request_and_selected_table()
     require_true(r3.status == |sel|::REQ_OK && r3.new_len == 3u64);
     require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64) == |sel|::REQ_ERR_NESTED);
 
+    // Subtle ASCII-interleaving case for the O(N) monotonic prefix stack:
+    // '-' (45) < '.' (46) < '/' (47) < '0' (48), so "a-b" and "a.c" sort between "a" and "a/d".
+    let interleave_pool: [u8; 12] = "aa-ba.ca/da0";
+    let span_a: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 1u64 };
+    let span_a_dash_b: |sel|::PathSpan = |sel|::PathSpan { start: 1u64, len: 3u64 };
+    let span_a_dot_c: |sel|::PathSpan = |sel|::PathSpan { start: 4u64, len: 3u64 };
+    let span_a_slash_d: |sel|::PathSpan = |sel|::PathSpan { start: 7u64, len: 3u64 };
+    let span_a0: |sel|::PathSpan = |sel|::PathSpan { start: 10u64, len: 2u64 };
+    mutable interleave_ok: [|sel|::CaptureEntry; 4] = [
+        |sel|::CaptureEntry { path: span_a, obligation: |sel|::OBLIGATION_REQUIRED },
+        |sel|::CaptureEntry { path: span_a_dash_b, obligation: |sel|::OBLIGATION_REQUIRED },
+        |sel|::CaptureEntry { path: span_a_dot_c, obligation: |sel|::OBLIGATION_REQUIRED },
+        |sel|::CaptureEntry { path: span_a0, obligation: |sel|::OBLIGATION_REQUIRED }
+    ];
+    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) == |sel|::REQ_OK);
+    interleave_ok[3u64] = |sel|::CaptureEntry { path: span_a_slash_d, obligation: |sel|::OBLIGATION_REQUIRED };
+    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) == |sel|::REQ_ERR_NESTED);
+
     // Open-addressed FNV-1a SelectedPathTable with row and path-byte budgets (3 rows, 15 path bytes).
     mutable rows: [|sel|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
     mutable slots: [u32; 8] = [

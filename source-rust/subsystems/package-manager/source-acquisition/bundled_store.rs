@@ -15,6 +15,7 @@ use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofo
 use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
 };
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -306,6 +307,8 @@ impl PrivateArtifactStoreRoot {
         let Ok(entries) = self.dir.entries() else {
             return 0;
         };
+        let protected_set: Option<HashSet<&str>> =
+            (protected_entries.len() > 4).then(|| protected_entries.iter().copied().collect());
         let mut candidates: Vec<(platform_custody::capability::time::SystemTime, String, u64)> =
             Vec::new();
         let mut total_bytes = 0_u64;
@@ -331,7 +334,12 @@ impl PrivateArtifactStoreRoot {
             };
             let byte_len = metadata.len();
             total_bytes = total_bytes.saturating_add(byte_len);
-            if protected_entries.iter().any(|protected| *protected == name) {
+            let is_protected = if let Some(protected) = &protected_set {
+                protected.contains(name.as_str())
+            } else {
+                protected_entries.iter().any(|protected| *protected == name)
+            };
+            if is_protected {
                 continue;
             }
             candidates.push((modified, name, byte_len));
@@ -340,7 +348,9 @@ impl PrivateArtifactStoreRoot {
             return 0;
         }
         let target_bytes = cache_high_water_bytes(self.max_bytes);
-        candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        candidates.sort_unstable_by(|left, right| {
+            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        });
         let mut evicted_bytes = 0_u64;
         for (_, name, byte_len) in candidates {
             if total_bytes <= target_bytes {
