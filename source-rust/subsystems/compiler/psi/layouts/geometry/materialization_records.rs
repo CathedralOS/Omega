@@ -114,7 +114,12 @@ pub mod field_identities {
             ));
         }
         if indexed.by_name.len() > 1 {
-            indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
+            if !indexed
+                .by_name
+                .is_sorted_by(|left, right| left.0 <= right.0)
+            {
+                indexed.by_name.sort_by(|left, right| left.0.cmp(right.0));
+            }
             for pair in indexed.by_name.windows(2) {
                 if pair[0].0 == pair[1].0 {
                     let name = pair[1].0;
@@ -123,7 +128,9 @@ pub mod field_identities {
                     )));
                 }
             }
-            indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
+            if !indexed.by_key.is_sorted_by(|left, right| left.0 <= right.0) {
+                indexed.by_key.sort_by(|left, right| left.0.cmp(&right.0));
+            }
             for pair in indexed.by_key.windows(2) {
                 if pair[0].0 == pair[1].0 {
                     let field = &pair[1].1;
@@ -146,7 +153,39 @@ pub mod field_identities {
         missing_noun: &str,
         extra_noun: &str,
     ) -> Result<(), MaterializationDiagnostic> {
-        let mut covered = vec![false; supplied.by_key.len()];
+        let supplied_count = supplied.by_key.len();
+        if supplied_count <= 64 {
+            let mut covered_mask = 0u64;
+            for entry in &layout.entries {
+                let Ok(field_index) = supplied.by_key.binary_search_by(|(existing, _)| {
+                    cmp_field_key_parts(existing, &entry.field, entry.member_identity)
+                }) else {
+                    let suffix = stable_identity_suffix(entry.member_identity);
+                    return Err(MaterializationDiagnostic(format!(
+                        "layout field `{}` has no {missing_noun}{suffix}",
+                        entry.field
+                    )));
+                };
+                covered_mask |= 1u64 << field_index;
+            }
+            let full_mask = if supplied_count == 64 {
+                u64::MAX
+            } else {
+                (1u64 << supplied_count) - 1
+            };
+            let uncovered_mask = full_mask & !covered_mask;
+            if uncovered_mask != 0 {
+                let first_uncovered_index = uncovered_mask.trailing_zeros() as usize;
+                let field = &supplied.by_key[first_uncovered_index].1;
+                let suffix = stable_identity_suffix(field.member_identity);
+                return Err(MaterializationDiagnostic(format!(
+                    "{extra_noun} `{}` has no entry in the validated layout plan{suffix}",
+                    field.name
+                )));
+            }
+            return Ok(());
+        }
+        let mut covered = vec![false; supplied_count];
         for entry in &layout.entries {
             let Ok(field_index) = supplied.by_key.binary_search_by(|(existing, _)| {
                 cmp_field_key_parts(existing, &entry.field, entry.member_identity)
@@ -176,48 +215,62 @@ pub mod field_identities {
     pub fn validate_materialization_field_identities(
         layout: &LayoutPlanReport,
     ) -> Result<(), MaterializationDiagnostic> {
-        validate_member_identities(
-            layout
-                .entries
-                .iter()
-                .map(|entry| (entry.field.as_str(), entry.member_identity)),
-            |prior, field| format!("layout field identity names both `{prior}` and `{field}`"),
-            |field| {
-                format!("layout field `{field}` fragments do not retain the same stable identity")
-            },
-        )
-    }
-
-    /// Each stable identity names one member, and each member name keeps one
-    /// stable identity across all of its fragments.
-    fn validate_member_identities<'a>(
-        members: impl Iterator<Item = (&'a str, Option<u64>)>,
-        renamed: impl Fn(&str, &str) -> String,
-        refragmented: impl Fn(&str) -> String,
-    ) -> Result<(), MaterializationDiagnostic> {
-        let (lower, _) = members.size_hint();
-        let mut identity_names: Vec<((Option<u64>, Option<&'a str>), &'a str)> =
-            Vec::with_capacity(lower);
-        let mut name_identities: Vec<(&'a str, (Option<u64>, Option<&'a str>))> =
-            Vec::with_capacity(lower);
-        for (field, member_identity) in members {
-            let key = (member_identity, member_identity.is_none().then_some(field));
-            identity_names.push((key, field));
-            name_identities.push((field, key));
-        }
-        if identity_names.len() <= 1 {
+        let entries = &layout.entries;
+        if entries.len() <= 1 {
             return Ok(());
         }
-        identity_names.sort_by(|left, right| left.0.cmp(&right.0));
-        for pair in identity_names.windows(2) {
-            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
-                return Err(MaterializationDiagnostic(renamed(pair[0].1, pair[1].1)));
+        if entries.len() <= 16 {
+            for (entry_index, entry) in entries.iter().enumerate() {
+                if let Some(member_identity) = entry.member_identity {
+                    for prior in &entries[..entry_index] {
+                        if prior.member_identity == Some(member_identity)
+                            && prior.field != entry.field
+                        {
+                            return Err(MaterializationDiagnostic(format!(
+                                "layout field identity names both `{}` and `{}`",
+                                prior.field, entry.field
+                            )));
+                        }
+                    }
+                }
+            }
+            for (entry_index, entry) in entries.iter().enumerate() {
+                for prior in &entries[..entry_index] {
+                    if prior.field == entry.field && prior.member_identity != entry.member_identity
+                    {
+                        return Err(MaterializationDiagnostic(format!(
+                            "layout field `{}` fragments do not retain the same stable identity",
+                            entry.field
+                        )));
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let mut members: Vec<(&str, Option<u64>)> = entries
+            .iter()
+            .map(|entry| (entry.field.as_str(), entry.member_identity))
+            .collect();
+        if !members.is_sorted_by_key(|member| member.1) {
+            members.sort_by_key(|member| member.1);
+        }
+        for pair in members.windows(2) {
+            if pair[0].1.is_some() && pair[0].1 == pair[1].1 && pair[0].0 != pair[1].0 {
+                return Err(MaterializationDiagnostic(format!(
+                    "layout field identity names both `{}` and `{}`",
+                    pair[0].0, pair[1].0
+                )));
             }
         }
-        name_identities.sort_by(|left, right| left.0.cmp(right.0));
-        for pair in name_identities.windows(2) {
+        if !members.is_sorted_by_key(|member| member.0) {
+            members.sort_by_key(|member| member.0);
+        }
+        for pair in members.windows(2) {
             if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
-                return Err(MaterializationDiagnostic(refragmented(pair[1].0)));
+                return Err(MaterializationDiagnostic(format!(
+                    "layout field `{}` fragments do not retain the same stable identity",
+                    pair[1].0
+                )));
             }
         }
         Ok(())
@@ -740,5 +793,54 @@ mod tests {
         assert!(validate_fragment(16, "dst_oob", 8, 24, 20, 0, 8).is_err());
         assert!(validate_fragment(16, "buf_oob", 14, 32, 0, 0, 32).is_err());
         assert!(validate_fragment(16, "bad_width", 0, 12, 0, 0, 4).is_err());
+    }
+
+    #[test]
+    fn large_field_identities_and_wide_coverage_validate_cleanly() {
+        let entries: Vec<_> = (0u64..70)
+            .map(|field_index| LayoutFieldEntryReport {
+                field: format!("field_{field_index:02}"),
+                member_identity: Some(field_index + 1),
+                placement: LayoutPlacementReport::At {
+                    offset: field_index * 8,
+                },
+            })
+            .collect();
+        let plan = LayoutPlanReport {
+            schema_report_fingerprint: 11,
+            entries,
+            offsets: None,
+            size: Some(70 * 8),
+            align: 8,
+        };
+        validate_materialization_field_identities(&plan).unwrap();
+
+        let supplied_rows: Vec<(String, Option<u64>)> = plan
+            .entries
+            .iter()
+            .map(|entry| (entry.field.clone(), entry.member_identity))
+            .collect();
+        let indexed = index_supplied_fields(&supplied_rows, "record", "supplied", |row| {
+            (row.0.as_str(), row.1)
+        })
+        .unwrap();
+        validate_supplied_field_coverage(&plan, &indexed, "value", "field").unwrap();
+
+        let mut renamed = plan.clone();
+        renamed.entries[65].field = "renamed_field".into();
+        renamed.entries[65].member_identity = Some(1);
+        assert!(validate_materialization_field_identities(&renamed).is_err());
+
+        let mut refragmented = plan.clone();
+        refragmented.entries[65].field = "field_00".into();
+        refragmented.entries[65].member_identity = Some(999);
+        assert!(validate_materialization_field_identities(&refragmented).is_err());
+
+        let mut plan_missing_one = plan;
+        plan_missing_one.entries.pop();
+        assert!(
+            validate_supplied_field_coverage(&plan_missing_one, &indexed, "value", "field")
+                .is_err()
+        );
     }
 }
