@@ -115,21 +115,32 @@ fn create_exclusive_capability_stage(
     directory: &CapabilityDirectory,
     display_directory: &Path,
 ) -> Result<PendingCapabilityRecord, RecordFileError> {
+    use std::fmt::Write as _;
+
     let directory = io_at(directory.try_clone(), display_directory)?;
+    let mut options = CapabilityOpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut stage_name_buffer = String::with_capacity(48);
+    let _ = write!(
+        &mut stage_name_buffer,
+        ".omega-record-stage-{}-",
+        process::id()
+    );
+    let prefix_length = stage_name_buffer.len();
     for _ in 0..MAXIMUM_STAGE_ATTEMPTS {
         let stage_id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
-        let file_name = OsString::from(format!(".omega-record-stage-{}-{stage_id}", process::id()));
-        let display_path = display_directory.join(&file_name);
-        let mut options = CapabilityOpenOptions::new();
-        options
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .follow(FollowSymlinks::No);
-        #[cfg(unix)]
-        options.mode(0o600);
-        match directory.open_with(&file_name, &options) {
+        stage_name_buffer.truncate(prefix_length);
+        let _ = write!(&mut stage_name_buffer, "{stage_id}");
+        match directory.open_with(stage_name_buffer.as_str(), &options) {
             Ok(file) => {
+                let file_name = OsString::from(stage_name_buffer);
+                let display_path = display_directory.join(&file_name);
                 return Ok(PendingCapabilityRecord {
                     directory,
                     file_name,
@@ -139,7 +150,10 @@ fn create_exclusive_capability_stage(
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(io_error(&display_path, error)),
+            Err(error) => {
+                let display_path = display_directory.join(&stage_name_buffer);
+                return Err(io_error(&display_path, error));
+            }
         }
     }
     Err(RecordFileError::StageNameSpaceExhausted {

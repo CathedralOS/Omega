@@ -1,22 +1,23 @@
-// Unit tests for `platform_custody` (`directory_mappings.omg`) mirroring
-// `source-rust/foundation/filesystem/directory_mappings.rs::tests`.
+// Unit tests for `platform_custody` (`directory_mappings.omg`, `record_file.omg`,
+// `file_publication.omg`, `temporary_directory.omg`) mirroring
+// `source-rust/foundation/filesystem/` tests.
 
 use directory_mappings.omg as dm;
 use record_file.omg as rf;
 use file_publication.omg as fp;
+use temporary_directory.omg as td;
 
 public trait FilesystemTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {
         },
         _ -> {
@@ -29,7 +30,6 @@ machine require_true(
 public machine test_remount_attenuation_and_shadowing()
     satisfies FilesystemTests::run
     crashes? Trap
-    terminates?
 {
     mutable incoming: |dm|::DirectoryMappings = |dm|::mappings_empty();
     require_true(|dm|::mappings_insert(@mutable incoming, "/", 1u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
@@ -47,14 +47,17 @@ public machine test_remount_attenuation_and_shadowing()
     require_true(|dm|::mappings_remount(@incoming, "/sdk", "/", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable child) == |dm|::MAP_OK);
     require_true(child.count == 3u64);
 
-    let r1: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/root", false);
-    require_true(r1.status == |dm|::MAP_OK && r1.backing_id == 1u64 && r1.access == |dm|::ACCESS_READ_ONLY && r1.rel_start == 1u64 && r1.rel_len == 4u64);
+    let root_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/root", false);
+    require_true(root_resolution.status == |dm|::MAP_OK && root_resolution.backing_id == 1u64 && root_resolution.access == |dm|::ACCESS_READ_ONLY
+        && root_resolution.rel_start == 1u64 && root_resolution.rel_len == 4u64);
 
-    let r2: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/headers/name", false);
-    require_true(r2.status == |dm|::MAP_OK && r2.backing_id == 2u64 && r2.access == |dm|::ACCESS_READ_ONLY && r2.rel_start == 9u64 && r2.rel_len == 4u64);
+    let headers_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/headers/name", false);
+    require_true(headers_resolution.status == |dm|::MAP_OK && headers_resolution.backing_id == 2u64 && headers_resolution.access == |dm|::ACCESS_READ_ONLY
+        && headers_resolution.rel_start == 9u64 && headers_resolution.rel_len == 4u64);
 
-    let r3: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/bin/tool", false);
-    require_true(r3.status == |dm|::MAP_OK && r3.backing_id == 3u64 && r3.access == |dm|::ACCESS_READ_ONLY && r3.rel_start == 5u64 && r3.rel_len == 4u64);
+    let bin_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/bin/tool", false);
+    require_true(bin_resolution.status == |dm|::MAP_OK && bin_resolution.backing_id == 3u64 && bin_resolution.access == |dm|::ACCESS_READ_ONLY
+        && bin_resolution.rel_start == 5u64 && bin_resolution.rel_len == 4u64);
 
     // Attempting to escalate read-only child to read-write is refused.
     mutable escalated: |dm|::DirectoryMappings = |dm|::mappings_empty();
@@ -64,8 +67,8 @@ public machine test_remount_attenuation_and_shadowing()
     mutable same_root: |dm|::DirectoryMappings = |dm|::mappings_empty();
     require_true(|dm|::mappings_remount(@child, "/", "/again", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable same_root) == |dm|::MAP_OK);
     require_true(same_root.count == 3u64);
-    let r4: |dm|::ResolveResult = |dm|::mappings_resolve_entry(@same_root, "/again/bin", false);
-    require_true(r4.status == |dm|::MAP_OK && r4.backing_id == 3u64 && r4.rel_len == 0u64);
+    let remounted_bin: |dm|::ResolveResult = |dm|::mappings_resolve_entry(@same_root, "/again/bin", false);
+    require_true(remounted_bin.status == |dm|::MAP_OK && remounted_bin.backing_id == 3u64 && remounted_bin.rel_len == 0u64);
     // Resolving a mount root as a file -> MAP_ERR_IS_A_DIRECTORY.
     require_true(|dm|::mappings_resolve_file(@same_root, "/again/bin", false).status == |dm|::MAP_ERR_IS_A_DIRECTORY);
     // Path outside `/again` -> MAP_ERR_PERMISSION_DENIED.
@@ -81,7 +84,6 @@ public machine test_remount_attenuation_and_shadowing()
 public machine test_record_file_and_publication_custody()
     satisfies FilesystemTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|rf|::is_single_file_name("lockfile.rec"));
     require_true(!|rf|::is_single_file_name(""));
@@ -93,28 +95,33 @@ public machine test_record_file_and_publication_custody()
     let limits: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 8u64 };
     let hint_ok: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(5u64, limits);
     require_true(hint_ok.status == |rf|::REC_FILE_OK && hint_ok.reserve_bytes == 5u64);
-    let hint_big: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(9u64, limits);
-    require_true(hint_big.status == |rf|::REC_FILE_ERR_BYTE_LIMIT);
+    let hint_over_limit: |rf|::BoundedReserveResult = |rf|::bounded_read_reserve_hint(9u64, limits);
+    require_true(hint_over_limit.status == |rf|::REC_FILE_ERR_BYTE_LIMIT);
 
-    let id1: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 42u64 };
-    let id2: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 43u64 };
-    require_true(|rf|::verify_regular_file_identity(false, true, true, id1, id1) == |rf|::REC_FILE_OK);
-    require_true(|rf|::verify_regular_file_identity(true, true, true, id1, id1) == |rf|::REC_FILE_ERR_NOT_REGULAR);
-    require_true(|rf|::verify_regular_file_identity(false, true, true, id1, id2) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    let first_identity: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 42u64 };
+    let second_identity: |rf|::FileIdentity = |rf|::FileIdentity { volume: 1u64, object: 43u64 };
+    require_true(|rf|::verify_regular_file_identity(false, true, true, first_identity, first_identity) == |rf|::REC_FILE_OK);
+    require_true(|rf|::verify_regular_file_identity(true, true, true, first_identity, first_identity) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|rf|::verify_regular_file_identity(false, true, true, first_identity, second_identity) == |rf|::REC_FILE_ERR_NOT_REGULAR);
 
     require_true(|rf|::verify_exact_replay_bytes("hello", "hello", limits) == |rf|::REC_FILE_OK);
     require_true(|rf|::verify_exact_replay_bytes("hello", "hell!", limits) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
     require_true(|rf|::verify_exact_replay_bytes("123456789", "123456789", limits) == |rf|::REC_FILE_ERR_BYTE_LIMIT);
 
-    mutable stage_buf: [u8; 64];
-    let stage_r: |rf|::FormatNameResult = |rf|::format_record_stage_name(1234u64, 7u64, @mutable stage_buf[..]);
-    require_true(stage_r.status == |rf|::REC_FILE_OK && stage_r.len == 26u64);
-    require_true(stage_buf[20u64] == 49u8 && stage_buf[23u64] == 52u8 && stage_buf[24u64] == 45u8 && stage_buf[25u64] == 55u8);
+    mutable stage_buffer: [u8; 64];
+    let stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(1234u64, 7u64, @mutable stage_buffer[..]);
+    require_true(stage_result.status == |rf|::REC_FILE_OK && stage_result.len == 26u64);
+    require_true(stage_buffer[20u64] == 49u8 && stage_buffer[23u64] == 52u8 && stage_buffer[24u64] == 45u8 && stage_buffer[25u64] == 55u8);
 
-    mutable pub_buf: [u8; 64];
-    let pub_r: |rf|::FormatNameResult = |fp|::format_staged_publication_name("app", 99u64, @mutable pub_buf[..]);
-    require_true(pub_r.status == |fp|::PUB_OK && pub_r.len == 11u64);
-    require_true(pub_buf[0u64] == 46u8 && pub_buf[1u64] == 97u8 && pub_buf[4u64] == 46u8 && pub_buf[5u64] == 57u8 && pub_buf[10u64] == 112u8);
+    mutable minimum_stage_buffer: [u8; 23];
+    let minimum_stage_result: |rf|::FormatNameResult = |rf|::format_record_stage_name(0u64, 0u64, @mutable minimum_stage_buffer[..]);
+    require_true(minimum_stage_result.status == |rf|::REC_FILE_OK && minimum_stage_result.len == 23u64);
+
+    mutable publication_buffer: [u8; 64];
+    let publication_result: |rf|::FormatNameResult = |fp|::format_staged_publication_name("app", 99u64, @mutable publication_buffer[..]);
+    require_true(publication_result.status == |fp|::PUB_OK && publication_result.len == 11u64);
+    require_true(publication_buffer[0u64] == 46u8 && publication_buffer[1u64] == 97u8 && publication_buffer[4u64] == 46u8 && publication_buffer[5u64] == 57u8
+        && publication_buffer[10u64] == 112u8);
 
     let batch: [|fp|::StagedInstallMember; 3] = [
         |fp|::StagedInstallMember {
@@ -145,4 +152,23 @@ public machine test_record_file_and_publication_custody()
     require_true(|fp|::classify_extended_acl(false, false, @deny_tags[..], 0u64) == |fp|::ACL_ERR_MISSING_PATH);
     require_true(|fp|::classify_extended_acl(true, true, @deny_tags[..], 2u64) == |fp|::ACL_NO_ALLOW);
     require_true(|fp|::classify_extended_acl(true, true, @allow_tags[..], 2u64) == |fp|::ACL_HAS_ALLOW);
+}
+
+public machine test_temporary_directory_name_formatting()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    mutable name_buffer: [u8; 64];
+    let formatted: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable name_buffer[..]);
+    require_true(formatted.status == |td|::TEMP_DIR_OK && formatted.len == 19u64);
+    let expected: [u8; 19] = "omega-private-420-9";
+    let limits: |rf|::RecordFileLimits = |rf|::RecordFileLimits { maximum_bytes: 64u64 };
+    require_true(|rf|::verify_exact_replay_bytes(@expected[..], @name_buffer[0u64..19u64], limits) == |rf|::REC_FILE_OK);
+
+    let invalid_purpose: |rf|::FormatNameResult = |td|::format_temporary_directory_name("bad/name", 420u64, 9u64, @mutable name_buffer[..]);
+    require_true(invalid_purpose.status == |td|::TEMP_DIR_ERR_INVALID_PURPOSE);
+
+    mutable small_buffer: [u8; 10];
+    let too_small: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable small_buffer[..]);
+    require_true(too_small.status == |td|::TEMP_DIR_ERR_CAPACITY);
 }

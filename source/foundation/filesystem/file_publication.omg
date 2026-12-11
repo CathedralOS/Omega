@@ -31,89 +31,30 @@ public data BatchInstallOutcome [copy] {
     failed_index: u64;
 }
 
-machine copy_bytes_loop(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
-)
-    requires dst.length == src.length
-    terminates?
-{
-    match idx < src.length {
-        true -> {
-            dst[idx] = src[idx];
-            copy_bytes_loop(dst, src, idx + 1u64)
-        },
-        false -> {
-        }
-    }
-}
-
-machine count_digits_loop(
-    n: u64,
-    acc: u64
-) -> u64
-    terminates?
-{
-    match n >= 10u64 {
-        true ->
-            match acc < 20u64 {
-                true -> count_digits_loop(n / 10u64, acc + 1u64),
-                false -> acc
-            },
-        false -> acc
-    }
-}
-
-machine write_digits_rev(
-    out: @mutable [u8],
-    n: u64,
-    pos: u64
-)
-    requires pos < out.length
-    terminates?
-{
-    let d: u64 = n % 10u64;
-    out[pos] = (48u64 + d) as u8;
-    let next: u64 = n / 10u64;
-    match next > 0u64 {
-        true ->
-            match pos > 0u64 {
-                true -> write_digits_rev(out, next, pos - 1u64),
-                false -> {
-                }
-            },
-        false -> {
-        }
-    }
-}
-
 machine write_staged_name_checked(
     file_name: @[u8],
-    pid: u64,
-    digits: u64,
-    out: @mutable [u8]
+    process_id: u64,
+    digit_count: u64,
+    output: @mutable [u8]
 ) -> |rf|::FormatNameResult
     requires file_name.length <= 1048576u64
-    requires digits >= 1u64
-    requires digits <= 20u64
-    terminates?
+    requires digit_count >= 1u64 && digit_count <= 20u64
 {
-    let after_name: u64 = 1u64 + file_name.length;
-    let pid_start: u64 = after_name + 1u64;
-    let pid_end: u64 = pid_start + digits;
-    let needed: u64 = pid_end + 4u64;
-    match needed <= out.length {
+    let after_name_offset: u64 = 1u64 + file_name.length;
+    let process_id_start: u64 = after_name_offset + 1u64;
+    let process_id_end: u64 = process_id_start + digit_count;
+    let total_length: u64 = process_id_end + 4u64;
+    match total_length <= output.length {
         false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
         true -> {
-            out[0u64] = 46u8;
-            copy_bytes_loop(@mutable out[1u64..after_name], file_name, 0u64);
+            output[0u64] = 46u8;
+            |rf|::copy_slice_bytes(@mutable output[1u64..after_name_offset], file_name, 0u64);
             let dot: [u8; 1] = ".";
-            copy_bytes_loop(@mutable out[after_name..pid_start], @dot[..], 0u64);
-            write_digits_rev(@mutable out[pid_start..pid_end], pid, digits - 1u64);
+            |rf|::copy_slice_bytes(@mutable output[after_name_offset..process_id_start], @dot[..], 0u64);
+            |rf|::write_u64_digits_reverse(@mutable output[process_id_start..process_id_end], process_id, digit_count - 1u64);
             let suffix: [u8; 4] = ".tmp";
-            copy_bytes_loop(@mutable out[pid_end..needed], @suffix[..], 0u64);
-            |rf|::FormatNameResult { status: PUB_OK, len: needed }
+            |rf|::copy_slice_bytes(@mutable output[process_id_end..total_length], @suffix[..], 0u64);
+            |rf|::FormatNameResult { status: PUB_OK, len: total_length }
         }
     }
 }
@@ -121,26 +62,16 @@ machine write_staged_name_checked(
 // Format `.<file_name>.<pid>.tmp` matching `file_publication::stage_exact_bytes`.
 public machine format_staged_publication_name(
     file_name: @[u8],
-    pid: u64,
-    out: @mutable [u8]
-) -> |rf|::FormatNameResult
-    terminates?
-{
+    process_id: u64,
+    output: @mutable [u8]
+) -> |rf|::FormatNameResult {
     match |rf|::is_single_file_name(file_name) {
         false -> |rf|::FormatNameResult { status: PUB_ERR_INVALID_NAME, len: 0u64 },
         true -> {
-            let digits: u64 = count_digits_loop(pid, 1u64);
+            let digit_count: u64 = |rf|::count_u64_digits(process_id, 1u64);
             match file_name.length <= 1048576u64 {
                 false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
-                true ->
-                    match digits >= 1u64 {
-                        false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
-                        true ->
-                            match digits <= 20u64 {
-                                false -> |rf|::FormatNameResult { status: PUB_ERR_CAPACITY, len: 0u64 },
-                                true -> write_staged_name_checked(file_name, pid, digits, out)
-                            }
-                    }
+                true -> write_staged_name_checked(file_name, process_id, digit_count, output)
             }
         }
     }
@@ -149,66 +80,68 @@ public machine format_staged_publication_name(
 machine mark_rollback_loop(
     members: @[StagedInstallMember],
     installed_count: u64,
-    out_rolled_back: @mutable [u64],
-    idx: u64
+    rolled_back_destinations: @mutable [u64],
+    member_index: u64
 ) -> u64
     requires installed_count <= members.length
-    terminates?
+    requires member_index <= installed_count
+    terminates by installed_count - member_index
 {
-    match idx < installed_count {
+    transition member_index < installed_count {
         true ->
-            match idx < out_rolled_back.length {
+            match member_index < rolled_back_destinations.length {
                 true -> {
-                    out_rolled_back[idx] = members[idx].destination_id;
-                    mark_rollback_loop(members, installed_count, out_rolled_back, idx + 1u64)
+                    rolled_back_destinations[member_index] = members[member_index].destination_id;
+                    mark_rollback_loop(members, installed_count, rolled_back_destinations, member_index + 1u64)
                 },
-                false -> idx
+                false -> member_index
             },
-        false -> idx
+        false -> member_index
     }
 }
 
 machine install_batch_loop(
     members: @[StagedInstallMember],
-    count: u64,
-    out_rolled_back: @mutable [u64],
-    idx: u64
+    member_count: u64,
+    rolled_back_destinations: @mutable [u64],
+    member_index: u64
 ) -> BatchInstallOutcome
-    requires count <= members.length
-    terminates?
+    requires member_count <= members.length
+    requires member_index <= member_count
+    terminates by member_count - member_index
 {
-    match idx < count {
+    transition member_index < member_count {
         true -> {
-            let m: StagedInstallMember = members[idx];
-            match m.install_succeeds {
+            let member: StagedInstallMember = members[member_index];
+            match member.install_succeeds {
                 false -> {
-                    let rb: u64 = mark_rollback_loop(members, idx, out_rolled_back, 0u64);
+                    let rolled_back_count: u64 = mark_rollback_loop(members, member_index, rolled_back_destinations, 0u64);
                     BatchInstallOutcome {
                         status: PUB_ERR_INSTALL_FAILED,
-                        installed_count: idx,
-                        rolled_back_count: rb,
-                        failed_index: idx
+                        installed_count: member_index,
+                        rolled_back_count: rolled_back_count,
+                        failed_index: member_index
                     }
                 },
                 true ->
-                    match m.replay_succeeds {
+                    match member.replay_succeeds {
                         false -> {
-                            let installed: u64 = idx + 1u64;
-                            let rb: u64 = mark_rollback_loop(members, installed, out_rolled_back, 0u64);
+                            let installed_count: u64 = member_index + 1u64;
+                            let rolled_back_count: u64 = mark_rollback_loop(members, installed_count, rolled_back_destinations, 0u64);
                             BatchInstallOutcome {
                                 status: PUB_ERR_REPLAY_FAILED,
-                                installed_count: installed,
-                                rolled_back_count: rb,
-                                failed_index: idx
+                                installed_count: installed_count,
+                                rolled_back_count: rolled_back_count,
+                                failed_index: member_index
                             }
                         },
-                        true -> install_batch_loop(members, count, out_rolled_back, idx + 1u64)
+                        true -> install_batch_loop(members, member_count, rolled_back_destinations, member_index + 1u64)
                     }
             }
         },
         false -> BatchInstallOutcome {
                 status: PUB_OK,
-                installed_count: count,
+                installed_count: member_count,
                 rolled_back_count: 0u64,
                 failed_index: 0u64
             }
@@ -220,13 +153,11 @@ machine install_batch_loop(
 // installed by this attempt (`0..installed_count`).
 public machine evaluate_staged_batch_install(
     members: @[StagedInstallMember],
-    count: u64,
-    out_rolled_back: @mutable [u64]
-) -> BatchInstallOutcome
-    terminates?
-{
-    match count <= members.length {
-        true -> install_batch_loop(members, count, out_rolled_back, 0u64),
+    member_count: u64,
+    rolled_back_destinations: @mutable [u64]
+) -> BatchInstallOutcome {
+    match member_count <= members.length {
+        true -> install_batch_loop(members, member_count, rolled_back_destinations, 0u64),
         false -> BatchInstallOutcome {
                 status: PUB_ERR_CAPACITY,
                 installed_count: 0u64,
@@ -238,20 +169,21 @@ public machine evaluate_staged_batch_install(
 
 machine scan_acl_tags_loop(
     tags: @[i32],
-    count: u64,
-    idx: u64
+    tag_count: u64,
+    tag_index: u64
 ) -> u8
-    requires count <= tags.length
-    terminates?
+    requires tag_count <= tags.length
+    requires tag_index <= tag_count
+    terminates by tag_count - tag_index
 {
-    match idx < count {
+    transition tag_index < tag_count {
         true -> {
-            let t: i32 = tags[idx];
-            match t == ACL_TAG_EXTENDED_ALLOW {
+            let entry_tag: i32 = tags[tag_index];
+            match entry_tag == ACL_TAG_EXTENDED_ALLOW {
                 true -> ACL_HAS_ALLOW,
                 false ->
-                    match t == ACL_TAG_EXTENDED_DENY {
-                        true -> scan_acl_tags_loop(tags, count, idx + 1u64),
+                    match entry_tag == ACL_TAG_EXTENDED_DENY {
+                        true -> scan_acl_tags_loop(tags, tag_count, tag_index + 1u64),
                         false -> ACL_ERR_UNKNOWN_TAG
                     }
             }
@@ -266,9 +198,7 @@ public machine classify_extended_acl(
     path_exists: bool,
     tags: @[i32],
     tag_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match acl_present {
         false ->
             match path_exists {

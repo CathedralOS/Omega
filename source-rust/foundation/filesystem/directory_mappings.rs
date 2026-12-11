@@ -38,7 +38,7 @@ impl<B> DirectoryMappings<B> {
         self.0
             .binary_search_by(|(existing, _)| existing.as_str().cmp(guest))
             .ok()
-            .map(|index| &self.0[index].1)
+            .map(|mount_index| &self.0[mount_index].1)
     }
 
     pub fn map_backings<C>(self, mut convert: impl FnMut(B) -> C) -> DirectoryMappings<C> {
@@ -74,9 +74,11 @@ impl<B> DirectoryMappings<B> {
                 io::ErrorKind::AlreadyExists,
                 "duplicate guest directory",
             )),
-            Err(index) => {
-                self.0
-                    .insert(index, (guest.into(), DirectoryMapping { backing, access }));
+            Err(insert_index) => {
+                self.0.insert(
+                    insert_index,
+                    (guest.into(), DirectoryMapping { backing, access }),
+                );
                 Ok(())
             }
         }
@@ -100,14 +102,20 @@ impl<B> DirectoryMappings<B> {
         }
         let mut result = Self::default();
         result.insert(to, subtree(&root.backing, relative)?, access)?;
+        let target_prefix = to.trim_end_matches('/');
+        let mut guest_path_buffer = String::new();
         for (suffix, child) in self.descendants(from) {
-            let guest = format!("{}/{suffix}", to.trim_end_matches('/'));
+            guest_path_buffer.clear();
+            guest_path_buffer.reserve(target_prefix.len() + 1 + suffix.len());
+            guest_path_buffer.push_str(target_prefix);
+            guest_path_buffer.push('/');
+            guest_path_buffer.push_str(suffix);
             let child_access = if access == DirectoryAccess::ReadOnly {
                 access
             } else {
                 child.access
             };
-            result.insert(&guest, child.backing.clone(), child_access)?;
+            result.insert(&guest_path_buffer, child.backing.clone(), child_access)?;
         }
         Ok(result)
     }
