@@ -284,7 +284,6 @@ pub(super) fn map_quotient_relation(
         return Err(mismatch);
     };
     let literal = |term: &ScalarTerm| fixed_integer_as_i128(term, form.integer_type());
-    let quotient = form.target().clone();
     let dividend = form.root();
     match parts.as_slice() {
         [
@@ -295,7 +294,10 @@ pub(super) fn map_quotient_relation(
             && literal(lower).is_some_and(|value| value >= 0)
             && literal(zero) == Some(0) =>
         {
-            Ok(Proposition::LessOrEqual(quotient, dividend.clone()))
+            Ok(Proposition::LessOrEqual(
+                form.target().clone(),
+                dividend.clone(),
+            ))
         }
         [
             Proposition::LessThan(zero, numerator),
@@ -305,7 +307,10 @@ pub(super) fn map_quotient_relation(
             && literal(zero) == Some(0)
             && literal(one) == Some(1) =>
         {
-            Ok(Proposition::LessThan(quotient, dividend.clone()))
+            Ok(Proposition::LessThan(
+                form.target().clone(),
+                dividend.clone(),
+            ))
         }
         _ => Err(mismatch),
     }
@@ -373,24 +378,30 @@ const MAXIMUM_MULTIPLE_NODES: usize = 64;
 const MAXIMUM_MULTIPLE_MONOMIALS: usize = 64;
 
 fn normalize_polynomial(mut terms: Polynomial) -> Option<Polynomial> {
-    terms.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut combined: Polynomial = Vec::with_capacity(terms.len());
-    for (monomial, coefficient) in terms {
-        if coefficient.is_zero() {
+    if terms.len() > 1 {
+        terms.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    }
+    let mut write = 0usize;
+    for read in 0..terms.len() {
+        if terms[read].1.is_zero() {
             continue;
         }
-        if let Some((previous, total)) = combined.last_mut()
-            && *previous == monomial
-        {
-            *total = total.add(&coefficient);
+        if write > 0 && terms[write - 1].0 == terms[read].0 {
+            let total = terms[write - 1].1.add(&terms[read].1);
             if total.is_zero() {
-                combined.pop();
+                write -= 1;
+            } else {
+                terms[write - 1].1 = total;
             }
         } else {
-            combined.push((monomial, coefficient));
+            if write != read {
+                terms.swap(write, read);
+            }
+            write += 1;
         }
     }
-    (combined.len() <= MAXIMUM_MULTIPLE_MONOMIALS).then_some(combined)
+    terms.truncate(write);
+    (terms.len() <= MAXIMUM_MULTIPLE_MONOMIALS).then_some(terms)
 }
 
 fn combine_polynomials(left: Polynomial, right: Polynomial, subtract: bool) -> Option<Polynomial> {
@@ -420,7 +431,9 @@ fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynom
             let mut vars = Vec::with_capacity(left_vars.len() + right_vars.len());
             vars.extend_from_slice(left_vars);
             vars.extend_from_slice(right_vars);
-            vars.sort_unstable();
+            if !left_vars.is_empty() && !right_vars.is_empty() {
+                vars.sort_unstable();
+            }
             terms.push((vars, left_coeff.mul(right_coeff)));
         }
     }
@@ -859,15 +872,7 @@ pub(super) fn check_multiple_witness(
     let Some((_, poly)) = walk.expand(dividend, false, upper_axiom, 0) else {
         return Ok(None);
     };
-    let mut required_bounds: Vec<Proposition> = math_definitions
-        .iter()
-        .map(|(prop, _, _)| (*prop).clone())
-        .collect();
-    for bound in walk.required_bounds {
-        if !required_bounds.contains(&bound) {
-            required_bounds.push(bound);
-        }
-    }
+    let walk_required_bounds = walk.required_bounds;
     if let Some(slot) = used.iter().position(|used| !*used) {
         return Err(IntegerAffineWitnessError::DefinitionShapeMismatch(
             witness.definition_axioms[slot],
@@ -876,6 +881,22 @@ pub(super) fn check_multiple_witness(
     if used_math.iter().any(|used| !*used) {
         return Ok(None);
     }
+    let mut required_bounds: Vec<Proposition> =
+        Vec::with_capacity(math_definitions.len() + walk_required_bounds.len());
+    required_bounds.extend(math_definitions.iter().map(|(prop, _, _)| (*prop).clone()));
+    for bound in walk_required_bounds {
+        if !required_bounds.contains(&bound) {
+            required_bounds.push(bound);
+        }
+    }
+    let divisor_literal = ScalarTerm::Integer {
+        scalar_type,
+        value: divisor_value,
+    };
+    let zero = ScalarTerm::Integer {
+        scalar_type,
+        value: scalar_type.zero(),
+    };
     for (mut factors, coefficient) in poly {
         if coefficient
             .div_rem(&divisor_big)
@@ -886,14 +907,6 @@ pub(super) fn check_multiple_witness(
         // One divisible factor suffices for this monomial. Keep its proof
         // alongside the carrier bounds so the receiver checks both.
         factors.dedup();
-        let divisor_literal = ScalarTerm::Integer {
-            scalar_type,
-            value: divisor_value,
-        };
-        let zero = ScalarTerm::Integer {
-            scalar_type,
-            value: scalar_type.zero(),
-        };
         let mut alternatives = Vec::new();
         for (ty, id) in factors {
             let factor = ScalarTerm::value(id, ScalarType::Integer(ty));
@@ -962,8 +975,8 @@ pub(super) fn check_multiple_bound(
     check_multiple_premise(required, root_bound)?;
     let zero = fixed_integer_term(form.integer_type(), 0)
         .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    if conclusion == &Proposition::LessOrEqual(form.target().clone(), zero.clone())
-        || conclusion == &Proposition::LessOrEqual(zero, form.target().clone())
+    if let Proposition::LessOrEqual(left, right) = conclusion
+        && ((left == form.target() && right == &zero) || (left == &zero && right == form.target()))
     {
         Ok(())
     } else {
