@@ -1616,6 +1616,10 @@ public machine os_exec_psi_module_with_host(
             _ -> {
                 let is_trap: bool = res.host_err == 0 && is_psi_trap(pm, @exec_st);
                 transition {
+                    res.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE -> {
+                        |lr_hlp|::report_err_simple("run", path, "Build-selected native provider has no installed Psi adapter");
+                        1
+                    },
                     res.host_err != 0 -> {
                         |lr_hlp|::report_err_simple("run", path, "psi host service call rejected or failed");
                         1

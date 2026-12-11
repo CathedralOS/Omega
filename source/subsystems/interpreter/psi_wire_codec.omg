@@ -212,6 +212,8 @@ public data PsiModule {
     // Live Build admission. These bits are absent from saved Psi.
     has_memset_admission: bool;
     op_memset_extent: [u32; 4096];
+    has_native_provider_calls: bool;
+    op_native_provider_import: [u8; 4096]; // One-based ELF import roster row, live only.
     // Flat call args across all ops (1-based 1..=call_arg_count):
     call_arg_count: u64; // <= 2047
     call_args: [u64; 2048];
@@ -292,12 +294,13 @@ public machine reset_psi_module(
 )
     terminates?
 {
-    match m.has_memset_admission {
-        true -> clear_memset(m, 0),
+    match m.has_memset_admission || m.has_native_provider_calls {
+        true -> clear_live_foreign_calls(m, 0),
         _ -> {
         }
     };
     m.has_memset_admission = false;
+    m.has_native_provider_calls = false;
     m.build_invocation = false;
     m.entry_machine_id = 0;
     m.machine_count = 0;
@@ -313,7 +316,7 @@ public machine reset_psi_module(
     m.big_place_count = 0;
     m.err_code = PSI_ERR_NONE;
     m.ok = false;
-    machine clear_memset(
+    machine clear_live_foreign_calls(
         m: @mutable PsiModule,
         i: u64
     )
@@ -322,7 +325,8 @@ public machine reset_psi_module(
         transition i <= m.op_count && i < PSI_MAX_OPS {
             true -> {
                 m.op_memset_extent[i] = 0;
-                clear_memset(m, i + 1)
+                m.op_native_provider_import[i] = 0;
+                clear_live_foreign_calls(m, i + 1)
             },
             _ -> {
             }
@@ -3253,6 +3257,7 @@ public const HOST_SVC_FOREIGN_MEMSET: u64 = 4294967297u64;
 public const PSI_STEP_CONTINUE: u8 = 0;
 public const PSI_STEP_HOST_CALL: u8 = 10;
 public const PSI_STEP_BUILD_REQUEST: u8 = 11;
+public const PSI_STEP_NATIVE_PROVIDER: u8 = 12;
 
 public data PsiHostStep [copy] {
     status: u8; // 0=continue, 1..5=PSI_OUTCOME_*, 10=host call, 11=Build request
