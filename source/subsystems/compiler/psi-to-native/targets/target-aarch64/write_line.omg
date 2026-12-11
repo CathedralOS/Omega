@@ -59,16 +59,16 @@ machine word_at_off(
 
 machine all_zero(
     bytes: @[u8],
-    start: u64,
+    byte_index: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= bytes.length
-    terminates?
+    requires byte_index <= end && end <= bytes.length
+    terminates by end - byte_index
 {
-    transition start < end {
+    transition byte_index < end {
         true -> {
-            transition bytes[start] == 0u8 {
-                true -> all_zero(bytes, start + 1u64, end),
+            transition bytes[byte_index] == 0u8 {
+                true -> all_zero(bytes, byte_index + 1u64, end),
                 _ -> false
             }
         },
@@ -78,9 +78,7 @@ machine all_zero(
 
 public machine decode(
     bytes: @[u8]
-) -> WriteLineDecode
-    terminates?
-{
+) -> WriteLineDecode {
     transition bytes.length < 48u64 || (bytes.length % 4u64) != 0u64 {
         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
         _ -> {

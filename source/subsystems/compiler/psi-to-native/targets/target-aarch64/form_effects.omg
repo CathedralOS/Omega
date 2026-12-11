@@ -1202,9 +1202,7 @@ public machine table_call_address(
     operand_locs: @[TableLoc],
     has_table_operand_index: bool,
     table_operand_index: u64
-) -> OptTableAddress
-    terminates?
-{
+) -> OptTableAddress {
     transition !has_table_dispatch || has_callbacks || !has_table_operand_index {
         true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
         _ -> {
@@ -1241,16 +1239,16 @@ public machine table_call_address(
     machine any_param_scratch(
         locs: @[TableLoc],
         dispatch_only: bool,
-        i: u64
+        loc_index: u64
     ) -> bool
-        requires i <= locs.length
-        terminates?
+        requires loc_index <= locs.length
+        terminates by locs.length - loc_index
     {
-        transition i < locs.length {
+        transition loc_index < locs.length {
             true -> {
-                transition loc_uses_table_scratch(locs[i], dispatch_only) {
+                transition loc_uses_table_scratch(locs[loc_index], dispatch_only) {
                     true -> true,
-                    _ -> any_param_scratch(locs, dispatch_only, i + 1u64)
+                    _ -> any_param_scratch(locs, dispatch_only, loc_index + 1u64)
                 }
             },
             _ -> false
@@ -1260,17 +1258,17 @@ public machine table_call_address(
     machine any_indirect_result_scratch(
         locs: @[TableLoc],
         dispatch_only: bool,
-        i: u64
+        loc_index: u64
     ) -> bool
-        requires i <= locs.length
-        terminates?
+        requires loc_index <= locs.length
+        terminates by locs.length - loc_index
     {
-        transition i < locs.length {
+        transition loc_index < locs.length {
             true -> {
-                let loc: TableLoc = locs[i];
+                let loc: TableLoc = locs[loc_index];
                 transition loc.is_indirect && loc_uses_table_scratch(loc, dispatch_only) {
                     true -> true,
-                    _ -> any_indirect_result_scratch(locs, dispatch_only, i + 1u64)
+                    _ -> any_indirect_result_scratch(locs, dispatch_only, loc_index + 1u64)
                 }
             },
             _ -> false
