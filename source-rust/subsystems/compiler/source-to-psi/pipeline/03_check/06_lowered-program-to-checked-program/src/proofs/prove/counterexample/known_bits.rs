@@ -622,9 +622,20 @@ fn propagate_equalities(
     Ok(())
 }
 
+fn goal_has_scalar_equality(goal: &Proposition) -> bool {
+    match goal {
+        Proposition::Equal(_, _) => true,
+        Proposition::Conjunction(parts) => parts.iter().any(goal_has_scalar_equality),
+        _ => false,
+    }
+}
+
 impl Prover<'_> {
     /// Identify a bit that differs between the two sides of a required equality.
     pub(crate) fn known_bit_conflict(&self, goal: &Proposition) -> Option<BitConflict> {
+        if !goal_has_scalar_equality(goal) {
+            return None;
+        }
         let mut equalities = Vec::new();
         let mut disjunctions = Vec::new();
         let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
@@ -648,16 +659,23 @@ impl Prover<'_> {
         if let Some(conflict) = conflicting_bit(goal, &table) {
             return Some(conflict);
         }
+        if disjunctions.is_empty() {
+            return None;
+        }
         // Check match-join disjunctions guarded by an otherwise unconstrained
         // Boolean scalar input: if one arm is reachable for that input and its
         // equalities refute `goal` under known bits, the joined value violates
         // `goal` on that arm.
+        let mut arm_equalities = Vec::new();
+        let mut stack = Vec::new();
         for (disj_prop, arms) in disjunctions {
             for arm in arms {
-                let mut arm_equalities = equalities.clone();
+                arm_equalities.clear();
+                arm_equalities.extend_from_slice(&equalities);
                 let mut arm_guard: Option<ValueId> = None;
                 let mut supported_arm = true;
-                let mut stack = vec![arm];
+                stack.clear();
+                stack.push(arm);
                 while let Some(part) = stack.pop() {
                     match part {
                         Proposition::Conjunction(parts) => stack.extend(parts.iter()),
