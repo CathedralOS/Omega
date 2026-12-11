@@ -1,0 +1,92 @@
+use module_wire.omg as modw;
+
+public trait ModuleWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_disposals_vocabulary_and_identity_formation_headers()
+    satisfies ModuleWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // AssemblyLinearDisposalRow round-trip and zero-id rejection.
+    let row: |modw|::AssemblyLinearDisposalRow = |modw|::AssemblyLinearDisposalRow { machine_id: 7u64, parameter_id: 13u64 };
+    let w0: |modw|::WireCursor = |modw|::encode_assembly_linear_disposal(@mutable buf[..], 0u64, row);
+    assert_true(w0.code == |modw|::OK && w0.offset == 16u64);
+    let d0: |modw|::DecodeAssemblyLinearDisposal = |modw|::decode_assembly_linear_disposal(@buf[..], 0u64);
+    assert_true(d0.code == |modw|::OK && d0.offset == 16u64 && d0.value.machine_id == 7u64 && d0.value.parameter_id == 13u64);
+
+    let bad_row: |modw|::AssemblyLinearDisposalRow = |modw|::AssemblyLinearDisposalRow { machine_id: 0u64, parameter_id: 13u64 };
+    assert_true(|modw|::encode_assembly_linear_disposal(@mutable buf[..], 16u64, bad_row).code == |modw|::ERR_ZERO_IDENTITY);
+
+    // Vocabulary marker match vs mismatch.
+    let wv: |modw|::WireCursor = |modw|::write_u16_le(@mutable buf[..], 16u64, 143u16);
+    assert_true(wv.code == |modw|::OK);
+    assert_true(|modw|::decode_vocabulary_marker(@buf[..], 16u64, 143u16).code == |modw|::OK);
+    assert_true(|modw|::decode_vocabulary_marker(@buf[..], 16u64, 144u16).code == |modw|::ERR_UNSUPPORTED_VOCABULARY);
+
+    // IdentityFormationHeader with 2 subject origin pairs (16 bytes remaining >= 16).
+    let hdr: |modw|::IdentityFormationHeader = |modw|::IdentityFormationHeader {
+        source_owner: 2u32,
+        source_carrier: 5u32,
+        declaration: 9u32,
+        subject_origin_count: 2u32
+    };
+    let wf: |modw|::WireCursor = |modw|::encode_identity_formation_header(@mutable buf[..], 24u64, hdr);
+    assert_true(wf.code == |modw|::OK && wf.offset == 40u64);
+    let df: |modw|::DecodeIdentityFormationHeader = |modw|::decode_identity_formation_header(@buf[..], 24u64);
+    assert_true(df.code == |modw|::OK && df.offset == 40u64 && df.value.source_owner == 2u32 && df.value.subject_origin_count == 2u32);
+
+    // Oversized subject_origin_count (10 pairs > 24 / 8) rejects upfront.
+    let hdr_big: |modw|::IdentityFormationHeader = |modw|::IdentityFormationHeader {
+        source_owner: 2u32,
+        source_carrier: 5u32,
+        declaration: 9u32,
+        subject_origin_count: 10u32
+    };
+    _ = |modw|::encode_identity_formation_header(@mutable buf[..], 24u64, hdr_big);
+    assert_true(|modw|::decode_identity_formation_header(@buf[..], 24u64).code == |modw|::ERR_UNEXPECTED_END);
+}
+
+public machine test_indexed_theorem_and_mathematical_carrier_validation()
+    satisfies ModuleWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 32];
+
+    let inc: [u32; 3] = [1u32, 4u32, 9u32];
+    let dup: [u32; 3] = [1u32, 4u32, 4u32];
+    let empty: [u32; 0] = [];
+    assert_true(|modw|::validate_indexed_theorem_root(3u32, @inc[..]) == |modw|::OK);
+    assert_true(|modw|::validate_indexed_theorem_root(3u32, @empty[..]) == |modw|::OK);
+    assert_true(|modw|::validate_indexed_theorem_root(0u32, @inc[..]) == |modw|::ERR_INVALID_INDEXED_THEOREM);
+    assert_true(|modw|::validate_indexed_theorem_root(3u32, @dup[..]) == |modw|::ERR_INVALID_INDEXED_THEOREM);
+
+    // MathematicalCarrier cheap-first checks and header decode.
+    assert_true(|modw|::validate_mathematical_carrier(5u32, 0u32, 0u32, true) == |modw|::OK);
+    assert_true(|modw|::validate_mathematical_carrier(0u32, 0u32, 0u32, true) == |modw|::ERR_INVALID_MATHEMATICAL_CARRIER);
+    assert_true(|modw|::validate_mathematical_carrier(5u32, 1u32, 0u32, true) == |modw|::ERR_INVALID_MATHEMATICAL_CARRIER);
+    assert_true(|modw|::validate_mathematical_carrier(5u32, 0u32, 2u32, true) == |modw|::ERR_INVALID_MATHEMATICAL_CARRIER);
+    assert_true(|modw|::validate_mathematical_carrier(5u32, 0u32, 0u32, false) == |modw|::ERR_INVALID_MATHEMATICAL_CARRIER);
+
+    _ = |modw|::write_u32_le(@mutable buf[..], 0u64, 5u32);
+    _ = |modw|::write_u32_le(@mutable buf[..], 4u64, 8u32);
+    let dc: |modw|::DecodeMathematicalCarrierHeader = |modw|::decode_mathematical_carrier_header(@buf[..], 0u64);
+    assert_true(dc.code == |modw|::OK && dc.value.type_identity == 5u32 && dc.value.carrier_key_len == 8u32);
+}

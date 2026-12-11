@@ -314,8 +314,7 @@ impl Field<TerminalIdentityTable> for Identities {
         writer.strings("identity", value.entries())
     }
     fn read(reader: &mut Reader<'_>) -> Result<TerminalIdentityTable, CodecError> {
-        let entries =
-            super::super::wire::decode_counted(reader, |reader| reader.string("identity"))?;
+        let entries = reader.strings("identity")?;
         if entries.first().map(String::as_str) != Some("") {
             return Err(CodecError::MalformedStructuralFoundation(
                 "identity table must begin with the empty identity",
@@ -327,12 +326,16 @@ impl Field<TerminalIdentityTable> for Identities {
                 "identity table entries must be non-empty and unique",
             ));
         }
-        let mut seen: Vec<&str> = tail.iter().map(String::as_str).collect();
-        seen.sort_unstable();
-        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(CodecError::MalformedStructuralFoundation(
-                "identity table entries must be non-empty and unique",
-            ));
+        // Skip allocating and sorting a duplicate-check vector when the tail is
+        // trivially unique (len <= 1) or already strictly sorted.
+        if tail.len() >= 2 && !tail.windows(2).all(|pair| pair[0] < pair[1]) {
+            let mut seen: Vec<&str> = tail.iter().map(String::as_str).collect();
+            seen.sort_unstable();
+            if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(CodecError::MalformedStructuralFoundation(
+                    "identity table entries must be non-empty and unique",
+                ));
+            }
         }
         Ok(TerminalIdentityTable::from(entries))
     }
@@ -359,7 +362,7 @@ impl Field<TerminalIndexedTheorem> for IndexedTheorem {
             &proof_evidence,
         )?;
         let assumption_closure = List::<U32>::read(reader)?;
-        if !strictly_increasing(assumption_closure.iter().copied()) || type_identity.is_absent() {
+        if type_identity.is_absent() || !strictly_increasing(assumption_closure.iter().copied()) {
             return Err(CodecError::MalformedMathematicalProofEvidence(
                 "invalid indexed theorem root",
             ));
@@ -390,12 +393,12 @@ impl Field<TerminalMathematicalCarrier> for MathematicalCarrier {
             super::super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
                 &carrier_key,
             )?;
-        if !decoded
-            .arena
-            .structurally_equal(decoded.proof_evidence.term, decoded.proof_evidence.expected)
-            || !decoded.proof_evidence.context.is_empty()
+        if type_identity.is_absent()
             || decoded.proof_evidence.level_arity != 0
-            || type_identity.is_absent()
+            || !decoded.proof_evidence.context.is_empty()
+            || !decoded
+                .arena
+                .structurally_equal(decoded.proof_evidence.term, decoded.proof_evidence.expected)
         {
             return Err(CodecError::MalformedMathematicalProofEvidence(
                 "invalid mathematical carrier key",

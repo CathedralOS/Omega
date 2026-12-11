@@ -1,0 +1,446 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/module_wire.rs
+//
+// Encodes and decodes module-level wire records beyond the semantic prefix:
+// AssemblyLinearDisposalRow, IndexedTheorem tails (with strictly-increasing
+// assumption closure validation), MathematicalCarrier headers (with cheap-first
+// checks), IdentityFormation headers, and vocabulary/format marker framing.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_ZERO_IDENTITY: u32 = 3u32;
+public const ERR_INVALID_INDEXED_THEOREM: u32 = 4u32;
+public const ERR_INVALID_MATHEMATICAL_CARRIER: u32 = 5u32;
+public const ERR_UNSUPPORTED_VOCABULARY: u32 = 6u32;
+public const ERR_COLLECTION_TOO_LONG: u32 = 7u32;
+
+public const SUBJECT_ORIGIN_PAIR_BYTES: u64 = 8u64;
+public const U32_BYTES: u64 = 4u64;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU16 [copy] {
+    code: u32;
+    offset: u64;
+    value: u16;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data AssemblyLinearDisposalRow [copy] {
+    machine_id: u64;
+    parameter_id: u64;
+}
+
+public data DecodeAssemblyLinearDisposal [copy] {
+    code: u32;
+    offset: u64;
+    value: AssemblyLinearDisposalRow;
+}
+
+public data IndexedTheoremMeta [copy] {
+    ensure_ordinal: u32;
+    evidence_source_position: u32;
+    type_identity: u32;
+    proof_evidence_len: u32;
+    assumption_count: u32;
+}
+
+public data DecodeIndexedTheoremMeta [copy] {
+    code: u32;
+    offset: u64;
+    value: IndexedTheoremMeta;
+}
+
+public data MathematicalCarrierHeader [copy] {
+    type_identity: u32;
+    carrier_key_len: u32;
+}
+
+public data DecodeMathematicalCarrierHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: MathematicalCarrierHeader;
+}
+
+public data IdentityFormationHeader [copy] {
+    source_owner: u32;
+    source_carrier: u32;
+    declaration: u32;
+    subject_origin_count: u32;
+}
+
+public data DecodeIdentityFormationHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: IdentityFormationHeader;
+}
+
+public machine write_u16_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u16
+) -> WireCursor {
+    match buf.length < 2u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 2u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u16) as u8;
+                    buf[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
+                    WireCursor { code: OK, offset: offset + 2u64 }
+                }
+            }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let r0: WireCursor = write_u32_le(buf, offset, lo);
+    match r0.code == OK {
+        false -> r0,
+        true -> write_u32_le(buf, r0.offset, hi)
+    }
+}
+
+public machine read_u16_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU16 {
+    match buf.length < 2u64 {
+        true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
+        false ->
+            match offset > buf.length - 2u64 {
+                true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
+                false -> {
+                    let b0: u16 = buf[offset] as u16;
+                    let b1: u16 = (buf[offset + 1u64] as u16) << 8u16;
+                    ReadU16 { code: OK, offset: offset + 2u64, value: b0 | b1 }
+                }
+            }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
+                true -> {
+                    let lo: u64 = r0.value as u64;
+                    let hi: u64 = (r1.value as u64) << 32u64;
+                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
+                }
+            }
+        }
+    }
+}
+
+public machine read_bounded_count(
+    buf: @[u8],
+    offset: u64,
+    min_elem_bytes: u64
+) -> ReadU32
+    requires min_elem_bytes > 0u64
+{
+    let r: ReadU32 = read_u32_le(buf, offset);
+    match r.code == OK {
+        false -> r,
+        true ->
+            match r.offset > buf.length {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let count: u64 = r.value as u64;
+                    let rem: u64 = buf.length - r.offset;
+                    match count > rem / min_elem_bytes {
+                        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                        false -> r
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_assembly_linear_disposal(
+    buf: @mutable [u8],
+    offset: u64,
+    row: AssemblyLinearDisposalRow
+) -> WireCursor {
+    match row.machine_id == 0u64 || row.parameter_id == 0u64 {
+        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        false -> {
+            let r0: WireCursor = write_u64_le(buf, offset, row.machine_id);
+            match r0.code == OK {
+                false -> r0,
+                true -> write_u64_le(buf, r0.offset, row.parameter_id)
+            }
+        }
+    }
+}
+
+public machine decode_assembly_linear_disposal(
+    buf: @[u8],
+    offset: u64
+) -> DecodeAssemblyLinearDisposal {
+    let fallback: AssemblyLinearDisposalRow = AssemblyLinearDisposalRow { machine_id: 0u64, parameter_id: 0u64 };
+    let r0: ReadU64 = read_u64_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeAssemblyLinearDisposal { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match r0.value == 0u64 {
+                true -> DecodeAssemblyLinearDisposal { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                    match r1.code == OK {
+                        false -> DecodeAssemblyLinearDisposal { code: r1.code, offset: offset, value: fallback },
+                        true ->
+                            match r1.value == 0u64 {
+                                true -> DecodeAssemblyLinearDisposal { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                false ->
+                                    DecodeAssemblyLinearDisposal {
+                                        code: OK,
+                                        offset: r1.offset,
+                                        value: AssemblyLinearDisposalRow { machine_id: r0.value, parameter_id: r1.value }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_strictly_increasing_u32_loop(
+    items: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match items.length < 2u64 {
+        true -> true,
+        false ->
+            match idx >= items.length - 1u64 {
+                true -> true,
+                false ->
+                    match items[idx] < items[idx + 1u64] {
+                        false -> false,
+                        true -> is_strictly_increasing_u32_loop(items, idx + 1u64)
+                    }
+            }
+    }
+}
+
+public machine validate_indexed_theorem_root(
+    type_identity: u32,
+    assumptions: @[u32]
+) -> u32 {
+    // Cheap O(1) identity check before scanning the assumption closure.
+    match type_identity == 0u32 {
+        true -> ERR_INVALID_INDEXED_THEOREM,
+        false ->
+            match is_strictly_increasing_u32_loop(assumptions, 0u64) {
+                true -> OK,
+                false -> ERR_INVALID_INDEXED_THEOREM
+            }
+    }
+}
+
+// Mirrors Rust `MathematicalCarrier::read` cheap-first validation order.
+public machine validate_mathematical_carrier(
+    type_identity: u32,
+    level_arity: u32,
+    context_len: u32,
+    term_equals_expected: bool
+) -> u32 {
+    match type_identity == 0u32 || level_arity != 0u32 || context_len != 0u32 || !term_equals_expected {
+        true -> ERR_INVALID_MATHEMATICAL_CARRIER,
+        false -> OK
+    }
+}
+
+public machine decode_mathematical_carrier_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeMathematicalCarrierHeader {
+    let fallback: MathematicalCarrierHeader = MathematicalCarrierHeader { type_identity: 0u32, carrier_key_len: 0u32 };
+    let r_id: ReadU32 = read_u32_le(buf, offset);
+    match r_id.code == OK {
+        false -> DecodeMathematicalCarrierHeader { code: r_id.code, offset: offset, value: fallback },
+        true -> {
+            let r_len: ReadU32 = read_bounded_count(buf, r_id.offset, 1u64);
+            match r_len.code == OK {
+                false -> DecodeMathematicalCarrierHeader { code: r_len.code, offset: offset, value: fallback },
+                true ->
+                    match r_id.value == 0u32 {
+                        true -> DecodeMathematicalCarrierHeader {
+                                code: ERR_INVALID_MATHEMATICAL_CARRIER,
+                                offset: offset,
+                                value: fallback
+                            },
+                        false ->
+                            DecodeMathematicalCarrierHeader {
+                                code: OK,
+                                offset: r_len.offset,
+                                value: MathematicalCarrierHeader { type_identity: r_id.value, carrier_key_len: r_len.value }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_identity_formation_header(
+    buf: @mutable [u8],
+    offset: u64,
+    hdr: IdentityFormationHeader
+) -> WireCursor {
+    let r0: WireCursor = write_u32_le(buf, offset, hdr.source_owner);
+    match r0.code == OK {
+        false -> r0,
+        true -> {
+            let r1: WireCursor = write_u32_le(buf, r0.offset, hdr.source_carrier);
+            match r1.code == OK {
+                false -> r1,
+                true -> {
+                    let r2: WireCursor = write_u32_le(buf, r1.offset, hdr.declaration);
+                    match r2.code == OK {
+                        false -> r2,
+                        true -> write_u32_le(buf, r2.offset, hdr.subject_origin_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_identity_formation_header(
+    buf: @[u8],
+    offset: u64
+) -> DecodeIdentityFormationHeader {
+    let fallback: IdentityFormationHeader = IdentityFormationHeader {
+        source_owner: 0u32,
+        source_carrier: 0u32,
+        declaration: 0u32,
+        subject_origin_count: 0u32
+    };
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> DecodeIdentityFormationHeader { code: r0.code, offset: offset, value: fallback },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> DecodeIdentityFormationHeader { code: r1.code, offset: offset, value: fallback },
+                true -> {
+                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                    match r2.code == OK {
+                        false -> DecodeIdentityFormationHeader { code: r2.code, offset: offset, value: fallback },
+                        true -> {
+                            let r3: ReadU32 = read_bounded_count(buf, r2.offset, SUBJECT_ORIGIN_PAIR_BYTES);
+                            match r3.code == OK {
+                                false -> DecodeIdentityFormationHeader { code: r3.code, offset: offset, value: fallback },
+                                true ->
+                                    DecodeIdentityFormationHeader {
+                                        code: OK,
+                                        offset: r3.offset,
+                                        value: IdentityFormationHeader {
+                                            source_owner: r0.value,
+                                            source_carrier: r1.value,
+                                            declaration: r2.value,
+                                            subject_origin_count: r3.value
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_vocabulary_marker(
+    buf: @[u8],
+    offset: u64,
+    expected_marker: u16
+) -> ReadU16 {
+    let r: ReadU16 = read_u16_le(buf, offset);
+    match r.code == OK {
+        false -> r,
+        true ->
+            match r.value == expected_marker {
+                true -> r,
+                false -> ReadU16 {
+                        code: ERR_UNSUPPORTED_VOCABULARY,
+                        offset: offset,
+                        value: r.value
+                    }
+            }
+    }
+}

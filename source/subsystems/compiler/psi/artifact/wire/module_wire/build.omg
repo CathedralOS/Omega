@@ -1,0 +1,8 @@
+use module_wire_test.omg as modwtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_module_wire" };
+    _ = builder.tests.group::<|modwtest|::ModuleWireTests::run>();
+}
