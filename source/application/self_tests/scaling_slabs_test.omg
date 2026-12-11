@@ -42,6 +42,7 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
+use cli/project_loader_stream.omg as paths;
 use cli/project_loader_pool.omg as pl_pool;
 use app_test_fixtures.omg as fix;
 
@@ -1609,7 +1610,19 @@ machine g6_build_dag_and_cycle(
     let neg_cyc: bool = cyc_add && cyc_rc == |arena|::CHK_BUILD_DEP_CYCLE && !dag.ok;
     let ok_chain: bool = test_build_chain_depth_and_cycle();
 
-    parse_ok && dag_ok && neg_cyc && ok_chain
+    parse_ok && dag_ok && neg_cyc && ok_chain && test_local_dependency_paths()
+
+    machine test_local_dependency_paths(
+    ) -> bool
+        terminates?
+    {
+        mutable path: [u8; 512];
+        let rooted: u64 = |paths|::local_dependency_path("requester", "/unused/../supplier", @mutable path[..]);
+        let rooted_ok: bool = rooted == 9 && |pl_pool|::buf_span_eq_lit(@path[..], 0, rooted, "/supplier");
+        let relative: u64 = |paths|::local_dependency_path("/pkg/requester", "../supplier", @mutable path[..]);
+        let relative_ok: bool = relative == 13 && |pl_pool|::buf_span_eq_lit(@path[..], 0, relative, "/pkg/supplier");
+        rooted_ok && relative_ok && |paths|::local_dependency_path("requester", "", @mutable path[..]) == |pl_pool|::PATH_BUF_ERR
+    }
 
     machine test_build_chain_depth_and_cycle(
     ) -> bool
@@ -1637,7 +1650,10 @@ machine g6_build_dag_and_cycle(
         let over_p: [u8; 10] = "b_over.omg";
         let over_rej: bool = !|loader|::build_chain_record_visit(@mutable pool, @over_p[..], |loader|::MAX_BUILD_CHAIN_DEPTH) && !pool.ok && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
 
-        ok_6hop && cyc_rej && over_rej
+        |loader|::project_pool_init(@mutable pool);
+        let distinct: bool = |loader|::build_chain_record_visit(@mutable pool, "b0.omg", 0) && |loader|::build_chain_record_visit(@mutable pool, "/b0.omg", 1);
+        let same_rooted: bool = !|loader|::build_chain_record_visit(@mutable pool, "/sub/../b0.omg", 2) && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
+        ok_6hop && cyc_rej && over_rej && distinct && same_rooted
     }
 }
 
