@@ -345,7 +345,10 @@ pub fn decode_counted<T>(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let mut values = Vec::with_capacity(count);
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
     for _ in 0..count {
         values.push(decode(reader)?);
     }

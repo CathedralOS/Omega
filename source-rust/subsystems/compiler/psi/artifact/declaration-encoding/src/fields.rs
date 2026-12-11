@@ -189,6 +189,9 @@ impl<T, K: Field<T>, const MIN_ELEMENT_BYTES: usize> Field<Vec<T>> for List<K, M
     }
     fn read(reader: &mut Reader<'_>) -> Result<Vec<T>, CodecError> {
         let count = bounded_count(reader, MIN_ELEMENT_BYTES)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         let mut values = Vec::new();
         values
             .try_reserve_exact(count)
