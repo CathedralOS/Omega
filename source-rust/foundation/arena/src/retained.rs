@@ -139,9 +139,9 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         use record_storage::Record;
-        let count = range.end.saturating_sub(range.start);
-        count.write(output)?;
-        if count == 0 {
+        let requested_row_count = range.end.saturating_sub(range.start);
+        requested_row_count.write(output)?;
+        if requested_row_count == 0 {
             return Ok(());
         }
         let first_page = self
@@ -152,22 +152,22 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
             if page.start >= range.end {
                 break;
             }
-            let slice = page.rows.storage_slice();
-            let lo = range.start.max(page.start);
-            let hi = range.end.min(page.start + slice.len());
-            if lo < hi {
-                for item in &slice[lo - page.start..hi - page.start] {
-                    item.write(output)?;
+            let page_rows = page.rows.storage_slice();
+            let overlap_start_row = range.start.max(page.start);
+            let overlap_end_row = range.end.min(page.start + page_rows.len());
+            if overlap_start_row < overlap_end_row {
+                for row in &page_rows[overlap_start_row - page.start..hi - page.start] {
+                    row.write(output)?;
                 }
             }
         }
         if range.end > self.start {
-            let slice = self.appended.storage_slice();
-            let lo = range.start.max(self.start);
-            let hi = range.end.min(self.start + slice.len());
-            if lo < hi {
-                for item in &slice[lo - self.start..hi - self.start] {
-                    item.write(output)?;
+            let page_rows = self.appended.storage_slice();
+            let overlap_start_row = range.start.max(self.start);
+            let overlap_end_row = range.end.min(self.start + page_rows.len());
+            if overlap_start_row < overlap_end_row {
+                for row in &page_rows[overlap_start_row - self.start..hi - self.start] {
+                    row.write(output)?;
                 }
             }
         }
