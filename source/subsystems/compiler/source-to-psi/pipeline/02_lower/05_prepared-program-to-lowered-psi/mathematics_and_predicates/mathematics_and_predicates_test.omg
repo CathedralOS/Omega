@@ -1,0 +1,432 @@
+use mathematics.omg as math;
+use predicates.omg as preds;
+
+public trait Stage05MathematicsAndPredicatesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_universe_levels_and_sort_with_levels()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Level expressions: 0, 1, succ(0), max(1, succ(0)) = 1, succ(max) = 2.
+    let exprs: [|math|::LevelExpr; 5] = [
+        |math|::LevelExpr { kind: |math|::LVL_EXPR_INT, arg0: 0u64, arg1: 0u64 },
+        |math|::LevelExpr { kind: |math|::LVL_EXPR_INT, arg0: 1u64, arg1: 0u64 },
+        |math|::LevelExpr { kind: |math|::LVL_EXPR_SUCC, arg0: 0u64, arg1: 0u64 },
+        |math|::LevelExpr { kind: |math|::LVL_EXPR_MAX, arg0: 1u64, arg1: 2u64 },
+        |math|::LevelExpr { kind: |math|::LVL_EXPR_SUCC, arg0: 3u64, arg1: 0u64 }
+    ];
+    let binders: [u64; 2] = [100u64, 200u64];
+    mutable work_idx: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable work_phase: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable vals: [|math|::LevelValue; 5] = [
+        |math|::LevelValue { kind: 0u64, value: 0u64 },
+        |math|::LevelValue { kind: 0u64, value: 0u64 },
+        |math|::LevelValue { kind: 0u64, value: 0u64 },
+        |math|::LevelValue { kind: 0u64, value: 0u64 },
+        |math|::LevelValue { kind: 0u64, value: 0u64 }
+    ];
+
+    let lv_param: |math|::LevelValue = |math|::sort_level(
+        @exprs[..],
+        @binders[..],
+        true,
+        200u64,
+        @mutable work_idx[..],
+        @mutable work_phase[..],
+        @mutable vals[..]
+    );
+    assert_true(lv_param.kind == |math|::LEVEL_PARAMETER && lv_param.value == 1u64);
+
+    let lv_two: |math|::LevelValue = |math|::sort_level(
+        @exprs[..],
+        @binders[..],
+        false,
+        4u64,
+        @mutable work_idx[..],
+        @mutable work_phase[..],
+        @mutable vals[..]
+    );
+    assert_true(lv_two.kind == |math|::LEVEL_CONSTANT && lv_two.value == 2u64);
+
+    assert_true(|math|::type_reference_sort_with_levels(
+        @exprs[..],
+        @binders[..],
+        |math|::SORT_STRICT,
+        true,
+        100u64,
+        @mutable work_idx[..],
+        @mutable work_phase[..],
+        @mutable vals[..]
+    ) == |math|::SORT_STRICT);
+    assert_true(|math|::type_reference_sort_with_levels(
+        @exprs[..],
+        @binders[..],
+        |math|::SORT_TYPE,
+        false,
+        0u64,
+        @mutable work_idx[..],
+        @mutable work_phase[..],
+        @mutable vals[..]
+    ) == |math|::SORT_TYPE);
+    assert_true(|math|::type_reference_sort_with_levels(
+        @exprs[..],
+        @binders[..],
+        |math|::SORT_TYPE,
+        false,
+        1u64,
+        @mutable work_idx[..],
+        @mutable work_phase[..],
+        @mutable vals[..]
+    ) == |math|::SORT_NONE);
+}
+
+public machine test_is_mathematical_term_and_leading_level_elision()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|math|::MathTermNode; 5] = [
+        |math|::MathTermNode {
+            kind: |math|::TERM_OTHER,
+            is_address_bound: false,
+            is_math_call_or_def: false,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |math|::MathTermNode {
+            kind: |math|::TERM_MEMBER,
+            is_address_bound: true,
+            is_math_call_or_def: false,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |math|::MathTermNode {
+            kind: |math|::TERM_BINARY,
+            is_address_bound: false,
+            is_math_call_or_def: false,
+            child0: 0u64,
+            child1: 1u64
+        },
+        |math|::MathTermNode {
+            kind: |math|::TERM_UNARY,
+            is_address_bound: false,
+            is_math_call_or_def: false,
+            child0: 0u64,
+            child1: 0u64
+        },
+        |math|::MathTermNode {
+            kind: |math|::TERM_CALL,
+            is_address_bound: false,
+            is_math_call_or_def: true,
+            child0: 0u64,
+            child1: 0u64
+        }
+    ];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    assert_true(|math|::is_mathematical_term(@nodes[..], 2u64, @mutable stack[..]));
+    assert_true(|math|::is_mathematical_term(@nodes[..], 4u64, @mutable stack[..]));
+    assert_true(!|math|::is_mathematical_term(@nodes[..], 3u64, @mutable stack[..]));
+
+    let bk: [u64; 3] = [
+        |math|::BINDER_LEVEL,
+        |math|::BINDER_LEVEL,
+        |math|::BINDER_TYPE
+    ];
+    let el1: |math|::ElisionResult = |math|::elide_leading_levels(@bk[..], 1u64);
+    assert_true(el1.status == |math|::MATH_OK && el1.elided == 2u64);
+    let el0: |math|::ElisionResult = |math|::elide_leading_levels(@bk[..], 0u64);
+    assert_true(el0.status == |math|::MATH_REJECT);
+
+    let lv_none: |math|::LevelValue = |math|::LevelValue { kind: |math|::LEVEL_INVALID, value: 0u64 };
+    assert_true(|math|::check_level_argument(true, false, 0u64, false, lv_none) == |math|::MATH_OK);
+    assert_true(|math|::check_level_argument(true, true, 0u64, false, lv_none) == |math|::MATH_REJECT);
+    assert_true(|math|::check_level_argument(true, false, 2u64, false, lv_none) == |math|::MATH_UNSERVED);
+
+    let mf: [|math|::MathFieldEntry; 2] = [
+        |math|::MathFieldEntry { is_witness: false, record_id: 7u64 },
+        |math|::MathFieldEntry { is_witness: true, record_id: 9u64 }
+    ];
+    assert_true(!|math|::record_depends_on_type_field(@mf[..], 7u64));
+    assert_true(|math|::record_depends_on_type_field(@mf[..], 9u64));
+}
+
+public machine test_formal_subject_linear_scan_and_ancestors()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let slots: [|preds|::FormalSlot; 4] = [
+        |preds|::FormalSlot {
+            erased: false,
+            is_record: false,
+            is_borrowed: false,
+            has_scalar_value: true,
+            scalar_value_id: 10u64
+        },
+        |preds|::FormalSlot {
+            erased: false,
+            is_record: true,
+            is_borrowed: false,
+            has_scalar_value: false,
+            scalar_value_id: 0u64
+        },
+        |preds|::FormalSlot {
+            erased: true,
+            is_record: true,
+            is_borrowed: false,
+            has_scalar_value: false,
+            scalar_value_id: 0u64
+        },
+        |preds|::FormalSlot {
+            erased: false,
+            is_record: false,
+            is_borrowed: true,
+            has_scalar_value: false,
+            scalar_value_id: 0u64
+        }
+    ];
+    assert_true(|preds|::formal_subject_matches(@slots[..], true, 10u64));
+    assert_true(!|preds|::formal_subject_matches(@slots[..], true, 99u64));
+    assert_true(|preds|::formal_subject_matches(@slots[..], false, 1u64));
+    assert_true(|preds|::formal_subject_matches(@slots[..], false, 2u64));
+    assert_true(!|preds|::formal_subject_matches(@slots[..], false, 3u64));
+
+    let defs: [|preds|::DomainDef; 3] = [
+        |preds|::DomainDef {
+            domain_id: 0u64,
+            has_predicates: true,
+            has_parent: false,
+            parent_domain: 0u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 0u64,
+            facts_len: 0u64
+        },
+        |preds|::DomainDef {
+            domain_id: 1u64,
+            has_predicates: true,
+            has_parent: true,
+            parent_domain: 0u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 0u64,
+            facts_len: 0u64
+        },
+        |preds|::DomainDef {
+            domain_id: 2u64,
+            has_predicates: true,
+            has_parent: true,
+            parent_domain: 1u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 0u64,
+            facts_len: 0u64
+        }
+    ];
+    let members: [u64; 1] = [2u64];
+    mutable chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable anc: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let ares: |preds|::AncestorResult = |preds|::collect_ancestor_domains(@defs[..], @members[..], @mutable chain[..], @mutable anc[..]);
+    assert_true(ares.status == |preds|::PRED_OK && ares.out_len == 2u64);
+    assert_true(anc[0u64] == 0u64 && anc[1u64] == 1u64);
+}
+
+public machine test_collect_predicates_cycle_and_of_value_plan()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    let defs: [|preds|::DomainDef; 3] = [
+        |preds|::DomainDef {
+            domain_id: 0u64,
+            has_predicates: true,
+            has_parent: false,
+            parent_domain: 0u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 0u64,
+            facts_len: 2u64
+        },
+        |preds|::DomainDef {
+            domain_id: 1u64,
+            has_predicates: true,
+            has_parent: false,
+            parent_domain: 0u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 2u64,
+            facts_len: 2u64
+        },
+        |preds|::DomainDef {
+            domain_id: 2u64,
+            has_predicates: true,
+            has_parent: false,
+            parent_domain: 0u64,
+            carrier_id: 1u64,
+            requires_result_membership: false,
+            complete_theory: true,
+            facts_start: 4u64,
+            facts_len: 1u64
+        }
+    ];
+    let facts: [|preds|::DomainFact; 5] = [
+        |preds|::DomainFact {
+            kind: |preds|::FACT_EXPR,
+            target_domain: 0u64,
+            is_parent_fact: false,
+            states_nothing: false,
+            fact_id: 10u64
+        },
+        |preds|::DomainFact {
+            kind: |preds|::FACT_EXPR,
+            target_domain: 0u64,
+            is_parent_fact: false,
+            states_nothing: true,
+            fact_id: 11u64
+        },
+        |preds|::DomainFact {
+            kind: |preds|::FACT_SELF_MEMBERSHIP,
+            target_domain: 0u64,
+            is_parent_fact: false,
+            states_nothing: false,
+            fact_id: 0u64
+        },
+        |preds|::DomainFact {
+            kind: |preds|::FACT_EXPR,
+            target_domain: 0u64,
+            is_parent_fact: false,
+            states_nothing: false,
+            fact_id: 20u64
+        },
+        |preds|::DomainFact {
+            kind: |preds|::FACT_SELF_MEMBERSHIP,
+            target_domain: 2u64,
+            is_parent_fact: false,
+            states_nothing: false,
+            fact_id: 0u64
+        }
+    ];
+    mutable frames: [|preds|::CollectFrame; 8] = [
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 },
+        |preds|::CollectFrame { dom: 0u64, nested: false, f_idx: 0u64, f_end: 0u64 }
+    ];
+    mutable exp_dom: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable exp_nest: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let r1: |preds|::CollectResult = |preds|::collect_domain_one(
+        @defs[..],
+        @facts[..],
+        1u64,
+        false,
+        @mutable frames[..],
+        @mutable exp_dom[..],
+        @mutable exp_nest[..],
+        0u64,
+        @mutable out[..],
+        0u64
+    );
+    assert_true(r1.status == |preds|::PRED_OK && r1.out_len == 2u64);
+    assert_true(out[0u64] == 10u64 && out[1u64] == 20u64);
+
+    let r2: |preds|::CollectResult = |preds|::collect_domain_one(
+        @defs[..],
+        @facts[..],
+        2u64,
+        false,
+        @mutable frames[..],
+        @mutable exp_dom[..],
+        @mutable exp_nest[..],
+        0u64,
+        @mutable out[..],
+        0u64
+    );
+    assert_true(r2.status == |preds|::PRED_REJECT);
+
+    let p_single: |preds|::OfValuePlan = |preds|::plan_of_value_reads(0u64, 1u64);
+    assert_true(p_single.bound_allocations == 1u64 && p_single.enclosing_clones == 0u64);
+    let p_empty: |preds|::OfValuePlan = |preds|::plan_of_value_reads(0u64, 0u64);
+    assert_true(p_empty.bound_allocations == 0u64 && p_empty.enclosing_clones == 0u64);
+}
