@@ -51,7 +51,10 @@ machine OmegaScalarCompiler::decode_slice_extent(@mutable self, source: @[u8], s
 
 machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
     slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32) -> i32 {
-    transition stable_only { 0 -> strength() _ -> return 0 }
+    transition (stable_only == 0) || (self.stable_equation_term(state, term, first, count, target, 0) == 1) {
+        true -> strength()
+        _ -> return 0
+    }
     machine strength() {
         transition relation { OmegaSumRelation::Strict -> endpoint_kind(1) OmegaSumRelation::AtMost -> endpoint_kind(0) _ -> return 0 }
     }
@@ -102,6 +105,35 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
             (self.statement_arm_stable_goal(state, before,
                 OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
             ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::stable_equation_term(
+    @mutable self, state: i32, term: i32, first: i32, count: i32, target: i32, depth: i32
+) -> i32 {
+    transition (term >= 0) && (depth < 16) {
+        true -> node(self.equation_terms[term])
+        _ -> return 0
+    }
+    machine node(row: OmegaEquationTerm) {
+        transition row {
+            OmegaEquationTerm::Constant{value} -> return 1
+            OmegaEquationTerm::Parameter{slot} -> arg_stable(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::SliceLength{slot} -> arg_stable(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::ParameterField{slot, offset, field} -> record_stable(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Addition{left, right} -> pair(left, right)
+            OmegaEquationTerm::Product{left, right} -> pair(left, right)
+        }
+    }
+    machine arg_stable(arg: i32) {
+        return (arg >= 0) && (self.stable_bound_argument(state, arg) == 1);
+    }
+    machine record_stable(arg: i32) {
+        return (arg >= 0) && (self.immutable_record_place(state, arg) == 1);
+    }
+    machine pair(left: i32, right: i32) {
+        return (self.stable_equation_term(state, left, first, count, target, depth + 1) == 1) &&
+            (self.stable_equation_term(state, right, first, count, target, depth + 1) == 1);
     }
 }
 

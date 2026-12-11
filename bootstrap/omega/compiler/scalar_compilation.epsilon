@@ -9926,8 +9926,11 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
         }
     }
     machine binding(first: i32, count: i32) {
-        transition (offset == 0) && (root >= first) && (root < first + count) &&
-            (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1) {
+        transition ((offset == 0) && (root >= first) && (root < first + count) &&
+            (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1)) ||
+            ((offset >= 0) && (root >= first) && (root < first + count) &&
+             (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+             (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) {
             true -> return 1
             _ -> next(0)
         }

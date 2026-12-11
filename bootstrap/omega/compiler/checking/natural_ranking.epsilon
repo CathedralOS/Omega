@@ -762,7 +762,43 @@ machine OmegaScalarCompiler::base_rank_change(
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current)
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
+            OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)
             OmegaCheckedValueKind::Place -> equal(value, current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine word_shrink(row: OmegaBinaryExpressionSyntax, current: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Modulo -> modulo_descent(row, current)
+            OmegaBinaryOperatorKind::Divide -> divide_descent(row, current)
+            OmegaBinaryOperatorKind::ShiftRight -> shift_descent(row, current)
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine modulo_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
+        // Unsigned `a % b` already requires `b >= 1`, so `0 <= a % b < b` always holds.
+        transition self.entry_rank_operand(self.immutable_value_source(row.right), current) {
+            1 -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine divide_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
+        // For unsigned `current >= 1` and `d >= 2`, `current / d < current`.
+        transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
+            ((self.interval_literal(row.right) >= 2) ||
+             (self.prove_bound(source, caller, before, row.right, 2, -1, guard, truth) == 1)) &&
+            (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> return OmegaRankChange::Unknown
+        }
+    }
+    machine shift_descent(row: OmegaBinaryExpressionSyntax, current: i32) {
+        // For unsigned `current >= 1` and `k >= 1`, `current >> k < current`.
+        transition (self.entry_rank_operand(self.immutable_value_source(row.left), current) == 1) &&
+            ((self.interval_literal(row.right) >= 1) ||
+             (self.prove_bound(source, caller, before, row.right, 1, -1, guard, truth) == 1)) &&
+            (self.prove_bound(source, caller, before, row.left, 1, -1, guard, truth) == 1) {
+            true -> return OmegaRankChange::Strict
             _ -> return OmegaRankChange::Unknown
         }
     }

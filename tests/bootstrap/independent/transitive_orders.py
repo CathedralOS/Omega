@@ -9419,6 +9419,162 @@ public machine main() -> u8 reaches none {
     )
 
 
+def word_shrink_call_arm_match_and_record_slice_cases():
+    pos_src = rb"""
+data Box [copy] { v: u64; }
+data Span [copy] { start: u64; len: u64; }
+data Tag [copy] { v: u8; }
+
+machine gcd(a: u64, b: u64) -> u64 {
+    step(a, b)
+    machine step(x: u64, y: u64) -> u64 terminates by y {
+        transition y == 0 { true -> x, _ -> step(y, x % y) }
+    }
+}
+
+machine count_div(n: u64) -> u64 {
+    step(n, 0)
+    machine step(x: u64, acc: u64) -> u64 requires acc <= 100 terminates by x {
+        transition x == 0 || acc == 100 { true -> acc, _ -> step(x / 2, acc + 1) }
+    }
+}
+
+machine count_shr(n: u64) -> u64 {
+    step(n, 0)
+    machine step(x: u64, acc: u64) -> u64 requires acc <= 100 terminates by x {
+        transition x == 0 || acc == 100 { true -> acc, _ -> step(x >> 1, acc + 1) }
+    }
+}
+
+machine bump(b: @mutable Box, x: u64) -> u64 requires x < 16 ensures result <= 16 {
+    b.v = x + 1;
+    x + 1
+}
+
+machine match_call_arm(flag: bool, x: u64) -> u16 requires x < 16 {
+    mutable b: Box = Box { v: 0 };
+    let out: u64 = match flag {
+        true -> bump(@mutable b, x),
+        _ -> x
+    };
+    out as u16
+}
+
+machine helper(s: @[u8], start: u64, len: u64, tag: Tag) -> u64
+    requires start <= s.length && len <= s.length - start
+{
+    step(s, start, start + len, tag)
+    machine step(s: @[u8], pos: u64, end: u64, tag: Tag) -> u64
+        requires pos <= end && end <= s.length
+    {
+        transition pos < end {
+            true -> (s[pos] as u64) + (tag.v as u64),
+            _ -> tag.v as u64
+        }
+    }
+}
+
+machine mk_tag() -> Tag { Tag { v: 10 } }
+
+machine use_span(s: @[u8], sp: Span) -> u64
+    requires sp.start <= s.length && sp.len <= s.length - sp.start
+{
+    helper(s, sp.start, sp.len, mk_tag())
+}
+
+machine make_span() -> Span { Span { start: 1, len: 2 } }
+
+machine check_span(s: @[u8], sp: Span) -> u64 {
+    transition sp.start <= s.length && sp.len <= s.length - sp.start {
+        true -> use_span(s, sp),
+        _ -> 0
+    }
+}
+
+machine main() -> u8 {
+    let g: u64 = gcd(48, 18);
+    let cd: u64 = count_div(16);
+    let cs: u64 = count_shr(16);
+    let m1: u16 = match_call_arm(true, 10);
+    let m2: u16 = match_call_arm(false, 10);
+    let buf: [u8; 4] = [10, 32, 99, 0];
+    let sp: Span = make_span();
+    let sv: u64 = check_span(@buf[0..4], sp);
+    transition (g == 6) && (cd == 5) && (cs == 5) && (m1 == 11u16) && (m2 == 10u16) && (sv == 42) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "mod-rank-wrong-divisor-refused",
+            b"machine bad_gcd(a: u64, b: u64, c: u64) -> u64 requires c >= 1 {\n    step(a, b, c)\n    machine step(x: u64, y: u64, z: u64) -> u64 requires z >= 1 terminates by y {\n        transition y == 0 { true -> x, _ -> step(y, x % z, z) }\n    }\n}\nmachine main() -> u8 { transition bad_gcd(48, 18, 100) == 6 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(y, x % z, z)",
+        ),
+        neg_case(
+            "div-rank-zero-possible-refused",
+            b"machine bad_div0(n: u64) -> u64 {\n    step(n)\n    machine step(x: u64) -> u64 terminates by x {\n        step(x / 2)\n    }\n}\nmachine main() -> u8 { transition bad_div0(0) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(x / 2)",
+        ),
+        neg_case(
+            "div-rank-by-one-refused",
+            b"machine bad_div1(n: u64) -> u64 {\n    step(n)\n    machine step(x: u64) -> u64 terminates by x {\n        transition x == 0 { true -> 0, _ -> step(x / 1) }\n    }\n}\nmachine main() -> u8 { transition bad_div1(5) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(x / 1)",
+        ),
+        neg_case(
+            "shr-rank-zero-possible-refused",
+            b"machine bad_shr0(n: u64) -> u64 {\n    step(n)\n    machine step(x: u64) -> u64 terminates by x {\n        step(x >> 1)\n    }\n}\nmachine main() -> u8 { transition bad_shr0(0) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(x >> 1)",
+        ),
+        neg_case(
+            "shr-rank-by-zero-refused",
+            b"machine bad_shrk(n: u64) -> u64 {\n    step(n)\n    machine step(x: u64) -> u64 terminates by x {\n        transition x == 0 { true -> 0, _ -> step(x >> 0) }\n    }\n}\nmachine main() -> u8 { transition bad_shrk(5) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"step(x >> 0)",
+        ),
+        neg_case(
+            "match-call-arm-unbounded-refused",
+            b"data Box [copy] { v: u64; }\nmachine bump(b: @mutable Box, x: u64) -> u64 requires x < 16 { b.v = x + 1; x + 1 }\nmachine use_it(flag: bool, x: u64) -> u16 requires x < 16 {\n    mutable b: Box = Box { v: 0 };\n    let out: u64 = match flag { true -> bump(@mutable b, x), _ -> x };\n    out as u16\n}\nmachine main() -> u8 { transition use_it(true, 10) == 11u16 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"out as u16",
+        ),
+        neg_case(
+            "owned-record-field-slice-unguarded-refused",
+            b"data Span [copy] { start: u64; len: u64; }\nmachine use_span(s: @[u8], sp: Span) -> u64 requires sp.start <= s.length && sp.len <= s.length - sp.start { sp.start }\nmachine caller(s: @[u8], sp: Span) -> u64 { use_span(s, sp) }\nmachine main() -> u8 { let buf: [u8; 4] = [1, 2, 3, 4]; transition caller(@buf[0..4], Span { start: 0, len: 1 }) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"use_span(s, sp)",
+        ),
+        neg_case(
+            "owned-record-field-slice-mutable-refused",
+            b"data Span [copy] { start: u64; len: u64; }\nmachine use_span(s: @[u8], sp: Span) -> u64 requires sp.start <= s.length && sp.len <= s.length - sp.start { sp.start }\nmachine caller(s: @[u8]) -> u64 {\n    mutable sp: Span = Span { start: 0, len: 1 };\n    transition sp.start <= s.length && sp.len <= s.length - sp.start {\n        true -> { sp.start = 999; use_span(s, sp) },\n        _ -> 0\n    }\n}\nmachine main() -> u8 { let buf: [u8; 4] = [1, 2, 3, 4]; transition caller(@buf[0..4]) == 0 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"use_span(s, sp)",
+        ),
+        neg_case(
+            "stable-slice-extent-mut-arg-refused",
+            b"data Box [copy] { start: u64; }\nmachine helper(s: @[u8], start: u64, len: u64, tag: u64) -> u64 requires start <= s.length && len <= s.length - start { tag }\nmachine bump(b: @mutable Box) -> u64 { b.start = 999; 1 }\nmachine caller(s: @[u8]) -> u64 {\n    mutable b: Box = Box { start: 0 };\n    let len: u64 = 1;\n    transition b.start <= s.length && len <= s.length - b.start {\n        true -> helper(s, b.start, len, bump(@mutable b)),\n        _ -> 0\n    }\n}\nmachine main() -> u8 { let buf: [u8; 4] = [1, 2, 3, 4]; transition caller(@buf[0..4]) == 1 { true -> 42, _ -> 1 } }\n",
+            2,
+            b"helper(s, b.start, len, bump(@mutable b))",
+        ),
+    ]
+
+    return (
+        [("word-shrink-ranking-call-arm-match-and-record-slice-bounds", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9611,5 +9767,9 @@ if __name__ == "__main__":
     nt_pr63_pos, nt_pr63_neg = nested_transitions_linear_ranking_and_nonzero_entry_cases()
     programs.extend(nt_pr63_pos)
     refusals.extend(nt_pr63_neg)
+    ws_pr64_pos, ws_pr64_neg = word_shrink_call_arm_match_and_record_slice_cases()
+    programs.extend(ws_pr64_pos)
+    refusals.extend(ws_pr64_neg)
     run_cases(__doc__, programs, refusals)
+
 
