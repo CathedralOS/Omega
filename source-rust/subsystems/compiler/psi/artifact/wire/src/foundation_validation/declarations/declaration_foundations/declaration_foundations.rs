@@ -45,9 +45,11 @@ pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError
         for route in domain.establishment_routes.as_deref().unwrap_or_default() {
             let declaration = route.declaration().identity();
             let callable = route.identity();
-            if [declaration, callable]
-                .iter()
-                .any(|identity| module.identities.text(*identity).is_none_or(str::is_empty))
+            if module
+                .identities
+                .text(declaration)
+                .is_none_or(str::is_empty)
+                || module.identities.text(callable).is_none_or(str::is_empty)
             {
                 return malformed(
                     "structural domain issuer declaration and callable identities must be present",
@@ -104,11 +106,18 @@ pub(crate) fn validate_services(module: &TerminalModule) -> Result<(), CodecErro
         if !boundary.service_reach_is_installation_bound {
             return malformed("installation reach dependency names a fixed requirement");
         }
-        let mut reach = boundary.fixed_service_reach.clone();
-        reach.extend(dependency.upper_bound.iter().copied());
-        reach.sort_unstable();
-        reach.dedup();
-        if reach != boundary.published_service_ceiling {
+        let matches_ceiling = if boundary.fixed_service_reach.is_empty()
+            && strictly_increasing(dependency.upper_bound.iter())
+        {
+            dependency.upper_bound == boundary.published_service_ceiling
+        } else {
+            let mut reach = boundary.fixed_service_reach.clone();
+            reach.extend(dependency.upper_bound.iter().copied());
+            reach.sort_unstable();
+            reach.dedup();
+            reach == boundary.published_service_ceiling
+        };
+        if !matches_ceiling {
             return malformed(
                 "installation reach dependency differs from its exact published bound",
             );
@@ -295,7 +304,7 @@ pub(crate) fn validate_provider_candidate(
         if parameter
             .qualifications
             .iter()
-            .any(|domain| !module.structural_domain(*domain).is_some())
+            .any(|domain| module.structural_domain(*domain).is_none())
         {
             return malformed("provider signature references an unknown structural domain");
         }
@@ -305,13 +314,11 @@ pub(crate) fn validate_provider_candidate(
 }
 
 fn validate_boundary_scalar_rows(boundary: &BoundaryMachineDeclaration) -> Result<(), CodecError> {
-    let Some(mut formals) = boundary.scalar_contract_parameters() else {
+    let Some(formals) = boundary.scalar_contract_parameters() else {
         return malformed("boundary scalar contract formals overflow");
     };
-    let mut places = boundary
-        .structural_parameters
-        .iter()
-        .map(|parameter| {
+    let parameter_places = || {
+        boundary.structural_parameters.iter().map(|parameter| {
             (
                 parameter.place,
                 StructuralPlaceKind::Parameter {
@@ -319,10 +326,10 @@ fn validate_boundary_scalar_rows(boundary: &BoundaryMachineDeclaration) -> Resul
                 },
             )
         })
-        .collect::<Vec<_>>();
+    };
     let requires = PropositionContext::from_value_types_and_places(
         formals.iter().map(|formal| (formal.id, formal.scalar_type)),
-        places.iter().copied(),
+        parameter_places(),
     )
     .map_err(|_| CodecError::MalformedStructuralFoundation("boundary scalar requires telescope"))?;
     for proposition in &boundary.scalar_requires {
@@ -335,15 +342,18 @@ fn validate_boundary_scalar_rows(boundary: &BoundaryMachineDeclaration) -> Resul
     if boundary.scalar_ensures.is_empty() {
         return Ok(());
     }
-    if let Some(result) = boundary.scalar_contract_result() {
-        formals.push(result);
-    }
-    if let Some((place, _)) = boundary.structural_contract_result() {
-        places.push((place, StructuralPlaceKind::Result));
-    }
+    let result_formal = boundary
+        .scalar_contract_result()
+        .map(|formal| (formal.id, formal.scalar_type));
+    let result_place = boundary
+        .structural_contract_result()
+        .map(|(place, _)| (place, StructuralPlaceKind::Result));
     let ensures = PropositionContext::from_value_types_and_places(
-        formals.iter().map(|formal| (formal.id, formal.scalar_type)),
-        places.iter().copied(),
+        formals
+            .iter()
+            .map(|formal| (formal.id, formal.scalar_type))
+            .chain(result_formal),
+        parameter_places().chain(result_place),
     )
     .map_err(|_| CodecError::MalformedStructuralFoundation("boundary scalar ensures telescope"))?;
     for proposition in &boundary.scalar_ensures {
@@ -401,6 +411,21 @@ fn validate_provider_scalar_contract(
     let Some(formals) = boundary.scalar_contract_parameters() else {
         return malformed("boundary scalar contract formals overflow");
     };
+    if boundary.scalar_requires.is_empty() && boundary.scalar_ensures.is_empty() {
+        if machine
+            .contract
+            .source_checked_requires
+            .iter()
+            .flat_map(non_truth_conjuncts)
+            .next()
+            .is_some()
+        {
+            return malformed(
+                "provider candidate requires beyond its boundary's declared obligations",
+            );
+        }
+        return Ok(());
+    }
     let mut substitutions = formals
         .iter()
         .zip(&machine.parameters)
@@ -427,34 +452,54 @@ fn validate_provider_scalar_contract(
             terminal_semantics::substitution::substitute_proposition_values(row, &substitutions);
         terminal_semantics::substitution::substitute_proposition_structural_places(&values, &places)
     };
-    let declared = boundary
-        .scalar_requires
-        .iter()
-        .map(instantiate)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(CodecError::MalformedStructuralFoundation)?;
-    let declared_conjuncts = declared.iter().flat_map(conjuncts).collect::<Vec<_>>();
-    if machine
-        .contract
-        .source_checked_requires
-        .iter()
-        .flat_map(conjuncts)
-        .any(|part| !declared_conjuncts.contains(&part))
-    {
-        return malformed("provider candidate requires beyond its boundary's declared obligations");
+    if boundary.scalar_requires.is_empty() {
+        if machine
+            .contract
+            .source_checked_requires
+            .iter()
+            .flat_map(non_truth_conjuncts)
+            .next()
+            .is_some()
+        {
+            return malformed(
+                "provider candidate requires beyond its boundary's declared obligations",
+            );
+        }
+    } else {
+        let declared = boundary
+            .scalar_requires
+            .iter()
+            .map(instantiate)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(CodecError::MalformedStructuralFoundation)?;
+        let declared_conjuncts = declared
+            .iter()
+            .flat_map(non_truth_conjuncts)
+            .collect::<Vec<_>>();
+        if machine
+            .contract
+            .source_checked_requires
+            .iter()
+            .flat_map(non_truth_conjuncts)
+            .any(|part| !declared_conjuncts.contains(&part))
+        {
+            return malformed(
+                "provider candidate requires beyond its boundary's declared obligations",
+            );
+        }
+    }
+    if boundary.scalar_ensures.is_empty() {
+        return Ok(());
     }
     let roster = machine
         .contract
         .ensures
         .iter()
-        .flat_map(|clause| conjuncts(&clause.proposition))
+        .flat_map(|clause| non_truth_conjuncts(&clause.proposition))
         .collect::<Vec<_>>();
     for row in &boundary.scalar_ensures {
         let substituted = instantiate(row).map_err(CodecError::MalformedStructuralFoundation)?;
-        if !conjuncts(&substituted)
-            .iter()
-            .all(|part| roster.contains(part))
-        {
+        if !non_truth_conjuncts(&substituted).all(|part| roster.contains(&part)) {
             return malformed(
                 "provider candidate does not ensure its boundary's declared guarantees",
             );
@@ -463,13 +508,13 @@ fn validate_provider_scalar_contract(
     Ok(())
 }
 
-fn conjuncts(proposition: &Proposition) -> Vec<&Proposition> {
-    match proposition {
-        Proposition::Conjunction(parts) => parts
-            .iter()
-            .filter(|part| !matches!(part, Proposition::Truth))
-            .collect(),
-        Proposition::Truth => Vec::new(),
-        proposition => vec![proposition],
-    }
+fn non_truth_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
+    let slice = match proposition {
+        Proposition::Conjunction(parts) => parts.as_slice(),
+        Proposition::Truth => &[],
+        proposition => std::slice::from_ref(proposition),
+    };
+    slice
+        .iter()
+        .filter(|part| !matches!(part, Proposition::Truth))
 }
