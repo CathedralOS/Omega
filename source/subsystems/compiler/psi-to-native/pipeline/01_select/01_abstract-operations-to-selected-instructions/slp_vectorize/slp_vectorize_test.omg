@@ -2,8 +2,7 @@ use slp_vectorize.omg as slp;
 
 public trait SlpTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine load(
@@ -38,7 +37,6 @@ machine add(
 public machine alternating_four_lanes()
     satisfies SlpTests::run
     crashes? Trap
-    terminates?
 {
     let nodes: [|slp|::TreeNode; 12] = [
         load(0u32),
@@ -96,7 +94,8 @@ machine prepare_facts(
     facts: @mutable [|slp|::NodeFacts],
     i: u64
 )
-    terminates?
+    requires i <= facts.length
+    terminates by facts.length - i
 {
     transition i < facts.length {
         true -> {

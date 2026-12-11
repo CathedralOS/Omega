@@ -36,14 +36,12 @@ public machine matches_lane(
     first: u64,
     lane: u64,
     displacement: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition first >= nodes.length || lane >= nodes.length || nodes.length > 128u64 {
         true -> false,
         _ -> {
             mutable table: [bool; 16384];
-            fill_matches(nodes, first, lane, displacement, @mutable table[..], 0u64, 0u64)
+            fill_matches(nodes, first, lane, displacement, @mutable table[..], 0u64)
         }
     }
 }
@@ -90,27 +88,55 @@ machine match_pair(
     }
 }
 
+data MatchRowResult [copy] {
+    ok: bool;
+    last: bool;
+}
+
+machine fill_matches_row(
+    nodes: @[TreeNode],
+    lane: u64,
+    displacement: u32,
+    table: @mutable [bool],
+    i: u64,
+    j: u64
+) -> MatchRowResult
+    requires i < nodes.length, j <= nodes.length
+    terminates by nodes.length - j
+{
+    let index: u64 = pair_index(i, j);
+    transition {
+        j >= nodes.length || index >= table.length -> MatchRowResult { ok: false, last: false },
+        _ -> {
+            let matched: bool = match_pair(nodes, table, i, j, displacement);
+            table[index] = matched;
+            transition j == lane {
+                true -> MatchRowResult { ok: true, last: matched },
+                _ -> fill_matches_row(nodes, lane, displacement, table, i, j + 1u64)
+            }
+        }
+    }
+}
+
 machine fill_matches(
     nodes: @[TreeNode],
     first: u64,
     lane: u64,
     displacement: u32,
     table: @mutable [bool],
-    i: u64,
-    j: u64
+    i: u64
 ) -> bool
-    terminates?
+    requires i <= nodes.length
+    terminates by nodes.length - i
 {
-    let index: u64 = pair_index(i, j);
-    transition {
-        i >= nodes.length || j >= nodes.length || index >= table.length -> false,
+    transition i >= nodes.length {
+        true -> false,
         _ -> {
-            let matched: bool = match_pair(nodes, table, i, j, displacement);
-            table[index] = matched;
+            let row: MatchRowResult = fill_matches_row(nodes, lane, displacement, table, i, 0u64);
             transition {
-                i == first && j == lane -> matched,
-                j == lane -> fill_matches(nodes, first, lane, displacement, table, i + 1u64, 0u64),
-                _ -> fill_matches(nodes, first, lane, displacement, table, i, j + 1u64)
+                !row.ok -> false,
+                i == first -> row.last,
+                _ -> fill_matches(nodes, first, lane, displacement, table, i + 1u64)
             }
         }
     }
@@ -161,9 +187,7 @@ public machine pack_window(
     stores: @[Store],
     used: @mutable [bool],
     packed: @mutable [PackedRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 128u64 || nodes.length != facts.length || nodes.length != used.length
             || stores.length == 0u64 {
         true -> 0u64,
@@ -204,7 +228,8 @@ machine clear_used(
     used: @mutable [bool],
     i: u64
 )
-    terminates?
+    requires i <= used.length
+    terminates by used.length - i
 {
     transition i < used.length {
         true -> {
@@ -220,7 +245,8 @@ machine all_used(
     used: @[bool],
     i: u64
 ) -> bool
-    terminates?
+    requires i <= used.length
+    terminates by used.length - i
 {
     transition i >= used.length {
         true -> true,
@@ -243,7 +269,8 @@ machine check_lanes(
     lane: u64,
     count: u64
 ) -> u64
-    terminates?
+    requires lane <= stores.length
+    terminates by stores.length - lane
 {
     transition {
         lane >= stores.length -> count,
@@ -274,7 +301,7 @@ machine binary_root(
     id: u64,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 || id >= nodes.length {
         true -> false,
@@ -304,12 +331,10 @@ machine trace(
     emit: bool,
     count: u64,
     fuel: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable stack: [TraceFrame; 28];
     stack[0u64] = TraceFrame { id: id, fuel: fuel, expanded: false };
-    trace_stack(nodes, facts, store, used, packed, @mutable stack[..], 1u64, emit, count)
+    trace_stack(nodes, facts, store, used, packed, @mutable stack[..], 1u64, emit, count, 257u64)
 }
 
 machine trace_stack(
@@ -321,14 +346,15 @@ machine trace_stack(
     stack: @mutable [TraceFrame],
     size: u64,
     emit: bool,
-    count: u64
+    count: u64,
+    steps: u64
 ) -> u64
-    terminates?
+    terminates by steps
 {
     let invalid: u64 = 18446744073709551615u64;
     transition {
         size == 0u64 -> count,
-        size > stack.length -> invalid,
+        steps == 0u64 || size > stack.length -> invalid,
         _ -> {
             let at: u64 = size - 1u64;
             let frame: TraceFrame = stack[at];
@@ -344,7 +370,7 @@ machine trace_stack(
                             let next: u64 = emit_row(node, store, packed, id, emit, count);
                             transition next == invalid {
                                 true -> invalid,
-                                _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next)
+                                _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next, steps - 1u64)
                             }
                         },
                         used[id] || row.occurrences != 2u64 || !row.effects_preserved -> invalid,
@@ -355,7 +381,7 @@ machine trace_stack(
                                     let next: u64 = emit_row(node, store, packed, id, emit, count);
                                     transition next == invalid {
                                         true -> invalid,
-                                        _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next)
+                                        _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next, steps - 1u64)
                                     }
                                 },
                                 _ -> invalid
@@ -374,12 +400,12 @@ machine trace_stack(
                                 left_at >= stack.length || size >= stack.length -> invalid,
                                 bridge -> {
                                     stack[size] = left;
-                                    trace_stack(nodes, facts, store, used, packed, stack, left_at, emit, count)
+                                    trace_stack(nodes, facts, store, used, packed, stack, left_at, emit, count, steps - 1u64)
                                 },
                                 _ -> {
                                     stack[size] = right;
                                     stack[left_at] = left;
-                                    trace_stack(nodes, facts, store, used, packed, stack, left_at +% 1u64, emit, count)
+                                    trace_stack(nodes, facts, store, used, packed, stack, left_at +% 1u64, emit, count, steps - 1u64)
                                 }
                             }
                         }
