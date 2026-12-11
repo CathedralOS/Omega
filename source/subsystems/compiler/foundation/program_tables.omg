@@ -268,7 +268,7 @@ public const TERM_NONE: u8 = 0;
 public const TERM_PROMISED: u8 = 1; // Explicit `terminates by` (or default terminating)
 public const TERM_HAS_MEASURE: u8 = 2; // Explicit `terminates by <measure>`
 public const TERM_DERIVED_OK: u8 = 4; // Private acyclic body derived Terminates
-public const TERM_VERIFIED: u8 = 8; // Checked in Pass 3
+public const TERM_VERIFIED: u8 = 8; // Checked private body with no unproved local progress
 public const TERM_OPT_OUT: u8 = 16; // Explicit `terminates?` (opts out of termination default)
 
 public const RANK_VIEW_NAMED: u8 = 4; // Deferred lookup of a source-declared view.
@@ -319,6 +319,7 @@ public data TermTable {
     edge_to: [u16; 16384];
     edge_next: [u16; 16384]; // Next outgoing edge for edge_from
     edge_status: [u8; 16384]; // EDGE_*
+    edge_needs_private_term: [bool; 16384]; // Checked direct call relies on private progress
     edge_count: u16;
 
     // SCC summary & callees-first check order:

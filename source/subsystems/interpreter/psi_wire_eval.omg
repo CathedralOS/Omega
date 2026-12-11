@@ -1029,7 +1029,6 @@ public machine append_checked_ir_to_psi(
         ) -> u64
             terminates?
         {
-            let esz15: u64 = |psi|::scalar_byte_size(eff_rty);
             let sb: u64 = match |psi|::is_signed_type(a0_ty) {
                 true -> 1u64,
                 _ -> 0u64
@@ -1090,11 +1089,8 @@ public machine append_checked_ir_to_psi(
                         true ->
                             match |pw_cod|::is_agg_ir_type_id(eff_rty) {
                                 true -> 9223372036854775808u64 | (inst.imm & 4294967295u64),
-                                _ ->
-                                    match inst.imm <= 65536 && esz15 <= 64 {
-                                        true -> inst.imm * esz15,
-                                        _ -> inst.imm
-                                    }
+                                // Scalar field writes already carry a byte offset, including packed literal writes.
+                                _ -> inst.imm
                             },
                         _ -> inst.imm
                     },

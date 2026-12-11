@@ -1939,6 +1939,26 @@ machine apply_nested_param_bounds(
     }
 }
 
+// A direct call can use private body evidence once the whole program is checked.
+public machine private_termination_edge(
+    prog: @|pops|::ProgramArena,
+    caller: u64,
+    callee: u64
+) -> u64
+    requires caller < |arena|::MAX_DECLS, callee < |arena|::MAX_DECLS
+    terminates?
+{
+    let declaration: |ptab|::Decl = prog.decls[callee];
+    let callee_component: u16 = prog.term.scc_id[callee];
+    let eligible: bool = declaration.kind == |arena|::DECL_MACHINE && declaration.body_len > 0 && (declaration.flags & (|arena|::FLAG_PUBLIC | |arena|::FLAG_GENERIC_TEMPLATE | |arena|::FLAG_BOUNDARY_OP | |arena|::FLAG_HAS_DEFAULT)) == 0
+        && declaration.mono_origin_decl == 0 && prog.term.in_cycle[callee] == 0 && (prog.term.has_terminates[callee] & |arena|::TERM_OPT_OUT) != 0
+        && callee_component != 0 && callee_component < prog.term.scc_id[caller];
+    match eligible {
+        true -> |arena|::lookup_call_edge(@prog.term, caller, callee),
+        _ -> 0
+    }
+}
+
 public machine check_call_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2149,7 +2169,7 @@ public machine check_call_inst(
             _ -> check_call_effects(prog, ir, callee_id, eff_cid, first_a, argc, idx, cs)
         };
         let tcode: u8 = match ecode == |cst|::CHK_OK && prog.term.dirty != 0 {
-            true -> check_call_term(prog, ir, eff_cid, cs),
+            true -> check_call_term(prog, ir, callee_id, eff_cid, cs),
             _ -> ecode
         };
         transition tcode == |cst|::CHK_OK {
@@ -2161,15 +2181,16 @@ public machine check_call_inst(
     machine check_call_term(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        callee_id: u64,
         eff_cid: u64,
         cs: @mutable |cst|::CheckState
     ) -> u8
-        requires eff_cid < |arena|::MAX_DECLS
+        requires callee_id < |arena|::MAX_DECLS, eff_cid < |arena|::MAX_DECLS
         terminates?
     {
         let cur_d: u64 = ir.decl_id;
         transition cur_d > 0 && cur_d < |arena|::MAX_DECLS {
-            true -> do_ct(prog, cur_d, eff_cid, cs),
+            true -> do_ct(prog, cur_d, eff_cid, callee_id == eff_cid, cs),
             _ -> |cst|::CHK_OK
         }
     }
@@ -2178,23 +2199,23 @@ public machine check_call_inst(
         prog: @|pops|::ProgramArena,
         cur_d: u64,
         callee_d: u64,
+        direct: bool,
         cs: @mutable |cst|::CheckState
     ) -> u8
         requires cur_d < |arena|::MAX_DECLS, callee_d < |arena|::MAX_DECLS
         terminates?
     {
-        let same_scc: bool = prog.term.scc_id[cur_d] != 0 && prog.term.scc_id[cur_d] == prog.term.scc_id[callee_d];
-        // PR #7584: termination is the uniform default unless `terminates?` (TERM_OPT_OUT) is declared.
-        let c_term: bool = (prog.term.has_terminates[callee_d] & |arena|::TERM_OPT_OUT) == 0;
+        let local_cycle_edge: bool = direct && prog.term.scc_id[cur_d] != 0 && prog.term.scc_id[cur_d] == prog.term.scc_id[callee_d] && (prog.decls[callee_d].flags & |arena|::FLAG_PUBLIC) == 0;
+        let c_term: bool = (prog.term.has_terminates[callee_d] & |arena|::TERM_OPT_OUT) == 0 || (direct && private_termination_edge(prog, cur_d, callee_d) > 0);
         let caller_prom: bool = (prog.term.has_terminates[cur_d] & |arena|::TERM_OPT_OUT) == 0;
-        match !same_scc && !c_term {
+        match !local_cycle_edge && !c_term {
             true -> {
                 cs.term_called_nonterm = 1;
             },
             _ -> {
             }
         };
-        transition !same_scc && !c_term && caller_prom {
+        transition !local_cycle_edge && !c_term && caller_prom {
             true -> |cst|::CHK_TERM_CALLS_NONTERM,
             _ -> |cst|::CHK_OK
         }

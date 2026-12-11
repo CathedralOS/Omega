@@ -277,7 +277,11 @@ machine test_group4_psi_interpreter(
     let r_neg: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 2, @mutable st);
     let neg_ok: bool = r_neg.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && r_neg.steps_used == 2;
 
-    pos_ok && neg_ok
+    let packed_literal: @[u8] = "machine main() -> u8 { let bytes: [u8; 16] = \"0123456789ABCDEF\"; bytes[15] }";
+    let packed_result: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(packed_literal, 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
+    let packed_ok: bool = packed_result.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && packed_result.exit_code == 70;
+
+    pos_ok && neg_ok && packed_ok
 }
 
 // --- Group 5: AArch64 Instruction Encoding, Fixups, `x18` Safety & Refusal ---

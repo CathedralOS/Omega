@@ -3581,11 +3581,15 @@ public machine stream_project_passes(
             fix_target
         );
         |pl_pool|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
-        let fl_ok: bool = match walked && link.enabled {
+        let term_ok: bool = walked && |chk|::verify_private_termination(prog, cs);
+        let fl_ok: bool = match term_ok && link.enabled {
             true -> blocks? flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> true
         };
-        walked && fl_ok
+        transition walked && !term_ok {
+            true -> fail_p2(stats, fidx, |pl_pool|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
+            _ -> (term_ok && fl_ok)
+        }
     }
 
     machine clear_retry_state(
