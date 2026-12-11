@@ -1,0 +1,8 @@
+use static_environment_capture_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_static_environment_capture" };
+    _ = builder.tests.group::<|tests|::StaticEnvironmentCaptureTests::run>();
+}
