@@ -1,0 +1,660 @@
+/*
+Psi/semantics/proofs/mathematical/signature_tables.omg:
+1:1 Omega port of flat sorted `Signature` constructor/recursor tables, prefix
+trimming, assumption-closure traversal (`walk_assumption_closure` and
+`declaration_assumption_closure_count_beyond_prefix`), and
+`contains_any_inductive` from
+`source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/{signature.rs, inductive/inductive.rs}`.
+
+Uses flat sorted arrays with binary search (`partition_point` prefix cut) and
+dense bitset visited flags (zero hash maps/sets).
+*/
+
+public const ST_OK: u8 = 0u8;
+public const ST_ERR_OVERFLOW: u8 = 1u8;
+
+public const ST_MAX_ENTRIES: u64 = 64u64;
+public const ST_MAX_TERMS: u64 = 64u64;
+public const ST_MAX_DECLS: u64 = 64u64;
+
+public const ST_TERM_OTHER: u8 = 0u8;
+public const ST_TERM_CONST: u8 = 1u8;
+
+public data CtorMeta [copy] {
+    decl_index: u32;
+    inductive: u32;
+    constructor_index: u32;
+    num_params: u32;
+}
+
+public data RecMeta [copy] {
+    decl_index: u32;
+    inductive: u32;
+    num_params: u32;
+    num_minors: u32;
+}
+
+public data CtorLookup [copy] {
+    found: bool;
+    meta: CtorMeta;
+}
+
+public data RecLookup [copy] {
+    found: bool;
+    meta: RecMeta;
+}
+
+public data FlatSignatureTables {
+    decl_len: u32;
+    ctors: [CtorMeta; 64];
+    ctors_len: u64;
+    recs: [RecMeta; 64];
+    recs_len: u64;
+}
+
+public data SimpleTermRow [copy] {
+    kind: u8;
+    declaration: u32;
+    child_a: u32;
+    has_a: bool;
+    child_b: u32;
+    has_b: bool;
+}
+
+public data SimpleDeclRow [copy] {
+    is_assumption: bool;
+    ty_term: u32;
+    has_body: bool;
+    body_term: u32;
+}
+
+public data ClosureGraph {
+    terms: [SimpleTermRow; 64];
+    terms_len: u64;
+    decls: [SimpleDeclRow; 64];
+    decls_len: u64;
+}
+
+public data ClosureScratch {
+    seen_terms: [bool; 64];
+    visited_decls: [bool; 64];
+    term_stack: [u32; 64];
+    term_top: u64;
+    decl_stack: [u32; 64];
+    decl_top: u64;
+    assumptions: [u32; 64];
+    assumptions_len: u64;
+}
+
+public machine st_tables_reset(
+    sig: @mutable FlatSignatureTables,
+    decl_len: u32
+)
+    reaches none
+    terminates?
+{
+    sig.decl_len = decl_len;
+    sig.ctors_len = 0u64;
+    sig.recs_len = 0u64;
+}
+
+machine st_ctor_lower_bound(
+    sig: @FlatSignatureTables,
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= ST_MAX_ENTRIES
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition sig.ctors[mid].decl_index < target {
+                true -> st_ctor_lower_bound(sig, mid + 1u64, hi, target),
+                _ -> st_ctor_lower_bound(sig, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine st_ctor_shift_right(
+    sig: @mutable FlatSignatureTables,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < ST_MAX_ENTRIES
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            sig.ctors[cur] = sig.ctors[cur - 1u64];
+            st_ctor_shift_right(sig, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine st_register_constructor(
+    sig: @mutable FlatSignatureTables,
+    meta: CtorMeta
+) -> u8
+    reaches none
+    terminates?
+{
+    let len: u64 = sig.ctors_len;
+    transition len <= ST_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, meta.decl_index);
+            transition pos < len {
+                true -> {
+                    transition sig.ctors[pos].decl_index == meta.decl_index {
+                        true -> {
+                            sig.ctors[pos] = meta;
+                            ST_OK
+                        },
+                        _ -> {
+                            transition len < ST_MAX_ENTRIES {
+                                true -> {
+                                    st_ctor_shift_right(sig, pos, len);
+                                    sig.ctors[pos] = meta;
+                                    sig.ctors_len = len + 1u64;
+                                    ST_OK
+                                },
+                                _ -> ST_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < ST_MAX_ENTRIES && pos <= len {
+                        true -> {
+                            st_ctor_shift_right(sig, pos, len);
+                            sig.ctors[pos] = meta;
+                            sig.ctors_len = len + 1u64;
+                            ST_OK
+                        },
+                        _ -> ST_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> ST_ERR_OVERFLOW
+    }
+}
+
+public machine st_get_constructor(
+    sig: @FlatSignatureTables,
+    index: u32
+) -> CtorLookup
+    reaches none
+    terminates?
+{
+    let zero: CtorMeta = CtorMeta {
+        decl_index: 0u32,
+        inductive: 0u32,
+        constructor_index: 0u32,
+        num_params: 0u32
+    };
+    let len: u64 = sig.ctors_len;
+    transition len <= ST_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = st_ctor_lower_bound(sig, 0u64, len, index);
+            transition pos < len {
+                true -> {
+                    let row: CtorMeta = sig.ctors[pos];
+                    transition row.decl_index == index {
+                        true -> CtorLookup { found: true, meta: row },
+                        _ -> CtorLookup { found: false, meta: zero }
+                    }
+                },
+                _ -> CtorLookup { found: false, meta: zero }
+            }
+        },
+        _ -> CtorLookup { found: false, meta: zero }
+    }
+}
+
+machine st_rec_lower_bound(
+    sig: @FlatSignatureTables,
+    lo: u64,
+    hi: u64,
+    target: u32
+) -> u64
+    requires lo <= hi && hi <= ST_MAX_ENTRIES
+    ensures result >= lo, result <= hi
+    reaches none
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition sig.recs[mid].decl_index < target {
+                true -> st_rec_lower_bound(sig, mid + 1u64, hi, target),
+                _ -> st_rec_lower_bound(sig, lo, mid, target)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine st_rec_shift_right(
+    sig: @mutable FlatSignatureTables,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < ST_MAX_ENTRIES
+    reaches none
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            sig.recs[cur] = sig.recs[cur - 1u64];
+            st_rec_shift_right(sig, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine st_register_recursor(
+    sig: @mutable FlatSignatureTables,
+    meta: RecMeta
+) -> u8
+    reaches none
+    terminates?
+{
+    let len: u64 = sig.recs_len;
+    transition len <= ST_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, meta.decl_index);
+            transition pos < len {
+                true -> {
+                    transition sig.recs[pos].decl_index == meta.decl_index {
+                        true -> {
+                            sig.recs[pos] = meta;
+                            ST_OK
+                        },
+                        _ -> {
+                            transition len < ST_MAX_ENTRIES {
+                                true -> {
+                                    st_rec_shift_right(sig, pos, len);
+                                    sig.recs[pos] = meta;
+                                    sig.recs_len = len + 1u64;
+                                    ST_OK
+                                },
+                                _ -> ST_ERR_OVERFLOW
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition len < ST_MAX_ENTRIES && pos <= len {
+                        true -> {
+                            st_rec_shift_right(sig, pos, len);
+                            sig.recs[pos] = meta;
+                            sig.recs_len = len + 1u64;
+                            ST_OK
+                        },
+                        _ -> ST_ERR_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> ST_ERR_OVERFLOW
+    }
+}
+
+public machine st_get_recursor(
+    sig: @FlatSignatureTables,
+    index: u32
+) -> RecLookup
+    reaches none
+    terminates?
+{
+    let zero: RecMeta = RecMeta {
+        decl_index: 0u32,
+        inductive: 0u32,
+        num_params: 0u32,
+        num_minors: 0u32
+    };
+    let len: u64 = sig.recs_len;
+    transition len <= ST_MAX_ENTRIES {
+        true -> {
+            let pos: u64 = st_rec_lower_bound(sig, 0u64, len, index);
+            transition pos < len {
+                true -> {
+                    let row: RecMeta = sig.recs[pos];
+                    transition row.decl_index == index {
+                        true -> RecLookup { found: true, meta: row },
+                        _ -> RecLookup { found: false, meta: zero }
+                    }
+                },
+                _ -> RecLookup { found: false, meta: zero }
+            }
+        },
+        _ -> RecLookup { found: false, meta: zero }
+    }
+}
+
+// Truncates `sig` to declarations `< limit` in O(log C + log R) via partition_point.
+public machine st_prefix_in_place(
+    sig: @mutable FlatSignatureTables,
+    limit: u32
+)
+    reaches none
+    terminates?
+{
+    let effective: u32 = match limit < sig.decl_len {
+        true -> limit,
+        _ -> sig.decl_len
+    };
+    sig.decl_len = effective;
+    let clen: u64 = sig.ctors_len;
+    match clen <= ST_MAX_ENTRIES {
+        true -> {
+            sig.ctors_len = st_ctor_lower_bound(sig, 0u64, clen, effective);
+        },
+        _ -> {
+        }
+    };
+    let rlen: u64 = sig.recs_len;
+    match rlen <= ST_MAX_ENTRIES {
+        true -> {
+            sig.recs_len = st_rec_lower_bound(sig, 0u64, rlen, effective);
+        },
+        _ -> {
+        }
+    };
+}
+
+machine st_clear_flags(
+    scratch: @mutable ClosureScratch,
+    idx: u64
+)
+    requires idx <= ST_MAX_TERMS
+    reaches none
+    terminates?
+{
+    transition idx < ST_MAX_TERMS {
+        true -> {
+            scratch.seen_terms[idx] = false;
+            scratch.visited_decls[idx] = false;
+            st_clear_flags(scratch, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine st_push_term(
+    scratch: @mutable ClosureScratch,
+    term: u32
+)
+    reaches none
+    terminates?
+{
+    let top: u64 = scratch.term_top;
+    match top < ST_MAX_TERMS {
+        true -> {
+            scratch.term_stack[top] = term;
+            scratch.term_top = top + 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine st_push_decl(
+    scratch: @mutable ClosureScratch,
+    decl: u32
+)
+    reaches none
+    terminates?
+{
+    let top: u64 = scratch.decl_top;
+    match top < ST_MAX_DECLS {
+        true -> {
+            scratch.decl_stack[top] = decl;
+            scratch.decl_top = top + 1u64;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine st_drain_terms(
+    graph: @ClosureGraph,
+    scratch: @mutable ClosureScratch,
+    prefix_terms: u32,
+    prefix_decls: u32,
+    t_len: u64,
+    d_len: u64,
+    steps_left: u64
+)
+    requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
+    reaches none
+    terminates?
+{
+    let top: u64 = scratch.term_top;
+    transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let next_top: u64 = top - 1u64;
+            scratch.term_top = next_top;
+            let term: u32 = scratch.term_stack[next_top];
+            let t_idx: u64 = term as u64;
+            transition term >= prefix_terms && t_idx < t_len && !scratch.seen_terms[t_idx] {
+                true -> {
+                    scratch.seen_terms[t_idx] = true;
+                    let row: SimpleTermRow = graph.terms[t_idx];
+                    match row.kind == ST_TERM_CONST {
+                        true -> {
+                            let d_idx: u64 = row.declaration as u64;
+                            match row.declaration >= prefix_decls && d_idx < d_len && !scratch.visited_decls[d_idx] {
+                                true -> {
+                                    scratch.visited_decls[d_idx] = true;
+                                    st_push_decl(scratch, row.declaration);
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                            match row.has_a {
+                                true -> {
+                                    st_push_term(scratch, row.child_a);
+                                },
+                                _ -> {
+                                }
+                            };
+                            match row.has_b {
+                                true -> {
+                                    st_push_term(scratch, row.child_b);
+                                },
+                                _ -> {
+                                }
+                            };
+                        }
+                    };
+                    st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                },
+                _ -> st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+machine st_drain_decls(
+    graph: @ClosureGraph,
+    scratch: @mutable ClosureScratch,
+    prefix_terms: u32,
+    prefix_decls: u32,
+    t_len: u64,
+    d_len: u64,
+    steps_left: u64
+)
+    requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
+    reaches none
+    terminates?
+{
+    let top: u64 = scratch.decl_top;
+    transition top == 0u64 || top > ST_MAX_DECLS || steps_left == 0u64 {
+        true -> {
+        },
+        _ -> {
+            let next_top: u64 = top - 1u64;
+            scratch.decl_top = next_top;
+            let decl: u32 = scratch.decl_stack[next_top];
+            let d_idx: u64 = decl as u64;
+            transition d_idx < d_len {
+                true -> {
+                    let row: SimpleDeclRow = graph.decls[d_idx];
+                    match row.is_assumption {
+                        true -> {
+                            let alen: u64 = scratch.assumptions_len;
+                            match alen < ST_MAX_DECLS {
+                                true -> {
+                                    scratch.assumptions[alen] = decl;
+                                    scratch.assumptions_len = alen + 1u64;
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
+                    st_push_term(scratch, row.ty_term);
+                    match row.has_body {
+                        true -> {
+                            st_push_term(scratch, row.body_term);
+                        },
+                        _ -> {
+                        }
+                    };
+                    st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
+                    st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+                },
+                _ -> st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `walk_assumption_closure` and `declaration_assumption_closure_count_beyond_prefix`.
+public machine st_assumption_closure_beyond_prefix(
+    graph: @ClosureGraph,
+    root_term: u32,
+    prefix_terms: u32,
+    prefix_decls: u32,
+    scratch: @mutable ClosureScratch
+) -> u64
+    reaches none
+    terminates?
+{
+    st_clear_flags(scratch, 0u64);
+    scratch.term_top = 0u64;
+    scratch.decl_top = 0u64;
+    scratch.assumptions_len = 0u64;
+    let t_len: u64 = graph.terms_len;
+    let d_len: u64 = graph.decls_len;
+    transition t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS {
+        true -> {
+            st_push_term(scratch, root_term);
+            st_drain_terms(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 128u64);
+            st_drain_decls(graph, scratch, prefix_terms, prefix_decls, t_len, d_len, 64u64);
+            scratch.assumptions_len
+        },
+        _ -> 0u64
+    }
+}
+
+machine st_contains_inductive_loop(
+    graph: @ClosureGraph,
+    scratch: @mutable ClosureScratch,
+    base: u32,
+    end: u32,
+    t_len: u64,
+    steps_left: u64
+) -> bool
+    requires t_len <= ST_MAX_TERMS
+    reaches none
+    terminates?
+{
+    let top: u64 = scratch.term_top;
+    transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
+        true -> false,
+        _ -> {
+            let next_top: u64 = top - 1u64;
+            scratch.term_top = next_top;
+            let term: u32 = scratch.term_stack[next_top];
+            let t_idx: u64 = term as u64;
+            transition t_idx < t_len && !scratch.seen_terms[t_idx] {
+                true -> {
+                    scratch.seen_terms[t_idx] = true;
+                    let row: SimpleTermRow = graph.terms[t_idx];
+                    match row.kind == ST_TERM_CONST {
+                        true -> {
+                            transition row.declaration >= base && row.declaration < end {
+                                true -> true,
+                                _ -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+                            }
+                        },
+                        _ -> {
+                            match row.has_a {
+                                true -> {
+                                    st_push_term(scratch, row.child_a);
+                                },
+                                _ -> {
+                                }
+                            };
+                            match row.has_b {
+                                true -> {
+                                    st_push_term(scratch, row.child_b);
+                                },
+                                _ -> {
+                                }
+                            };
+                            st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+                        }
+                    }
+                },
+                _ -> st_contains_inductive_loop(graph, scratch, base, end, t_len, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `inductive.rs::contains_any_inductive`.
+public machine st_contains_any_inductive(
+    graph: @ClosureGraph,
+    root_term: u32,
+    base: u32,
+    num_mutual: u32,
+    scratch: @mutable ClosureScratch
+) -> bool
+    reaches none
+    terminates?
+{
+    st_clear_flags(scratch, 0u64);
+    scratch.term_top = 0u64;
+    let t_len: u64 = graph.terms_len;
+    let end: u32 = match num_mutual <= 4294967295u32 - base {
+        true -> base + num_mutual,
+        _ -> 4294967295u32
+    };
+    transition t_len <= ST_MAX_TERMS {
+        true -> {
+            st_push_term(scratch, root_term);
+            st_contains_inductive_loop(graph, scratch, base, end, t_len, 128u64)
+        },
+        _ -> false
+    }
+}

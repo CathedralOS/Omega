@@ -118,8 +118,8 @@ pub struct Signature {
     base: Option<Arc<Vec<Declaration>>>,
     base_len: usize,
     declarations: Arc<Vec<Declaration>>,
-    constructors: Arc<crate::substitution::FastHashMap<u32, ConstructorInfo>>,
-    recursors: Arc<crate::substitution::FastHashMap<u32, RecursorInfo>>,
+    constructors: Arc<Vec<(u32, ConstructorInfo)>>,
+    recursors: Arc<Vec<(u32, RecursorInfo)>>,
     checked: bool,
 }
 
@@ -136,8 +136,8 @@ impl Signature {
             base: None,
             base_len: 0,
             declarations: Arc::new(declarations),
-            constructors: Arc::new(crate::substitution::FastHashMap::default()),
-            recursors: Arc::new(crate::substitution::FastHashMap::default()),
+            constructors: Arc::new(Vec::new()),
+            recursors: Arc::new(Vec::new()),
             checked: false,
         }
     }
@@ -170,27 +170,17 @@ impl Signature {
             return self.clone();
         }
         let limit = len as u32;
-        let constructors = if self.constructors.is_empty() {
+        let ctor_cut = self.constructors.partition_point(|&(idx, _)| idx < limit);
+        let constructors = if ctor_cut == self.constructors.len() {
             Arc::clone(&self.constructors)
         } else {
-            Arc::new(
-                self.constructors
-                    .iter()
-                    .filter(|&(&idx, _)| idx < limit)
-                    .map(|(&k, v)| (k, v.clone()))
-                    .collect(),
-            )
+            Arc::new(self.constructors[..ctor_cut].to_vec())
         };
-        let recursors = if self.recursors.is_empty() {
+        let rec_cut = self.recursors.partition_point(|&(idx, _)| idx < limit);
+        let recursors = if rec_cut == self.recursors.len() {
             Arc::clone(&self.recursors)
         } else {
-            Arc::new(
-                self.recursors
-                    .iter()
-                    .filter(|&(&idx, _)| idx < limit)
-                    .map(|(&k, v)| (k, v.clone()))
-                    .collect(),
-            )
+            Arc::new(self.recursors[..rec_cut].to_vec())
         };
         let declarations = if let Some(base) = &self.base {
             let mut out = Vec::with_capacity(len);
@@ -222,12 +212,22 @@ impl Signature {
         }
     }
 
+    #[inline]
     pub(crate) fn get_constructor(&self, index: u32) -> Option<&ConstructorInfo> {
-        self.constructors.get(&index)
+        let slot = self
+            .constructors
+            .binary_search_by_key(&index, |&(key, _)| key)
+            .ok()?;
+        Some(&self.constructors[slot].1)
     }
 
+    #[inline]
     pub(crate) fn get_recursor(&self, index: u32) -> Option<&RecursorInfo> {
-        self.recursors.get(&index)
+        let slot = self
+            .recursors
+            .binary_search_by_key(&index, |&(key, _)| key)
+            .ok()?;
+        Some(&self.recursors[slot].1)
     }
 
     pub fn len(&self) -> usize {
@@ -257,11 +257,22 @@ impl Signature {
     }
 
     pub(crate) fn register_constructor(&mut self, index: u32, info: ConstructorInfo) {
-        Arc::make_mut(&mut self.constructors).insert(index, info);
+        insert_sorted(Arc::make_mut(&mut self.constructors), index, info);
     }
 
     pub(crate) fn register_recursor(&mut self, index: u32, info: RecursorInfo) {
-        Arc::make_mut(&mut self.recursors).insert(index, info);
+        insert_sorted(Arc::make_mut(&mut self.recursors), index, info);
+    }
+}
+
+fn insert_sorted<T>(entries: &mut Vec<(u32, T)>, index: u32, value: T) {
+    if entries.last().is_none_or(|&(last, _)| last < index) {
+        entries.push((index, value));
+        return;
+    }
+    match entries.binary_search_by_key(&index, |&(key, _)| key) {
+        Ok(slot) => entries[slot].1 = value,
+        Err(slot) => entries.insert(slot, (index, value)),
     }
 }
 

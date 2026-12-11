@@ -90,7 +90,7 @@ fn levels_match_identity(levels: &[Level], arity: u32) -> bool {
 fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mutual: u32) -> bool {
     let end = base.saturating_add(num_mutual);
     let mut pending = vec![root];
-    let mut seen = crate::substitution::FastHashSet::default();
+    let mut seen = arena::HandleSet::new();
     while let Some(term) = pending.pop() {
         if !seen.insert(term) {
             continue;
