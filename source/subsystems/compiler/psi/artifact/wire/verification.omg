@@ -93,9 +93,7 @@ public machine evidence_seal_domain_bytes(
 public machine evidence_seal_fingerprint(
     enc: @mutable |de|::DomainDigestEncoder,
     parts: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let dom: [u8; 36] = evidence_seal_domain_bytes();
     |de|::dde_init(enc, @dom[..]);
     let len_u64: u64 = parts.length;
@@ -119,9 +117,7 @@ public machine evidence_seal_intact(
     enc: @mutable |de|::DomainDigestEncoder,
     parts: @[u8],
     stored: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let actual: [u8; 32] = evidence_seal_fingerprint(enc, parts);
     |wire|::bytes32_eq(actual, stored)
 }
@@ -135,9 +131,7 @@ public machine validate_identity_formation_rows(
     origins: @[OriginSpan],
     has_proof_evidence: bool,
     signature_len: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match rows.length == 0u64 {
         true ->
             match has_proof_evidence {
@@ -151,17 +145,17 @@ public machine validate_identity_formation_rows(
         origins: @[OriginSpan],
         start: u64,
         len: u64,
-        i: u64
+        origin_offset: u64
     ) -> bool
-        requires start <= origins.length && len <= origins.length - start && i <= len
-        terminates?
+        requires start <= origins.length && len <= origins.length - start && origin_offset <= len
+        terminates by len - origin_offset
     {
-        transition i < len {
+        transition origin_offset < len {
             true -> {
-                let sp: OriginSpan = origins[start + i];
+                let sp: OriginSpan = origins[start + origin_offset];
                 match sp.start > sp.end {
                     true -> false,
-                    _ -> check_origins(origins, start, len, i + 1u64)
+                    _ -> check_origins(origins, start, len, origin_offset + 1u64)
                 }
             },
             _ -> true
@@ -172,16 +166,16 @@ public machine validate_identity_formation_rows(
         rows: @[IdentityFormationRow],
         origins: @[OriginSpan],
         signature_len: u64,
-        i: u64,
+        row_index: u64,
         has_prev: bool,
         prev_decl: u32
     ) -> u8
-        requires i <= rows.length
-        terminates?
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
+        transition row_index < rows.length {
             true -> {
-                let row: IdentityFormationRow = rows[i];
+                let row: IdentityFormationRow = rows[row_index];
                 match has_prev && prev_decl >= row.declaration {
                     true -> VERIFY_ERR_UNORDERED_DECLARATIONS,
                     _ ->
@@ -201,7 +195,7 @@ public machine validate_identity_formation_rows(
                                                     _ ->
                                                         match (row.declaration as u64) >= signature_len {
                                                             true -> VERIFY_ERR_DECLARATION_OUT_OF_RANGE,
-                                                            _ -> check_row(rows, origins, signature_len, i + 1u64, true, row.declaration)
+                                                            _ -> check_row(rows, origins, signature_len, row_index + 1u64, true, row.declaration)
                                                         }
                                                 }
                                         }
@@ -216,13 +210,11 @@ public machine validate_identity_formation_rows(
 }
 
 // Verify that non-empty `rows` form a contiguous suffix `[prefix..signature_len)`
-// with `rows[i].declaration == prefix + i`.
+// with `rows[row_index].declaration == prefix + row_index`.
 public machine verify_identity_formation_suffix(
     rows: @[IdentityFormationRow],
     signature_len: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match rows.length == 0u64 {
         true -> VERIFY_OK,
         _ -> {
@@ -237,16 +229,16 @@ public machine verify_identity_formation_suffix(
     machine check_contig(
         rows: @[IdentityFormationRow],
         prefix: u64,
-        i: u64
+        row_index: u64
     ) -> u8
-        requires i <= rows.length && prefix <= 4294967295u64 && rows.length <= 4294967295u64
-        terminates?
+        requires row_index <= rows.length && prefix <= 4294967295u64 && rows.length <= 4294967295u64
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
+        transition row_index < rows.length {
             true ->
-                match (rows[i].declaration as u64) != prefix + i {
+                match (rows[row_index].declaration as u64) != prefix + row_index {
                     true -> VERIFY_ERR_UNASSOCIATED_DECLARATIONS,
-                    _ -> check_contig(rows, prefix, i + 1u64)
+                    _ -> check_contig(rows, prefix, row_index + 1u64)
                 },
             _ -> VERIFY_OK
         }
@@ -263,9 +255,7 @@ public machine citation_key_lt(
 // Verify that theorem citations are strictly ordered by `(machine, site, proof_position)`.
 public machine validate_citation_order(
     keys: @[TheoremCitationKey]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match keys.length <= 1u64 {
         true -> VERIFY_OK,
         _ -> check(keys, 1u64)
@@ -273,15 +263,15 @@ public machine validate_citation_order(
 
     machine check(
         keys: @[TheoremCitationKey],
-        i: u64
+        citation_index: u64
     ) -> u8
-        requires keys.length >= 2u64 && i >= 1u64 && i <= keys.length
-        terminates?
+        requires keys.length >= 2u64 && citation_index >= 1u64 && citation_index <= keys.length
+        terminates by keys.length - citation_index
     {
-        transition i < keys.length {
+        transition citation_index < keys.length {
             true ->
-                match citation_key_lt(keys[i - 1u64], keys[i]) {
-                    true -> check(keys, i + 1u64),
+                match citation_key_lt(keys[citation_index - 1u64], keys[citation_index]) {
+                    true -> check(keys, citation_index + 1u64),
                     _ -> VERIFY_ERR_UNORDERED_CITATIONS
                 },
             _ -> VERIFY_OK
@@ -295,12 +285,10 @@ public machine citation_range_for_site(
     keys: @[TheoremCitationKey],
     machine_id: u64,
     site_op_id: u64
-) -> CitationRange
-    terminates?
-{
-    let lo: u64 = lower_bound(keys, machine_id, site_op_id, 0u64, keys.length);
-    let hi: u64 = upper_bound(keys, machine_id, site_op_id, lo, keys.length);
-    CitationRange { start: lo, end: hi }
+) -> CitationRange {
+    let low_index: u64 = lower_bound(keys, machine_id, site_op_id, 0u64, keys.length);
+    let high_index: u64 = upper_bound(keys, machine_id, site_op_id, low_index, keys.length - low_index);
+    CitationRange { start: low_index, end: high_index }
 
     machine site_lt(
         k: TheoremCitationKey,
@@ -322,22 +310,37 @@ public machine citation_range_for_site(
         keys: @[TheoremCitationKey],
         machine_id: u64,
         site_op_id: u64,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= keys.length
+        requires low_index <= keys.length, remaining_span <= keys.length - low_index
         ensures result <= keys.length
-        terminates?
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match site_lt(keys[mid], machine_id, site_op_id) {
-                    true -> lower_bound(keys, machine_id, site_op_id, mid + 1u64, hi),
-                    _ -> lower_bound(keys, machine_id, site_op_id, lo, mid)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= keys.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < keys.length {
+                            true ->
+                                match site_lt(keys[mid_index], machine_id, site_op_id) {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let consumed_span: u64 = half_span + 1u64;
+                                        let right_span: u64 = remaining_span - consumed_span;
+                                        lower_bound(keys, machine_id, site_op_id, next_low, right_span)
+                                    },
+                                    _ -> lower_bound(keys, machine_id, site_op_id, low_index, half_span)
+                                },
+                            _ -> low_index
+                        }
+                    },
+                    _ -> low_index
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 
@@ -345,22 +348,37 @@ public machine citation_range_for_site(
         keys: @[TheoremCitationKey],
         machine_id: u64,
         site_op_id: u64,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires lo <= hi && hi <= keys.length
+        requires low_index <= keys.length, remaining_span <= keys.length - low_index
         ensures result <= keys.length
-        terminates?
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match site_le(keys[mid], machine_id, site_op_id) {
-                    true -> upper_bound(keys, machine_id, site_op_id, mid + 1u64, hi),
-                    _ -> upper_bound(keys, machine_id, site_op_id, lo, mid)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= keys.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < keys.length {
+                            true ->
+                                match site_le(keys[mid_index], machine_id, site_op_id) {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let consumed_span: u64 = half_span + 1u64;
+                                        let right_span: u64 = remaining_span - consumed_span;
+                                        upper_bound(keys, machine_id, site_op_id, next_low, right_span)
+                                    },
+                                    _ -> upper_bound(keys, machine_id, site_op_id, low_index, half_span)
+                                },
+                            _ -> low_index
+                        }
+                    },
+                    _ -> low_index
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }
@@ -370,31 +388,45 @@ public machine citation_range_for_site(
 public machine closed_callable_contains(
     sorted_callables: @[u64],
     contract_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     search(sorted_callables, contract_id, 0u64, sorted_callables.length)
 
     machine search(
         arr: @[u64],
         target: u64,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= hi && hi <= arr.length
-        terminates?
+        requires low_index <= arr.length, remaining_span <= arr.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let val: u64 = arr[mid];
-                match val == target {
-                    true -> true,
-                    _ ->
-                        match val < target {
-                            true -> search(arr, target, mid + 1u64, hi),
-                            _ -> search(arr, target, lo, mid)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= arr.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < arr.length {
+                            true -> {
+                                let val: u64 = arr[mid_index];
+                                match val == target {
+                                    true -> true,
+                                    _ ->
+                                        match val < target {
+                                            true -> {
+                                                let next_low: u64 = mid_index + 1u64;
+                                                let consumed_span: u64 = half_span + 1u64;
+                                                let right_span: u64 = remaining_span - consumed_span;
+                                                search(arr, target, next_low, right_span)
+                                            },
+                                            _ -> search(arr, target, low_index, half_span)
+                                        }
+                                }
+                            },
+                            _ -> false
                         }
+                    },
+                    _ -> false
                 }
             },
             _ -> false

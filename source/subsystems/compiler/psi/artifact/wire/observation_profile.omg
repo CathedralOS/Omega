@@ -120,23 +120,21 @@ public machine obs_domain_bytes(
 
 machine bytes32_is_zero(
     bytes: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match bytes[i] != 0u8 {
+                match bytes[byte_index] != 0u8 {
                     true -> false,
-                    _ -> scan(bytes, i + 1u64)
+                    _ -> scan(bytes, byte_index + 1u64)
                 },
             _ -> true
         }
@@ -147,7 +145,6 @@ machine domain_matches(
     buf: @[u8]
 ) -> bool
     requires buf.length >= OBS_DOMAIN_LEN
-    terminates?
 {
     let expected: [u8; 37] = obs_domain_bytes();
     cmp(buf, @expected, 0u64)
@@ -155,16 +152,16 @@ machine domain_matches(
     machine cmp(
         buf: @[u8],
         expected: @[u8; 37],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires buf.length >= OBS_DOMAIN_LEN && i <= OBS_DOMAIN_LEN
-        terminates?
+        requires buf.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+        terminates by OBS_DOMAIN_LEN - byte_index
     {
-        transition i < OBS_DOMAIN_LEN {
+        transition byte_index < OBS_DOMAIN_LEN {
             true ->
-                match buf[i] != expected[i] {
+                match buf[byte_index] != expected[byte_index] {
                     true -> false,
-                    _ -> cmp(buf, expected, i + 1u64)
+                    _ -> cmp(buf, expected, byte_index + 1u64)
                 },
             _ -> true
         }
@@ -174,15 +171,15 @@ machine domain_matches(
 machine copy_domain(
     dst: @mutable [u8],
     src: @[u8; 37],
-    i: u64
+    byte_index: u64
 )
-    requires dst.length == OBS_DOMAIN_LEN && i <= OBS_DOMAIN_LEN
-    terminates?
+    requires dst.length == OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
+    terminates by OBS_DOMAIN_LEN - byte_index
 {
-    transition i < OBS_DOMAIN_LEN {
+    transition byte_index < OBS_DOMAIN_LEN {
         true -> {
-            dst[i] = src[i];
-            copy_domain(dst, src, i + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_domain(dst, src, byte_index + 1u64)
         },
         _ -> {
         }
@@ -192,15 +189,15 @@ machine copy_domain(
 machine copy_fp_out(
     dst: @mutable [u8],
     src: @[u8; 32],
-    i: u64
+    byte_index: u64
 )
-    requires dst.length == 32u64 && i <= 32u64
-    terminates?
+    requires dst.length == 32u64 && byte_index <= 32u64
+    terminates by 32u64 - byte_index
 {
-    transition i < 32u64 {
+    transition byte_index < 32u64 {
         true -> {
-            dst[i] = src[i];
-            copy_fp_out(dst, src, i + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_fp_out(dst, src, byte_index + 1u64)
         },
         _ -> {
         }
@@ -210,15 +207,15 @@ machine copy_fp_out(
 machine copy_fp_in(
     dst: @mutable [u8; 32],
     src: @[u8],
-    i: u64
+    byte_index: u64
 )
-    requires src.length == 32u64 && i <= 32u64
-    terminates?
+    requires src.length == 32u64 && byte_index <= 32u64
+    terminates by 32u64 - byte_index
 {
-    transition i < 32u64 {
+    transition byte_index < 32u64 {
         true -> {
-            dst[i] = src[i];
-            copy_fp_in(dst, src, i + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_fp_in(dst, src, byte_index + 1u64)
         },
         _ -> {
         }
@@ -231,7 +228,6 @@ public machine obs_encode_header(
     dst: @mutable [u8]
 ) -> u8
     requires dst.length >= OBS_HEADER_LEN
-    terminates?
 {
     match identity.vocabulary_marker == 0u16 {
         true -> OBS_ERR_INVALID_VOCABULARY,
@@ -255,9 +251,7 @@ public machine obs_encode_header(
 // Decode and validate the 73-byte `omega.terminal.observation-profile.v2` header.
 public machine obs_decode_header(
     bytes: @[u8]
-) -> ObservationHeaderDecode
-    terminates?
-{
+) -> ObservationHeaderDecode {
     let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: 0u16,
         program_fingerprint: |wire|::bytes32_zero()
@@ -337,9 +331,7 @@ public machine obs_check_expected_commitment(
     actual: |wire|::TerminalPsiIdentity,
     has_expected: bool,
     expected: [u8; 32]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !has_expected {
         true -> OBS_OK,
         _ ->
@@ -353,9 +345,7 @@ public machine obs_check_expected_commitment(
 public machine obs_compare_identities(
     decoded: |wire|::TerminalPsiIdentity,
     derived: |wire|::TerminalPsiIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match decoded.vocabulary_marker != derived.vocabulary_marker {
         true -> OBS_ERR_VOCABULARY_MISMATCH,
         _ ->
@@ -415,9 +405,7 @@ public machine op_site_eq(
 
 public machine crash_sites_strictly_increasing(
     sites: @[ObservationCrashSite]
-) -> bool
-    terminates?
-{
+) -> bool {
     match sites.length <= 1u64 {
         true -> true,
         _ -> check(sites, 1u64)
@@ -425,15 +413,15 @@ public machine crash_sites_strictly_increasing(
 
     machine check(
         sites: @[ObservationCrashSite],
-        i: u64
+        site_index: u64
     ) -> bool
-        requires sites.length >= 2u64 && i >= 1u64 && i <= sites.length
-        terminates?
+        requires sites.length >= 2u64 && site_index >= 1u64 && site_index <= sites.length
+        terminates by sites.length - site_index
     {
-        transition i < sites.length {
+        transition site_index < sites.length {
             true ->
-                match edge_site_lt(sites[i - 1u64].site, sites[i].site) {
-                    true -> check(sites, i + 1u64),
+                match edge_site_lt(sites[site_index - 1u64].site, sites[site_index].site) {
+                    true -> check(sites, site_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -443,9 +431,7 @@ public machine crash_sites_strictly_increasing(
 
 public machine boundary_crash_keys_strictly_increasing(
     keys: @[ObservationBoundaryCrashKey]
-) -> bool
-    terminates?
-{
+) -> bool {
     match keys.length <= 1u64 {
         true -> true,
         _ -> check(keys, 1u64)
@@ -453,18 +439,18 @@ public machine boundary_crash_keys_strictly_increasing(
 
     machine check(
         keys: @[ObservationBoundaryCrashKey],
-        i: u64
+        key_index: u64
     ) -> bool
-        requires keys.length >= 2u64 && i >= 1u64 && i <= keys.length
-        terminates?
+        requires keys.length >= 2u64 && key_index >= 1u64 && key_index <= keys.length
+        terminates by keys.length - key_index
     {
-        transition i < keys.length {
+        transition key_index < keys.length {
             true -> {
-                let prev: ObservationBoundaryCrashKey = keys[i - 1u64];
-                let cur: ObservationBoundaryCrashKey = keys[i];
+                let prev: ObservationBoundaryCrashKey = keys[key_index - 1u64];
+                let cur: ObservationBoundaryCrashKey = keys[key_index];
                 let ordered: bool = op_site_lt(prev.site, cur.site) || (op_site_eq(prev.site, cur.site) && prev.cause < cur.cause);
                 match ordered {
-                    true -> check(keys, i + 1u64),
+                    true -> check(keys, key_index + 1u64),
                     _ -> false
                 }
             },

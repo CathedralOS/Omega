@@ -147,6 +147,7 @@ pub fn validate_debug_map(
     if !strictly_increasing(debug_map.sites.iter().map(|site| site.subject)) {
         return Err(DebugMapError::NonCanonicalOrder("debug sites by subject"));
     }
+    let mut subject_index = (debug_map.sites.len() > 8).then(ModuleSubjectIndex::default);
     for site in &debug_map.sites {
         let Ok(file_index) = debug_map
             .files
@@ -158,7 +159,11 @@ pub fn validate_debug_map(
         if site.span.start > site.span.end || site.span.end > file.byte_len {
             return Err(DebugMapError::InvalidSpan(site.span));
         }
-        if !subject_exists(module, site.subject) {
+        let exists = match subject_index.as_mut() {
+            Some(index) => index.contains(module, site.subject),
+            None => subject_exists(module, site.subject),
+        };
+        if !exists {
             return Err(DebugMapError::UnknownSubject(site.subject));
         }
     }
@@ -237,6 +242,130 @@ pub(crate) fn decode_source_origin(
         2 => DebugSourceOrigin::Toolchain,
         tag => return Err(DebugMapError::InvalidTag("DebugSourceOrigin", tag)),
     })
+}
+
+#[derive(Default)]
+struct ModuleSubjectIndex {
+    blocks: Option<Vec<semantic_vocabulary::BlockId>>,
+    operations: Option<Vec<semantic_vocabulary::OperationId>>,
+    edges: Option<Vec<semantic_vocabulary::EdgeId>>,
+    values: Option<Vec<semantic_vocabulary::ValueId>>,
+    machine_contracts: Option<Vec<semantic_vocabulary::ContractId>>,
+    obligations: Option<Vec<semantic_vocabulary::ObligationId>>,
+    places: Option<Vec<semantic_vocabulary::PlaceId>>,
+}
+
+impl ModuleSubjectIndex {
+    fn contains(&mut self, module: &TerminalModule, subject: DebugSubject) -> bool {
+        match subject {
+            DebugSubject::Machine(id) => module.machine(id).is_some(),
+            DebugSubject::Block(id) => self
+                .blocks
+                .get_or_insert_with(|| {
+                    let mut ids: Vec<_> = module.blocks().map(|block| block.id).collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Operation(id) => self
+                .operations
+                .get_or_insert_with(|| {
+                    let mut ids: Vec<_> =
+                        module.operations().map(|operation| operation.id).collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Edge(id) => self
+                .edges
+                .get_or_insert_with(|| {
+                    let mut ids: Vec<_> = module
+                        .blocks()
+                        .flat_map(|block| block.terminator.edges())
+                        .collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Value(id) => self
+                .values
+                .get_or_insert_with(|| {
+                    let mut ids = Vec::new();
+                    for machine in &module.machines {
+                        if let Some(result) = machine.result.scalar() {
+                            ids.push(result.id);
+                        }
+                        ids.extend(machine.parameters.iter().map(|value| value.id));
+                        for block in &machine.blocks {
+                            ids.extend(block.parameters.iter().map(|value| value.id));
+                            for operation in &block.operations {
+                                if let Some(result) = operation.result.scalar() {
+                                    ids.push(result.id);
+                                }
+                            }
+                        }
+                    }
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Contract(id) => {
+                module.declaration_contract(id).is_some()
+                    || self
+                        .machine_contracts
+                        .get_or_insert_with(|| {
+                            let mut ids: Vec<_> = module
+                                .machines
+                                .iter()
+                                .map(|machine| machine.contract.id)
+                                .collect();
+                            finalize_sorted(&mut ids);
+                            ids
+                        })
+                        .binary_search(&id)
+                        .is_ok()
+            }
+            DebugSubject::Obligation(id) => self
+                .obligations
+                .get_or_insert_with(|| {
+                    let mut ids: Vec<_> = module
+                        .machines
+                        .iter()
+                        .flat_map(|machine| &machine.contract.ensures)
+                        .map(|clause| clause.obligation)
+                        .collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Place(id) => self
+                .places
+                .get_or_insert_with(|| {
+                    let mut ids: Vec<_> = module
+                        .machines
+                        .iter()
+                        .flat_map(|machine| &machine.structural_places)
+                        .map(|place| place.id)
+                        .collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                })
+                .binary_search(&id)
+                .is_ok(),
+            DebugSubject::Claim { .. } => subject_exists(module, subject),
+        }
+    }
+}
+
+fn finalize_sorted<T: Ord>(values: &mut [T]) {
+    if values.len() > 1 && !values.is_sorted() {
+        values.sort_unstable();
+    }
 }
 
 fn subject_exists(module: &TerminalModule, subject: DebugSubject) -> bool {
@@ -330,3 +459,102 @@ impl std::fmt::Display for DebugMapError {
 }
 
 impl std::error::Error for DebugMapError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::semantic_module::entry_tests::{identity_table, unit_machine};
+    use semantic_vocabulary::{
+        BlockId, ContractId, EdgeId, MachineId, ObligationId, OperationId, PlaceId, ValueId,
+    };
+
+    #[test]
+    fn indexed_debug_map_validation_matches_subjects_and_rejects_unknowns() {
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m3 = MachineId::new(3).unwrap();
+        let mut module = TerminalModule::for_entry(m1);
+        module.identities = identity_table(2);
+        for (raw_id, machine_id) in [(1u64, m1), (2u64, m2), (3u64, m3)] {
+            let mut machine = unit_machine(machine_id);
+            let block_id = BlockId::new(raw_id).unwrap();
+            machine.entry = block_id;
+            machine.blocks[0].id = block_id;
+            machine.blocks[0].terminator = terminal_psi::Terminator::ReturnUnit {
+                edge: EdgeId::new(raw_id).unwrap(),
+                cleanup_actions: Vec::new(),
+            };
+            machine.contract.id = ContractId::new(raw_id).unwrap();
+            module.machines.push(machine);
+        }
+        let semantic = terminal_psi_identity(&module).expect("module encodes");
+        let file_id = DebugFileId::new(1).unwrap();
+        let span = DebugSourceSpan {
+            file: file_id,
+            start: 0,
+            end: 4,
+        };
+        let files = vec![DebugSourceFile {
+            id: file_id,
+            origin: DebugSourceOrigin::User,
+            byte_len: 16,
+            digest: source_digest(b"machine main() {}"),
+            path: "main.omg".into(),
+        }];
+        let mut sites = Vec::new();
+        for raw_id in 1u64..=3 {
+            sites.push(DebugSite {
+                subject: DebugSubject::Machine(MachineId::new(raw_id).unwrap()),
+                span,
+            });
+            sites.push(DebugSite {
+                subject: DebugSubject::Block(BlockId::new(raw_id).unwrap()),
+                span,
+            });
+            sites.push(DebugSite {
+                subject: DebugSubject::Edge(EdgeId::new(raw_id).unwrap()),
+                span,
+            });
+            sites.push(DebugSite {
+                subject: DebugSubject::Contract(ContractId::new(raw_id).unwrap()),
+                span,
+            });
+        }
+        sites.sort_unstable_by_key(|site| site.subject);
+        assert_eq!(sites.len(), 12);
+        let debug_map = TerminalDebugMap {
+            semantic,
+            files: files.clone(),
+            sites: sites.clone(),
+        };
+        let encoded = encode_debug_map(&module, &debug_map).expect("valid indexed debug map");
+        let decoded = decode_debug_map(&module, &encoded).expect("decode indexed debug map");
+        assert_eq!(decoded, debug_map);
+
+        for missing in [
+            DebugSubject::Block(BlockId::new(99).unwrap()),
+            DebugSubject::Operation(OperationId::new(99).unwrap()),
+            DebugSubject::Edge(EdgeId::new(99).unwrap()),
+            DebugSubject::Value(ValueId::new(99).unwrap()),
+            DebugSubject::Contract(ContractId::new(99).unwrap()),
+            DebugSubject::Obligation(ObligationId::new(99).unwrap()),
+            DebugSubject::Place(PlaceId::new(99).unwrap()),
+        ] {
+            let mut bad_sites = sites.clone();
+            bad_sites.push(DebugSite {
+                subject: missing,
+                span,
+            });
+            bad_sites.sort_unstable_by_key(|site| site.subject);
+            let bad_map = TerminalDebugMap {
+                semantic,
+                files: files.clone(),
+                sites: bad_sites,
+            };
+            assert_eq!(
+                validate_debug_map(&module, &bad_map),
+                Err(DebugMapError::UnknownSubject(missing))
+            );
+        }
+    }
+}

@@ -37,9 +37,7 @@ public machine encode_semantic_prefix(
     entry: CallableEntry,
     identity_text: @[u8],
     live_identities: @[IdentitySlot]
-) -> |bytes|::WriteResult
-    terminates?
-{
+) -> |bytes|::WriteResult {
     let header: |bytes|::WriteResult = |bytes|::encode_header(out, 0, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
     mutable writer: |records|::WireWriter = |records|::writer_new();
     writer.offset = header.next_pos;
@@ -57,9 +55,7 @@ machine write_entry(
     out: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     entry: CallableEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     match entry {
         CallableEntry::None -> (|records|::write_u8(writer, out, 0) == |err|::CODEC_OK),
         CallableEntry::Machine { id } -> write_callable(out, writer, 1, id),
@@ -72,9 +68,7 @@ machine write_callable(
     writer: @mutable |records|::WireWriter,
     tag: u8,
     id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     id != 0 && |records|::write_u8(writer, out, 1) == |err|::CODEC_OK && |records|::write_u8(writer, out, tag) == |err|::CODEC_OK && |records|::write_id(
         writer,
         out,
@@ -89,7 +83,8 @@ machine write_identities(
     live_identities: @[IdentitySlot],
     identity_index: u64
 ) -> bool
-    terminates?
+    requires identity_index <= live_identities.length
+    terminates by live_identities.length - identity_index
 {
     transition identity_index < live_identities.length {
         true -> {
@@ -108,9 +103,7 @@ public machine decode_semantic_prefix(
     encoded: @[u8],
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
-) -> PrefixResult
-    terminates?
-{
+) -> PrefixResult {
     mutable pos: |cursor|::Cursor = |cursor|::cursor_new();
     // The generic header reads one little-endian u32. Here it contains two u16 markers.
     let header: |cursor|::HeaderResult = |cursor|::decode_header(encoded, @mutable pos, @SEMANTIC_MAGIC, SEMANTIC_MARKERS);
@@ -129,9 +122,7 @@ machine read_entry(
     pos: @mutable |records|::WireReader,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
-) -> PrefixResult
-    terminates?
-{
+) -> PrefixResult {
     let present: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
     transition {
         present.status != |err|::CODEC_OK -> PrefixResult::Truncated,
@@ -146,9 +137,7 @@ machine read_callable(
     pos: @mutable |records|::WireReader,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
-) -> PrefixResult
-    terminates?
-{
+) -> PrefixResult {
     let tag: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
     transition {
         tag.status != |err|::CODEC_OK -> PrefixResult::Truncated,
@@ -180,9 +169,7 @@ machine read_count(
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry
-) -> PrefixResult
-    terminates?
-{
+) -> PrefixResult {
     let n: |records|::ReadU32Result = |records|::read_u32(pos, encoded);
     let count: u64 = n.value as u64;
     transition {
@@ -205,14 +192,15 @@ machine read_count(
 
 machine clear_slots(
     slots: @mutable [IdentitySlot],
-    index: u64
+    slot_index: u64
 )
-    terminates?
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition index < slots.length {
+    transition slot_index < slots.length {
         true -> {
-            slots[index] = IdentitySlot { start: 0, end: 0 };
-            clear_slots(slots, index + 1)
+            slots[slot_index] = IdentitySlot { start: 0, end: 0 };
+            clear_slots(slots, slot_index + 1)
         },
         _ -> {
         }
@@ -227,19 +215,19 @@ machine read_identities(
     entry: CallableEntry,
     count: u64,
     start: u64,
-    index: u64
+    identity_index: u64
 ) -> PrefixResult
-    requires slots.length > 0
-    terminates?
+    requires slots.length > 0 && identity_index <= count
+    terminates by count - identity_index
 {
-    transition index < count {
+    transition identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
             mutable peek: |records|::WireReader = |records|::WireReader { offset: pos.offset };
             let len: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
             transition {
                 len.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-                (len.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (index == 0) != (len.value == 0) -> PrefixResult::InvalidIdentities,
+                (len.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (identity_index == 0) != (len.value == 0) -> PrefixResult::InvalidIdentities,
                 (len.value as u64) > |records|::reader_remaining(@peek, encoded) -> PrefixResult::Truncated,
                 !charge(work, len.value as u64) -> PrefixResult::ResourceLimit,
                 _ -> {
@@ -247,14 +235,15 @@ machine read_identities(
                     let end: u64 = pos.offset;
                     transition {
                         span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
-                        index == 0 -> read_identities(encoded, pos, slots, work, entry, count, start, index + 1),
+                        identity_index == 0 -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
                         _ -> {
                             mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
                             |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
-                            let bucket: u64 = |fnv|::fnv1a_finish(hash) % slots.length;
-                            let status: InsertResult = insert(encoded, span.start, end, slots, bucket, work);
+                            let slot_count: u64 = slots.length;
+                            let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
+                            let status: InsertResult = insert(encoded, span.start, end, slots, bucket, slot_count, work);
                             match status {
-                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, index + 1),
+                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
                                 InsertResult::Duplicate -> PrefixResult::InvalidIdentities,
                                 InsertResult::Exhausted -> PrefixResult::ResourceLimit
                             }
@@ -283,26 +272,32 @@ machine insert(
     end: u64,
     slots: @mutable [IdentitySlot],
     slot: u64,
+    remaining_probes: u64,
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
-    requires start <= end && end <= encoded.length && slot < slots.length
-    terminates?
+    requires start <= end && end <= encoded.length && slot < slots.length && remaining_probes <= slots.length
+    terminates by remaining_probes
 {
-    let prior: IdentitySlot = slots[slot];
-    transition {
-        !charge(work, 1) -> InsertResult::Exhausted,
-        prior.end == 0 -> {
-            slots[slot] = IdentitySlot { start: start, end: end };
-            InsertResult::Added
-        },
-        prior.start > prior.end || prior.end > encoded.length -> InsertResult::Exhausted,
+    transition remaining_probes == 0u64 {
+        true -> InsertResult::Exhausted,
         _ -> {
-            let same_len: bool = prior.end - prior.start == end - start;
+            let prior: IdentitySlot = slots[slot];
             transition {
-                same_len && !charge(work, end - start) -> InsertResult::Exhausted,
-                same_len && same_bytes(@encoded[start..end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
-                slot + 1 < slots.length -> insert(encoded, start, end, slots, slot + 1, work),
-                _ -> insert(encoded, start, end, slots, 0, work)
+                !charge(work, 1) -> InsertResult::Exhausted,
+                prior.end == 0 -> {
+                    slots[slot] = IdentitySlot { start: start, end: end };
+                    InsertResult::Added
+                },
+                prior.start > prior.end || prior.end > encoded.length -> InsertResult::Exhausted,
+                _ -> {
+                    let same_len: bool = prior.end - prior.start == end - start;
+                    transition {
+                        same_len && !charge(work, end - start) -> InsertResult::Exhausted,
+                        same_len && same_bytes(@encoded[start..end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
+                        slot + 1 < slots.length -> insert(encoded, start, end, slots, slot + 1, remaining_probes - 1u64, work),
+                        _ -> insert(encoded, start, end, slots, 0, remaining_probes - 1u64, work)
+                    }
+                }
             }
         }
     }
@@ -311,14 +306,15 @@ machine insert(
 machine same_bytes(
     a: @[u8],
     b: @[u8],
-    i: u64
+    byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= a.length && byte_index <= b.length
+    terminates by a.length - byte_index
 {
-    transition i < a.length && i < b.length {
+    transition byte_index < a.length && byte_index < b.length {
         true ->
-            match a[i] == b[i] {
-                true -> same_bytes(a, b, i + 1),
+            match a[byte_index] == b[byte_index] {
+                true -> same_bytes(a, b, byte_index + 1),
                 _ -> false
             },
         _ -> (a.length == b.length)
