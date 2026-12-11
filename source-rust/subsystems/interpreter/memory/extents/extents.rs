@@ -741,9 +741,9 @@ pub use mapping::{
     UnmapCompletionError, UnmappedExtents, map_borrowed, map_owned,
 };
 pub use ordering_events::{
-    DeviceOrderingRole, OrderingAuthority, OrderingCoordinateKind, OrderingCoverageAdmission,
-    OrderingCoverageRejection, OrderingCoverageRequirement, OrderingEvent, OrderingRange,
-    admit_acquisition_after_completion, admit_role_coverage,
+    DeviceOrderingRole, DeviceOrderingRoleSet, OrderingAuthority, OrderingCoordinateKind,
+    OrderingCoverageAdmission, OrderingCoverageRejection, OrderingCoverageRequirement,
+    OrderingEvent, OrderingRange, admit_acquisition_after_completion, admit_role_coverage,
 };
 pub use roots::root_grants::{
     ExistingContentMintError, ExtentRootGrant, MintError, ProviderExistingContentGrant,

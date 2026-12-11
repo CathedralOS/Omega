@@ -1035,8 +1035,6 @@ pub(crate) mod external_loans {
 }
 
 pub(crate) mod ordering_events {
-    use std::collections::BTreeSet;
-
     use crate::extents::extent::diagnostic::{ExtentDiagnostic, validate_range};
     use access_vocabulary::extent_contracts::{
         AddressSpaceId, DeviceInstanceId, ExtentLineageId, ExtentProvenanceId, ExternalLoanId,
@@ -1053,6 +1051,14 @@ pub(crate) mod ordering_events {
     }
 
     impl DeviceOrderingRole {
+        const ALL: [Self; 5] = [
+            Self::Publication,
+            Self::CacheMaintenance,
+            Self::Notification,
+            Self::Completion,
+            Self::Acquisition,
+        ];
+
         pub const fn name(self) -> &'static str {
             match self {
                 Self::Publication => "publication",
@@ -1071,6 +1077,46 @@ pub(crate) mod ordering_events {
                 Self::Completion => 1 << 3,
                 Self::Acquisition => 1 << 4,
             }
+        }
+    }
+
+    /// Compact inline bitmask set over [`DeviceOrderingRole`], matching the
+    /// canonical variant order of `BTreeSet<DeviceOrderingRole>` with zero heap
+    /// allocation.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct DeviceOrderingRoleSet(u8);
+
+    impl DeviceOrderingRoleSet {
+        pub const fn empty() -> Self {
+            Self(0)
+        }
+
+        pub const fn bits(self) -> u8 {
+            self.0
+        }
+
+        pub const fn insert(&mut self, role: DeviceOrderingRole) {
+            self.0 |= role.bit();
+        }
+
+        pub const fn contains(self, role: DeviceOrderingRole) -> bool {
+            (self.0 & role.bit()) != 0
+        }
+
+        pub fn iter(self) -> impl Iterator<Item = DeviceOrderingRole> {
+            DeviceOrderingRole::ALL
+                .into_iter()
+                .filter(move |&role| self.contains(role))
+        }
+    }
+
+    impl FromIterator<DeviceOrderingRole> for DeviceOrderingRoleSet {
+        fn from_iter<I: IntoIterator<Item = DeviceOrderingRole>>(iter: I) -> Self {
+            let mut set = Self::empty();
+            for role in iter {
+                set.insert(role);
+            }
+            set
         }
     }
 
@@ -1186,13 +1232,13 @@ pub(crate) mod ordering_events {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct OrderingCoverageRequirement {
         pub device: DeviceInstanceId,
         pub scope: RuntimeScopeId,
         pub request: ExternalLoanId,
         pub authority: OrderingAuthority,
-        pub roles: BTreeSet<DeviceOrderingRole>,
+        pub roles: DeviceOrderingRoleSet,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -1222,10 +1268,7 @@ pub(crate) mod ordering_events {
             })
         };
 
-        let required_mask = requirement
-            .roles
-            .iter()
-            .fold(0_u8, |mask, role| mask | role.bit());
+        let required_mask = requirement.roles.bits();
         let mut covered_mask = 0_u8;
         let failure = events.iter().find_map(|event| {
             let role_bit = event.role.bit();
