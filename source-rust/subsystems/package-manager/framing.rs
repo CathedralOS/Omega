@@ -29,6 +29,8 @@ pub(crate) struct Framing<E: 'static> {
     pub(crate) section_terminator: bool,
 }
 
+const INITIAL_BUFFER_CAPACITY: usize = 256;
+
 pub(crate) struct Writer<E: Clone + 'static> {
     output: String,
     maximum: usize,
@@ -46,7 +48,8 @@ impl<E: Clone + 'static> Writer<E> {
         }
     }
 
-    pub(crate) fn append(&mut self, text: &str) -> Result<(), E> {
+    #[inline]
+    fn reserve_additional(&mut self, additional: usize) -> Result<(), E> {
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
@@ -54,7 +57,7 @@ impl<E: Clone + 'static> Writer<E> {
         let Some(required) = self
             .output
             .len()
-            .checked_add(text.len())
+            .checked_add(additional)
             .filter(|count| *count <= self.maximum)
         else {
             return Err(errors.byte_limit.clone());
@@ -64,12 +67,19 @@ impl<E: Clone + 'static> Writer<E> {
                 .output
                 .capacity()
                 .saturating_mul(2)
+                .max(INITIAL_BUFFER_CAPACITY)
                 .max(required)
                 .min(self.maximum);
             self.output
                 .try_reserve_exact(target - self.output.len())
                 .map_err(|_| errors.allocation.clone())?;
         }
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn append(&mut self, text: &str) -> Result<(), E> {
+        self.reserve_additional(text.len())?;
         self.output.push_str(text);
         Ok(())
     }
@@ -85,10 +95,27 @@ impl<E: Clone + 'static> Writer<E> {
     }
 
     pub(crate) fn section(&mut self, label: &str, text: &str) -> Result<(), E> {
-        self.row(label, text.len())?;
-        self.append(text)?;
+        let mut decimal_buffer = [0u8; 20];
+        let length_text = format_usize(text.len(), &mut decimal_buffer);
+        let terminator_bytes = usize::from(self.framing.section_terminator);
+        let Some(total) = label
+            .len()
+            .checked_add(1)
+            .and_then(|count| count.checked_add(length_text.len()))
+            .and_then(|count| count.checked_add(1))
+            .and_then(|count| count.checked_add(text.len()))
+            .and_then(|count| count.checked_add(terminator_bytes))
+        else {
+            return Err(self.framing.errors.byte_limit.clone());
+        };
+        self.reserve_additional(total)?;
+        self.output.push_str(label);
+        self.output.push(' ');
+        self.output.push_str(length_text);
+        self.output.push('\n');
+        self.output.push_str(text);
         if self.framing.section_terminator {
-            self.append("\n")?;
+            self.output.push('\n');
         }
         Ok(())
     }
@@ -96,6 +123,20 @@ impl<E: Clone + 'static> Writer<E> {
     pub(crate) fn finish(self) -> Result<String, E> {
         self.error.map_or(Ok(self.output), Err)
     }
+}
+
+#[inline]
+fn format_usize(mut value: usize, buffer: &mut [u8; 20]) -> &str {
+    let mut cursor = buffer.len();
+    loop {
+        cursor -= 1;
+        buffer[cursor] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    std::str::from_utf8(&buffer[cursor..]).expect("ASCII decimal digits are valid UTF-8")
 }
 
 impl<E: Clone + 'static> Write for Writer<E> {
@@ -123,6 +164,7 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         &self.framing.errors
     }
 
+    #[inline]
     pub(crate) fn line(&mut self) -> Result<&'text str, E> {
         let (line, remaining) = self
             .remaining
@@ -132,6 +174,7 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         Ok(line)
     }
 
+    #[inline]
     pub(crate) fn expect(&mut self, expected: &str) -> Result<(), E> {
         if self.line()? == expected {
             Ok(())
@@ -140,6 +183,7 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         }
     }
 
+    #[inline]
     pub(crate) fn field(&mut self, label: &str) -> Result<&'text str, E> {
         let line = self.line()?;
         let (found, value) = line
@@ -152,30 +196,45 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         }
     }
 
+    #[inline]
     pub(crate) fn count(&mut self, label: &str, maximum: usize) -> Result<usize, E> {
         let number = self.field(label)?;
         let errors = self.errors();
-        if number.len() > 20 || (number.len() > 1 && number.starts_with('0')) {
+        let bytes = number.as_bytes();
+        if bytes.len() > 20 || (bytes.len() > 1 && bytes[0] == b'0') {
             return Err(errors.noncanonical_count.clone());
         }
-        let mut parsed = Some(0usize);
-        for byte in number.bytes() {
-            if !byte.is_ascii_digit() {
-                return Err(errors.noncanonical_count.clone());
+        let mut parsed = if usize::BITS >= 64 && bytes.len() <= 19 {
+            let mut value = 0usize;
+            for &byte in bytes {
+                if !byte.is_ascii_digit() {
+                    return Err(errors.noncanonical_count.clone());
+                }
+                value = value * 10 + usize::from(byte - b'0');
             }
-            parsed = parsed.and_then(|value| {
-                value
-                    .checked_mul(10)
-                    .and_then(|value| value.checked_add(usize::from(byte - b'0')))
-            });
-        }
-        let number = parsed.ok_or_else(|| errors.count_overflow.clone())?;
+            Some(value)
+        } else {
+            let mut value = Some(0usize);
+            for &byte in bytes {
+                if !byte.is_ascii_digit() {
+                    return Err(errors.noncanonical_count.clone());
+                }
+                value = value.and_then(|current| {
+                    current
+                        .checked_mul(10)
+                        .and_then(|scaled| scaled.checked_add(usize::from(byte - b'0')))
+                });
+            }
+            value
+        };
+        let number = parsed.take().ok_or_else(|| errors.count_overflow.clone())?;
         if number > maximum {
             return Err(errors.count_limit.clone());
         }
         Ok(number)
     }
 
+    #[inline]
     pub(crate) fn section(&mut self, label: &str, maximum: usize) -> Result<&'text str, E> {
         let count = self.count(label, maximum)?;
         let errors = self.errors();
@@ -198,5 +257,94 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
         } else {
             Err(self.errors().trailing_bytes.clone())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum TestErr {
+        ByteLimit,
+        Alloc,
+        MissingLine,
+        UnexpectedLine,
+        MalformedField,
+        UnexpectedField,
+        Noncanonical,
+        Overflow,
+        Limit,
+        SectionLen,
+        MissingTerminator,
+        Trailing,
+    }
+
+    static PLAIN: Framing<TestErr> = Framing {
+        errors: FramingErrors {
+            byte_limit: TestErr::ByteLimit,
+            allocation: TestErr::Alloc,
+            missing_line: TestErr::MissingLine,
+            unexpected_line: TestErr::UnexpectedLine,
+            malformed_field: TestErr::MalformedField,
+            unexpected_field: TestErr::UnexpectedField,
+            noncanonical_count: TestErr::Noncanonical,
+            count_overflow: TestErr::Overflow,
+            count_limit: TestErr::Limit,
+            section_length: TestErr::SectionLen,
+            missing_section_terminator: TestErr::MissingTerminator,
+            trailing_bytes: TestErr::Trailing,
+        },
+        section_terminator: false,
+    };
+
+    static TERMINATED: Framing<TestErr> = Framing {
+        errors: FramingErrors {
+            byte_limit: TestErr::ByteLimit,
+            allocation: TestErr::Alloc,
+            missing_line: TestErr::MissingLine,
+            unexpected_line: TestErr::UnexpectedLine,
+            malformed_field: TestErr::MalformedField,
+            unexpected_field: TestErr::UnexpectedField,
+            noncanonical_count: TestErr::Noncanonical,
+            count_overflow: TestErr::Overflow,
+            count_limit: TestErr::Limit,
+            section_length: TestErr::SectionLen,
+            missing_section_terminator: TestErr::MissingTerminator,
+            trailing_bytes: TestErr::Trailing,
+        },
+        section_terminator: true,
+    };
+
+    #[test]
+    fn writer_and_reader_roundtrip_sections_and_enforce_count_errors() {
+        for framing in [&PLAIN, &TERMINATED] {
+            let mut writer = Writer::new(framing, 128);
+            writer.row("count", 0usize).unwrap();
+            writer.section("empty", "").unwrap();
+            writer.section("body", "hello\nworld").unwrap();
+            writer.append("end\n").unwrap();
+            let encoded = writer.finish().unwrap();
+
+            let mut reader = Reader::new(framing, &encoded);
+            assert_eq!(reader.count("count", 10).unwrap(), 0);
+            assert_eq!(reader.section("empty", 16).unwrap(), "");
+            assert_eq!(reader.section("body", 16).unwrap(), "hello\nworld");
+            reader.expect("end").unwrap();
+            reader.finish().unwrap();
+        }
+
+        let mut tight = Writer::new(&PLAIN, 10);
+        assert_eq!(tight.section("body", "0123456789"), Err(TestErr::ByteLimit));
+
+        let mut noncanon_overflow = Reader::new(&PLAIN, "n 9999999999999999999a\n");
+        assert_eq!(
+            noncanon_overflow.count("n", usize::MAX),
+            Err(TestErr::Noncanonical)
+        );
+        let mut overflow = Reader::new(&PLAIN, "n 99999999999999999999\n");
+        assert_eq!(overflow.count("n", usize::MAX), Err(TestErr::Overflow));
+        let mut max_ok = Reader::new(&PLAIN, "n 18446744073709551615\n");
+        assert_eq!(max_ok.count("n", usize::MAX), Ok(usize::MAX));
     }
 }

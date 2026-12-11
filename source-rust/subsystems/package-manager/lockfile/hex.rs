@@ -4,6 +4,21 @@ use std::fmt;
 
 const LOWER_HEX: &[u8; 16] = b"0123456789abcdef";
 
+const LOWER_HEX_NIBBLE: [u8; 256] = {
+    let mut table = [0xffu8; 256];
+    let mut digit = 0usize;
+    while digit < 10 {
+        table[(b'0' as usize) + digit] = digit as u8;
+        digit += 1;
+    }
+    let mut alpha = 0usize;
+    while alpha < 6 {
+        table[(b'a' as usize) + alpha] = (alpha + 10) as u8;
+        alpha += 1;
+    }
+    table
+};
+
 pub(crate) struct Hex<'a, B: AsRef<[u8]> + ?Sized>(pub &'a B);
 
 impl<B: AsRef<[u8]> + ?Sized> fmt::Display for Hex<'_, B> {
@@ -22,6 +37,7 @@ impl<B: AsRef<[u8]> + ?Sized> fmt::Display for Hex<'_, B> {
     }
 }
 
+#[inline]
 pub(crate) fn encode_hex_digest(digest: &[u8; 32]) -> [u8; 64] {
     let mut buffer = [0u8; 64];
     for (index, &byte) in digest.iter().enumerate() {
@@ -32,14 +48,6 @@ pub(crate) fn encode_hex_digest(digest: &[u8; 32]) -> [u8; 64] {
 }
 
 #[inline]
-fn lower_hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
-}
-
 pub(crate) fn hex_digest_bytes(bytes: &[u8]) -> Option<[u8; 32]> {
     if bytes.len() != 64 {
         return None;
@@ -47,13 +55,40 @@ pub(crate) fn hex_digest_bytes(bytes: &[u8]) -> Option<[u8; 32]> {
     let mut digest = [0u8; 32];
     let (pairs, _) = bytes.as_chunks::<2>();
     for (slot, &[hi, lo]) in digest.iter_mut().zip(pairs) {
-        let high = lower_hex_nibble(hi)?;
-        let low = lower_hex_nibble(lo)?;
+        let high = LOWER_HEX_NIBBLE[hi as usize];
+        let low = LOWER_HEX_NIBBLE[lo as usize];
+        if (high | low) & 0xf0 != 0 {
+            return None;
+        }
         *slot = (high << 4) | low;
     }
     Some(digest)
 }
 
+#[inline]
 pub(crate) fn hex_digest(text: &str) -> Option<[u8; 32]> {
     hex_digest_bytes(text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_digest_roundtrips_all_byte_values_and_rejects_uppercase_or_bad_lengths() {
+        for base in (0u16..256).step_by(32) {
+            let mut digest = [0u8; 32];
+            for (offset, slot) in digest.iter_mut().enumerate() {
+                *slot = (base + offset as u16) as u8;
+            }
+            let encoded = encode_hex_digest(&digest);
+            let formatted = format!("{}", Hex(&digest));
+            assert_eq!(formatted.as_bytes(), &encoded);
+            assert_eq!(hex_digest(&formatted), Some(digest));
+            assert_eq!(hex_digest(&formatted.to_ascii_uppercase()), None);
+        }
+        assert_eq!(hex_digest(&"a".repeat(63)), None);
+        assert_eq!(hex_digest(&"a".repeat(65)), None);
+        assert_eq!(hex_digest(&format!("{}g", "0".repeat(63))), None);
+    }
 }
