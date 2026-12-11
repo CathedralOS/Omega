@@ -1228,7 +1228,12 @@ machine native_provider_record_writeback(
         module.has_native_provider_calls = true;
         module.op_native_provider_import[call_operation] = 3;
         module.op_native_provider_import[second_call] = 4;
-        let initialized: bool = |psi_wire|::psi_exec_init_host(module, 100, false, 0, 0, 0, state);
+        mutable memory: |pmem|::PsiMemArena;
+        mutable environment: |phost|::PsiHostEnv;
+        |pmem|::reset_psi_mem_arena(@mutable memory);
+        |phost|::reset_psi_host_env(@mutable environment, |phost|::HOST_CAP_ALL);
+        let config: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(100);
+        let suspended: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(module, config, state, @mutable memory, @mutable environment);
         let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
         let request_step: u64 = state.steps;
         let repeated: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
@@ -1236,7 +1241,15 @@ machine native_provider_record_writeback(
         let before: u64 = state.frame_mem_end[0] as u64;
         let short_result: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "short");
         let refused_without_allocation: bool = short_result == |phost|::CHK_HOST_DENIED && (state.frame_mem_end[0] as u64) == before;
-        let completed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "abcdefghABCDEFGH");
+        let completed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(
+            module,
+            suspended,
+            request,
+            "abcdefghABCDEFGH",
+            state,
+            @mutable memory,
+            @mutable environment
+        );
         let replayed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "ZYXWVUTSzyxwvuts");
         let second_request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
         mutable observed: [u8; 16];
@@ -1260,12 +1273,20 @@ machine native_provider_record_writeback(
             16,
             @mutable observed[..]
         );
-        let second_request_step: u64 = state.steps;
-        let second_completed: u8 = |phost|::complete_native_provider_result(module, state, second_request, second_request_step, "");
-        let return_step: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
-        require_true(initialized && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && request.cid == 3 && stable_request && refused_without_allocation
-            && completed == |phost|::CHK_HOST_OK && replayed == |phost|::CHK_HOST_DENIED && second_request.cid == 4 && second_completed == |phost|::CHK_HOST_OK
-            && wrong_size.status == |phost|::CHK_HOST_DENIED && copied.status == |phost|::CHK_HOST_OK && copied.guest_address == 0 && observed[0] == 97
-            && observed[7] == 104 && observed[8] == 65 && observed[15] == 72 && |pw_cod|::get_val_agg_size(state, 0, destination) == 16 && return_step.status == |pw_cod|::PSI_OUTCOME_RETURNED);
+        let returned: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(
+            module,
+            completed,
+            second_request,
+            "",
+            state,
+            @mutable memory,
+            @mutable environment
+        );
+        require_true(suspended.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER
+            && request.cid == 3 && stable_request && refused_without_allocation && completed.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE
+            && replayed == |phost|::CHK_HOST_DENIED && second_request.cid == 4 && returned.host_err == |phost|::CHK_HOST_OK && wrong_size.status == |phost|::CHK_HOST_DENIED
+            && copied.status == |phost|::CHK_HOST_OK && copied.guest_address == 0 && observed[0] == 97 && observed[7] == 104 && observed[8] == 65
+            && observed[15] == 72 && |pw_cod|::get_val_agg_size(state, 0, destination) == 16 && returned.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
+            && returned.host_calls == 2);
     }
 }
