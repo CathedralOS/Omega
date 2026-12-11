@@ -721,10 +721,10 @@ pub(crate) fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle
         None => rows.push(handle),
         Some(last) if last.arena_index() < handle.arena_index() => rows.push(handle),
         Some(_) => {
-            let pos =
+            let insertion_index =
                 rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
-            if rows.get(pos) != Some(&handle) {
-                rows.insert(pos, handle);
+            if rows.get(insertion_index) != Some(&handle) {
+                rows.insert(insertion_index, handle);
             }
         }
     }
@@ -735,12 +735,15 @@ pub(crate) fn remove_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle
         rows.retain(|&existing| existing != handle);
         return;
     }
-    let mut pos = rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
-    while pos < rows.len() && rows[pos].arena_index() == handle.arena_index() {
-        if rows[pos] == handle {
-            rows.remove(pos);
+    let mut candidate_row_index =
+        rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
+    while candidate_row_index < rows.len()
+        && rows[candidate_row_index].arena_index() == handle.arena_index()
+    {
+        if rows[candidate_row_index] == handle {
+            rows.remove(candidate_row_index);
         } else {
-            pos += 1;
+            candidate_row_index += 1;
         }
     }
 }

@@ -193,13 +193,13 @@ impl TypeParameterTable {
         if span.is_empty() {
             return;
         }
-        for (offset, parameter) in self.arena.span_or_empty(span).iter().enumerate() {
+        for (parameter_offset, parameter) in self.arena.span_or_empty(span).iter().enumerate() {
             if parameter.symbol.is_valid() {
                 insert_handle_ordered(
                     Arc::make_mut(&mut self.by_symbol)
                         .entry(parameter.symbol)
                         .or_default(),
-                    span.handle_at(offset as u32),
+                    span.handle_at(parameter_offset as u32),
                 );
             }
         }

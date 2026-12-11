@@ -431,9 +431,10 @@ fn insert_callable_row_ordered(rows: &mut Vec<CallableRow>, row: CallableRow) {
         None => rows.push(row),
         Some(last) if last.arena_index() < row.arena_index() => rows.push(row),
         Some(_) => {
-            let pos = rows.partition_point(|existing| existing.arena_index() < row.arena_index());
-            if rows.get(pos) != Some(&row) {
-                rows.insert(pos, row);
+            let insertion_index =
+                rows.partition_point(|existing| existing.arena_index() < row.arena_index());
+            if rows.get(insertion_index) != Some(&row) {
+                rows.insert(insertion_index, row);
             }
         }
     }
