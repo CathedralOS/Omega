@@ -156,7 +156,8 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
             let overlap_start_row = range.start.max(page.start);
             let overlap_end_row = range.end.min(page.start + page_rows.len());
             if overlap_start_row < overlap_end_row {
-                for row in &page_rows[overlap_start_row - page.start..hi - page.start] {
+                for row in &page_rows[overlap_start_row - page.start..overlap_end_row - page.start]
+                {
                     row.write(output)?;
                 }
             }
@@ -166,7 +167,8 @@ impl<T: Default + record_storage::Record> RetainedArena<T> {
             let overlap_start_row = range.start.max(self.start);
             let overlap_end_row = range.end.min(self.start + page_rows.len());
             if overlap_start_row < overlap_end_row {
-                for row in &page_rows[overlap_start_row - self.start..hi - self.start] {
+                for row in &page_rows[overlap_start_row - self.start..overlap_end_row - self.start]
+                {
                     row.write(output)?;
                 }
             }
