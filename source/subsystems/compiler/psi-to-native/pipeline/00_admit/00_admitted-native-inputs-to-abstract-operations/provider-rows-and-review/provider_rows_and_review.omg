@@ -1,0 +1,1039 @@
+use {omega}/language/core/math/nat.omg;
+
+// Stage 00 provider row projection, package target numeric review, and Build
+// native binding input validation (ported from
+// `providers/provider_rows.rs`, `providers/package_review.rs`,
+// `providers/provider_execution_inputs.rs`, and `native_bindings/plans.rs`).
+
+// Target profile identifiers.
+public const TARGET_EMPTY: u64 = 0u64;
+public const TARGET_LINUX_X64: u64 = 1u64;
+public const TARGET_LINUX_ARM64: u64 = 2u64;
+public const TARGET_MACOS_ARM64: u64 = 3u64;
+public const TARGET_WINDOWS_X64: u64 = 4u64;
+
+// Boundary execution classifications matching `CheckedBoundaryExecution`.
+public const EXECUTION_ORDINARY: u64 = 0u64;
+public const EXECUTION_HOSTED_PROCESS_EXIT: u64 = 1u64;
+public const EXECUTION_HOSTED_UNSUPPORTED: u64 = 2u64;
+public const EXECUTION_NUMERIC_CATALOG_INTRINSIC: u64 = 3u64;
+public const EXECUTION_NUMERIC_CHECKED_MACHINE: u64 = 4u64;
+public const EXECUTION_NUMERIC_UNSUPPORTED: u64 = 5u64;
+
+// Boundary completion kinds matching `BoundaryCompletion`.
+public const COMPLETION_NORMAL_RETURN: u64 = 0u64;
+public const COMPLETION_PROCESS_EXIT: u64 = 1u64;
+
+// Primitive leaf projection outcomes matching `provider_rows.rs`.
+public const PROJECTION_ACCEPTED: u64 = 0u64;
+public const PROJECTION_MISSING_TARGET: u64 = 1u64;
+public const PROJECTION_DUPLICATE_REQUESTED_BOUNDARY: u64 = 2u64;
+public const PROJECTION_MISSING_BOUNDARY_DECLARATION: u64 = 3u64;
+public const PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE: u64 = 4u64;
+public const PROJECTION_UNSUPPORTED_NUMERIC_TARGET: u64 = 5u64;
+public const PROJECTION_MISSING_CHECKED_FLOAT_CANDIDATE: u64 = 6u64;
+public const PROJECTION_AMBIGUOUS_OR_MISSING_SCHEMA: u64 = 7u64;
+public const PROJECTION_INVALID_CALLING_CUSTODY: u64 = 8u64;
+
+// Package numeric review outcomes matching `package_review.rs`.
+public const NUMERIC_REVIEW_ACCEPTED: u64 = 0u64;
+public const NUMERIC_REVIEW_MISSING_BOUNDARY: u64 = 1u64;
+public const NUMERIC_REVIEW_DUPLICATE_CALLABLE: u64 = 2u64;
+public const NUMERIC_REVIEW_INVALID_REALIZATION: u64 = 3u64;
+
+// Native Build binding locator kinds matching `NativeBindingLocator`.
+public const LOCATOR_FOREIGN_IMPORT: u64 = 0u64;
+public const LOCATOR_FUNCTION_FIELD: u64 = 1u64;
+public const LOCATOR_SYSCALL: u64 = 2u64;
+
+// Provider execution input validation outcomes matching
+// `provider_execution_inputs.rs` and `native_bindings/plans.rs`.
+public const INPUT_VALIDATION_ACCEPTED: u64 = 0u64;
+public const INPUT_VALIDATION_EXTERNAL_NEEDS_BUILD_BINDING: u64 = 1u64;
+public const INPUT_VALIDATION_WRONG_BINDING_TARGET: u64 = 2u64;
+public const INPUT_VALIDATION_COMPETING_REACHED_REQUIREMENTS: u64 = 3u64;
+public const INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY: u64 = 4u64;
+public const INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT: u64 = 5u64;
+public const INPUT_VALIDATION_SYSCALL_UNSUPPORTED_ON_TARGET: u64 = 6u64;
+public const INPUT_VALIDATION_SYSCALL_NUMBER_OUT_OF_RANGE: u64 = 7u64;
+
+public data DirectBoundaryRecord [copy] {
+    boundary_identifier: u64;
+    callable_identifier: u64;
+    canonical_requirement_identifier: u64;
+    execution_kind: u64;
+    has_canonical_declaration: bool;
+    has_checked_float_candidate: bool;
+}
+
+public data ServiceSchemaMethodRecord [copy] {
+    requirement_identifier: u64;
+    completion_kind: u64;
+    terminates_guarantee: bool;
+    has_result: bool;
+    result_type_identifier: u64;
+}
+
+public data PrimitiveProjectionSummary [copy] {
+    status_code: u64;
+    detail_identifier: u64;
+    projected_leaf_count: u64;
+    intrinsic_count: u64;
+    checked_machine_count: u64;
+}
+
+public data NumericLeafRecord [copy] {
+    boundary_identifier: u64;
+    callable_identifier: u64;
+    target_identifier: u64;
+    is_numeric_primitive: bool;
+    has_target_realization: bool;
+}
+
+public data NumericReviewSummary [copy] {
+    status_code: u64;
+    detail_identifier: u64;
+    retained_count: u64;
+    additional_count: u64;
+}
+
+public data BuildBindingMaterializationRecord [copy] {
+    requirement_identifier: u64;
+    target_identifier: u64;
+    service_declaration_digest: u64;
+    locator_kind: u64;
+    syscall_number: u64;
+}
+
+public data ReachedRequirementRecord [copy] {
+    boundary_identifier: u64;
+    requirement_identifier: u64;
+    service_declaration_digest: u64;
+    has_non_intrinsic_external_provider: bool;
+}
+
+public data ProviderInputValidationSummary [copy] {
+    status_code: u64;
+    detail_identifier: u64;
+    bound_count: u64;
+}
+
+data SchemaMatchCount [copy] {
+    match_count: u64;
+    matched_method_index: u64;
+}
+
+data RequirementMatchSummary [copy] {
+    match_count: u64;
+    matched_reached_index: u64;
+}
+
+public machine calling_custody_valid(
+    method: ServiceSchemaMethodRecord
+) -> bool {
+    transition method.has_result {
+        true -> {
+            method.result_type_identifier != 0u64
+        },
+        false -> {
+            method.result_type_identifier == 0u64
+        }
+    }
+}
+
+public machine target_supports_linux_syscall(
+    target_identifier: u64
+) -> bool {
+    target_identifier == TARGET_LINUX_X64 || target_identifier == TARGET_LINUX_ARM64
+}
+
+machine find_duplicate_identifier_from(
+    identifiers: [u64; 8],
+    identifier_count: u64,
+    outer_index: u64,
+    inner_index: u64
+) -> u64
+    requires identifier_count <= 8u64
+    requires outer_index < identifier_count
+    requires inner_index <= identifier_count
+    terminates by (identifier_count - inner_index) -> |nat|::Nat::Descending
+{
+    transition inner_index >= identifier_count {
+        true -> {
+            0u64
+        },
+        false -> {
+            transition identifiers[outer_index] == identifiers[inner_index] {
+                true -> {
+                    identifiers[outer_index]
+                },
+                false -> {
+                    find_duplicate_identifier_from(identifiers, identifier_count, outer_index, inner_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_duplicate_identifier(
+    identifiers: [u64; 8],
+    identifier_count: u64,
+    outer_index: u64
+) -> u64
+    requires identifier_count <= 8u64
+    requires outer_index <= identifier_count
+    terminates by (identifier_count - outer_index) -> |nat|::Nat::Descending
+{
+    transition outer_index + 1u64 >= identifier_count {
+        true -> {
+            0u64
+        },
+        false -> {
+            let duplicate_found: u64 = find_duplicate_identifier_from(identifiers, identifier_count, outer_index, outer_index + 1u64);
+            transition duplicate_found != 0u64 {
+                true -> {
+                    duplicate_found
+                },
+                false -> {
+                    find_duplicate_identifier(identifiers, identifier_count, outer_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_boundary_index(
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    boundary_identifier: u64,
+    boundary_index: u64
+) -> u64
+    requires boundary_count <= 8u64
+    requires boundary_index <= boundary_count
+    terminates by (boundary_count - boundary_index) -> |nat|::Nat::Descending
+{
+    transition boundary_index >= boundary_count {
+        true -> {
+            boundary_count
+        },
+        false -> {
+            transition boundaries[boundary_index].boundary_identifier == boundary_identifier {
+                true -> {
+                    boundary_index
+                },
+                false -> {
+                    lookup_boundary_index(boundaries, boundary_count, boundary_identifier, boundary_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine count_matching_schema_methods(
+    schema_methods: [ServiceSchemaMethodRecord; 8],
+    schema_method_count: u64,
+    requirement_identifier: u64,
+    method_index: u64,
+    match_count: u64,
+    matched_method_index: u64
+) -> SchemaMatchCount
+    requires schema_method_count <= 8u64
+    requires method_index <= schema_method_count
+    requires match_count <= method_index
+    terminates by (schema_method_count - method_index) -> |nat|::Nat::Descending
+{
+    transition method_index >= schema_method_count {
+        true -> {
+            SchemaMatchCount {
+                match_count: match_count,
+                matched_method_index: matched_method_index
+            }
+        },
+        false -> {
+            transition schema_methods[method_index].requirement_identifier == requirement_identifier {
+                true -> {
+                    count_matching_schema_methods(
+                        schema_methods,
+                        schema_method_count,
+                        requirement_identifier,
+                        method_index + 1u64,
+                        match_count + 1u64,
+                        method_index
+                    )
+                },
+                false -> {
+                    count_matching_schema_methods(
+                        schema_methods,
+                        schema_method_count,
+                        requirement_identifier,
+                        method_index + 1u64,
+                        match_count,
+                        matched_method_index
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine project_direct_primitives_loop(
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    schema_methods: [ServiceSchemaMethodRecord; 8],
+    schema_method_count: u64,
+    requested_boundaries: [u64; 8],
+    requested_count: u64,
+    request_index: u64,
+    projected_leaf_count: u64,
+    intrinsic_count: u64,
+    checked_machine_count: u64
+) -> PrimitiveProjectionSummary
+    requires boundary_count <= 8u64
+    requires schema_method_count <= 8u64
+    requires requested_count <= 8u64
+    requires request_index <= requested_count
+    requires projected_leaf_count <= request_index
+    requires intrinsic_count <= request_index
+    requires checked_machine_count <= request_index
+    terminates by (requested_count - request_index) -> |nat|::Nat::Descending
+{
+    transition request_index >= requested_count {
+        true -> {
+            PrimitiveProjectionSummary {
+                status_code: PROJECTION_ACCEPTED,
+                detail_identifier: 0u64,
+                projected_leaf_count: projected_leaf_count,
+                intrinsic_count: intrinsic_count,
+                checked_machine_count: checked_machine_count
+            }
+        },
+        false -> {
+            let requested_identifier: u64 = requested_boundaries[request_index];
+            let boundary_index: u64 = lookup_boundary_index(boundaries, boundary_count, requested_identifier, 0u64);
+            transition boundary_index >= boundary_count {
+                true -> {
+                    PrimitiveProjectionSummary {
+                        status_code: PROJECTION_MISSING_BOUNDARY_DECLARATION,
+                        detail_identifier: requested_identifier,
+                        projected_leaf_count: projected_leaf_count,
+                        intrinsic_count: intrinsic_count,
+                        checked_machine_count: checked_machine_count
+                    }
+                },
+                false -> {
+                    let boundary: DirectBoundaryRecord = boundaries[boundary_index];
+                    transition !boundary.has_canonical_declaration || boundary.execution_kind == EXECUTION_ORDINARY {
+                        true -> {
+                            project_direct_primitives_loop(
+                                boundaries,
+                                boundary_count,
+                                schema_methods,
+                                schema_method_count,
+                                requested_boundaries,
+                                requested_count,
+                                request_index + 1u64,
+                                projected_leaf_count,
+                                intrinsic_count,
+                                checked_machine_count
+                            )
+                        },
+                        false -> {
+                            transition boundary.execution_kind == EXECUTION_HOSTED_UNSUPPORTED {
+                                true -> {
+                                    PrimitiveProjectionSummary {
+                                        status_code: PROJECTION_UNSUPPORTED_HOSTED_PRIMITIVE,
+                                        detail_identifier: requested_identifier,
+                                        projected_leaf_count: projected_leaf_count,
+                                        intrinsic_count: intrinsic_count,
+                                        checked_machine_count: checked_machine_count
+                                    }
+                                },
+                                false -> {
+                                    transition boundary.execution_kind == EXECUTION_NUMERIC_UNSUPPORTED {
+                                        true -> {
+                                            PrimitiveProjectionSummary {
+                                                status_code: PROJECTION_UNSUPPORTED_NUMERIC_TARGET,
+                                                detail_identifier: requested_identifier,
+                                                projected_leaf_count: projected_leaf_count,
+                                                intrinsic_count: intrinsic_count,
+                                                checked_machine_count: checked_machine_count
+                                            }
+                                        },
+                                        false -> {
+                                            transition boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE && !boundary.has_checked_float_candidate {
+                                                true -> {
+                                                    PrimitiveProjectionSummary {
+                                                        status_code: PROJECTION_MISSING_CHECKED_FLOAT_CANDIDATE,
+                                                        detail_identifier: requested_identifier,
+                                                        projected_leaf_count: projected_leaf_count,
+                                                        intrinsic_count: intrinsic_count,
+                                                        checked_machine_count: checked_machine_count
+                                                    }
+                                                },
+                                                false -> {
+                                                    let schema_match: SchemaMatchCount = count_matching_schema_methods(
+                                                        schema_methods,
+                                                        schema_method_count,
+                                                        boundary.canonical_requirement_identifier,
+                                                        0u64,
+                                                        0u64,
+                                                        schema_method_count
+                                                    );
+                                                    transition schema_match.match_count != 1u64 || schema_match.matched_method_index >= schema_method_count {
+                                                        true -> {
+                                                            PrimitiveProjectionSummary {
+                                                                status_code: PROJECTION_AMBIGUOUS_OR_MISSING_SCHEMA,
+                                                                detail_identifier: boundary.canonical_requirement_identifier,
+                                                                projected_leaf_count: projected_leaf_count,
+                                                                intrinsic_count: intrinsic_count,
+                                                                checked_machine_count: checked_machine_count
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let matched_method: ServiceSchemaMethodRecord = schema_methods[schema_match.matched_method_index];
+                                                            transition !calling_custody_valid(matched_method) {
+                                                                true -> {
+                                                                    PrimitiveProjectionSummary {
+                                                                        status_code: PROJECTION_INVALID_CALLING_CUSTODY,
+                                                                        detail_identifier: boundary.canonical_requirement_identifier,
+                                                                        projected_leaf_count: projected_leaf_count,
+                                                                        intrinsic_count: intrinsic_count,
+                                                                        checked_machine_count: checked_machine_count
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition boundary.execution_kind == EXECUTION_HOSTED_PROCESS_EXIT {
+                                                                        true -> {
+                                                                            transition matched_method.completion_kind != COMPLETION_PROCESS_EXIT
+                                                                                    || !matched_method.terminates_guarantee {
+                                                                                true -> {
+                                                                                    PrimitiveProjectionSummary {
+                                                                                        status_code: PROJECTION_INVALID_CALLING_CUSTODY,
+                                                                                        detail_identifier: boundary.canonical_requirement_identifier,
+                                                                                        projected_leaf_count: projected_leaf_count,
+                                                                                        intrinsic_count: intrinsic_count,
+                                                                                        checked_machine_count: checked_machine_count
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    project_direct_primitives_loop(
+                                                                                        boundaries,
+                                                                                        boundary_count,
+                                                                                        schema_methods,
+                                                                                        schema_method_count,
+                                                                                        requested_boundaries,
+                                                                                        requested_count,
+                                                                                        request_index + 1u64,
+                                                                                        projected_leaf_count + 1u64,
+                                                                                        intrinsic_count + 1u64,
+                                                                                        checked_machine_count
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE {
+                                                                                true -> {
+                                                                                    project_direct_primitives_loop(
+                                                                                        boundaries,
+                                                                                        boundary_count,
+                                                                                        schema_methods,
+                                                                                        schema_method_count,
+                                                                                        requested_boundaries,
+                                                                                        requested_count,
+                                                                                        request_index + 1u64,
+                                                                                        projected_leaf_count + 1u64,
+                                                                                        intrinsic_count,
+                                                                                        checked_machine_count + 1u64
+                                                                                    )
+                                                                                },
+                                                                                false -> {
+                                                                                    project_direct_primitives_loop(
+                                                                                        boundaries,
+                                                                                        boundary_count,
+                                                                                        schema_methods,
+                                                                                        schema_method_count,
+                                                                                        requested_boundaries,
+                                                                                        requested_count,
+                                                                                        request_index + 1u64,
+                                                                                        projected_leaf_count + 1u64,
+                                                                                        intrinsic_count + 1u64,
+                                                                                        checked_machine_count
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_direct_compiler_primitive_leaves(
+    target_identifier: u64,
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    schema_methods: [ServiceSchemaMethodRecord; 8],
+    schema_method_count: u64,
+    requested_boundaries: [u64; 8],
+    requested_count: u64
+) -> PrimitiveProjectionSummary
+    requires boundary_count <= 8u64
+    requires schema_method_count <= 8u64
+    requires requested_count <= 8u64
+{
+    transition target_identifier == TARGET_EMPTY {
+        true -> {
+            PrimitiveProjectionSummary {
+                status_code: PROJECTION_MISSING_TARGET,
+                detail_identifier: 0u64,
+                projected_leaf_count: 0u64,
+                intrinsic_count: 0u64,
+                checked_machine_count: 0u64
+            }
+        },
+        false -> {
+            transition requested_count == 0u64 {
+                true -> {
+                    PrimitiveProjectionSummary {
+                        status_code: PROJECTION_ACCEPTED,
+                        detail_identifier: 0u64,
+                        projected_leaf_count: 0u64,
+                        intrinsic_count: 0u64,
+                        checked_machine_count: 0u64
+                    }
+                },
+                false -> {
+                    let duplicate_boundary: u64 = find_duplicate_identifier(requested_boundaries, requested_count, 0u64);
+                    transition duplicate_boundary != 0u64 {
+                        true -> {
+                            PrimitiveProjectionSummary {
+                                status_code: PROJECTION_DUPLICATE_REQUESTED_BOUNDARY,
+                                detail_identifier: duplicate_boundary,
+                                projected_leaf_count: 0u64,
+                                intrinsic_count: 0u64,
+                                checked_machine_count: 0u64
+                            }
+                        },
+                        false -> {
+                            project_direct_primitives_loop(
+                                boundaries,
+                                boundary_count,
+                                schema_methods,
+                                schema_method_count,
+                                requested_boundaries,
+                                requested_count,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_retained_numeric_leaf(
+    retained_leaves: [NumericLeafRecord; 8],
+    retained_leaf_count: u64,
+    callable_identifier: u64,
+    leaf_index: u64
+) -> u64
+    requires retained_leaf_count <= 8u64
+    requires leaf_index <= retained_leaf_count
+    terminates by (retained_leaf_count - leaf_index) -> |nat|::Nat::Descending
+{
+    transition leaf_index >= retained_leaf_count {
+        true -> {
+            retained_leaf_count
+        },
+        false -> {
+            let leaf: NumericLeafRecord = retained_leaves[leaf_index];
+            transition leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
+                true -> {
+                    leaf_index
+                },
+                false -> {
+                    find_retained_numeric_leaf(retained_leaves, retained_leaf_count, callable_identifier, leaf_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine has_duplicate_callable_among_requested(
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    requested_boundaries: [u64; 8],
+    requested_count: u64,
+    inner_index: u64,
+    outer_callable_identifier: u64
+) -> bool
+    requires boundary_count <= 8u64
+    requires requested_count <= 8u64
+    requires inner_index <= requested_count
+    terminates by (requested_count - inner_index) -> |nat|::Nat::Descending
+{
+    transition inner_index >= requested_count {
+        true -> {
+            false
+        },
+        false -> {
+            let inner_boundary_index: u64 = lookup_boundary_index(boundaries, boundary_count, requested_boundaries[inner_index], 0u64);
+            transition inner_boundary_index < boundary_count && boundaries[inner_boundary_index].callable_identifier == outer_callable_identifier {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_duplicate_callable_among_requested(
+                        boundaries,
+                        boundary_count,
+                        requested_boundaries,
+                        requested_count,
+                        inner_index + 1u64,
+                        outer_callable_identifier
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine review_numeric_bindings_loop(
+    target_identifier: u64,
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    retained_leaves: [NumericLeafRecord; 8],
+    retained_leaf_count: u64,
+    requested_boundaries: [u64; 8],
+    requested_count: u64,
+    request_index: u64,
+    retained_count: u64,
+    additional_count: u64
+) -> NumericReviewSummary
+    requires boundary_count <= 8u64
+    requires retained_leaf_count <= 8u64
+    requires requested_count <= 8u64
+    requires request_index <= requested_count
+    requires retained_count <= request_index
+    requires additional_count <= request_index
+    terminates by (requested_count - request_index) -> |nat|::Nat::Descending
+{
+    transition request_index >= requested_count {
+        true -> {
+            NumericReviewSummary {
+                status_code: NUMERIC_REVIEW_ACCEPTED,
+                detail_identifier: 0u64,
+                retained_count: retained_count,
+                additional_count: additional_count
+            }
+        },
+        false -> {
+            let requested_identifier: u64 = requested_boundaries[request_index];
+            let boundary_index: u64 = lookup_boundary_index(boundaries, boundary_count, requested_identifier, 0u64);
+            transition boundary_index >= boundary_count {
+                true -> {
+                    NumericReviewSummary {
+                        status_code: NUMERIC_REVIEW_MISSING_BOUNDARY,
+                        detail_identifier: requested_identifier,
+                        retained_count: retained_count,
+                        additional_count: additional_count
+                    }
+                },
+                false -> {
+                    let boundary: DirectBoundaryRecord = boundaries[boundary_index];
+                    transition has_duplicate_callable_among_requested(
+                            boundaries,
+                            boundary_count,
+                            requested_boundaries,
+                            requested_count,
+                            request_index + 1u64,
+                            boundary.callable_identifier
+                        ) {
+                        true -> {
+                            NumericReviewSummary {
+                                status_code: NUMERIC_REVIEW_DUPLICATE_CALLABLE,
+                                detail_identifier: boundary.callable_identifier,
+                                retained_count: retained_count,
+                                additional_count: additional_count
+                            }
+                        },
+                        false -> {
+                            let retained_leaf_index: u64 = find_retained_numeric_leaf(retained_leaves, retained_leaf_count, boundary.callable_identifier, 0u64);
+                            transition retained_leaf_index < retained_leaf_count {
+                                true -> {
+                                    let retained_leaf: NumericLeafRecord = retained_leaves[retained_leaf_index];
+                                    transition !retained_leaf.is_numeric_primitive || retained_leaf.target_identifier != target_identifier {
+                                        true -> {
+                                            NumericReviewSummary {
+                                                status_code: NUMERIC_REVIEW_INVALID_REALIZATION,
+                                                detail_identifier: requested_identifier,
+                                                retained_count: retained_count,
+                                                additional_count: additional_count
+                                            }
+                                        },
+                                        false -> {
+                                            review_numeric_bindings_loop(
+                                                target_identifier,
+                                                boundaries,
+                                                boundary_count,
+                                                retained_leaves,
+                                                retained_leaf_count,
+                                                requested_boundaries,
+                                                requested_count,
+                                                request_index + 1u64,
+                                                retained_count + 1u64,
+                                                additional_count
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let valid_additional: bool = boundary.execution_kind == EXECUTION_NUMERIC_CATALOG_INTRINSIC || (boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE
+                                        && boundary.has_checked_float_candidate);
+                                    transition !valid_additional {
+                                        true -> {
+                                            NumericReviewSummary {
+                                                status_code: NUMERIC_REVIEW_INVALID_REALIZATION,
+                                                detail_identifier: requested_identifier,
+                                                retained_count: retained_count,
+                                                additional_count: additional_count
+                                            }
+                                        },
+                                        false -> {
+                                            review_numeric_bindings_loop(
+                                                target_identifier,
+                                                boundaries,
+                                                boundary_count,
+                                                retained_leaves,
+                                                retained_leaf_count,
+                                                requested_boundaries,
+                                                requested_count,
+                                                request_index + 1u64,
+                                                retained_count,
+                                                additional_count + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine review_package_numeric_bindings(
+    target_identifier: u64,
+    boundaries: [DirectBoundaryRecord; 8],
+    boundary_count: u64,
+    retained_leaves: [NumericLeafRecord; 8],
+    retained_leaf_count: u64,
+    requested_boundaries: [u64; 8],
+    requested_count: u64
+) -> NumericReviewSummary
+    requires boundary_count <= 8u64
+    requires retained_leaf_count <= 8u64
+    requires requested_count <= 8u64
+{
+    transition requested_count == 0u64 {
+        true -> {
+            NumericReviewSummary {
+                status_code: NUMERIC_REVIEW_ACCEPTED,
+                detail_identifier: 0u64,
+                retained_count: 0u64,
+                additional_count: 0u64
+            }
+        },
+        false -> {
+            review_numeric_bindings_loop(
+                target_identifier,
+                boundaries,
+                boundary_count,
+                retained_leaves,
+                retained_leaf_count,
+                requested_boundaries,
+                requested_count,
+                0u64,
+                0u64,
+                0u64
+            )
+        }
+    }
+}
+
+machine check_reached_external_providers(
+    reached_requirements: [ReachedRequirementRecord; 8],
+    reached_count: u64,
+    reached_index: u64
+) -> u64
+    requires reached_count <= 8u64
+    requires reached_index <= reached_count
+    terminates by (reached_count - reached_index) -> |nat|::Nat::Descending
+{
+    transition reached_index >= reached_count {
+        true -> {
+            0u64
+        },
+        false -> {
+            transition reached_requirements[reached_index].has_non_intrinsic_external_provider {
+                true -> {
+                    reached_requirements[reached_index].requirement_identifier
+                },
+                false -> {
+                    check_reached_external_providers(reached_requirements, reached_count, reached_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine match_reached_requirement(
+    reached_requirements: [ReachedRequirementRecord; 8],
+    reached_count: u64,
+    requirement_identifier: u64,
+    reached_index: u64,
+    match_count: u64,
+    matched_reached_index: u64
+) -> RequirementMatchSummary
+    requires reached_count <= 8u64
+    requires reached_index <= reached_count
+    requires match_count <= reached_index
+    terminates by (reached_count - reached_index) -> |nat|::Nat::Descending
+{
+    transition reached_index >= reached_count {
+        true -> {
+            RequirementMatchSummary {
+                match_count: match_count,
+                matched_reached_index: matched_reached_index
+            }
+        },
+        false -> {
+            transition reached_requirements[reached_index].requirement_identifier == requirement_identifier {
+                true -> {
+                    match_reached_requirement(
+                        reached_requirements,
+                        reached_count,
+                        requirement_identifier,
+                        reached_index + 1u64,
+                        match_count + 1u64,
+                        reached_index
+                    )
+                },
+                false -> {
+                    match_reached_requirement(
+                        reached_requirements,
+                        reached_count,
+                        requirement_identifier,
+                        reached_index + 1u64,
+                        match_count,
+                        matched_reached_index
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine binding_already_supplied_earlier(
+    materializations: [BuildBindingMaterializationRecord; 8],
+    requirement_identifier: u64,
+    earlier_index: u64,
+    current_index: u64
+) -> bool
+    requires earlier_index <= current_index
+    requires current_index <= 8u64
+    terminates by (current_index - earlier_index) -> |nat|::Nat::Descending
+{
+    transition earlier_index >= current_index {
+        true -> {
+            false
+        },
+        false -> {
+            transition materializations[earlier_index].requirement_identifier == requirement_identifier {
+                true -> {
+                    true
+                },
+                false -> {
+                    binding_already_supplied_earlier(materializations, requirement_identifier, earlier_index + 1u64, current_index)
+                }
+            }
+        }
+    }
+}
+
+machine validate_build_bindings_loop(
+    target_identifier: u64,
+    reached_requirements: [ReachedRequirementRecord; 8],
+    reached_count: u64,
+    materializations: [BuildBindingMaterializationRecord; 8],
+    materialization_count: u64,
+    binding_index: u64,
+    bound_count: u64
+) -> ProviderInputValidationSummary
+    requires reached_count <= 8u64
+    requires materialization_count <= 8u64
+    requires binding_index <= materialization_count
+    requires bound_count <= binding_index
+    terminates by (materialization_count - binding_index) -> |nat|::Nat::Descending
+{
+    transition binding_index >= materialization_count {
+        true -> {
+            ProviderInputValidationSummary {
+                status_code: INPUT_VALIDATION_ACCEPTED,
+                detail_identifier: 0u64,
+                bound_count: bound_count
+            }
+        },
+        false -> {
+            let materialization: BuildBindingMaterializationRecord = materializations[binding_index];
+            transition materialization.target_identifier != target_identifier {
+                true -> {
+                    ProviderInputValidationSummary {
+                        status_code: INPUT_VALIDATION_WRONG_BINDING_TARGET,
+                        detail_identifier: materialization.requirement_identifier,
+                        bound_count: bound_count
+                    }
+                },
+                false -> {
+                    let match_summary: RequirementMatchSummary = match_reached_requirement(
+                        reached_requirements,
+                        reached_count,
+                        materialization.requirement_identifier,
+                        0u64,
+                        0u64,
+                        reached_count
+                    );
+                    transition match_summary.match_count == 0u64 {
+                        true -> {
+                            validate_build_bindings_loop(
+                                target_identifier,
+                                reached_requirements,
+                                reached_count,
+                                materializations,
+                                materialization_count,
+                                binding_index + 1u64,
+                                bound_count
+                            )
+                        },
+                        false -> {
+                            transition match_summary.match_count > 1u64 || match_summary.matched_reached_index >= reached_count {
+                                true -> {
+                                    ProviderInputValidationSummary {
+                                        status_code: INPUT_VALIDATION_COMPETING_REACHED_REQUIREMENTS,
+                                        detail_identifier: materialization.requirement_identifier,
+                                        bound_count: bound_count
+                                    }
+                                },
+                                false -> {
+                                    let reached_record: ReachedRequirementRecord = reached_requirements[match_summary.matched_reached_index];
+                                    transition reached_record.service_declaration_digest == 0u64 || materialization.service_declaration_digest != reached_record.service_declaration_digest {
+                                        true -> {
+                                            ProviderInputValidationSummary {
+                                                status_code: INPUT_VALIDATION_MISMATCHED_SERVICE_CONTRACT,
+                                                detail_identifier: materialization.requirement_identifier,
+                                                bound_count: bound_count
+                                            }
+                                        },
+                                        false -> {
+                                            transition materialization.locator_kind == LOCATOR_SYSCALL && !target_supports_linux_syscall(target_identifier) {
+                                                true -> {
+                                                    ProviderInputValidationSummary {
+                                                        status_code: INPUT_VALIDATION_SYSCALL_UNSUPPORTED_ON_TARGET,
+                                                        detail_identifier: materialization.requirement_identifier,
+                                                        bound_count: bound_count
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition materialization.locator_kind == LOCATOR_SYSCALL && materialization.syscall_number > 4294967295u64 {
+                                                        true -> {
+                                                            ProviderInputValidationSummary {
+                                                                status_code: INPUT_VALIDATION_SYSCALL_NUMBER_OUT_OF_RANGE,
+                                                                detail_identifier: materialization.requirement_identifier,
+                                                                bound_count: bound_count
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition binding_already_supplied_earlier(
+                                                                    materializations,
+                                                                    materialization.requirement_identifier,
+                                                                    0u64,
+                                                                    binding_index
+                                                                ) {
+                                                                true -> {
+                                                                    ProviderInputValidationSummary {
+                                                                        status_code: INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY,
+                                                                        detail_identifier: reached_record.boundary_identifier,
+                                                                        bound_count: bound_count
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    validate_build_bindings_loop(
+                                                                        target_identifier,
+                                                                        reached_requirements,
+                                                                        reached_count,
+                                                                        materializations,
+                                                                        materialization_count,
+                                                                        binding_index + 1u64,
+                                                                        bound_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_provider_execution_inputs(
+    target_identifier: u64,
+    reached_requirements: [ReachedRequirementRecord; 8],
+    reached_count: u64,
+    materializations: [BuildBindingMaterializationRecord; 8],
+    materialization_count: u64
+) -> ProviderInputValidationSummary
+    requires reached_count <= 8u64
+    requires materialization_count <= 8u64
+{
+    let blocked_requirement: u64 = check_reached_external_providers(reached_requirements, reached_count, 0u64);
+    transition blocked_requirement != 0u64 {
+        true -> {
+            ProviderInputValidationSummary {
+                status_code: INPUT_VALIDATION_EXTERNAL_NEEDS_BUILD_BINDING,
+                detail_identifier: blocked_requirement,
+                bound_count: 0u64
+            }
+        },
+        false -> {
+            validate_build_bindings_loop(target_identifier, reached_requirements, reached_count, materializations, materialization_count, 0u64, 0u64)
+        }
+    }
+}
