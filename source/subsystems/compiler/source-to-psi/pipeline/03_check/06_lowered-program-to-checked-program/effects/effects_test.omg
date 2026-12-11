@@ -1,0 +1,305 @@
+// Tests for Stage 06 (`06_lowered-program-to-checked-program`) effects passes:
+// ceilings, crashes, and static reach validation.
+use ceilings.omg as ceil;
+use crashes.omg as crsh;
+use static_reach.omg as sreach;
+
+public data Trap {}
+
+public trait Stage06EffectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine fail_if(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_service_row_validation_and_parent_closure()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    // Services 1, 2 (parent: 1), 3 (parents: 1, 2).
+    let services: [|ceil|::ServiceDeclRow; 3] = [
+        |ceil|::ServiceDeclRow { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |ceil|::ServiceDeclRow { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
+        |ceil|::ServiceDeclRow { id: 3u64, parent_start: 1u64, parent_count: 2u64 }
+    ];
+    let parent_pool: [u64; 3] = [1u64, 1u64, 2u64];
+
+    let valid_row: [u64; 3] = [1u64, 2u64, 3u64];
+    fail_if(|ceil|::validate_service_row(@services[..], 3u64, @parent_pool[..], @valid_row[..], 3u64, true) != |ceil|::SERVICE_ROW_OK);
+
+    // Unsorted / duplicate row rejected.
+    let dup_row: [u64; 2] = [2u64, 2u64];
+    fail_if(|ceil|::validate_service_row(@services[..], 3u64, @parent_pool[..], @dup_row[..], 2u64, true) != |ceil|::SERVICE_ROW_NOT_STRICTLY_INCREASING);
+
+    // Undeclared service rejected.
+    let unknown_row: [u64; 2] = [1u64, 9u64];
+    fail_if(|ceil|::validate_service_row(@services[..], 3u64, @parent_pool[..], @unknown_row[..], 2u64, true) != |ceil|::SERVICE_ROW_UNDECLARED_SERVICE);
+
+    // Missing parent (3 without 2) rejected when check_parents is true, accepted when false.
+    let missing_parent_row: [u64; 2] = [1u64, 3u64];
+    fail_if(|ceil|::validate_service_row(@services[..], 3u64, @parent_pool[..], @missing_parent_row[..], 2u64, true) != |ceil|::SERVICE_ROW_OMITS_PARENT);
+    fail_if(|ceil|::validate_service_row(@services[..], 3u64, @parent_pool[..], @missing_parent_row[..], 2u64, false) != |ceil|::SERVICE_ROW_OK);
+}
+
+public machine test_ceiling_axis_excess_checking()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    let ceiling: [u64; 3] = [1u64, 3u64, 7u64];
+    let within: [u64; 2] = [1u64, 7u64];
+    let excess: [u64; 3] = [1u64, 4u64, 9u64];
+    mutable outside: [u64; 4] = [777u64, 0u64, 0u64, 0u64];
+
+    // Empty contribution fast path does not touch `outside`.
+    let empty_res: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_REACH,
+        false,
+        false,
+        @ceiling[..],
+        3u64,
+        @within[..],
+        0u64,
+        @mutable outside[..]
+    );
+    fail_if(!empty_res.ok || empty_res.outside_count != 0u64 || outside[0u64] != 777u64);
+
+    // Subset contribution passes cleanly.
+    let sub_res: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_REACH,
+        false,
+        false,
+        @ceiling[..],
+        3u64,
+        @within[..],
+        2u64,
+        @mutable outside[..]
+    );
+    fail_if(!sub_res.ok || sub_res.outside_count != 0u64);
+
+    // Excess contribution reports exact outside items {4, 9}.
+    let exc_res: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_ENTRIES,
+        false,
+        false,
+        @ceiling[..],
+        3u64,
+        @excess[..],
+        3u64,
+        @mutable outside[..]
+    );
+    fail_if(exc_res.ok || exc_res.outside_count != 2u64);
+    fail_if(outside[0u64] != 4u64 || outside[1u64] != 9u64);
+
+    // Boolean axes: suspension denied when caller disallows and callee suspends.
+    let susp_err: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_SUSPENSION,
+        false,
+        true,
+        @ceiling[..],
+        0u64,
+        @within[..],
+        0u64,
+        @mutable outside[..]
+    );
+    fail_if(susp_err.ok || susp_err.outside_count != 1u64 || outside[0u64] != |ceil|::AXIS_SUSPENSION);
+
+    let blk_ok: |ceil|::CeilingCheckOut = |ceil|::check_ceiling_excess(
+        |ceil|::AXIS_BLOCKING,
+        true,
+        true,
+        @ceiling[..],
+        0u64,
+        @within[..],
+        0u64,
+        @mutable outside[..]
+    );
+    fail_if(!blk_ok.ok || blk_ok.outside_count != 0u64);
+}
+
+public machine test_crash_goal_composition_and_route_lookup()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    // Unless + Truth -> Truth; Unless + Falsehood -> completes; Unless + Clause -> Disjunction.
+    let u_t: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_UNLESS, |crsh|::PROP_CLAUSE, 10u64, 0u64, |crsh|::PROP_TRUTH, 0u64);
+    fail_if(u_t.kind != |crsh|::PROP_TRUTH);
+    let u_f: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_UNLESS, |crsh|::PROP_CLAUSE, 10u64, 0u64, |crsh|::PROP_FALSEHOOD, 0u64);
+    fail_if(u_f.kind != |crsh|::PROP_CLAUSE || u_f.left_id != 10u64);
+    let u_c: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_UNLESS, |crsh|::PROP_CLAUSE, 10u64, 0u64, |crsh|::PROP_CLAUSE, 20u64);
+    fail_if(u_c.kind != |crsh|::PROP_DISJUNCTION || u_c.left_id != 10u64 || u_c.right_id != 20u64);
+
+    // Path: 0 parts + Truth -> Truth; 0 parts + Clause -> Clause; 2 parts + Clause -> Conjunction(3).
+    let p_0: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_PATH, |crsh|::PROP_CLAUSE, 11u64, 0u64, |crsh|::PROP_TRUTH, 0u64);
+    fail_if(p_0.kind != |crsh|::PROP_TRUTH);
+    let p_1: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_PATH, |crsh|::PROP_CLAUSE, 11u64, 0u64, |crsh|::PROP_CLAUSE, 22u64);
+    fail_if(p_1.kind != |crsh|::PROP_CLAUSE || p_1.left_id != 22u64);
+    let p_m: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_PATH, |crsh|::PROP_CLAUSE, 11u64, 2u64, |crsh|::PROP_CLAUSE, 22u64);
+    fail_if(p_m.kind != |crsh|::PROP_CONJUNCTION || p_m.part_count != 3u64);
+
+    // Route: Falsehood -> Truth; Truth -> coverage; Clause + Clause -> Implication.
+    let r_f: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_ROUTE, |crsh|::PROP_FALSEHOOD, 0u64, 0u64, |crsh|::PROP_CLAUSE, 33u64);
+    fail_if(r_f.kind != |crsh|::PROP_TRUTH);
+    let r_t: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_ROUTE, |crsh|::PROP_TRUTH, 0u64, 0u64, |crsh|::PROP_CLAUSE, 33u64);
+    fail_if(r_t.kind != |crsh|::PROP_CLAUSE || r_t.left_id != 33u64);
+    let r_i: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_ROUTE, |crsh|::PROP_CLAUSE, 12u64, 0u64, |crsh|::PROP_CLAUSE, 33u64);
+    fail_if(r_i.kind != |crsh|::PROP_IMPLICATION || r_i.left_id != 12u64 || r_i.right_id != 33u64);
+
+    // Route lookup short-circuits on unconditional bucket.
+    let routes: [|crsh|::CrashRouteRow; 3] = [
+        |crsh|::CrashRouteRow { cause: 1u64, is_unconditional: false, clause_id: 5u64 },
+        |crsh|::CrashRouteRow { cause: 1u64, is_unconditional: false, clause_id: 6u64 },
+        |crsh|::CrashRouteRow { cause: 2u64, is_unconditional: true, clause_id: 0u64 }
+    ];
+    let c1: |crsh|::RouteLookupOut = |crsh|::find_cause_route_summary(@routes[..], 3u64, 1u64);
+    fail_if(!c1.may_crash || c1.unconditional || c1.alternative_count != 2u64);
+    let c2: |crsh|::RouteLookupOut = |crsh|::find_cause_route_summary(@routes[..], 3u64, 2u64);
+    fail_if(!c2.may_crash || !c2.unconditional || c2.alternative_count != 1u64);
+    let c3: |crsh|::RouteLookupOut = |crsh|::find_cause_route_summary(@routes[..], 3u64, 3u64);
+    fail_if(c3.may_crash || c3.alternative_count != 0u64);
+}
+
+public machine test_static_reach_validation_fast_path_and_refinements()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    let machines: [|sreach|::MachineMetaRow; 2] = [
+        |sreach|::MachineMetaRow {
+            id: 1u64,
+            has_declaration: true,
+            has_blocks: true,
+            has_runtime_envelope: true,
+            published_may_suspend: false,
+            published_may_block: false
+        },
+        |sreach|::MachineMetaRow {
+            id: 2u64,
+            has_declaration: false,
+            has_blocks: true,
+            has_runtime_envelope: false,
+            published_may_suspend: true,
+            published_may_block: false
+        }
+    ];
+    let reqs: [u64; 1] = [10u64];
+    let undecl: [u64; 1] = [0u64];
+    let params: [|sreach|::StaticReachParamRow; 1] = [|sreach|::StaticReachParamRow { owner: 1u64, requirement: 10u64, has_originating_header: true }];
+    let app_roots: [u64; 1] = [0u64];
+    let app_args: [|sreach|::StaticAppArgRow; 2] = [
+        |sreach|::StaticAppArgRow {
+            caller: 1u64,
+            requirement: 10u64,
+            selected: 2u64,
+            conformance_idx: 0u64,
+            child_start: 1u64,
+            child_count: 1u64
+        },
+        |sreach|::StaticAppArgRow {
+            caller: 1u64,
+            requirement: 10u64,
+            selected: 10u64,
+            conformance_idx: 1u64,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let conformances: [|sreach|::StaticConformanceRow; 2] = [
+        |sreach|::StaticConformanceRow {
+            header_matches: true,
+            envelope_matches: true,
+            declaration_matches: true,
+            impl_kind: |sreach|::IMPL_MACHINE,
+            impl_owner: 0u64,
+            impl_target: 2u64
+        },
+        |sreach|::StaticConformanceRow {
+            header_matches: true,
+            envelope_matches: true,
+            declaration_matches: true,
+            impl_kind: |sreach|::IMPL_PARAMETER,
+            impl_owner: 1u64,
+            impl_target: 10u64
+        }
+    ];
+    let generic_decls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: true, published_may_block: false }];
+
+    // Non-generic fast path returns OK immediately.
+    let fast_ok: u64 = |sreach|::validate_static_reach_module(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        false,
+        @params[..],
+        0u64,
+        @app_roots[..],
+        0u64,
+        @app_args[..],
+        0u64,
+        @conformances[..],
+        0u64,
+        @generic_decls[..],
+        0u64
+    );
+    fail_if(fast_ok != |sreach|::STATIC_REACH_OK);
+
+    // Full generic validation passes for matching machine + parameter implementations.
+    let full_ok: u64 = |sreach|::validate_static_reach_module(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        2u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64
+    );
+    fail_if(full_ok != |sreach|::STATIC_REACH_OK);
+
+    // Mismatched operational bounds on generic declaration rejected.
+    let bad_decls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: false, published_may_block: false }];
+    let bad_bounds: u64 = |sreach|::validate_static_reach_module(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        2u64,
+        @conformances[..],
+        2u64,
+        @bad_decls[..],
+        1u64
+    );
+    fail_if(bad_bounds != |sreach|::STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH);
+}

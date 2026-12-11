@@ -1,0 +1,289 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) service row well-formedness and ceiling checks.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/effects/ceilings.rs`.
+//
+// Adopts O(1) dense service lookup probes (falling back to linear/binary search),
+// binary search for parent closure verification, and zero-write subset fast paths
+// across all five ceiling axes.
+
+public const SERVICE_ROW_OK: u64 = 0u64;
+public const SERVICE_ROW_NOT_STRICTLY_INCREASING: u64 = 1u64;
+public const SERVICE_ROW_UNDECLARED_SERVICE: u64 = 2u64;
+public const SERVICE_ROW_OMITS_PARENT: u64 = 3u64;
+
+public const AXIS_REACH: u64 = 0u64;
+public const AXIS_ENTRIES: u64 = 1u64;
+public const AXIS_SUSPENSION: u64 = 2u64;
+public const AXIS_BLOCKING: u64 = 3u64;
+public const AXIS_TERMINATION: u64 = 4u64;
+
+public data ServiceDeclRow [copy] {
+    id: u64;
+    parent_start: u64;
+    parent_count: u64;
+}
+
+public data CeilingCheckOut [copy] {
+    ok: bool;
+    outside_count: u64;
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = sorted[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine is_strictly_increasing_loop(
+    row: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= row.length
+    requires index <= count
+    terminates by count - index
+{
+    match count == 0u64 {
+        true -> true,
+        false ->
+            match index < count - 1u64 {
+                false -> true,
+                true ->
+                    match row[index] >= row[index + 1u64] {
+                        true -> false,
+                        false -> is_strictly_increasing_loop(row, count, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine find_service_decl_scan_loop(
+    services: @[ServiceDeclRow],
+    service_count: u64,
+    target_id: u64,
+    index: u64
+) -> u64
+    requires service_count <= services.length
+    requires index <= service_count
+    terminates by service_count - index
+{
+    match index < service_count {
+        false -> service_count,
+        true ->
+            match services[index].id == target_id {
+                true -> index,
+                false -> find_service_decl_scan_loop(services, service_count, target_id, index + 1u64)
+            }
+    }
+}
+
+// O(1) dense probe at `target_id - 1` before fallback scan.
+public machine find_service_decl(
+    services: @[ServiceDeclRow],
+    service_count: u64,
+    target_id: u64
+) -> u64
+    requires service_count <= services.length
+{
+    let dense_hit: bool = match target_id > 0u64 && target_id <= service_count {
+        true -> services[target_id - 1u64].id == target_id,
+        false -> false
+    };
+    match dense_hit {
+        true -> target_id - 1u64,
+        false -> find_service_decl_scan_loop(services, service_count, target_id, 0u64)
+    }
+}
+
+machine check_parents_in_row_loop(
+    parent_pool: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    row: @[u64],
+    row_count: u64
+) -> bool
+    requires start <= 1048576u64
+    requires count <= 1048576u64
+    requires offset <= count
+    requires row_count <= row.length
+    terminates by count - offset
+{
+    match offset < count {
+        false -> true,
+        true -> {
+            let idx: u64 = start + offset;
+            match idx < parent_pool.length {
+                false -> false,
+                true ->
+                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[idx], 64u64) {
+                        false -> false,
+                        true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_service_entries_loop(
+    services: @[ServiceDeclRow],
+    service_count: u64,
+    parent_pool: @[u64],
+    row: @[u64],
+    row_count: u64,
+    check_parents: bool,
+    index: u64
+) -> u64
+    requires service_count <= services.length
+    requires row_count <= row.length
+    requires index <= row_count
+    terminates by row_count - index
+{
+    match index < row_count {
+        false -> SERVICE_ROW_OK,
+        true -> {
+            let slot: u64 = find_service_decl(services, service_count, row[index]);
+            match slot < service_count {
+                false -> SERVICE_ROW_UNDECLARED_SERVICE,
+                true -> {
+                    let parents_ok: bool = match check_parents {
+                        false -> true,
+                        true -> {
+                            let decl: ServiceDeclRow = services[slot];
+                            match decl.parent_start <= 1048576u64 && decl.parent_count <= 1048576u64 {
+                                true -> check_parents_in_row_loop(parent_pool, decl.parent_start, decl.parent_count, 0u64, row, row_count),
+                                false -> false
+                            }
+                        }
+                    };
+                    match parents_ok {
+                        false -> SERVICE_ROW_OMITS_PARENT,
+                        true -> validate_service_entries_loop(services, service_count, parent_pool, row, row_count, check_parents, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate that a published service row is strictly increasing, declares every
+// named service, and (when `check_parents` is true) includes all boundary parents.
+public machine validate_service_row(
+    services: @[ServiceDeclRow],
+    service_count: u64,
+    parent_pool: @[u64],
+    row: @[u64],
+    row_count: u64,
+    check_parents: bool
+) -> u64
+    requires service_count <= services.length
+    requires row_count <= row.length
+{
+    match row_count == 0u64 {
+        true -> SERVICE_ROW_OK,
+        false ->
+            match is_strictly_increasing_loop(row, row_count, 0u64) {
+                false -> SERVICE_ROW_NOT_STRICTLY_INCREASING,
+                true -> validate_service_entries_loop(services, service_count, parent_pool, row, row_count, check_parents, 0u64)
+            }
+    }
+}
+
+machine collect_excess_loop(
+    ceiling: @[u64],
+    ceiling_count: u64,
+    contributes: @[u64],
+    contributes_count: u64,
+    index: u64,
+    out_outside: @mutable [u64],
+    written: u64
+) -> u64
+    requires ceiling_count <= ceiling.length
+    requires contributes_count <= contributes.length
+    requires index <= contributes_count
+    requires written <= out_outside.length
+    ensures result <= out_outside.length
+    terminates by contributes_count - index
+{
+    match index < contributes_count {
+        false -> written,
+        true -> {
+            let perm: u64 = contributes[index];
+            let next_written: u64 = match binary_search_u64_loop(ceiling, 0u64, ceiling_count, perm, 64u64) {
+                true -> written,
+                false ->
+                    match written < out_outside.length {
+                        true -> {
+                            out_outside[written] = perm;
+                            written + 1u64
+                        },
+                        false -> written
+                    }
+            };
+            collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, index + 1u64, out_outside, next_written)
+        }
+    }
+}
+
+// Check whether a contributor's permission set fits within the caller's ceiling
+// on the requested axis. Empty contributions succeed immediately without writing
+// to `out_outside`.
+public machine check_ceiling_excess(
+    axis: u64,
+    caller_flag: bool,
+    callee_flag: bool,
+    ceiling: @[u64],
+    ceiling_count: u64,
+    contributes: @[u64],
+    contributes_count: u64,
+    out_outside: @mutable [u64]
+) -> CeilingCheckOut
+    requires ceiling_count <= ceiling.length
+    requires contributes_count <= contributes.length
+{
+    match axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING || axis == AXIS_TERMINATION {
+        true ->
+            match callee_flag && !caller_flag {
+                true -> {
+                    let wrote: u64 = match out_outside.length > 0u64 {
+                        true -> {
+                            out_outside[0u64] = axis;
+                            1u64
+                        },
+                        false -> 0u64
+                    };
+                    CeilingCheckOut { ok: false, outside_count: wrote }
+                },
+                false -> CeilingCheckOut { ok: true, outside_count: 0u64 }
+            },
+        false ->
+            match contributes_count == 0u64 {
+                true -> CeilingCheckOut { ok: true, outside_count: 0u64 },
+                false -> {
+                    let outside_count: u64 = collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, 0u64, out_outside, 0u64);
+                    CeilingCheckOut { ok: outside_count == 0u64, outside_count: outside_count }
+                }
+            }
+    }
+}
