@@ -1,0 +1,8 @@
+use decision_test.omg as dtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_review_decision" };
+    _ = builder.tests.group::<|dtest|::PackageReviewDecisionTests::run, |dtest|::with_review_decision_bufs>();
+}

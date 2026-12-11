@@ -1,0 +1,315 @@
+// Unit tests for `source/subsystems/package-manager/review/decision/`.
+// Validates 1:1 parity with `review/decision/decision.rs` and
+// `review/compare/{limits.rs, merge.rs, replacements.rs}`.
+
+use decision.omg as dec;
+use compare.omg as cmp;
+
+public data ReviewDecisionTestBufs {
+    pad: u64;
+}
+
+public trait PackageReviewDecisionTests {
+    machine run(
+        bufs: @mutable ReviewDecisionTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap terminates?;
+
+public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: ReviewDecisionTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine make_digest(
+    tag: u8
+) -> [u8; 32]
+    reaches none
+{
+    mutable d: [u8; 32];
+    d[0u64] = tag;
+    d[31u64] = tag;
+    d
+}
+
+public machine test_resolve_policy_decisions_and_refusals(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.pad = 1u64;
+    let fp: [u8; 32] = make_digest(1u8);
+    let wrong_fp: [u8; 32] = make_digest(2u8);
+    let root_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let repl_subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject {
+        kind: |dec|::SUBJECT_SOURCE_REPLACEMENT,
+        digest: make_digest(10u8)
+    };
+    let row_req: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(20u8) };
+    let row_adv: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(30u8) };
+    let row_unknown: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(99u8) };
+
+    // Unsorted subjects input: row_adv (non-blocking), row_req (blocking), root (blocking), repl (blocking).
+    mutable specs: [|dec|::PackagePolicyChangeSubjectSpec; 4] = [
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_adv, requires_decision: false },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_req, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: root_subj, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: repl_subj, requires_decision: true }
+    ];
+
+    // Valid out-of-order decisions -> sorted canonically, all accepted.
+    mutable ok_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_ok: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @ok_decs[..]);
+    require_true(r_ok.error == |dec|::DECISION_OK);
+    require_true(r_ok.decisions_len == 3u64);
+    require_true(r_ok.decisions[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+    require_true(r_ok.decisions[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
+    require_true(r_ok.decisions[2u64].subject.kind == |dec|::SUBJECT_ROW);
+    require_true(|dec|::all_required_changes_accepted(@r_ok));
+
+    // Rejecting one required change succeeds resolution but returns all_required_changes_accepted == false.
+    mutable rej_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_REJECT },
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_rej: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @rej_decs[..]);
+    require_true(r_rej.error == |dec|::DECISION_OK);
+    require_true(!|dec|::all_required_changes_accepted(@r_rej));
+
+    // Wrong comparison digest -> WRONG_COMPARISON.
+    let r_wrong: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], wrong_fp, @ok_decs[..]);
+    require_true(r_wrong.error == |dec|::DECISION_ERR_WRONG_COMPARISON);
+
+    // Duplicate subject in comparison -> DUPLICATE_COMPARISON_SUBJECT.
+    mutable dup_specs: [|dec|::PackagePolicyChangeSubjectSpec; 2] = [
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_req, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_req, requires_decision: true }
+    ];
+    let r_dups: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @dup_specs[..], fp, @ok_decs[0u64..1u64]);
+    require_true(r_dups.error == |dec|::DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT);
+
+    // Too many decisions -> TOO_MANY_DECISIONS.
+    mutable four_decs: [|dec|::PackagePolicyDecision; 4] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_adv, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_many: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @four_decs[..]);
+    require_true(r_many.error == |dec|::DECISION_ERR_TOO_MANY_DECISIONS);
+
+    // Unknown subject -> UNKNOWN_SUBJECT.
+    mutable unk_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_unknown, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_unk: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @unk_decs[..]);
+    require_true(r_unk.error == |dec|::DECISION_ERR_UNKNOWN_SUBJECT);
+
+    // Non-blocking advisory row -> NON_BLOCKING_CHANGE.
+    mutable adv_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_adv, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_adv: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @adv_decs[..]);
+    require_true(r_adv.error == |dec|::DECISION_ERR_NON_BLOCKING_CHANGE);
+
+    // Duplicate decision -> DUPLICATE_DECISION.
+    mutable dup_decs: [|dec|::PackagePolicyDecision; 3] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_REJECT }
+    ];
+    let r_dupd: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @dup_decs[..]);
+    require_true(r_dupd.error == |dec|::DECISION_ERR_DUPLICATE_DECISION);
+
+    // Missing required decision -> MISSING_DECISION naming the missing subject.
+    mutable miss_decs: [|dec|::PackagePolicyDecision; 2] = [
+        |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
+        |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT }
+    ];
+    let r_miss: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @miss_decs[..]);
+    require_true(r_miss.error == |dec|::DECISION_ERR_MISSING_DECISION);
+    require_true(|dec|::subject_eq(r_miss.error_subject, repl_subj));
+}
+
+public machine test_compare_rows_replacements_and_budget(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.pad = 1u64;
+    let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
+    mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
+
+    mutable base_rows: [|cmp|::AcceptanceRowSummary; 3] = [
+        |cmp|::AcceptanceRowSummary {
+            kind: 1u8,
+            key_hi: 0u64,
+            key_lo: 10u64,
+            content_hash: 100u64,
+            owned_bytes: 32u64,
+            update_requires_decision: true,
+            initial_requires_decision: true,
+            audit_recommended_on_change: false
+        },
+        |cmp|::AcceptanceRowSummary {
+            kind: 1u8,
+            key_hi: 0u64,
+            key_lo: 20u64,
+            content_hash: 200u64,
+            owned_bytes: 40u64,
+            update_requires_decision: false,
+            initial_requires_decision: false,
+            audit_recommended_on_change: true
+        },
+        |cmp|::AcceptanceRowSummary {
+            kind: 2u8,
+            key_hi: 0u64,
+            key_lo: 30u64,
+            content_hash: 300u64,
+            owned_bytes: 24u64,
+            update_requires_decision: true,
+            initial_requires_decision: false,
+            audit_recommended_on_change: false
+        }
+    ];
+    // key 10 unchanged, key 20 removed, key 30 modified, key 40 added.
+    mutable cand_rows: [|cmp|::AcceptanceRowSummary; 3] = [
+        base_rows[0u64],
+        |cmp|::AcceptanceRowSummary {
+            kind: 2u8,
+            key_hi: 0u64,
+            key_lo: 30u64,
+            content_hash: 301u64,
+            owned_bytes: 28u64,
+            update_requires_decision: true,
+            initial_requires_decision: false,
+            audit_recommended_on_change: true
+        },
+        |cmp|::AcceptanceRowSummary {
+            kind: 3u8,
+            key_hi: 0u64,
+            key_lo: 40u64,
+            content_hash: 400u64,
+            owned_bytes: 16u64,
+            update_requires_decision: false,
+            initial_requires_decision: true,
+            audit_recommended_on_change: false
+        }
+    ];
+
+    let merged: |cmp|::MergeRowsResult = |cmp|::merge_acceptance_rows(@base_rows[..], @cand_rows[..], true, true, 1u64, true, 1u64, @mutable budget);
+    require_true(merged.status == |cmp|::COMPARE_OK);
+    require_true(merged.len == 3u64);
+    require_true(merged.rows[0u64].change_kind == |cmp|::CHANGE_REMOVED);
+    require_true(merged.rows[0u64].key_lo == 20u64);
+    require_true(merged.rows[0u64].audit_recommended);
+    require_true(merged.rows[1u64].change_kind == |cmp|::CHANGE_MODIFIED);
+    require_true(merged.rows[1u64].requires_decision);
+    require_true(merged.rows[1u64].audit_recommended);
+    require_true(merged.rows[2u64].change_kind == |cmp|::CHANGE_ADDED);
+    require_true(merged.rows[2u64].key_lo == 40u64);
+    require_true(!merged.rows[2u64].requires_decision);
+
+    // When occurrence context changes, even identical row key 10 stays visible.
+    let merged_ctx: |cmp|::MergeRowsResult = |cmp|::merge_acceptance_rows(@base_rows[..], @cand_rows[..], true, true, 1u64, true, 2u64, @mutable budget);
+    require_true(merged_ctx.status == |cmp|::COMPARE_OK);
+    require_true(merged_ctx.len == 4u64);
+    require_true(merged_ctx.rows[0u64].change_kind == |cmp|::CHANGE_MODIFIED);
+    require_true(merged_ctx.rows[0u64].baseline_context == 1u64);
+    require_true(merged_ctx.rows[0u64].candidate_context == 2u64);
+
+    // Source replacements: root changed + 1 shared binding changed (1 unchanged, 1 only in old, 1 only in new).
+    mutable old_b: [|cmp|::BindingSelection; 3] = [
+        |cmp|::BindingSelection {
+            requester: 1u64,
+            purpose: 0u8,
+            alias_id: 1u64,
+            selected_key: 100u64
+        },
+        |cmp|::BindingSelection {
+            requester: 1u64,
+            purpose: 0u8,
+            alias_id: 2u64,
+            selected_key: 200u64
+        },
+        |cmp|::BindingSelection {
+            requester: 2u64,
+            purpose: 1u8,
+            alias_id: 1u64,
+            selected_key: 300u64
+        }
+    ];
+    mutable new_b: [|cmp|::BindingSelection; 3] = [
+        |cmp|::BindingSelection {
+            requester: 1u64,
+            purpose: 0u8,
+            alias_id: 1u64,
+            selected_key: 100u64
+        },
+        |cmp|::BindingSelection {
+            requester: 1u64,
+            purpose: 0u8,
+            alias_id: 2u64,
+            selected_key: 201u64
+        },
+        |cmp|::BindingSelection {
+            requester: 3u64,
+            purpose: 0u8,
+            alias_id: 1u64,
+            selected_key: 400u64
+        }
+    ];
+    let repls: |cmp|::ReplacementsResult = |cmp|::compare_source_replacements(true, 10u64, 11u64, @old_b[..], @new_b[..], @mutable budget);
+    require_true(repls.status == |cmp|::COMPARE_OK);
+    require_true(repls.len == 2u64);
+    require_true(repls.items[0u64].is_root);
+    require_true(repls.items[0u64].baseline_key == 10u64);
+    require_true(repls.items[0u64].candidate_key == 11u64);
+    require_true(!repls.items[1u64].is_root);
+    require_true(repls.items[1u64].alias_id == 2u64);
+    require_true(repls.items[1u64].candidate_key == 201u64);
+
+    // Budget ceiling refusal when changed_rows exceeds maximum_changed_rows.
+    mutable tight: |cmp|::PackagePolicyChangeLimits = limits;
+    tight.maximum_changed_rows = 1u64;
+    mutable tight_budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(tight);
+    let over: |cmp|::ReplacementsResult = |cmp|::compare_source_replacements(true, 10u64, 11u64, @old_b[..], @new_b[..], @mutable tight_budget);
+    require_true(over.status == |cmp|::COMPARE_ERR_LIMIT_CHANGED_ROWS);
+}

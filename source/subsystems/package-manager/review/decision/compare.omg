@@ -1,0 +1,869 @@
+/*
+Package-manager/review/decision/compare.omg:
+1:1 Omega port of aggregate budget ceilings, sorted acceptance-row merging,
+and canonical source-replacement detection from:
+- `source-rust/subsystems/package-manager/review/compare/limits.rs`
+- `source-rust/subsystems/package-manager/review/compare/merge.rs`
+- `source-rust/subsystems/package-manager/review/compare/replacements.rs`
+All loops and merges have proved termination measures (zero `terminates?`).
+*/
+
+public const COMPARE_OK: u8 = 0u8;
+public const COMPARE_ERR_LIMIT_PACKAGES: u8 = 1u8;
+public const COMPARE_ERR_LIMIT_PROJECTED_ROWS: u8 = 2u8;
+public const COMPARE_ERR_LIMIT_PROJECTED_BYTES: u8 = 3u8;
+public const COMPARE_ERR_LIMIT_PROJECTED_ELEMENTS: u8 = 4u8;
+public const COMPARE_ERR_LIMIT_CHANGED_ROWS: u8 = 5u8;
+public const COMPARE_ERR_LIMIT_CHANGED_BYTES: u8 = 6u8;
+public const COMPARE_ERR_LIMIT_CONTEXT_BYTES: u8 = 7u8;
+public const COMPARE_ERR_ALLOCATION_FAILED: u8 = 8u8;
+
+public const CHANGE_ADDED: u8 = 0u8;
+public const CHANGE_REMOVED: u8 = 1u8;
+public const CHANGE_MODIFIED: u8 = 2u8;
+
+public const MAX_MERGE_ROWS: u64 = 32u64;
+public const MAX_BINDINGS: u64 = 32u64;
+
+public data PackagePolicyChangeLimits [copy] {
+    maximum_packages: u64;
+    maximum_rows: u64;
+    maximum_projection_owned_bytes: u64;
+    maximum_projection_elements: u64;
+    maximum_changed_rows: u64;
+    maximum_changed_owned_bytes: u64;
+    maximum_dependency_path_steps: u64;
+    maximum_context_bytes: u64;
+}
+
+public machine default_change_limits(
+) -> PackagePolicyChangeLimits
+    reaches none
+{
+    PackagePolicyChangeLimits {
+        maximum_packages: 4096u64,
+        maximum_rows: 131072u64,
+        maximum_projection_owned_bytes: 268435456u64,
+        maximum_projection_elements: 8388608u64,
+        maximum_changed_rows: 65536u64,
+        maximum_changed_owned_bytes: 67108864u64,
+        maximum_dependency_path_steps: 1024u64,
+        maximum_context_bytes: 134217728u64
+    }
+}
+
+public data ChangeBudget [copy] {
+    limits: PackagePolicyChangeLimits;
+    context: u64;
+    rows: u64;
+    owned: u64;
+    elements: u64;
+    changed_rows: u64;
+    changed_owned: u64;
+}
+
+public machine new_change_budget(
+    limits: PackagePolicyChangeLimits
+) -> ChangeBudget
+    reaches none
+{
+    ChangeBudget {
+        limits: limits,
+        context: 0u64,
+        rows: 0u64,
+        owned: 0u64,
+        elements: 0u64,
+        changed_rows: 0u64,
+        changed_owned: 0u64
+    }
+}
+
+data ChargeResult [copy] {
+    ok: bool;
+    next: u64;
+}
+
+machine charge_limit(
+    current: u64,
+    amount: u64,
+    maximum: u64
+) -> ChargeResult
+    reaches none
+{
+    transition current <= maximum && amount <= maximum - current {
+        true -> ChargeResult { ok: true, next: current + amount },
+        _ -> ChargeResult { ok: false, next: current }
+    }
+}
+
+public machine budget_charge_context(
+    budget: @mutable ChangeBudget,
+    amount: u64
+) -> u8
+    reaches none
+{
+    let res: ChargeResult = charge_limit(budget.context, amount, budget.limits.maximum_context_bytes);
+    transition res.ok {
+        true -> {
+            budget.context = res.next;
+            COMPARE_OK
+        },
+        _ -> COMPARE_ERR_LIMIT_CONTEXT_BYTES
+    }
+}
+
+public machine budget_charge_projected(
+    budget: @mutable ChangeBudget,
+    rows: u64,
+    owned_bytes: u64,
+    elements: u64
+) -> u8
+    reaches none
+{
+    let r_rows: ChargeResult = charge_limit(budget.rows, rows, budget.limits.maximum_rows);
+    transition !r_rows.ok {
+        true -> COMPARE_ERR_LIMIT_PROJECTED_ROWS,
+        _ -> {
+            let r_owned: ChargeResult = charge_limit(budget.owned, owned_bytes, budget.limits.maximum_projection_owned_bytes);
+            transition !r_owned.ok {
+                true -> COMPARE_ERR_LIMIT_PROJECTED_BYTES,
+                _ -> {
+                    let r_elems: ChargeResult = charge_limit(budget.elements, elements, budget.limits.maximum_projection_elements);
+                    transition !r_elems.ok {
+                        true -> COMPARE_ERR_LIMIT_PROJECTED_ELEMENTS,
+                        _ -> {
+                            budget.rows = r_rows.next;
+                            budget.owned = r_owned.next;
+                            budget.elements = r_elems.next;
+                            COMPARE_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine budget_charge_changed(
+    budget: @mutable ChangeBudget,
+    rows: u64,
+    owned_bytes: u64
+) -> u8
+    reaches none
+{
+    let r_rows: ChargeResult = charge_limit(budget.changed_rows, rows, budget.limits.maximum_changed_rows);
+    transition !r_rows.ok {
+        true -> COMPARE_ERR_LIMIT_CHANGED_ROWS,
+        _ -> {
+            let r_owned: ChargeResult = charge_limit(budget.changed_owned, owned_bytes, budget.limits.maximum_changed_owned_bytes);
+            transition !r_owned.ok {
+                true -> COMPARE_ERR_LIMIT_CHANGED_BYTES,
+                _ -> {
+                    budget.changed_rows = r_rows.next;
+                    budget.changed_owned = r_owned.next;
+                    COMPARE_OK
+                }
+            }
+        }
+    }
+}
+
+public machine budget_charge_source_replacements(
+    budget: @mutable ChangeBudget,
+    count: u64
+) -> u8
+    reaches none
+{
+    let r_rows: ChargeResult = charge_limit(budget.changed_rows, count, budget.limits.maximum_changed_rows);
+    transition r_rows.ok {
+        true -> {
+            budget.changed_rows = r_rows.next;
+            COMPARE_OK
+        },
+        _ -> COMPARE_ERR_LIMIT_CHANGED_ROWS
+    }
+}
+
+public data AcceptanceRowSummary [copy] {
+    kind: u8;
+    key_hi: u64;
+    key_lo: u64;
+    content_hash: u64;
+    owned_bytes: u64;
+    update_requires_decision: bool;
+    initial_requires_decision: bool;
+    audit_recommended_on_change: bool;
+}
+
+public data PackagePolicyRowChange [copy] {
+    change_kind: u8;
+    has_baseline: bool;
+    has_candidate: bool;
+    baseline_context: u64;
+    candidate_context: u64;
+    key_kind: u8;
+    key_hi: u64;
+    key_lo: u64;
+    requires_decision: bool;
+    audit_recommended: bool;
+}
+
+public data MergeRowsResult [copy] {
+    rows: [PackagePolicyRowChange; 32];
+    len: u64;
+    status: u8;
+}
+
+data CountBytesAcc [copy] {
+    count: u64;
+    bytes: u64;
+}
+
+machine row_key_cmp(
+    a: AcceptanceRowSummary,
+    b: AcceptanceRowSummary
+) -> i8
+    reaches none
+{
+    transition a.kind < b.kind {
+        true -> -1i8,
+        _ -> {
+            transition a.kind > b.kind {
+                true -> 1i8,
+                _ -> {
+                    transition a.key_hi < b.key_hi {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.key_hi > b.key_hi {
+                                true -> 1i8,
+                                _ -> {
+                                    transition a.key_lo < b.key_lo {
+                                        true -> -1i8,
+                                        _ -> {
+                                            transition a.key_lo > b.key_lo {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine row_eq(
+    a: AcceptanceRowSummary,
+    b: AcceptanceRowSummary
+) -> bool
+    reaches none
+{
+    a.kind == b.kind && a.key_hi == b.key_hi && a.key_lo == b.key_lo && a.content_hash == b.content_hash
+}
+
+machine charge_row_bytes(
+    b_left: u64,
+    b_right: u64,
+    acc: @mutable CountBytesAcc
+) -> bool
+    reaches none
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let cur_b: u64 = acc.bytes;
+    let cur_c: u64 = acc.count;
+    transition b_left <= max_u64 - b_right && (b_left + b_right) <= max_u64 - cur_b && cur_c < max_u64 {
+        true -> {
+            acc.count = cur_c + 1u64;
+            acc.bytes = cur_b + b_left + b_right;
+            true
+        },
+        _ -> false
+    }
+}
+
+// Pass 1: count changed rows and total owned bytes across sorted baseline & candidate slices.
+machine count_row_changes_step(
+    baseline: @[AcceptanceRowSummary],
+    candidate: @[AcceptanceRowSummary],
+    occurrence_changed: bool,
+    li: u64,
+    ri: u64,
+    acc: @mutable CountBytesAcc
+) -> bool
+    requires baseline.length <= MAX_MERGE_ROWS
+        && candidate.length <= MAX_MERGE_ROWS
+        && li <= baseline.length
+        && ri <= candidate.length
+        && li <= 32u64
+        && ri <= 32u64
+    reaches none
+    terminates by 64u64 - li - ri
+{
+    transition li < baseline.length {
+        true -> {
+            transition ri < candidate.length {
+                true -> {
+                    let cmp: i8 = row_key_cmp(baseline[li], candidate[ri]);
+                    transition cmp < 0i8 {
+                        true -> {
+                            transition charge_row_bytes(baseline[li].owned_bytes, 0u64, acc) {
+                                true -> count_row_changes_step(baseline, candidate, occurrence_changed, li + 1u64, ri, acc),
+                                _ -> false
+                            }
+                        },
+                        _ -> {
+                            transition cmp > 0i8 {
+                                true -> {
+                                    transition charge_row_bytes(0u64, candidate[ri].owned_bytes, acc) {
+                                        true -> count_row_changes_step(baseline, candidate, occurrence_changed, li, ri + 1u64, acc),
+                                        _ -> false
+                                    }
+                                },
+                                _ -> {
+                                    transition row_eq(baseline[li], candidate[ri]) && !occurrence_changed {
+                                        true -> count_row_changes_step(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, acc),
+                                        _ -> {
+                                            transition charge_row_bytes(baseline[li].owned_bytes, candidate[ri].owned_bytes, acc) {
+                                                true -> count_row_changes_step(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, acc),
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition charge_row_bytes(baseline[li].owned_bytes, 0u64, acc) {
+                        true -> count_row_changes_step(baseline, candidate, occurrence_changed, li + 1u64, ri, acc),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition ri < candidate.length {
+                true -> {
+                    transition charge_row_bytes(0u64, candidate[ri].owned_bytes, acc) {
+                        true -> count_row_changes_step(baseline, candidate, occurrence_changed, li, ri + 1u64, acc),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+}
+
+// Pass 2: emit merged `PackagePolicyRowChange` records.
+machine emit_row_changes_step(
+    baseline: @[AcceptanceRowSummary],
+    candidate: @[AcceptanceRowSummary],
+    existing_package: bool,
+    occurrence_changed: bool,
+    baseline_context: u64,
+    candidate_context: u64,
+    li: u64,
+    ri: u64,
+    out: @mutable [PackagePolicyRowChange; 32],
+    w: u64
+) -> u64
+    requires baseline.length <= MAX_MERGE_ROWS
+        && candidate.length <= MAX_MERGE_ROWS
+        && li <= baseline.length
+        && ri <= candidate.length
+        && li <= 32u64
+        && ri <= 32u64
+        && w <= MAX_MERGE_ROWS
+    reaches none
+    terminates by 64u64 - li - ri
+{
+    transition li < baseline.length {
+        true -> {
+            transition ri < candidate.length {
+                true -> {
+                    let b: AcceptanceRowSummary = baseline[li];
+                    let c: AcceptanceRowSummary = candidate[ri];
+                    let cmp: i8 = row_key_cmp(b, c);
+                    transition cmp < 0i8 {
+                        true -> {
+                            transition w < MAX_MERGE_ROWS {
+                                false -> {
+                                    MAX_MERGE_ROWS + 1u64
+                                },
+                                true -> {
+                                    out[w] = PackagePolicyRowChange {
+                                        change_kind: CHANGE_REMOVED,
+                                        has_baseline: true,
+                                        has_candidate: false,
+                                        baseline_context: baseline_context,
+                                        candidate_context: 0u64,
+                                        key_kind: b.kind,
+                                        key_hi: b.key_hi,
+                                        key_lo: b.key_lo,
+                                        requires_decision: existing_package && b.update_requires_decision,
+                                        audit_recommended: b.audit_recommended_on_change
+                                    };
+                                    emit_row_changes_step(
+                                        baseline,
+                                        candidate,
+                                        existing_package,
+                                        occurrence_changed,
+                                        baseline_context,
+                                        candidate_context,
+                                        li + 1u64,
+                                        ri,
+                                        out,
+                                        w + 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition cmp > 0i8 {
+                                true -> {
+                                    transition w < MAX_MERGE_ROWS {
+                                        false -> {
+                                            MAX_MERGE_ROWS + 1u64
+                                        },
+                                        true -> {
+                                            let req: bool = match existing_package {
+                                                true -> c.update_requires_decision,
+                                                _ -> c.initial_requires_decision
+                                            };
+                                            out[w] = PackagePolicyRowChange {
+                                                change_kind: CHANGE_ADDED,
+                                                has_baseline: false,
+                                                has_candidate: true,
+                                                baseline_context: 0u64,
+                                                candidate_context: candidate_context,
+                                                key_kind: c.kind,
+                                                key_hi: c.key_hi,
+                                                key_lo: c.key_lo,
+                                                requires_decision: req,
+                                                audit_recommended: c.audit_recommended_on_change
+                                            };
+                                            emit_row_changes_step(
+                                                baseline,
+                                                candidate,
+                                                existing_package,
+                                                occurrence_changed,
+                                                baseline_context,
+                                                candidate_context,
+                                                li,
+                                                ri + 1u64,
+                                                out,
+                                                w + 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    transition row_eq(b, c) && !occurrence_changed {
+                                        true ->
+                                            emit_row_changes_step(
+                                                baseline,
+                                                candidate,
+                                                existing_package,
+                                                occurrence_changed,
+                                                baseline_context,
+                                                candidate_context,
+                                                li + 1u64,
+                                                ri + 1u64,
+                                                out,
+                                                w
+                                            ),
+                                        _ -> {
+                                            transition w < MAX_MERGE_ROWS {
+                                                false -> {
+                                                    MAX_MERGE_ROWS + 1u64
+                                                },
+                                                true -> {
+                                                    let req: bool = match existing_package {
+                                                        true -> b.update_requires_decision || c.update_requires_decision,
+                                                        _ -> c.initial_requires_decision
+                                                    };
+                                                    out[w] = PackagePolicyRowChange {
+                                                        change_kind: CHANGE_MODIFIED,
+                                                        has_baseline: true,
+                                                        has_candidate: true,
+                                                        baseline_context: baseline_context,
+                                                        candidate_context: candidate_context,
+                                                        key_kind: b.kind,
+                                                        key_hi: b.key_hi,
+                                                        key_lo: b.key_lo,
+                                                        requires_decision: req,
+                                                        audit_recommended: b.audit_recommended_on_change || c.audit_recommended_on_change
+                                                    };
+                                                    emit_row_changes_step(
+                                                        baseline,
+                                                        candidate,
+                                                        existing_package,
+                                                        occurrence_changed,
+                                                        baseline_context,
+                                                        candidate_context,
+                                                        li + 1u64,
+                                                        ri + 1u64,
+                                                        out,
+                                                        w + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition w < MAX_MERGE_ROWS {
+                        false -> {
+                            MAX_MERGE_ROWS + 1u64
+                        },
+                        true -> {
+                            let b: AcceptanceRowSummary = baseline[li];
+                            out[w] = PackagePolicyRowChange {
+                                change_kind: CHANGE_REMOVED,
+                                has_baseline: true,
+                                has_candidate: false,
+                                baseline_context: baseline_context,
+                                candidate_context: 0u64,
+                                key_kind: b.kind,
+                                key_hi: b.key_hi,
+                                key_lo: b.key_lo,
+                                requires_decision: existing_package && b.update_requires_decision,
+                                audit_recommended: b.audit_recommended_on_change
+                            };
+                            emit_row_changes_step(
+                                baseline,
+                                candidate,
+                                existing_package,
+                                occurrence_changed,
+                                baseline_context,
+                                candidate_context,
+                                li + 1u64,
+                                ri,
+                                out,
+                                w + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            transition ri < candidate.length {
+                true -> {
+                    transition w < MAX_MERGE_ROWS {
+                        false -> {
+                            MAX_MERGE_ROWS + 1u64
+                        },
+                        true -> {
+                            let c: AcceptanceRowSummary = candidate[ri];
+                            let req: bool = match existing_package {
+                                true -> c.update_requires_decision,
+                                _ -> c.initial_requires_decision
+                            };
+                            out[w] = PackagePolicyRowChange {
+                                change_kind: CHANGE_ADDED,
+                                has_baseline: false,
+                                has_candidate: true,
+                                baseline_context: 0u64,
+                                candidate_context: candidate_context,
+                                key_kind: c.kind,
+                                key_hi: c.key_hi,
+                                key_lo: c.key_lo,
+                                requires_decision: req,
+                                audit_recommended: c.audit_recommended_on_change
+                            };
+                            emit_row_changes_step(
+                                baseline,
+                                candidate,
+                                existing_package,
+                                occurrence_changed,
+                                baseline_context,
+                                candidate_context,
+                                li,
+                                ri + 1u64,
+                                out,
+                                w + 1u64
+                            )
+                        }
+                    }
+                },
+                _ -> w
+            }
+        }
+    }
+}
+
+public machine merge_acceptance_rows(
+    baseline: @[AcceptanceRowSummary],
+    candidate: @[AcceptanceRowSummary],
+    existing_package: bool,
+    has_baseline_context: bool,
+    baseline_context: u64,
+    has_candidate_context: bool,
+    candidate_context: u64,
+    budget: @mutable ChangeBudget
+) -> MergeRowsResult
+    reaches none
+{
+    mutable out: [PackagePolicyRowChange; 32];
+    transition baseline.length > MAX_MERGE_ROWS || candidate.length > MAX_MERGE_ROWS {
+        true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+        _ -> {
+            let occurrence_changed: bool = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
+            mutable acc: CountBytesAcc = CountBytesAcc { count: 0u64, bytes: 0u64 };
+            transition !count_row_changes_step(baseline, candidate, occurrence_changed, 0u64, 0u64, @mutable acc) {
+                true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+                _ -> {
+                    let st: u8 = budget_charge_changed(budget, acc.count, acc.bytes);
+                    transition st != COMPARE_OK {
+                        true -> MergeRowsResult { rows: out, len: 0u64, status: st },
+                        _ -> {
+                            let written: u64 = emit_row_changes_step(
+                                baseline,
+                                candidate,
+                                existing_package,
+                                occurrence_changed,
+                                baseline_context,
+                                candidate_context,
+                                0u64,
+                                0u64,
+                                @mutable out,
+                                0u64
+                            );
+                            transition written > MAX_MERGE_ROWS {
+                                true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
+                                _ -> MergeRowsResult { rows: out, len: written, status: COMPARE_OK }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BindingSelection [copy] {
+    requester: u64;
+    purpose: u8;
+    alias_id: u64;
+    selected_key: u64;
+}
+
+public data SourceReplacement [copy] {
+    is_root: bool;
+    requester: u64;
+    purpose: u8;
+    alias_id: u64;
+    baseline_key: u64;
+    candidate_key: u64;
+}
+
+public data ReplacementsResult [copy] {
+    items: [SourceReplacement; 32];
+    len: u64;
+    status: u8;
+}
+
+machine binding_cmp(
+    a: BindingSelection,
+    b: BindingSelection
+) -> i8
+    reaches none
+{
+    transition a.requester < b.requester {
+        true -> -1i8,
+        _ -> {
+            transition a.requester > b.requester {
+                true -> 1i8,
+                _ -> {
+                    transition a.purpose < b.purpose {
+                        true -> -1i8,
+                        _ -> {
+                            transition a.purpose > b.purpose {
+                                true -> 1i8,
+                                _ -> {
+                                    transition a.alias_id < b.alias_id {
+                                        true -> -1i8,
+                                        _ -> {
+                                            transition a.alias_id > b.alias_id {
+                                                true -> 1i8,
+                                                _ -> 0i8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_binding_replacements(
+    old_b: @[BindingSelection],
+    new_b: @[BindingSelection],
+    oi: u64,
+    ni: u64,
+    acc: u64
+) -> u64
+    requires old_b.length <= MAX_BINDINGS
+        && new_b.length <= MAX_BINDINGS
+        && oi <= old_b.length
+        && ni <= new_b.length
+        && oi <= 32u64
+        && ni <= 32u64
+        && acc <= 1u64 + oi
+    reaches none
+    terminates by 64u64 - oi - ni
+{
+    transition oi < old_b.length && ni < new_b.length {
+        false -> acc,
+        true -> {
+            let cmp: i8 = binding_cmp(old_b[oi], new_b[ni]);
+            transition cmp < 0i8 {
+                true -> count_binding_replacements(old_b, new_b, oi + 1u64, ni, acc),
+                _ -> {
+                    transition cmp > 0i8 {
+                        true -> count_binding_replacements(old_b, new_b, oi, ni + 1u64, acc),
+                        _ -> {
+                            let next_acc: u64 = match old_b[oi].selected_key != new_b[ni].selected_key {
+                                true -> acc + 1u64,
+                                _ -> acc
+                            };
+                            count_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, next_acc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_binding_replacements(
+    old_b: @[BindingSelection],
+    new_b: @[BindingSelection],
+    oi: u64,
+    ni: u64,
+    out: @mutable [SourceReplacement; 32],
+    w: u64
+) -> u64
+    requires old_b.length <= MAX_BINDINGS && new_b.length <= MAX_BINDINGS && oi <= old_b.length && ni <= new_b.length && w <= MAX_BINDINGS
+    reaches none
+    terminates by 64u64 - oi - ni
+{
+    transition oi < old_b.length && ni < new_b.length {
+        false -> w,
+        true -> {
+            let prev: BindingSelection = old_b[oi];
+            let curr: BindingSelection = new_b[ni];
+            let cmp: i8 = binding_cmp(prev, curr);
+            transition cmp < 0i8 {
+                true -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni, out, w),
+                _ -> {
+                    transition cmp > 0i8 {
+                        true -> emit_binding_replacements(old_b, new_b, oi, ni + 1u64, out, w),
+                        _ -> {
+                            transition prev.selected_key != curr.selected_key {
+                                false -> emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, out, w),
+                                true -> {
+                                    transition w < MAX_BINDINGS {
+                                        false -> {
+                                            MAX_BINDINGS + 1u64
+                                        },
+                                        true -> {
+                                            out[w] = SourceReplacement {
+                                                is_root: false,
+                                                requester: prev.requester,
+                                                purpose: prev.purpose,
+                                                alias_id: prev.alias_id,
+                                                baseline_key: prev.selected_key,
+                                                candidate_key: curr.selected_key
+                                            };
+                                            emit_binding_replacements(old_b, new_b, oi + 1u64, ni + 1u64, out, w + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `replacements.rs::compare`: detects root replacement plus shared
+// `(requester, purpose, alias)` binding replacements in canonical order.
+public machine compare_source_replacements(
+    has_baseline: bool,
+    old_root: u64,
+    new_root: u64,
+    old_bindings: @[BindingSelection],
+    new_bindings: @[BindingSelection],
+    budget: @mutable ChangeBudget
+) -> ReplacementsResult
+    reaches none
+{
+    mutable items: [SourceReplacement; 32];
+    transition !has_baseline {
+        true -> ReplacementsResult { items: items, len: 0u64, status: COMPARE_OK },
+        _ -> {
+            transition old_bindings.length > MAX_BINDINGS || new_bindings.length > MAX_BINDINGS {
+                true -> ReplacementsResult {
+                        items: items,
+                        len: 0u64,
+                        status: COMPARE_ERR_ALLOCATION_FAILED
+                    },
+                _ -> {
+                    let root_changed: bool = old_root != new_root;
+                    let init_count: u64 = match root_changed {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    let total_count: u64 = count_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, init_count);
+                    let st: u8 = budget_charge_source_replacements(budget, total_count);
+                    transition st != COMPARE_OK {
+                        true -> ReplacementsResult { items: items, len: 0u64, status: st },
+                        _ -> {
+                            let start_w: u64 = match root_changed {
+                                true -> {
+                                    items[0u64] = SourceReplacement {
+                                        is_root: true,
+                                        requester: 0u64,
+                                        purpose: 0u8,
+                                        alias_id: 0u64,
+                                        baseline_key: old_root,
+                                        candidate_key: new_root
+                                    };
+                                    1u64
+                                },
+                                _ -> 0u64
+                            };
+                            let written: u64 = emit_binding_replacements(old_bindings, new_bindings, 0u64, 0u64, @mutable items, start_w);
+                            transition written > MAX_BINDINGS {
+                                true -> ReplacementsResult {
+                                        items: items,
+                                        len: 0u64,
+                                        status: COMPARE_ERR_ALLOCATION_FAILED
+                                    },
+                                _ -> ReplacementsResult { items: items, len: written, status: COMPARE_OK }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
