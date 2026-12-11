@@ -40,9 +40,7 @@ public machine build_completed_scalar_conditions(
     predicates: @[u64],
     completions: @[u64],
     out: @mutable CompletedScalarConditions
-) -> bool
-    terminates?
-{
+) -> bool {
     match ranges.length > MAX_COMPLETED_POSITIONS || predicates.length > MAX_COMPLETED_POSITIONS || completions.length > MAX_COMPLETED_POSITIONS {
         true -> false,
         _ -> {
@@ -61,7 +59,6 @@ public machine build_completed_scalar_conditions(
         dst: @mutable [u64]
     )
         requires src.length <= dst.length
-        terminates?
     {
         copy_slice(src, dst, 0u64);
         match src.length > 1u64 && !is_sorted_u64(@dst[0u64..src.length], 1u64) {
@@ -74,15 +71,15 @@ public machine build_completed_scalar_conditions(
     machine copy_slice(
         src: @[u64],
         dst: @mutable [u64],
-        i: u64
+        element_index: u64
     )
-        requires src.length <= dst.length && i <= src.length
-        terminates?
+        requires src.length <= dst.length && element_index <= src.length
+        terminates by src.length - element_index
     {
-        transition i < src.length {
+        transition element_index < src.length {
             true -> {
-                dst[i] = src[i];
-                copy_slice(src, dst, i + 1u64)
+                dst[element_index] = src[element_index];
+                copy_slice(src, dst, element_index + 1u64)
             },
             _ -> {
             }
@@ -90,35 +87,35 @@ public machine build_completed_scalar_conditions(
     }
 
     machine is_sorted_u64(
-        xs: @[u64],
-        i: u64
+        items: @[u64],
+        element_index: u64
     ) -> bool
-        requires i <= xs.length
-        terminates?
+        requires element_index <= items.length
+        terminates by items.length - element_index
     {
-        transition i < xs.length {
+        transition element_index < items.length {
             true ->
-                match i > 0u64 && xs[i - 1u64] > xs[i] {
+                match element_index > 0u64 && items[element_index - 1u64] > items[element_index] {
                     true -> false,
-                    _ -> is_sorted_u64(xs, i + 1u64)
+                    _ -> is_sorted_u64(items, element_index + 1u64)
                 },
             _ -> true
         }
     }
 
     machine sort_u64(
-        xs: @mutable [u64],
-        n: u64,
-        i: u64
+        items: @mutable [u64],
+        count: u64,
+        element_index: u64
     )
-        requires n <= xs.length && i <= n
-        terminates?
+        requires count <= items.length && element_index <= count
+        terminates by count - element_index
     {
-        transition i < n {
+        transition element_index < count {
             true -> {
-                let key: u64 = xs[i];
-                shift_u64(xs, key, i);
-                sort_u64(xs, n, i + 1u64)
+                let key: u64 = items[element_index];
+                shift_u64(items, key, element_index);
+                sort_u64(items, count, element_index + 1u64)
             },
             _ -> {
             }
@@ -126,28 +123,28 @@ public machine build_completed_scalar_conditions(
     }
 
     machine shift_u64(
-        xs: @mutable [u64],
+        items: @mutable [u64],
         key: u64,
-        j: u64
+        slot_index: u64
     )
-        requires j < xs.length
-        terminates?
+        requires slot_index < items.length
+        terminates by slot_index
     {
-        transition j > 0u64 {
+        transition slot_index > 0u64 {
             true -> {
-                let prev: u64 = xs[j - 1u64];
+                let prev: u64 = items[slot_index - 1u64];
                 match key < prev {
                     true -> {
-                        xs[j] = prev;
-                        shift_u64(xs, key, j - 1u64)
+                        items[slot_index] = prev;
+                        shift_u64(items, key, slot_index - 1u64)
                     },
                     _ -> {
-                        xs[j] = key;
+                        items[slot_index] = key;
                     }
                 }
             },
             _ -> {
-                xs[0u64] = key;
+                items[0u64] = key;
             }
         }
     }
@@ -156,9 +153,7 @@ public machine build_completed_scalar_conditions(
 public machine find_entry_result(
     row: @ApplicationObservationsRow,
     result_value_id: u64
-) -> EntryResult
-    terminates?
-{
+) -> EntryResult {
     let count: u64 = match row.result_count <= MAX_ENTRY_RESULTS {
         true -> row.result_count,
         _ -> MAX_ENTRY_RESULTS
@@ -169,17 +164,17 @@ public machine find_entry_result(
         row: @ApplicationObservationsRow,
         count: u64,
         result_value_id: u64,
-        i: u64
+        result_index: u64
     ) -> EntryResult
-        requires count <= MAX_ENTRY_RESULTS && i <= count
-        terminates?
+        requires count <= MAX_ENTRY_RESULTS && result_index <= count
+        terminates by count - result_index
     {
-        transition i < count {
+        transition result_index < count {
             true -> {
-                let r: EntryResult = row.results[i];
-                match r.observed && r.result_value_id == result_value_id {
-                    true -> r,
-                    _ -> scan(row, count, result_value_id, i + 1u64)
+                let entry_result: EntryResult = row.results[result_index];
+                match entry_result.observed && entry_result.result_value_id == result_value_id {
+                    true -> entry_result,
+                    _ -> scan(row, count, result_value_id, result_index + 1u64)
                 }
             },
             _ -> EntryResult {
