@@ -1,0 +1,290 @@
+/*
+psi/semantics/descriptor-terminal-flow/calls.omg:
+1:1 Omega port of descriptor terminal-flow call rules from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/terminal_flow/calls.rs`:
+- unique boundary call selection (`resolve_direct_call`),
+- closed finite callable realization roster collection (`adapt_call_machine`),
+- single-pass mutable call restoration path classification (`record_mutable_call_restorations`),
+- opaque call occupancy borrowed-view skip classification (`mark_opaque_call_occupancy`).
+*/
+
+use storage_and_writes.omg as storage_writes;
+
+public const BOUNDARY_SELECTION_NONE: u8 = 0u8;
+public const BOUNDARY_SELECTION_UNIQUE: u8 = 1u8;
+public const BOUNDARY_SELECTION_AMBIGUOUS: u8 = 2u8;
+
+public const RESTORE_SEGMENT_FIELD: u8 = 0u8;
+public const RESTORE_SEGMENT_FIXED_INDEX: u8 = 1u8;
+public const RESTORE_SEGMENT_RUNTIME_INDEX: u8 = 2u8;
+public const RESTORE_SEGMENT_FORBIDDEN: u8 = 3u8;
+
+public data BoundarySelectionRow [copy] {
+    boundary_id: u32;
+    callee_machine_id: u32;
+}
+
+public data BoundarySelectionOutcome [copy] {
+    status: u8;
+    callee_machine_id: u32;
+}
+
+public data CallableDescriptorRow [copy] {
+    contract_id: u32;
+    machine_id: u32;
+    has_nonempty_body: bool;
+}
+
+public data ClosedRealizationRoster [copy] {
+    is_closed: bool;
+    realization_count: u64;
+}
+
+public data MutableRestorationPathDecision [copy] {
+    eligible: bool;
+    has_exact_path: bool;
+    has_fixed_array_prefix: bool;
+    prefix_length: u64;
+}
+
+machine scan_boundary_selection_loop(
+    selections: @[BoundarySelectionRow],
+    selection_index: u64,
+    target_boundary_id: u32,
+    found_first: bool,
+    selected_callee_id: u32
+) -> BoundarySelectionOutcome
+    requires selection_index <= selections.length
+    reaches none
+    terminates by selections.length - selection_index
+{
+    match selection_index < selections.length {
+        true -> {
+            let row: BoundarySelectionRow = selections[selection_index];
+            match row.boundary_id == target_boundary_id {
+                true -> {
+                    match found_first {
+                        true -> BoundarySelectionOutcome {
+                                status: BOUNDARY_SELECTION_AMBIGUOUS,
+                                callee_machine_id: 0u32
+                            },
+                        _ -> scan_boundary_selection_loop(selections, selection_index + 1u64, target_boundary_id, true, row.callee_machine_id)
+                    }
+                },
+                _ -> scan_boundary_selection_loop(selections, selection_index + 1u64, target_boundary_id, found_first, selected_callee_id)
+            }
+        },
+        _ -> {
+            match found_first {
+                true -> BoundarySelectionOutcome {
+                        status: BOUNDARY_SELECTION_UNIQUE,
+                        callee_machine_id: selected_callee_id
+                    },
+                _ -> BoundarySelectionOutcome { status: BOUNDARY_SELECTION_NONE, callee_machine_id: 0u32 }
+            }
+        }
+    }
+}
+
+// Resolve a boundary call against selected provider implementations
+// (1:1 port of `FlowAdapter::resolve_direct_call`).
+public machine resolve_boundary_call_selection(
+    selections: @[BoundarySelectionRow],
+    target_boundary_id: u32
+) -> BoundarySelectionOutcome
+    reaches none
+{
+    scan_boundary_selection_loop(selections, 0u64, target_boundary_id, false, 0u32)
+}
+
+machine realizations_contains_machine(
+    realizations: @[u32],
+    realization_count: u64,
+    realization_index: u64,
+    target_machine_id: u32
+) -> bool
+    requires realization_count <= realizations.length && realization_index <= realization_count
+    reaches none
+    terminates by realization_count - realization_index
+{
+    match realization_index < realization_count {
+        true -> {
+            match realizations[realization_index] == target_machine_id {
+                true -> true,
+                _ -> realizations_contains_machine(realizations, realization_count, realization_index + 1u64, target_machine_id)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine collect_realizations_loop(
+    descriptors: @[CallableDescriptorRow],
+    descriptor_index: u64,
+    target_contract_id: u32,
+    caller_machine_id: u32,
+    realizations: @mutable [u32],
+    realization_count: u64
+) -> ClosedRealizationRoster
+    requires descriptor_index <= descriptors.length && realization_count <= realizations.length
+    ensures result.realization_count <= realizations.length
+    reaches none
+    terminates by descriptors.length - descriptor_index
+{
+    match descriptor_index < descriptors.length {
+        true -> {
+            let descriptor: CallableDescriptorRow = descriptors[descriptor_index];
+            match descriptor.contract_id != target_contract_id {
+                true -> collect_realizations_loop(descriptors, descriptor_index + 1u64, target_contract_id, caller_machine_id, realizations, realization_count),
+                _ -> {
+                    match descriptor.machine_id == caller_machine_id || !descriptor.has_nonempty_body {
+                        true -> ClosedRealizationRoster { is_closed: false, realization_count: 0u64 },
+                        _ -> {
+                            let already_recorded: bool = realizations_contains_machine(realizations, realization_count, 0u64, descriptor.machine_id);
+                            match already_recorded {
+                                true ->
+                                    collect_realizations_loop(
+                                        descriptors,
+                                        descriptor_index + 1u64,
+                                        target_contract_id,
+                                        caller_machine_id,
+                                        realizations,
+                                        realization_count
+                                    ),
+                                _ -> {
+                                    match realization_count < realizations.length {
+                                        true -> {
+                                            realizations[realization_count] = descriptor.machine_id;
+                                            collect_realizations_loop(
+                                                descriptors,
+                                                descriptor_index + 1u64,
+                                                target_contract_id,
+                                                caller_machine_id,
+                                                realizations,
+                                                realization_count + 1u64
+                                            )
+                                        },
+                                        _ -> ClosedRealizationRoster { is_closed: false, realization_count: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ClosedRealizationRoster { is_closed: true, realization_count: realization_count }
+    }
+}
+
+// Collect the closed finite roster of realized callable descriptors for a
+// contract (1:1 port of `FlowAdapter::adapt_call_machine`).
+// Marks the roster open (`realization_count == 0`) if any matching descriptor is
+// self-recursive or lacks a body.
+public machine collect_closed_callable_realizations(
+    descriptors: @[CallableDescriptorRow],
+    target_contract_id: u32,
+    caller_machine_id: u32,
+    realizations: @mutable [u32]
+) -> ClosedRealizationRoster
+    ensures result.realization_count <= realizations.length
+    reaches none
+{
+    collect_realizations_loop(descriptors, 0u64, target_contract_id, caller_machine_id, realizations, 0u64)
+}
+
+machine scan_restoration_path_loop(
+    segments: @[u8],
+    segment_index: u64,
+    last_index: u64,
+    has_runtime_index: bool,
+    prefix_has_runtime_index: bool,
+    prefix_tip_is_fixed_array: bool
+) -> MutableRestorationPathDecision
+    requires segment_index <= segments.length
+    reaches none
+    terminates by segments.length - segment_index
+{
+    match segment_index < segments.length {
+        true -> {
+            let segment_kind: u8 = segments[segment_index];
+            match segment_kind == RESTORE_SEGMENT_FORBIDDEN {
+                true -> MutableRestorationPathDecision {
+                        eligible: false,
+                        has_exact_path: false,
+                        has_fixed_array_prefix: false,
+                        prefix_length: 0u64
+                    },
+                _ -> {
+                    let is_runtime: bool = segment_kind == RESTORE_SEGMENT_RUNTIME_INDEX;
+                    let next_has_runtime: bool = has_runtime_index || is_runtime;
+                    let next_prefix_has_runtime: bool = prefix_has_runtime_index || (is_runtime && segment_index < last_index);
+                    scan_restoration_path_loop(segments, segment_index + 1u64, last_index, next_has_runtime, next_prefix_has_runtime, prefix_tip_is_fixed_array)
+                }
+            }
+        },
+        _ -> {
+            let has_exact_path: bool = !has_runtime_index;
+            let last_is_index: bool = match segments.length > 0u64 && last_index < segments.length {
+                true -> segments[last_index] == RESTORE_SEGMENT_FIXED_INDEX || segments[last_index] == RESTORE_SEGMENT_RUNTIME_INDEX,
+                _ -> false
+            };
+            let has_fixed_array_prefix: bool = last_is_index && !prefix_has_runtime_index && prefix_tip_is_fixed_array;
+            let eligible: bool = has_exact_path || has_fixed_array_prefix;
+            MutableRestorationPathDecision {
+                eligible: eligible,
+                has_exact_path: has_exact_path,
+                has_fixed_array_prefix: has_fixed_array_prefix,
+                prefix_length: match has_fixed_array_prefix && segments.length > 0u64 {
+                    true -> segments.length - 1u64,
+                    _ -> 0u64
+                }
+            }
+        }
+    }
+}
+
+// Single-pass mutable call restoration path classification (1:1 port of
+// `FlowAdapter::record_mutable_call_restorations`).
+public machine classify_mutable_call_restoration_path(
+    actual_access: u8,
+    formal_access: u8,
+    formal_has_qualifications: bool,
+    segments: @[u8],
+    prefix_tip_is_fixed_array: bool
+) -> MutableRestorationPathDecision
+    reaches none
+{
+    match actual_access == |storage_writes|::ACCESS_MUTABLE_BORROW && formal_access == |storage_writes|::ACCESS_MUTABLE_BORROW && formal_has_qualifications {
+        true -> {
+            let last_index: u64 = match segments.length > 0u64 {
+                true -> segments.length - 1u64,
+                _ -> 0u64
+            };
+            scan_restoration_path_loop(segments, 0u64, last_index, false, false, prefix_tip_is_fixed_array)
+        },
+        _ -> MutableRestorationPathDecision {
+                eligible: false,
+                has_exact_path: false,
+                has_fixed_array_prefix: false,
+                prefix_length: 0u64
+            }
+    }
+}
+
+// Decide whether an argument in `mark_opaque_call_occupancy` skips overwriting
+// the caller's own descriptor slot (shared borrows, borrowed elements behind a
+// view, or borrowed view formals when tracking views).
+public machine opaque_call_skips_slot_overwrite(
+    actual_access: u8,
+    indexes_behind_view: bool,
+    slot_kind_tracks_views: bool,
+    root_is_borrowed_view: bool,
+    path_is_empty: bool,
+    formal_matches_borrowed_view: bool
+) -> bool
+    reaches none
+{
+    actual_access == |storage_writes|::ACCESS_SHARED_BORROW || (actual_access != |storage_writes|::ACCESS_OWNED && (indexes_behind_view || (slot_kind_tracks_views
+        && (root_is_borrowed_view || (path_is_empty && formal_matches_borrowed_view)))))
+}
