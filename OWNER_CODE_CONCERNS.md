@@ -83,11 +83,10 @@ framework or a list of unimplemented features.
 - Cost: The planner cannot schedule the registered tests, so their native and Psi results cannot be compared.
 - Reported: 2026-12-10, Codex, while validating backend register allocation and scheduling.
 
-### Register-environment ABI tests use stale form inventories
+### AArch64 mixed-sign dot products share narrower register constraints
 
 - Category: One idea, several implementations.
-- Where: [memory effects](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/memory_effects.rs#L744), [register calls](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/register_calls.rs#L28), and [return effects](source-rust/subsystems/compiler/psi-to-native/targets/register-environment/src/tests/abi_call_clobbers/return_effects.rs#L59).
-- Saw: The memory tests expect 37 SysV forms and omit `LoadFloat64Frame`. The call test expects only floating scalar calls after the integer prefix. The aggregate return test indexes a two-view integer list with a later return form.
-- Cost: Four contract tests fail before checking the new forms, obscuring changes to the target register and machine-effect catalogs.
-- Reported: 2026-12-10, Codex, while checking the x86-64 packed round-and-narrow change against Omega main `a2d9e04fee6`.
-
+- Where: [Selected constraint mapping](source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/src/effects/catalog/constraint_keys.rs#L509), [AArch64 constraint selection](source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/constraint_keys.rs#L358), and [encoded effects](source-rust/subsystems/compiler/psi-to-native/targets/target-aarch64/src/machine_effects/machine_effects.rs#L1362).
+- Saw: The memory and register mixed-sign dot-product forms share constraint keys with signed and unsigned forms. The mixed-sign memory effect clobbers `q0` through `q5`, but the selected rows stop at `q2` or `q4`. The register form similarly declares `q26` through `q31` against a narrower row.
+- Cost: The AArch64 machine-effect catalog fails validation with `InvalidEncodedEffects(PackedUsdotAddU8I8x16ToI32x4)`. Register-environment ABI tests that require a valid catalog cannot reach the individual contracts.
+- Reported: 2026-12-11, Codex, while updating the register-environment ABI tests.
