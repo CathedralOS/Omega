@@ -174,8 +174,9 @@ pub struct ProgramReferences {
     pub statements: crate::storage::HandleSet<StatementNode>,
     pub type_references: Vec<TypeReferenceHandle>,
     pub proof_facts: Vec<arena::Handle<ProofFact>>,
+    /// Sorted, deduplicated authored selection occurrences referenced by the collected items.
     pub authored_selection_occurrences:
-        HashSet<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
+        Vec<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
 }
 #[derive(Default)]
 pub(super) struct ReferenceCollector {
@@ -199,7 +200,7 @@ pub(super) struct ReferenceCollector {
     pub(super) mathematical_types:
         crate::storage::HandleSet<crate::source_state::mathematical::MathematicalType>,
     pub(super) authored_selection_occurrences:
-        HashSet<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
+        Vec<crate::source_state::AuthoredDeclarationSelectionOccurrenceId>,
 }
 
 impl ReferenceCollector {
@@ -295,7 +296,7 @@ impl TypedReferences for ReferenceCollector {
         &mut self,
         occurrence: crate::source_state::AuthoredDeclarationSelectionOccurrenceId,
     ) {
-        self.authored_selection_occurrences.insert(occurrence);
+        self.authored_selection_occurrences.push(occurrence);
     }
     fn declaration(&mut self, symbol: SymbolHandle) -> bool {
         if !self.selection.contains(symbol) {
@@ -782,6 +783,10 @@ pub(super) fn finish_references(mut roots: ReferenceCollector) -> ProgramReferen
     let mut proof_facts = roots.facts.into_iter().collect::<Vec<_>>();
     if proof_facts.len() > 1 {
         proof_facts.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+    }
+    if roots.authored_selection_occurrences.len() > 1 {
+        roots.authored_selection_occurrences.sort_unstable();
+        roots.authored_selection_occurrences.dedup();
     }
     roots.expressions.extend(roots.alias_argument_expressions);
     ProgramReferences {
