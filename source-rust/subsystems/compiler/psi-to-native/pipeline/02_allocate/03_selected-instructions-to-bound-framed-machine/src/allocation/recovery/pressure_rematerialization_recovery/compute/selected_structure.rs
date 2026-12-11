@@ -34,13 +34,27 @@ pub(crate) fn validate_dense(
         });
     }
     let count = instruction_count(function_index, function)?;
-    let mut ids = function
-        .blocks
-        .iter()
-        .flat_map(block_instruction_ids)
-        .collect::<Vec<_>>();
-    ids.sort_unstable();
-    if ids != (0..count).collect::<Vec<_>>() {
+    let expected = count as usize;
+    let mut seen = vec![0u64; expected.div_ceil(64)];
+    let mut total = 0usize;
+    for id in function.blocks.iter().flat_map(block_instruction_ids) {
+        if id >= count {
+            return Err(PressureRematerializationError::FunctionMismatch {
+                function: function_index,
+            });
+        }
+        let slot = id as usize;
+        let bit = 1u64 << (slot & 63);
+        let word = &mut seen[slot >> 6];
+        if (*word & bit) != 0 {
+            return Err(PressureRematerializationError::FunctionMismatch {
+                function: function_index,
+            });
+        }
+        *word |= bit;
+        total += 1;
+    }
+    if total != expected {
         return Err(PressureRematerializationError::FunctionMismatch {
             function: function_index,
         });

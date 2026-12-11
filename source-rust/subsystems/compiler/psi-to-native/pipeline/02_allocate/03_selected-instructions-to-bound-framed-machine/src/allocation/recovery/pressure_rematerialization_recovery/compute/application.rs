@@ -54,13 +54,22 @@ pub(crate) fn apply(
         ),
     };
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-    let block = function
+    let block_pos = if function
         .blocks
-        .iter_mut()
-        .find(|block| block.id == action.block)
-        .ok_or(PressureRematerializationError::DecisionMismatch {
-            function: function_index,
-        })?;
+        .get(action.block.0 as usize)
+        .is_some_and(|block| block.id == action.block)
+    {
+        action.block.0 as usize
+    } else {
+        function
+            .blocks
+            .iter()
+            .position(|block| block.id == action.block)
+            .ok_or(PressureRematerializationError::DecisionMismatch {
+                function: function_index,
+            })?
+    };
+    let block = &mut function.blocks[block_pos];
     for rewrite in &action.rewrites {
         rewrite_operand(
             function_index,
@@ -77,18 +86,8 @@ pub(crate) fn apply(
             .ok_or(PressureRematerializationError::DecisionMismatch {
                 function: function_index,
             })?;
-    if let Some(index) = block.instruction_index(first.instruction) {
-        let insertion_index =
-            u32::try_from(index).map_err(|_| PressureRematerializationError::WorkOverflow)?;
-        for settlement in &mut contracts.boundary_settlements {
-            if settlement.block == block.id && settlement.instruction_index >= insertion_index {
-                settlement.instruction_index = settlement
-                    .instruction_index
-                    .checked_add(1)
-                    .ok_or(PressureRematerializationError::WorkOverflow)?;
-            }
-        }
-        block.instructions.insert(index, new_instruction);
+    let (insert_at, append) = if let Some(index) = block.instruction_index(first.instruction) {
+        (index, false)
     } else {
         let terminator_id = selected_instructions::terminator_instruction(&block.terminator).id;
         if terminator_id != first.instruction {
@@ -96,17 +95,22 @@ pub(crate) fn apply(
                 function: function_index,
             });
         }
-        let insertion_index = u32::try_from(block.instructions.len())
-            .map_err(|_| PressureRematerializationError::WorkOverflow)?;
-        for settlement in &mut contracts.boundary_settlements {
-            if settlement.block == block.id && settlement.instruction_index >= insertion_index {
-                settlement.instruction_index = settlement
-                    .instruction_index
-                    .checked_add(1)
-                    .ok_or(PressureRematerializationError::WorkOverflow)?;
-            }
+        (block.instructions.len(), true)
+    };
+    let insertion_index =
+        u32::try_from(insert_at).map_err(|_| PressureRematerializationError::WorkOverflow)?;
+    for settlement in &mut contracts.boundary_settlements {
+        if settlement.block == block.id && settlement.instruction_index >= insertion_index {
+            settlement.instruction_index = settlement
+                .instruction_index
+                .checked_add(1)
+                .ok_or(PressureRematerializationError::WorkOverflow)?;
         }
+    }
+    if append {
         block.instructions.push(new_instruction);
+    } else {
+        block.instructions.insert(insert_at, new_instruction);
     }
     Ok(())
 }
@@ -118,16 +122,15 @@ fn rewrite_operand(
     result: VirtualRegisterId,
     rewrite: PressureRematerializationRewrite,
 ) -> Result<(), PressureRematerializationError> {
-    let instruction = block
-        .instructions
-        .iter_mut()
-        .find(|instruction| instruction.id == rewrite.instruction)
-        .or_else(|| {
-            let terminator =
-                selected_instructions::terminator_instruction_mut(&mut block.terminator);
-            (terminator.id == rewrite.instruction).then_some(terminator)
-        })
-        .ok_or(PressureRematerializationError::DecisionMismatch { function })?;
+    let instruction = if let Some(index) = block.instruction_index(rewrite.instruction) {
+        &mut block.instructions[index]
+    } else {
+        let terminator = selected_instructions::terminator_instruction_mut(&mut block.terminator);
+        if terminator.id != rewrite.instruction {
+            return Err(PressureRematerializationError::DecisionMismatch { function });
+        }
+        terminator
+    };
     let operand = instruction
         .operands
         .iter_mut()
