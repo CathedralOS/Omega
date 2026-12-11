@@ -135,6 +135,22 @@ impl RowStamp {
     }
 }
 
+struct ArgumentExtentScratch {
+    seen_rows: RowStamp,
+    spans: Vec<(usize, usize)>,
+    transfer_rows: Vec<(usize, usize, usize)>,
+}
+
+impl ArgumentExtentScratch {
+    fn new(row_count: usize) -> Self {
+        Self {
+            seen_rows: RowStamp::new(row_count),
+            spans: Vec::new(),
+            transfer_rows: Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 fn argument_extent(
     fragment: &machine_code::FunctionFragment,
@@ -142,14 +158,14 @@ fn argument_extent(
     call: &machine_code::FunctionFragmentInstructionSpan,
 ) -> Result<(usize, usize), Error> {
     let index = FragmentInstructionIndex::new(fragment);
-    let mut seen_rows = RowStamp::new(index.spans.len());
-    argument_extent_with_index(fragment, &index, &mut seen_rows, plan, call)
+    let mut scratch = ArgumentExtentScratch::new(index.spans.len());
+    argument_extent_with_index(fragment, &index, &mut scratch, plan, call)
 }
 
 fn argument_extent_with_index(
     fragment: &machine_code::FunctionFragment,
     index: &FragmentInstructionIndex<'_>,
-    seen_rows: &mut RowStamp,
+    scratch: &mut ArgumentExtentScratch,
     plan: &PhysicalArgumentSpan,
     call: &machine_code::FunctionFragmentInstructionSpan,
 ) -> Result<(usize, usize), Error> {
@@ -165,42 +181,51 @@ fn argument_extent_with_index(
     };
     let invalid =
         || Error::Mismatch("owned argument copy differs from physical memory obligations");
-    let mut spans = Vec::with_capacity(extent.len());
-    seen_rows.clear();
+    scratch.spans.clear();
+    scratch.spans.reserve(extent.len());
+    scratch.seen_rows.clear();
     for id in extent {
         let (row_index, span) = index.lookup(*id)?;
-        if !seen_rows.mark(row_index) {
+        if !scratch.seen_rows.mark(row_index) {
             return Err(invalid());
         }
-        spans.push((host(span.offset)?, span.bytes.len()));
+        scratch.spans.push((host(span.offset)?, span.bytes.len()));
     }
-    if !spans.is_sorted() {
-        spans.sort_unstable();
+    if !scratch.spans.is_sorted() {
+        scratch.spans.sort_unstable();
     }
-    let start = spans.first().ok_or_else(invalid)?.0;
+    let start = scratch.spans.first().ok_or_else(invalid)?.0;
     let mut end = start;
-    for (offset, size) in spans {
+    for &(offset, size) in &scratch.spans {
         if offset < end {
             return Err(invalid());
         }
         end = offset.checked_add(size).ok_or(Error::Overflow)?;
     }
     // Read/write transports independently delimit the publication interval.
-    let mut transfer_rows = Vec::with_capacity(transfers.len());
+    scratch.transfer_rows.clear();
+    scratch.transfer_rows.reserve(transfers.len());
     for id in transfers {
         let (row_index, span) = index.lookup(*id).map_err(|_| invalid())?;
         if span.bytes.is_empty() {
             return Err(invalid());
         }
-        transfer_rows.push((row_index, host(span.offset)?, span.bytes.len()));
+        scratch
+            .transfer_rows
+            .push((row_index, host(span.offset)?, span.bytes.len()));
     }
-    if !transfer_rows.is_sorted_by_key(|(row_index, _, _)| *row_index) {
-        transfer_rows.sort_unstable_by_key(|(row_index, _, _)| *row_index);
+    if !scratch
+        .transfer_rows
+        .is_sorted_by_key(|(row_index, _, _)| *row_index)
+    {
+        scratch
+            .transfer_rows
+            .sort_unstable_by_key(|(row_index, _, _)| *row_index);
     }
     let mut previous_row = None;
     let mut first = None;
     let mut transfer_end = 0;
-    for (row_index, offset, size) in transfer_rows {
+    for &(row_index, offset, size) in &scratch.transfer_rows {
         if previous_row == Some(row_index) {
             return Err(invalid());
         }
@@ -228,7 +253,7 @@ pub(super) fn place_calls(
         return Ok(Vec::new());
     }
     let index = FragmentInstructionIndex::new(fragment);
-    let mut seen_rows = RowStamp::new(index.spans.len());
+    let mut scratch = ArgumentExtentScratch::new(index.spans.len());
     let mut placed = Vec::with_capacity(plan.calls.len());
     for plan in &plan.calls {
         let site = match plan.owner {
@@ -270,7 +295,7 @@ pub(super) fn place_calls(
         let mut arguments = Vec::with_capacity(plan.arguments.len());
         for argument in &plan.arguments {
             let (code_offset, byte_count) =
-                argument_extent_with_index(fragment, &index, &mut seen_rows, &argument.span, call)?;
+                argument_extent_with_index(fragment, &index, &mut scratch, &argument.span, call)?;
             let end = code_offset.checked_add(byte_count).ok_or(Error::Overflow)?;
             let bytes = fragment
                 .bytes

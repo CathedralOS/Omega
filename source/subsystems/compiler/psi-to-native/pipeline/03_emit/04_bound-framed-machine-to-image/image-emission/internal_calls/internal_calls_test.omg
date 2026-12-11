@@ -1,0 +1,179 @@
+use internal_calls.omg as ic;
+
+public trait InternalCallsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_unique_lookup_and_copy_extents()
+    satisfies InternalCallsTests::run
+    crashes? Trap
+{
+    let entries: [|ic|::InstructionSpanEntry; 3] = [
+        |ic|::InstructionSpanEntry {
+            instruction_id: 10u64,
+            row_index: 0u64,
+            code_offset: 32u64,
+            byte_count: 4u64
+        },
+        |ic|::InstructionSpanEntry {
+            instruction_id: 20u64,
+            row_index: 1u64,
+            code_offset: 36u64,
+            byte_count: 4u64
+        },
+        |ic|::InstructionSpanEntry {
+            instruction_id: 30u64,
+            row_index: 2u64,
+            code_offset: 40u64,
+            byte_count: 8u64
+        }
+    ];
+    let hit: |ic|::LookupResult = |ic|::lookup_unique_instruction(@entries[..], 20u64);
+    assert_true(hit.status == |ic|::STATUS_OK && hit.row_index == 1u64 && hit.code_offset == 36u64);
+    let miss: |ic|::LookupResult = |ic|::lookup_unique_instruction(@entries[..], 25u64);
+    assert_true(miss.status == |ic|::ERR_MISSING_SPAN);
+
+    let dup_entries: [|ic|::InstructionSpanEntry; 2] = [
+        |ic|::InstructionSpanEntry {
+            instruction_id: 10u64,
+            row_index: 0u64,
+            code_offset: 32u64,
+            byte_count: 4u64
+        },
+        |ic|::InstructionSpanEntry {
+            instruction_id: 10u64,
+            row_index: 1u64,
+            code_offset: 36u64,
+            byte_count: 4u64
+        }
+    ];
+    let dup: |ic|::LookupResult = |ic|::lookup_unique_instruction(@dup_entries[..], 10u64);
+    assert_true(dup.status == |ic|::ERR_DUPLICATE_SPAN);
+
+    // Valid copy extent spanning [32..48) delimited by transfers at rows 0 and 2.
+    let extent_ids: [u64; 3] = [30u64, 10u64, 20u64];
+    let transfer_ids: [u64; 2] = [30u64, 10u64];
+    mutable ext_buf: [|ic|::ByteSpan; 3] = [
+        |ic|::ByteSpan { offset: 0u64, size: 0u64 },
+        |ic|::ByteSpan { offset: 0u64, size: 0u64 },
+        |ic|::ByteSpan { offset: 0u64, size: 0u64 }
+    ];
+    mutable tr_buf: [|ic|::TransferRow; 2] = [
+        |ic|::TransferRow { row_index: 0u64, offset: 0u64, size: 0u64 },
+        |ic|::TransferRow { row_index: 0u64, offset: 0u64, size: 0u64 }
+    ];
+    let ok_ext: |ic|::ExtentResult = |ic|::compute_copy_argument_extent(
+        @entries[..],
+        @extent_ids[..],
+        @transfer_ids[..],
+        @mutable ext_buf[..],
+        @mutable tr_buf[..]
+    );
+    assert_true(ok_ext.status == |ic|::STATUS_OK && ok_ext.start_offset == 32u64 && ok_ext.byte_count == 16u64);
+
+    // Duplicate extent instruction rejects.
+    let dup_ext_ids: [u64; 2] = [10u64, 10u64];
+    let bad_dup: |ic|::ExtentResult = |ic|::compute_copy_argument_extent(
+        @entries[..],
+        @dup_ext_ids[..],
+        @transfer_ids[..],
+        @mutable ext_buf[..],
+        @mutable tr_buf[..]
+    );
+    assert_true(bad_dup.status == |ic|::ERR_INVALID_COPY);
+
+    // Transfer ending early (at 40 instead of 48) rejects.
+    let short_transfers: [u64; 2] = [10u64, 20u64];
+    let bad_tr: |ic|::ExtentResult = |ic|::compute_copy_argument_extent(
+        @entries[..],
+        @extent_ids[..],
+        @short_transfers[..],
+        @mutable ext_buf[..],
+        @mutable tr_buf[..]
+    );
+    assert_true(bad_tr.status == |ic|::ERR_INVALID_COPY);
+}
+
+public machine test_streaming_data_relocations()
+    satisfies InternalCallsTests::run
+    crashes? Trap
+{
+    let expected: [|ic|::DataRelocationRow; 3] = [
+        |ic|::DataRelocationRow {
+            is_data_section: false,
+            origin_symbol: 1u64,
+            offset: 0u64,
+            byte_width: 4u64,
+            target_symbol: 2u64,
+            addend: 0u64,
+            kind: 1u64
+        },
+        |ic|::DataRelocationRow {
+            is_data_section: true,
+            origin_symbol: 10u64,
+            offset: 8u64,
+            byte_width: 8u64,
+            target_symbol: 20u64,
+            addend: 0u64,
+            kind: 2u64
+        },
+        |ic|::DataRelocationRow {
+            is_data_section: true,
+            origin_symbol: 10u64,
+            offset: 16u64,
+            byte_width: 8u64,
+            target_symbol: 21u64,
+            addend: 4u64,
+            kind: 2u64
+        }
+    ];
+    let actual_ok: [|ic|::DataRelocationRow; 3] = [
+        |ic|::DataRelocationRow {
+            is_data_section: true,
+            origin_symbol: 10u64,
+            offset: 8u64,
+            byte_width: 8u64,
+            target_symbol: 20u64,
+            addend: 0u64,
+            kind: 2u64
+        },
+        |ic|::DataRelocationRow {
+            is_data_section: false,
+            origin_symbol: 99u64,
+            offset: 99u64,
+            byte_width: 4u64,
+            target_symbol: 99u64,
+            addend: 0u64,
+            kind: 1u64
+        },
+        |ic|::DataRelocationRow {
+            is_data_section: true,
+            origin_symbol: 10u64,
+            offset: 16u64,
+            byte_width: 8u64,
+            target_symbol: 21u64,
+            addend: 4u64,
+            kind: 2u64
+        }
+    ];
+    assert_true(|ic|::validate_streaming_data_relocations(@expected[..], @actual_ok[..]));
+
+    // Extra trailing data relocation rejects.
+    let actual_extra: [|ic|::DataRelocationRow; 3] = [actual_ok[0], actual_ok[2], actual_ok[2]];
+    assert_true(!|ic|::validate_streaming_data_relocations(@expected[..], @actual_extra[..]));
+}
