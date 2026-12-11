@@ -1,0 +1,167 @@
+use rewrite_analysis.omg as rw;
+
+public trait CompilerDriverRewriteAnalysisTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_remap_span_and_overlap_refusal()
+    satisfies CompilerDriverRewriteAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    let edits: [|rw|::EditDelta; 2] = [
+        |rw|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
+        |rw|::EditDelta { old_start: 10u64, old_end: 12u64, new_len: 6u64 }
+    ];
+
+    // Span strictly between edit 0 (-2) and edit 1 (+4): shifts by -2
+    let r1: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 6u64, end: 9u64 }, edits[0u64..2u64]);
+    assert_true(r1.ok && r1.span.start == 4u64 && r1.span.end == 7u64);
+
+    // Span strictly after both edits: shifts by -2 + 4 = +2
+    let r2: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 15u64, end: 20u64 }, edits[0u64..2u64]);
+    assert_true(r2.ok && r2.span.start == 17u64 && r2.span.end == 22u64);
+
+    // Negative twin: overlapping edit refuses remapping
+    let r_bad: |rw|::RemapResult = |rw|::remap_span_with_edits(|rw|::ByteSpan { start: 4u64, end: 8u64 }, edits[0u64..2u64]);
+    assert_true(!r_bad.ok);
+}
+
+public machine test_call_marker_strip_and_stripped_effects()
+    satisfies CompilerDriverRewriteAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    // Negative twin: generic template without universal generic check form fails closed
+    let unchecked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
+        has_suspend: true,
+        has_block: true,
+        needs_suspend: false,
+        needs_block: false,
+        in_generic_template: true,
+        checked_in_generic_form: false
+    };
+    let d0: |rw|::CallMarkerStripDecision = |rw|::decide_call_marker_strip(unchecked_gen);
+    assert_true(!d0.emit);
+
+    // Checked generic form needing blocks but not suspends strips only suspends
+    let checked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
+        has_suspend: true,
+        has_block: true,
+        needs_suspend: false,
+        needs_block: true,
+        in_generic_template: true,
+        checked_in_generic_form: true
+    };
+    let d1: |rw|::CallMarkerStripDecision = |rw|::decide_call_marker_strip(checked_gen);
+    assert_true(d1.emit && d1.strip_suspend && (!d1.strip_block));
+
+    // FlatSymbolKeySet sorted insert, dedup, positive/negative lookup
+    mutable stripped: |rw|::FlatSymbolKeySet;
+    let k1: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 1u64 };
+    let k2: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 2u64, generation: 3u64 };
+    let k_miss: |rw|::SymbolKey = |rw|::SymbolKey { arena_index: 4u64, generation: 2u64 };
+    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k1));
+    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k2));
+    assert_true(|rw|::symbol_key_set_insert(@mutable stripped, k1));
+    assert_true(stripped.len == 2u64);
+    assert_true(stripped.items[0u64].arena_index == 2u64 && stripped.items[1u64].arena_index == 4u64);
+    assert_true(|rw|::symbol_key_set_contains(stripped, k1));
+    assert_true(|rw|::symbol_key_set_contains(stripped, k2));
+    assert_true(!|rw|::symbol_key_set_contains(stripped, k_miss));
+}
+
+public machine test_effect_fixpoint_chain_and_fail_closed()
+    satisfies CompilerDriverRewriteAnalysisTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|rw|::MachineEffectNode; 8];
+    // Node 0 -> Node 1 -> Node 2 (non-rewritable boundary suspending + crash bit 2 + service bit 4)
+    // Node 3 has an unresolved call edge (must fail closed to all effects)
+    // Node 4 is private pure and calls nothing (remains clean)
+    nodes[0u64] = |rw|::MachineEffectNode {
+        rewritable: true,
+        may_diverge: false,
+        may_suspend: false,
+        may_block: false,
+        all_crashes: false,
+        crash_mask: 1u64,
+        all_invokes: false,
+        service_mask: 0u64
+    };
+    nodes[1u64] = |rw|::MachineEffectNode {
+        rewritable: true,
+        may_diverge: false,
+        may_suspend: false,
+        may_block: false,
+        all_crashes: false,
+        crash_mask: 0u64,
+        all_invokes: false,
+        service_mask: 0u64
+    };
+    nodes[2u64] = |rw|::MachineEffectNode {
+        rewritable: false,
+        may_diverge: false,
+        may_suspend: true,
+        may_block: false,
+        all_crashes: false,
+        crash_mask: 2u64,
+        all_invokes: false,
+        service_mask: 4u64
+    };
+    nodes[3u64] = |rw|::MachineEffectNode {
+        rewritable: true,
+        may_diverge: false,
+        may_suspend: false,
+        may_block: false,
+        all_crashes: false,
+        crash_mask: 0u64,
+        all_invokes: false,
+        service_mask: 0u64
+    };
+    nodes[4u64] = |rw|::MachineEffectNode {
+        rewritable: true,
+        may_diverge: false,
+        may_suspend: false,
+        may_block: false,
+        all_crashes: false,
+        crash_mask: 0u64,
+        all_invokes: false,
+        service_mask: 0u64
+    };
+
+    let edges: [|rw|::CallEdge; 4] = [
+        |rw|::CallEdge { caller: 0u64, callee: 1u64, unresolved: false },
+        |rw|::CallEdge { caller: 1u64, callee: 2u64, unresolved: false },
+        |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false },
+        |rw|::CallEdge { caller: 3u64, callee: 99u64, unresolved: true }
+    ];
+    |rw|::run_effect_fixpoint(@mutable nodes, edges[0u64..4u64]);
+
+    // Node 0 inherits suspend, crash bit 2 (mask 3), service bit 4 transitively via Node 1 -> Node 2
+    assert_true((!nodes[0u64].may_diverge) && nodes[0u64].may_suspend && (!nodes[0u64].may_block));
+    assert_true((!nodes[0u64].all_crashes) && nodes[0u64].crash_mask == 3u64 && nodes[0u64].service_mask == 4u64);
+
+    // Node 3 failed closed across all effects on unresolved call
+    assert_true(nodes[3u64].may_diverge && nodes[3u64].may_suspend && nodes[3u64].may_block && nodes[3u64].all_crashes && nodes[3u64].all_invokes);
+
+    // Node 4 stayed completely pure
+    assert_true((!nodes[4u64].may_diverge) && (!nodes[4u64].may_suspend) && (!nodes[4u64].may_block) && nodes[4u64].crash_mask == 0u64 && nodes[4u64].service_mask == 0u64);
+}
