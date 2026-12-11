@@ -1,0 +1,222 @@
+use calling.omg as cl;
+use source_operators.omg as sop;
+
+public trait Stage05CallingAndOperatorsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_calling_parent_completion_and_instance_matching()
+    satisfies Stage05CallingAndOperatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let req: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 10u64, identity_hash: 100u64 }];
+    let exact: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 10u64, identity_hash: 100u64 }];
+    let wrong_owner: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 20u64, identity_hash: 100u64 }];
+    let wrong_ident: [|cl|::CompletedAppCoord; 1] = [|cl|::CompletedAppCoord { declaration_sym: 10u64, argument_owner: 10u64, identity_hash: 200u64 }];
+
+    assert_true(|cl|::require_complete_boundary_parent_contracts(@req[..], @exact[..]) == |cl|::CALL_OK);
+    assert_true(|cl|::require_complete_boundary_parent_contracts(@req[..], @wrong_owner[..]) == |cl|::CALL_FOREIGN);
+    assert_true(|cl|::require_complete_boundary_parent_contracts(@req[..], @wrong_ident[..]) == |cl|::CALL_FOREIGN);
+
+    // Nominated selects Product; non-nominated keeps self_purpose.
+    assert_true(|cl|::select_calling_purpose(true, |cl|::SCOPE_BUILD) == |cl|::SCOPE_PRODUCT);
+    assert_true(|cl|::select_calling_purpose(false, |cl|::SCOPE_BUILD) == |cl|::SCOPE_BUILD);
+
+    // Unique instance matching vs missing/ambiguous.
+    let ids_ok: [u64; 2] = [500u64, 600u64];
+    let m_ok: |cl|::InstanceMatchResult = |cl|::match_unique_calling_instance(@ids_ok[..], 600u64);
+    assert_true(m_ok.status == |cl|::CALL_OK && m_ok.index == 1u64);
+    assert_true(|cl|::match_unique_calling_instance(@ids_ok[..], 999u64).status == |cl|::CALL_FOREIGN);
+
+    let ids_dup: [u64; 2] = [600u64, 600u64];
+    assert_true(|cl|::match_unique_calling_instance(@ids_dup[..], 600u64).status == |cl|::CALL_FOREIGN);
+}
+
+public machine test_calling_instances_and_entry_nominations()
+    satisfies Stage05CallingAndOperatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable instances: [|cl|::CallingInstanceRow; 4];
+    let inst1: |cl|::CallingInstanceRow = |cl|::CallingInstanceRow {
+        declaration_hash: 10u64,
+        declaring_application_hash: 100u64,
+        policy_machine: 5u64,
+        signatures_hash: 77u64,
+        schema_hash: 88u64
+    };
+    let r1: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], 0u64, inst1);
+    assert_true(r1.status == |cl|::CALL_OK && r1.count == 1u64 && r1.inserted);
+
+    // Identical re-insert deduplicates; differing policy rejects as ForeignIdentity.
+    let r2: |cl|::RecordInstanceResult = |cl|::record_calling_instance(@mutable instances[..], r1.count, inst1);
+    assert_true(r2.status == |cl|::CALL_OK && r2.count == 1u64 && !r2.inserted);
+
+    let conflict: |cl|::CallingInstanceRow = |cl|::CallingInstanceRow {
+        declaration_hash: 10u64,
+        declaring_application_hash: 100u64,
+        policy_machine: 6u64,
+        signatures_hash: 77u64,
+        schema_hash: 88u64
+    };
+    assert_true(|cl|::record_calling_instance(@mutable instances[..], r2.count, conflict).status == |cl|::CALL_FOREIGN);
+
+    // Entry nomination admission: valid, duplicate target, and unadmitted schema.
+    let noms_ok: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 1u64, target_empty: false, declaration_hash: 10u64, application_hash: 100u64, digest_hash: 999u64, entry_machine: 3u64 }];
+    mutable seen: [u64; 4];
+    mutable entries: [|cl|::EntryContractRow; 4];
+    let e_ok: |cl|::EntryAdmitResult = |cl|::admit_entry_nominations(@noms_ok[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], 0u64);
+    assert_true(e_ok.status == |cl|::CALL_OK && e_ok.entry_count == 1u64);
+
+    let noms_dup: [|cl|::EntryNominationInput; 2] = [
+        |cl|::EntryNominationInput {
+            target_hash: 2u64,
+            target_empty: false,
+            declaration_hash: 10u64,
+            application_hash: 100u64,
+            digest_hash: 999u64,
+            entry_machine: 3u64
+        },
+        |cl|::EntryNominationInput {
+            target_hash: 2u64,
+            target_empty: false,
+            declaration_hash: 10u64,
+            application_hash: 100u64,
+            digest_hash: 999u64,
+            entry_machine: 3u64
+        }
+    ];
+    assert_true(|cl|::admit_entry_nominations(@noms_dup[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], e_ok.entry_count).status == |cl|::CALL_FOREIGN);
+
+    let noms_unadmitted: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 3u64, target_empty: false, declaration_hash: 99u64, application_hash: 100u64, digest_hash: 999u64, entry_machine: 3u64 }];
+    assert_true(|cl|::admit_entry_nominations(@noms_unadmitted[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], e_ok.entry_count).status == |cl|::CALL_FOREIGN);
+}
+
+public machine test_vacuous_or_collection_and_operand_agreement()
+    satisfies Stage05CallingAndOperatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Tree: 0 = leaf, 1 = Or(0, 0), 2 = Or(1, 0)
+    let nodes: [|sop|::DisjExprNode; 3] = [
+        |sop|::DisjExprNode {
+            is_or: false,
+            left_valid: false,
+            left: 0u64,
+            right_valid: false,
+            right: 0u64
+        },
+        |sop|::DisjExprNode {
+            is_or: true,
+            left_valid: true,
+            left: 0u64,
+            right_valid: true,
+            right: 0u64
+        },
+        |sop|::DisjExprNode {
+            is_or: true,
+            left_valid: true,
+            left: 1u64,
+            right_valid: true,
+            right: 0u64
+        }
+    ];
+    mutable work: [u64; 8];
+    mutable out_ors: [u64; 8];
+
+    // Non-Or root takes zero-stack fast path -> 0 nodes.
+    assert_true(|sop|::collect_vacuous_or_nodes(@nodes[..], 0u64, @mutable work[..], @mutable out_ors[..]) == 0u64);
+    // Nested Or collects both Or nodes (2 and 1).
+    let count: u64 = |sop|::collect_vacuous_or_nodes(@nodes[..], 2u64, @mutable work[..], @mutable out_ors[..]);
+    assert_true(count == 2u64 && out_ors[0u64] == 2u64 && out_ors[1u64] == 1u64);
+
+    // Structural operand agreement ladder.
+    let agree_ref: |sop|::OperandAgreementInput = |sop|::OperandAgreementInput {
+        ref_valid: true,
+        erased_equal: false,
+        referent_erased_equal: true,
+        byte_carrier_matches: false,
+        element_view_matches: false,
+        accessor_array_matches: false
+    };
+    assert_true(|sop|::check_structural_operand_agreement(agree_ref) == |sop|::OP_OK);
+
+    let disagree: |sop|::OperandAgreementInput = |sop|::OperandAgreementInput {
+        ref_valid: true,
+        erased_equal: false,
+        referent_erased_equal: false,
+        byte_carrier_matches: false,
+        element_view_matches: false,
+        accessor_array_matches: false
+    };
+    assert_true(|sop|::check_structural_operand_agreement(disagree) == |sop|::OP_FOREIGN);
+
+    // Qualified indexed operator without scoped meaning rejects as OP_REJECT.
+    let qual_rej: |sop|::CompleteOpDecision = |sop|::check_qualified_indexed_operator(true, false, true, 0u64, true, false);
+    assert_true(qual_rej.status == |sop|::OP_REJECT);
+    let qual_ok: |sop|::CompleteOpDecision = |sop|::check_qualified_indexed_operator(true, false, true, 0u64, true, true);
+    assert_true(qual_ok.status == |sop|::OP_OK && qual_ok.record_builtin);
+}
+
+public machine test_complete_operator_decision_fast_paths()
+    satisfies Stage05CallingAndOperatorsTests::run
+    crashes? Trap
+    terminates?
+{
+    let late_sel: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OPERATOR, target: |sop|::TGT_LATE_BOUND, core_int_valid: false }];
+    let builtin_sel: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OPERATOR, target: |sop|::TGT_BUILTIN, core_int_valid: false }];
+    let bad_core: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OPERATOR, target: |sop|::TGT_CORE_INT, core_int_valid: false }];
+    let empty_sel: [|sop|::AuthoredSelectionRow; 1] = [|sop|::AuthoredSelectionRow { kind: |sop|::SEL_KIND_OTHER, target: |sop|::TGT_BUILTIN, core_int_valid: false }];
+
+    // Suffixed or known_intrinsic skips policy fallback and records builtin directly.
+    let suff: |sop|::CompleteOpDecision = |sop|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, true, false, false, false, @late_sel[..]);
+    assert_true(suff.status == |sop|::OP_OK && suff.record_builtin && !suff.checked_policy_fallback);
+
+    // Bare spelled operator with neither core_int_policy_builtin nor builtin meaning stays pending.
+    let user_op: |sop|::CompleteOpDecision = |sop|::complete_operator_decision(
+        true,
+        |sop|::OP_NODE_BINARY_SPELLED,
+        true,
+        false,
+        false,
+        false,
+        false,
+        @late_sel[..]
+    );
+    assert_true(user_op.status == |sop|::OP_OK && !user_op.record_builtin && user_op.checked_policy_fallback);
+
+    // Already-builtin selection finishes without re-recording.
+    let done_op: |sop|::CompleteOpDecision = |sop|::complete_operator_decision(
+        true,
+        |sop|::OP_NODE_BINARY_SPELLED,
+        true,
+        false,
+        false,
+        false,
+        true,
+        @builtin_sel[..]
+    );
+    assert_true(done_op.status == |sop|::OP_OK && !done_op.record_builtin);
+
+    // Invalid core integer operand selection -> ForeignIdentity; missing operator selection on spelled op -> ForeignIdentity.
+    assert_true(|sop|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, false, false, false, true, @bad_core[..]).status == |sop|::OP_FOREIGN);
+    assert_true(|sop|::complete_operator_decision(true, |sop|::OP_NODE_BINARY_SPELLED, true, false, false, false, true, @empty_sel[..]).status == |sop|::OP_FOREIGN);
+}

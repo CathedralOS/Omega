@@ -1,0 +1,8 @@
+use calling_and_operators_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_calling_and_operators" };
+    _ = builder.tests.group::<|tests|::Stage05CallingAndOperatorsTests::run>();
+}

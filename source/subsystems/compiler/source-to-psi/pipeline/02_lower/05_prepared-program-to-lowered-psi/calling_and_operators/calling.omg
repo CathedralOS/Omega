@@ -1,0 +1,346 @@
+// Stage 05 Calling policy preparation, inherited boundary parent contract
+// verification, unique instance matching, and program entry contract admission
+// (ported 1:1 from `read/invocations/calling.rs`).
+
+public const CALL_OK: u64 = 0u64;
+public const CALL_FOREIGN: u64 = 1u64;
+public const CALL_UNSERVED: u64 = 2u64;
+
+public const SCOPE_PRODUCT: u64 = 0u64;
+public const SCOPE_BUILD: u64 = 1u64;
+
+public data CompletedAppCoord [copy] {
+    declaration_sym: u64;
+    argument_owner: u64;
+    identity_hash: u64;
+}
+
+public data CallingInstanceRow [copy] {
+    declaration_hash: u64;
+    declaring_application_hash: u64;
+    policy_machine: u64;
+    signatures_hash: u64;
+    schema_hash: u64;
+}
+
+public data EntryNominationInput [copy] {
+    target_hash: u64;
+    target_empty: bool;
+    declaration_hash: u64;
+    application_hash: u64;
+    digest_hash: u64;
+    entry_machine: u64;
+}
+
+public data EntryContractRow [copy] {
+    target_hash: u64;
+    declaration_hash: u64;
+    application_hash: u64;
+    digest_hash: u64;
+    entry_machine: u64;
+}
+
+public data InstanceMatchResult [copy] {
+    status: u64;
+    index: u64;
+}
+
+public data RecordInstanceResult [copy] {
+    status: u64;
+    count: u64;
+    inserted: bool;
+}
+
+public data EntryAdmitResult [copy] {
+    status: u64;
+    entry_count: u64;
+}
+
+public machine select_calling_purpose(
+    nominated: bool,
+    self_purpose: u64
+) -> u64 {
+    match nominated {
+        true -> SCOPE_PRODUCT,
+        false -> self_purpose
+    }
+}
+
+machine completed_contains_loop(
+    completed: @[CompletedAppCoord],
+    target: CompletedAppCoord,
+    idx: u64
+) -> bool
+    requires idx <= completed.length
+    terminates?
+{
+    match idx < completed.length {
+        false -> false,
+        true -> {
+            let row: CompletedAppCoord = completed[idx];
+            match row.declaration_sym == target.declaration_sym && row.argument_owner == target.argument_owner && row.identity_hash == target.identity_hash {
+                true -> true,
+                false -> completed_contains_loop(completed, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine require_parents_loop(
+    required: @[CompletedAppCoord],
+    completed: @[CompletedAppCoord],
+    idx: u64
+) -> u64
+    requires idx <= required.length
+    terminates?
+{
+    match idx < required.length {
+        false -> CALL_OK,
+        true ->
+            match completed_contains_loop(completed, required[idx], 0u64) {
+                false -> CALL_FOREIGN,
+                true -> require_parents_loop(required, completed, idx + 1u64)
+            }
+    }
+}
+
+public machine require_complete_boundary_parent_contracts(
+    required: @[CompletedAppCoord],
+    completed: @[CompletedAppCoord]
+) -> u64
+    terminates?
+{
+    require_parents_loop(required, completed, 0u64)
+}
+
+machine match_instance_loop(
+    instance_identities: @[u64],
+    owner_identity: u64,
+    idx: u64,
+    hits: u64,
+    first_idx: u64
+) -> InstanceMatchResult
+    requires idx <= instance_identities.length
+    requires hits <= idx
+    terminates?
+{
+    match idx < instance_identities.length {
+        false ->
+            match hits == 1u64 {
+                true -> InstanceMatchResult { status: CALL_OK, index: first_idx },
+                false -> InstanceMatchResult { status: CALL_FOREIGN, index: 0u64 }
+            },
+        true ->
+            match instance_identities[idx] == owner_identity {
+                true -> {
+                    let next_first: u64 = match hits == 0u64 {
+                        true -> idx,
+                        false -> first_idx
+                    };
+                    match_instance_loop(instance_identities, owner_identity, idx + 1u64, hits + 1u64, next_first)
+                },
+                false -> match_instance_loop(instance_identities, owner_identity, idx + 1u64, hits, first_idx)
+            }
+    }
+}
+
+public machine match_unique_calling_instance(
+    instance_identities: @[u64],
+    owner_identity: u64
+) -> InstanceMatchResult
+    terminates?
+{
+    match_instance_loop(instance_identities, owner_identity, 0u64, 0u64, 0u64)
+}
+
+machine find_calling_instance_loop(
+    rows: @[CallingInstanceRow],
+    count: u64,
+    declaration_hash: u64,
+    application_hash: u64,
+    idx: u64
+) -> u64
+    requires count <= rows.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            let r: CallingInstanceRow = rows[idx];
+            match r.declaration_hash == declaration_hash && r.declaring_application_hash == application_hash {
+                true -> idx,
+                false -> find_calling_instance_loop(rows, count, declaration_hash, application_hash, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine record_calling_instance(
+    rows: @mutable [CallingInstanceRow],
+    count: u64,
+    incoming: CallingInstanceRow
+) -> RecordInstanceResult
+    requires count <= rows.length
+    terminates?
+{
+    let pos: u64 = find_calling_instance_loop(@rows[..], count, incoming.declaration_hash, incoming.declaring_application_hash, 0u64);
+    match pos < count {
+        true -> {
+            let existing: CallingInstanceRow = rows[pos];
+            match existing.policy_machine != incoming.policy_machine || existing.signatures_hash != incoming.signatures_hash || existing.schema_hash != incoming.schema_hash {
+                true -> RecordInstanceResult { status: CALL_FOREIGN, count: count, inserted: false },
+                false -> RecordInstanceResult { status: CALL_OK, count: count, inserted: false }
+            }
+        },
+        false ->
+            match count < rows.length {
+                false -> RecordInstanceResult { status: CALL_FOREIGN, count: count, inserted: false },
+                true -> {
+                    rows[count] = incoming;
+                    RecordInstanceResult { status: CALL_OK, count: count + 1u64, inserted: true }
+                }
+            }
+    }
+}
+
+machine targets_contains_loop(
+    targets: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= targets.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match targets[idx] == needle {
+                true -> true,
+                false -> targets_contains_loop(targets, count, needle, idx + 1u64)
+            }
+    }
+}
+
+machine find_entry_target_loop(
+    entries: @[EntryContractRow],
+    count: u64,
+    target_hash: u64,
+    idx: u64
+) -> u64
+    requires count <= entries.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match entries[idx].target_hash == target_hash {
+                true -> idx,
+                false -> find_entry_target_loop(entries, count, target_hash, idx + 1u64)
+            }
+    }
+}
+
+machine admit_entries_loop(
+    nominations: @[EntryNominationInput],
+    idx: u64,
+    admitted_instances: @[CallingInstanceRow],
+    instance_count: u64,
+    seen_targets: @mutable [u64],
+    seen_count: u64,
+    entries: @mutable [EntryContractRow],
+    entry_count: u64
+) -> EntryAdmitResult
+    requires idx <= nominations.length
+    requires instance_count <= admitted_instances.length
+    requires seen_count <= seen_targets.length
+    requires entry_count <= entries.length
+    terminates?
+{
+    match idx < nominations.length {
+        false -> EntryAdmitResult { status: CALL_OK, entry_count: entry_count },
+        true -> {
+            let nom: EntryNominationInput = nominations[idx];
+            match nom.target_empty || targets_contains_loop(@seen_targets[..], seen_count, nom.target_hash, 0u64) {
+                true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                false ->
+                    match seen_count < seen_targets.length {
+                        false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                        true -> {
+                            seen_targets[seen_count] = nom.target_hash;
+                            let inst_pos: u64 = find_calling_instance_loop(admitted_instances, instance_count, nom.declaration_hash, nom.application_hash, 0u64);
+                            match inst_pos < instance_count {
+                                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                                true -> {
+                                    let known_pos: u64 = find_entry_target_loop(@entries[..], entry_count, nom.target_hash, 0u64);
+                                    match known_pos < entry_count {
+                                        true -> {
+                                            let known: EntryContractRow = entries[known_pos];
+                                            match known.declaration_hash != nom.declaration_hash || known.application_hash != nom.application_hash
+                                                    || known.digest_hash != nom.digest_hash || known.entry_machine != nom.entry_machine {
+                                                true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                                                false ->
+                                                    admit_entries_loop(
+                                                        nominations,
+                                                        idx + 1u64,
+                                                        admitted_instances,
+                                                        instance_count,
+                                                        seen_targets,
+                                                        seen_count + 1u64,
+                                                        entries,
+                                                        entry_count
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            match entry_count < entries.length {
+                                                false -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
+                                                true -> {
+                                                    entries[entry_count] = EntryContractRow {
+                                                        target_hash: nom.target_hash,
+                                                        declaration_hash: nom.declaration_hash,
+                                                        application_hash: nom.application_hash,
+                                                        digest_hash: nom.digest_hash,
+                                                        entry_machine: nom.entry_machine
+                                                    };
+                                                    admit_entries_loop(
+                                                        nominations,
+                                                        idx + 1u64,
+                                                        admitted_instances,
+                                                        instance_count,
+                                                        seen_targets,
+                                                        seen_count + 1u64,
+                                                        entries,
+                                                        entry_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine admit_entry_nominations(
+    nominations: @[EntryNominationInput],
+    admitted_instances: @[CallingInstanceRow],
+    instance_count: u64,
+    seen_targets: @mutable [u64],
+    entries: @mutable [EntryContractRow],
+    entry_count: u64
+) -> EntryAdmitResult
+    requires instance_count <= admitted_instances.length
+    requires entry_count <= entries.length
+    terminates?
+{
+    admit_entries_loop(nominations, 0u64, admitted_instances, instance_count, seen_targets, 0u64, entries, entry_count)
+}
