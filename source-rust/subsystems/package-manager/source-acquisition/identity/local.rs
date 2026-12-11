@@ -11,7 +11,7 @@ already-canonical path from source acquisition or a bounded review baseline by
 validating the lexical invariant without re-consulting the live filesystem.
 */
 
-use super::{IdentityError, SourceLineage, decode_hex, encode_hex, hash_field};
+use super::{IdentityError, SourceLineage, decode_hex_fixed, encode_hex, hash_field};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::path::{Component, Path, PathBuf};
 
@@ -48,8 +48,6 @@ impl SourceRelativePath {
         if value.is_empty()
             || value.starts_with('/')
             || value.ends_with('/')
-            || value.contains('\\')
-            || value.bytes().any(|byte| byte.is_ascii_control())
             || value.split('/').any(|component| {
                 component.is_empty()
                     || matches!(component, "." | "..")
@@ -138,14 +136,25 @@ impl ExternalLocalLineage {
         source_context: ExternalSourceContext,
     ) -> Result<Self, IdentityError> {
         let path = Path::new(&canonical_path);
-        let normalized = path.components().collect::<PathBuf>();
-        if canonical_path.as_bytes().contains(&0)
-            || !path.is_absolute()
-            || path
-                .components()
-                .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-            || normalized.as_os_str() != path.as_os_str()
-        {
+        if canonical_path.as_bytes().contains(&0) || !path.is_absolute() {
+            return Err(IdentityError::CanonicalPath {
+                path: path.to_path_buf(),
+                error: "recovered external source path was not absolute normalized UTF-8"
+                    .to_owned(),
+            });
+        }
+        let mut normalized = PathBuf::with_capacity(canonical_path.len());
+        for component in path.components() {
+            if matches!(component, Component::CurDir | Component::ParentDir) {
+                return Err(IdentityError::CanonicalPath {
+                    path: path.to_path_buf(),
+                    error: "recovered external source path was not absolute normalized UTF-8"
+                        .to_owned(),
+                });
+            }
+            normalized.push(component);
+        }
+        if normalized.as_os_str() != path.as_os_str() {
             return Err(IdentityError::CanonicalPath {
                 path: path.to_path_buf(),
                 error: "recovered external source path was not absolute normalized UTF-8"

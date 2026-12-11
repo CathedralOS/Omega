@@ -1,0 +1,258 @@
+use local_lineage_and_digests.omg as loc;
+
+public trait SourceAcquisitionLocalTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine path_from8(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    e: u8,
+    f: u8,
+    g: u8,
+    h: u8,
+    len: u64
+) -> |loc|::Path64 {
+    |loc|::Path64 {
+        bytes: [
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: len
+    }
+}
+
+public machine test_source_relative_path_single_pass_validation()
+    satisfies SourceAcquisitionLocalTests::run
+    crashes? Trap
+    terminates?
+{
+    // "pkg/core" (8 bytes) -> valid
+    let ok_p: |loc|::Path64 = path_from8(112u8, 107u8, 103u8, 47u8, 99u8, 111u8, 114u8, 101u8, 8u64);
+    assert_true(|loc|::parse_source_relative_path(ok_p) == |loc|::LOCAL_OK);
+
+    // "pkg\\bad" -> rejected (backslash not portable)
+    let bs_p: |loc|::Path64 = path_from8(112u8, 107u8, 103u8, 92u8, 98u8, 97u8, 100u8, 0u8, 7u64);
+    assert_true(|loc|::parse_source_relative_path(bs_p) == |loc|::ERR_INVALID_RELATIVE_PATH);
+
+    // "a/../b" -> rejected (parent dir)
+    let dotdot_p: |loc|::Path64 = path_from8(97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 0u8, 0u8, 6u64);
+    assert_true(|loc|::parse_source_relative_path(dotdot_p) == |loc|::ERR_INVALID_RELATIVE_PATH);
+
+    // "/abs/pkg" -> rejected (leading slash)
+    let abs_p: |loc|::Path64 = path_from8(47u8, 97u8, 98u8, 115u8, 47u8, 112u8, 107u8, 103u8, 8u64);
+    assert_true(|loc|::parse_source_relative_path(abs_p) == |loc|::ERR_INVALID_RELATIVE_PATH);
+
+    // "pkg/a\n" -> rejected (control byte)
+    let ctrl_p: |loc|::Path64 = path_from8(112u8, 107u8, 103u8, 47u8, 97u8, 10u8, 0u8, 0u8, 6u64);
+    assert_true(|loc|::parse_source_relative_path(ctrl_p) == |loc|::ERR_INVALID_RELATIVE_PATH);
+}
+
+public machine test_external_canonical_path_precheck_and_workspace_recursion()
+    satisfies SourceAcquisitionLocalTests::run
+    crashes? Trap
+    terminates?
+{
+    // Relative path "rel/pkg" fails pre-check with 0 norm_allocs!
+    let rel: |loc|::Path64 = path_from8(114u8, 101u8, 108u8, 47u8, 112u8, 107u8, 103u8, 0u8, 7u64);
+    let r_rel: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(rel);
+    assert_true(r_rel.err == |loc|::ERR_INVALID_CANONICAL_PATH);
+    assert_true(r_rel.norm_allocs == 0u64);
+
+    // NUL byte in "/ok\0bad" fails pre-check with 0 norm_allocs!
+    let nul: |loc|::Path64 = path_from8(47u8, 111u8, 107u8, 0u8, 98u8, 97u8, 100u8, 0u8, 7u64);
+    let r_nul: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(nul);
+    assert_true(r_nul.err == |loc|::ERR_INVALID_CANONICAL_PATH);
+    assert_true(r_nul.norm_allocs == 0u64);
+
+    // "/a/../b" fails in 1 component pass.
+    let trav: |loc|::Path64 = path_from8(47u8, 97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 0u8, 7u64);
+    let r_trav: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(trav);
+    assert_true(r_trav.err == |loc|::ERR_INVALID_CANONICAL_PATH);
+    assert_true(r_trav.component_passes == 1u64);
+
+    // "/opt/pkg" succeeds in 1 component pass.
+    let valid: |loc|::Path64 = path_from8(47u8, 111u8, 112u8, 116u8, 47u8, 112u8, 107u8, 103u8, 8u64);
+    let r_ok: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(valid);
+    assert_true(r_ok.err == |loc|::LOCAL_OK);
+    assert_true(r_ok.component_passes == 1u64);
+
+    assert_true(|loc|::external_local_recovery_owned_bytes(10u64) == 104u64);
+
+    let ws_bad: |loc|::WorkspaceIdentityResult = |loc|::workspace_identity_from_root(|loc|::FAMILY_WORKSPACE, 123u64);
+    assert_true(ws_bad.err == |loc|::ERR_RECURSIVE_WORKSPACE_LINEAGE);
+    let ws_ok: |loc|::WorkspaceIdentityResult = |loc|::workspace_identity_from_root(|loc|::FAMILY_GIT, 123u64);
+    assert_true(ws_ok.err == |loc|::LOCAL_OK);
+}
+
+public machine test_domain_digest_stack_hex_roundtrip()
+    satisfies SourceAcquisitionLocalTests::run
+    crashes? Trap
+    terminates?
+{
+    let mixed_hex: [u8; 64] = [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        65u8,
+        66u8,
+        67u8,
+        68u8,
+        69u8,
+        70u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        65u8,
+        66u8,
+        67u8,
+        68u8,
+        69u8,
+        70u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8
+    ];
+    let parsed: |loc|::Digest32Result = |loc|::parse_domain_digest_hex(@mixed_hex, 64u64);
+    assert_true(parsed.err == |loc|::LOCAL_OK);
+    assert_true(parsed.heap_allocs == 0u64);
+    assert_true(parsed.bytes[0u64] == 1u8);
+    assert_true(parsed.bytes[5u64] == 171u8);
+    assert_true(parsed.bytes[8u64] == 171u8);
+
+    // Lowercase canonical roundtrip!
+    let encoded: [u8; 64] = |loc|::encode_domain_digest_hex(@parsed.bytes);
+    assert_true(encoded[0u64] == 48u8);
+    assert_true(encoded[1u64] == 49u8);
+    assert_true(encoded[10u64] == 97u8);
+    assert_true(encoded[11u64] == 98u8);
+
+    // Wrong length rejected with 0 heap allocs.
+    let short_res: |loc|::Digest32Result = |loc|::parse_domain_digest_hex(@mixed_hex, 62u64);
+    assert_true(short_res.err == |loc|::ERR_INVALID_DIGEST);
+    assert_true(short_res.heap_allocs == 0u64);
+}
