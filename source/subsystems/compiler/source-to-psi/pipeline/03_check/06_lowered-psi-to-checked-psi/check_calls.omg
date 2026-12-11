@@ -2863,8 +2863,8 @@ machine finalize_call_ret_pure(
     requires dst < |psi|::MAX_VALS
     terminates?
 {
-    match ok && !is_contract_call && argc == 1 && first_a > 0 && first_a < 512 && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
-        true -> inherit_prior_pure_call(prog, ir, idx, callee_id, first_a, dst, ty, cs),
+    match ok && !is_contract_call && (argc == 0 || (argc == 1 && first_a > 0 && first_a < 512)) && callee_id > 0 && callee_id < |arena|::MAX_DECLS {
+        true -> inherit_prior_pure_call(prog, ir, idx, callee_id, first_a, argc, dst, ty, cs),
         _ -> {
         }
     };
@@ -2887,18 +2887,34 @@ machine inherit_prior_pure_call(
     idx: u64,
     callee_id: u64,
     first_a: u64,
+    argument_count: u64,
     dst: u64,
     ty: u16,
     cs: @mutable |cst|::CheckState
 )
-    requires callee_id < |arena|::MAX_DECLS, first_a < 512, dst < |psi|::MAX_VALS
+    requires callee_id < |arena|::MAX_DECLS, dst < |psi|::MAX_VALS
     terminates?
 {
     let pure_c: bool = prog.effects.decl_reaches[callee_id] == 0 && prog.effects.decl_crashes[callee_id] == 0 && prog.effects.decl_invokes[callee_id] == 0
         && prog.effects.decl_op_flags[callee_id] == 0;
-    let a0: u64 = ir.call_args[first_a];
-    transition pure_c && a0 > 0 && a0 < |psi|::MAX_VALS {
-        true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, a0, dst, ty, cs),
+    let ret_scalar: bool = |psi|::is_uint_width(ty) || |psi|::is_sint_width(ty) || |psi|::is_float_type(ty) || ty == |psi|::TY_BOOL;
+    transition {
+        pure_c && argument_count == 0 && ret_scalar -> {
+            let previous_value: u64 = find_prior_pure_call(ir, cs, idx, callee_id, 0);
+            match previous_value > 0 && previous_value < |psi|::MAX_VALS && previous_value != dst && ir.vals[previous_value].type_id == ty {
+                true -> apply_prev_pure_call(dst, previous_value, ty, cs),
+                _ -> {
+                }
+            }
+        },
+        pure_c && argument_count == 1 && first_a > 0 && first_a < 512 -> {
+            let a0: u64 = ir.call_args[first_a];
+            match a0 > 0 && a0 < |psi|::MAX_VALS {
+                true -> inherit_prior_pure_call_arg(prog, ir, idx, callee_id, a0, dst, ty, cs),
+                _ -> {
+                }
+            }
+        },
         _ -> {
         }
     }
@@ -3049,9 +3065,13 @@ machine match_pure_call_at(
 {
     let ins: |psi|::Inst = ir.insts[j];
     let contract: u64 = ir.inst_contract[j];
-    transition ins.op == |psi|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 1 && ins.arg1 > 0 && ins.arg1 < 512
-            && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
-        true ->
+    transition {
+        a0 == 0 && ins.op == |psi|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 0 && ins.dst > 0 && ins.dst < |psi|::MAX_VALS ->
+            match cs.val_known[ins.dst] == 1 {
+                true -> ins.dst,
+                _ -> 0
+            },
+        a0 > 0 && ins.op == |psi|::OP_CALL && ins.arg0 == callee_id && (contract == 0 || contract == callee_id) && ins.imm == 1 && ins.arg1 > 0 && ins.arg1 < 512 && ins.dst > 0 && ins.dst < |psi|::MAX_VALS ->
             match cs.val_known[ins.dst] == 1 {
                 true -> {
                     let pa0: u64 = ir.call_args[ins.arg1];

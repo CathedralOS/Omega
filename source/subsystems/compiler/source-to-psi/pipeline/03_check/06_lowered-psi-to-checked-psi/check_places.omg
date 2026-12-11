@@ -4929,7 +4929,8 @@ public machine check_deref_write_inst(
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let tbase: u16 = |psi|::strip_domains(prog, ins.type_id);
-        let is_agg: bool = |psi|::is_data_type(tbase) || |psi|::is_layout_storage_type(tbase) || tbase == |psi|::TY_ARRAY || |psi|::is_float_type(tbase);
+        let is_agg: bool = |psi|::is_data_type(tbase) || |psi|::is_layout_storage_type(tbase) || tbase == |psi|::TY_ARRAY || |psi|::is_float_type(tbase)
+            || |psi|::is_borrow_type(tbase) || tbase == |psi|::TY_SLICE;
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (|cint|::sm_le(|cint|::carrier_min_p(prog, ins.type_id), vlo) && |cint|::sm_le(
             vhi,
             |cint|::carrier_max_sm_p(prog, ins.type_id)

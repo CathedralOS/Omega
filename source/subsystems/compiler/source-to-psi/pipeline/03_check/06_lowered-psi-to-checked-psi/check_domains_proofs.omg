@@ -6556,10 +6556,100 @@ machine proves_float_bits_round_trip(
         terminates?
     {
         let def: u64 = |psi|::defining_inst(ir, to.arg0, before);
-        transition def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_FCVT && (ir.insts[def].imm >> 4) == |psi|::FCVT_FROM_BITS {
-            true -> same_bits(ir, cs, ir.insts[def], to.type_id, expected),
+        transition {
+            def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_FCVT && (ir.insts[def].imm >> 4) == |psi|::FCVT_FROM_BITS ->
+                same_bits(ir, cs, ir.insts[def], to.type_id, expected),
+            def > 0 && def < |psi|::MAX_INSTS -> recast_float_source(ir, cs, to.arg0, to.type_id, expected, before),
             _ -> false
         }
+    }
+    machine recast_float_source(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        float_value: u64,
+        carrier: u16,
+        expected: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let read_def: u64 = |psi|::defining_inst(ir, float_value, before);
+        let deref_def: u64 = match read_def > 0 && read_def < |psi|::MAX_INSTS && ir.insts[read_def].op == |psi|::OP_READ {
+            true -> find_place_store_value_def(ir, ir.insts[read_def].arg0, read_def),
+            _ -> read_def
+        };
+        transition deref_def > 0 && deref_def < |psi|::MAX_INSTS && ir.insts[deref_def].op == |psi|::OP_DEREF_READ {
+            true -> {
+                let float_ty: u16 = ir.insts[deref_def].type_id;
+                let width_ok: bool = (float_ty == |psi|::TY_F32 && carrier == |psi|::TY_U32) || (float_ty == |psi|::TY_F64 && carrier == |psi|::TY_U64);
+                let ptr_def: u64 = |psi|::defining_inst(ir, ir.insts[deref_def].arg0, deref_def);
+                let recast_def: u64 = match ptr_def > 0 && ptr_def < |psi|::MAX_INSTS && ir.insts[ptr_def].op == |psi|::OP_READ {
+                    true -> find_place_store_value_def(ir, ir.insts[ptr_def].arg0, ptr_def),
+                    _ -> ptr_def
+                };
+                match width_ok && recast_def > 0 && recast_def < |psi|::MAX_INSTS && ir.insts[recast_def].op == |psi|::OP_RECAST {
+                    true -> {
+                        let borrow_def: u64 = |psi|::defining_inst(ir, ir.insts[recast_def].arg0, recast_def);
+                        match borrow_def > 0 && borrow_def < |psi|::MAX_INSTS && ir.insts[borrow_def].op == |psi|::OP_BORROW {
+                            true -> same_place_bits(ir, cs, ir.insts[borrow_def].arg0, carrier, expected, before),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine find_place_store_value_def(
+        ir: @|psi|::TerminalMachine,
+        place_id: u64,
+        before: u64
+    ) -> u64
+        terminates?
+    {
+        scan_store(ir, place_id, before)
+        machine scan_store(
+            ir: @|psi|::TerminalMachine,
+            place_id: u64,
+            cursor: u64
+        ) -> u64
+            terminates?
+        {
+            transition cursor > 1 && cursor <= |psi|::MAX_INSTS {
+                true -> inspect_store(ir, place_id, cursor - 1),
+                _ -> 0
+            }
+        }
+        machine inspect_store(
+            ir: @|psi|::TerminalMachine,
+            place_id: u64,
+            index: u64
+        ) -> u64
+            requires index < |psi|::MAX_INSTS
+            terminates?
+        {
+            let instruction: |psi|::Inst = ir.insts[index];
+            transition {
+                instruction.op == |psi|::OP_STORE && instruction.dst == place_id -> |psi|::defining_inst(ir, instruction.arg0, index),
+                instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP || instruction.op == |psi|::OP_RETURN -> 0,
+                _ -> scan_store(ir, place_id, index)
+            }
+        }
+    }
+    machine same_place_bits(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        bits_place: u64,
+        carrier: u16,
+        expected: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let expected_def: u64 = |psi|::defining_inst(ir, expected, before);
+        bits_place > 0 && bits_place < |psi|::MAX_PLACES && ir.places[bits_place].type_id == carrier && cs.place_ver[bits_place] == 0 && expected_def > 0
+            && expected_def < |psi|::MAX_INSTS && ir.insts[expected_def].op == |psi|::OP_READ && ir.insts[expected_def].arg0 == bits_place
     }
     machine same_bits(
         ir: @|psi|::TerminalMachine,
