@@ -14,6 +14,17 @@ pub(super) const MAX_REQUESTS: usize = 4096;
 type Key = [u8; 32];
 pub(super) type Requests = Vec<(Key, String)>;
 
+fn upsert_request(rows: &mut Requests, key: Key, text: String) {
+    if rows.last().is_none_or(|(last_key, _)| *last_key < key) {
+        rows.push((key, text));
+        return;
+    }
+    match rows.binary_search_by_key(&key, |(existing, _)| *existing) {
+        Ok(position) => rows[position].1 = text,
+        Err(position) => rows.insert(position, (key, text)),
+    }
+}
+
 pub(super) fn merge_requests(rows: &mut Requests, incoming: Requests) {
     if incoming.is_empty() {
         return;
@@ -125,7 +136,12 @@ impl BuildPhaseGrants {
         site: &RestrictedBuildSite,
         requests: &[RestrictedBuildRequest],
     ) -> Result<Requests, PackageCommandError> {
-        let mut rows = std::collections::BTreeMap::new();
+        let mut rows = Requests::with_capacity(
+            requests
+                .len()
+                .saturating_mul(self.targets.len())
+                .min(MAX_REQUESTS),
+        );
         let mut bytes = 0usize;
         for request in requests {
             for &target in &self.targets {
@@ -136,13 +152,13 @@ impl BuildPhaseGrants {
                     .checked_add(text.len())
                     .filter(|&n| n <= super::state::LIMITS.maximum_bytes)
                     .ok_or_else(|| failure("Build review exceeds its byte limit"))?;
-                rows.insert(key, text);
+                upsert_request(&mut rows, key, text);
                 if rows.len() > MAX_REQUESTS {
                     return Err(failure("too many restricted Build requests"));
                 }
             }
         }
-        Ok(rows.into_iter().collect())
+        Ok(rows)
     }
 
     fn key(
@@ -277,4 +293,32 @@ pub(super) fn decisions(rows: &Requests, edited: &str) -> Result<Vec<Key>, Packa
         return Err(changed());
     }
     Ok(accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(tag: u8) -> Key {
+        [tag; 32]
+    }
+
+    #[test]
+    fn upsert_request_preserves_sorted_keys_and_last_wins_overwrite() {
+        let mut rows = Requests::new();
+        upsert_request(&mut rows, key(2), "two".to_owned());
+        upsert_request(&mut rows, key(5), "five".to_owned());
+        upsert_request(&mut rows, key(1), "one".to_owned());
+        upsert_request(&mut rows, key(3), "three".to_owned());
+        upsert_request(&mut rows, key(2), "two-updated".to_owned());
+        assert_eq!(
+            rows,
+            vec![
+                (key(1), "one".to_owned()),
+                (key(2), "two-updated".to_owned()),
+                (key(3), "three".to_owned()),
+                (key(5), "five".to_owned()),
+            ]
+        );
+    }
 }
