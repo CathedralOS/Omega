@@ -1,0 +1,555 @@
+// Flat sorted-array multi-variable polynomial normal form:
+// `Monomial`, O(n+m) two-pointer `multiply_monomials` and `poly_merge`,
+// sort-and-coalesce `poly_product`, `poly_subject_offset`, and `poly_constant_difference`.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
+// integer_rules/open_terms/open_terms.rs` 1:1.
+
+use modular_normal_form.omg as mnf;
+
+public const POLY_OK: u8 = 0u8;
+public const POLY_ERR_LIMIT: u8 = 1u8;
+
+public const MONO_MAX_FACTORS: u64 = 4u64;
+public const POLY_MAX_TERMS: u64 = 16u64;
+
+public data Factor [copy] {
+    var_id: u32;
+    exp: u32;
+}
+
+public data Monomial [copy] {
+    factors: [Factor; 4];
+    len: u64;
+}
+
+public data PolyTerm [copy] {
+    monomial: Monomial;
+    coeff: i64;
+}
+
+public data PolyNormalForm [copy] {
+    terms: [PolyTerm; 16];
+    len: u64;
+}
+
+public data MonomialResult [copy] {
+    status: u8;
+    monomial: Monomial;
+}
+
+public data PolyResult [copy] {
+    status: u8;
+    form: PolyNormalForm;
+}
+
+public data SubjectOffsetResult [copy] {
+    found: bool;
+    var_id: u32;
+    offset: i64;
+}
+
+public data ConstDiffResult [copy] {
+    is_constant: bool;
+    diff: i64;
+}
+
+public machine monomial_empty(
+) -> Monomial {
+    zero_value::<Monomial>()
+}
+
+public machine poly_empty(
+) -> PolyNormalForm {
+    zero_value::<PolyNormalForm>()
+}
+
+public machine poly_constant(
+    value: i64,
+    modulus: i64
+) -> PolyNormalForm {
+    let c: i64 = |mnf|::normalize_coeff_mod(value, modulus);
+    match c == 0i64 {
+        true -> poly_empty(),
+        false -> {
+            mutable out: PolyNormalForm = poly_empty();
+            out.terms[0u64] = PolyTerm { monomial: monomial_empty(), coeff: c };
+            out.len = 1u64;
+            out
+        }
+    }
+}
+
+public machine poly_atom(
+    var_id: u32,
+    modulus: i64
+) -> PolyNormalForm {
+    let c: i64 = |mnf|::normalize_coeff_mod(1i64, modulus);
+    match c == 0i64 {
+        true -> poly_empty(),
+        false -> {
+            mutable m: Monomial = monomial_empty();
+            m.factors[0u64] = Factor { var_id: var_id, exp: 1u32 };
+            m.len = 1u64;
+            mutable out: PolyNormalForm = poly_empty();
+            out.terms[0u64] = PolyTerm { monomial: m, coeff: c };
+            out.len = 1u64;
+            out
+        }
+    }
+}
+
+machine cmp_u32(
+    a: u32,
+    b: u32
+) -> i8 {
+    match a < b {
+        true -> -1i8,
+        false ->
+            match a > b {
+                true -> 1i8,
+                false -> 0i8
+            }
+    }
+}
+
+machine monomial_cmp_loop(
+    a: Monomial,
+    b: Monomial,
+    a_len: u64,
+    b_len: u64,
+    idx: u64
+) -> i8
+    requires a_len <= 4u64 && b_len <= 4u64 && idx <= a_len && idx <= b_len
+    terminates by a_len - idx
+{
+    match idx == a_len && idx == b_len {
+        true -> 0i8,
+        false ->
+            match idx == a_len {
+                true -> -1i8,
+                false ->
+                    match idx == b_len {
+                        true -> 1i8,
+                        false -> {
+                            let fa: Factor = a.factors[idx];
+                            let fb: Factor = b.factors[idx];
+                            let cv: i8 = cmp_u32(fa.var_id, fb.var_id);
+                            match cv != 0i8 {
+                                true -> cv,
+                                false -> {
+                                    let ce: i8 = cmp_u32(fa.exp, fb.exp);
+                                    match ce != 0i8 {
+                                        true -> ce,
+                                        false -> monomial_cmp_loop(a, b, a_len, b_len, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine monomial_cmp(
+    a: Monomial,
+    b: Monomial
+) -> i8 {
+    let al: u64 = match a.len <= 4u64 {
+        true -> a.len,
+        false -> 4u64
+    };
+    let bl: u64 = match b.len <= 4u64 {
+        true -> b.len,
+        false -> 4u64
+    };
+    monomial_cmp_loop(a, b, al, bl, 0u64)
+}
+
+machine multiply_monomials_loop(
+    left: Monomial,
+    right: Monomial,
+    l_len: u64,
+    r_len: u64,
+    li: u64,
+    ri: u64,
+    out: @mutable Monomial,
+    fuel: u64
+) -> u8
+    requires l_len <= 4u64 && r_len <= 4u64 && li <= l_len && ri <= r_len
+    terminates by fuel
+{
+    match fuel == 0u64 || (li == l_len && ri == r_len) {
+        true -> POLY_OK,
+        false ->
+            match out.len >= 4u64 {
+                true -> POLY_ERR_LIMIT,
+                false -> {
+                    let pos: u64 = out.len;
+                    match li == l_len {
+                        true -> {
+                            out.factors[pos] = right.factors[ri];
+                            out.len = pos + 1u64;
+                            multiply_monomials_loop(left, right, l_len, r_len, li, ri + 1u64, out, fuel - 1u64)
+                        },
+                        false ->
+                            match ri == r_len {
+                                true -> {
+                                    out.factors[pos] = left.factors[li];
+                                    out.len = pos + 1u64;
+                                    multiply_monomials_loop(left, right, l_len, r_len, li + 1u64, ri, out, fuel - 1u64)
+                                },
+                                false -> {
+                                    let lf: Factor = left.factors[li];
+                                    let rf: Factor = right.factors[ri];
+                                    match lf.var_id < rf.var_id {
+                                        true -> {
+                                            out.factors[pos] = lf;
+                                            out.len = pos + 1u64;
+                                            multiply_monomials_loop(left, right, l_len, r_len, li + 1u64, ri, out, fuel - 1u64)
+                                        },
+                                        false ->
+                                            match lf.var_id > rf.var_id {
+                                                true -> {
+                                                    out.factors[pos] = rf;
+                                                    out.len = pos + 1u64;
+                                                    multiply_monomials_loop(left, right, l_len, r_len, li, ri + 1u64, out, fuel - 1u64)
+                                                },
+                                                false ->
+                                                    match lf.exp > 1000000u32 || rf.exp > 1000000u32 {
+                                                        true -> POLY_ERR_LIMIT,
+                                                        false -> {
+                                                            out.factors[pos] = Factor { var_id: lf.var_id, exp: lf.exp + rf.exp };
+                                                            out.len = pos + 1u64;
+                                                            multiply_monomials_loop(left, right, l_len, r_len, li + 1u64, ri + 1u64, out, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `open_terms.rs::multiply_monomials` O(|left|+|right|) two-pointer merge 1:1.
+public machine multiply_monomials(
+    left: Monomial,
+    right: Monomial
+) -> MonomialResult {
+    let ll: u64 = match left.len <= 4u64 {
+        true -> left.len,
+        false -> 4u64
+    };
+    let rl: u64 = match right.len <= 4u64 {
+        true -> right.len,
+        false -> 4u64
+    };
+    mutable out: Monomial = monomial_empty();
+    let st: u8 = multiply_monomials_loop(left, right, ll, rl, 0u64, 0u64, @mutable out, 16u64);
+    MonomialResult { status: st, monomial: out }
+}
+
+machine safe_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    match a < -1073741824i64 || a > 1073741824i64 || b < -1073741824i64 || b > 1073741824i64 {
+        true -> 0i64,
+        false -> a + b
+    }
+}
+
+machine safe_neg_i64(
+    a: i64
+) -> i64 {
+    match a < -1073741824i64 || a > 1073741824i64 {
+        true -> 0i64,
+        false -> 0i64 - a
+    }
+}
+
+machine safe_mul_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    match a < -32768i64 || a > 32768i64 || b < -32768i64 || b > 32768i64 {
+        true -> 0i64,
+        false -> a * b
+    }
+}
+
+machine poly_merge_loop(
+    left: PolyNormalForm,
+    right: PolyNormalForm,
+    l_len: u64,
+    r_len: u64,
+    li: u64,
+    ri: u64,
+    negate: bool,
+    modulus: i64,
+    out: @mutable PolyNormalForm,
+    fuel: u64
+) -> u8
+    requires l_len <= 16u64 && r_len <= 16u64 && li <= l_len && ri <= r_len
+    terminates by fuel
+{
+    match fuel == 0u64 || (li == l_len && ri == r_len) {
+        true -> POLY_OK,
+        false ->
+            match li == l_len {
+                true -> {
+                    let rt: PolyTerm = right.terms[ri];
+                    let rc: i64 = match negate {
+                        true -> safe_neg_i64(rt.coeff),
+                        false -> rt.coeff
+                    };
+                    let mc: i64 = |mnf|::normalize_coeff_mod(rc, modulus);
+                    match mc == 0i64 {
+                        true -> poly_merge_loop(left, right, l_len, r_len, li, ri + 1u64, negate, modulus, out, fuel - 1u64),
+                        false ->
+                            match out.len >= 16u64 {
+                                true -> POLY_ERR_LIMIT,
+                                false -> {
+                                    let pos: u64 = out.len;
+                                    out.terms[pos] = PolyTerm { monomial: rt.monomial, coeff: mc };
+                                    out.len = pos + 1u64;
+                                    poly_merge_loop(left, right, l_len, r_len, li, ri + 1u64, negate, modulus, out, fuel - 1u64)
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match ri == r_len {
+                        true -> {
+                            let lt: PolyTerm = left.terms[li];
+                            match out.len >= 16u64 {
+                                true -> POLY_ERR_LIMIT,
+                                false -> {
+                                    let pos: u64 = out.len;
+                                    out.terms[pos] = lt;
+                                    out.len = pos + 1u64;
+                                    poly_merge_loop(left, right, l_len, r_len, li + 1u64, ri, negate, modulus, out, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            let lt: PolyTerm = left.terms[li];
+                            let rt: PolyTerm = right.terms[ri];
+                            let ord: i8 = monomial_cmp(lt.monomial, rt.monomial);
+                            match ord < 0i8 {
+                                true ->
+                                    match out.len >= 16u64 {
+                                        true -> POLY_ERR_LIMIT,
+                                        false -> {
+                                            let pos: u64 = out.len;
+                                            out.terms[pos] = lt;
+                                            out.len = pos + 1u64;
+                                            poly_merge_loop(left, right, l_len, r_len, li + 1u64, ri, negate, modulus, out, fuel - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match ord > 0i8 {
+                                        true -> {
+                                            let rc: i64 = match negate {
+                                                true -> safe_neg_i64(rt.coeff),
+                                                false -> rt.coeff
+                                            };
+                                            let mc: i64 = |mnf|::normalize_coeff_mod(rc, modulus);
+                                            match mc == 0i64 {
+                                                true -> poly_merge_loop(left, right, l_len, r_len, li, ri + 1u64, negate, modulus, out, fuel - 1u64),
+                                                false ->
+                                                    match out.len >= 16u64 {
+                                                        true -> POLY_ERR_LIMIT,
+                                                        false -> {
+                                                            let pos: u64 = out.len;
+                                                            out.terms[pos] = PolyTerm { monomial: rt.monomial, coeff: mc };
+                                                            out.len = pos + 1u64;
+                                                            poly_merge_loop(left, right, l_len, r_len, li, ri + 1u64, negate, modulus, out, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            let rc: i64 = match negate {
+                                                true -> safe_neg_i64(rt.coeff),
+                                                false -> rt.coeff
+                                            };
+                                            let mc: i64 = |mnf|::normalize_coeff_mod(safe_add_i64(lt.coeff, rc), modulus);
+                                            match mc == 0i64 {
+                                                true -> poly_merge_loop(left, right, l_len, r_len, li + 1u64, ri + 1u64, negate, modulus, out, fuel - 1u64),
+                                                false ->
+                                                    match out.len >= 16u64 {
+                                                        true -> POLY_ERR_LIMIT,
+                                                        false -> {
+                                                            let pos: u64 = out.len;
+                                                            out.terms[pos] = PolyTerm { monomial: lt.monomial, coeff: mc };
+                                                            out.len = pos + 1u64;
+                                                            poly_merge_loop(left, right, l_len, r_len, li + 1u64, ri + 1u64, negate, modulus, out, fuel - 1u64)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `open_terms.rs::Normalizer::merge` O(|left|+|right|) two-pointer merge 1:1.
+public machine poly_merge(
+    left: PolyNormalForm,
+    right: PolyNormalForm,
+    negate: bool,
+    modulus: i64
+) -> PolyResult {
+    let ll: u64 = match left.len <= 16u64 {
+        true -> left.len,
+        false -> 16u64
+    };
+    let rl: u64 = match right.len <= 16u64 {
+        true -> right.len,
+        false -> 16u64
+    };
+    mutable out: PolyNormalForm = poly_empty();
+    let st: u8 = poly_merge_loop(left, right, ll, rl, 0u64, 0u64, negate, modulus, @mutable out, 64u64);
+    PolyResult { status: st, form: out }
+}
+
+machine poly_product_inner(
+    left_term: PolyTerm,
+    right: PolyNormalForm,
+    r_len: u64,
+    ri: u64,
+    modulus: i64,
+    acc: PolyNormalForm
+) -> PolyResult
+    requires r_len <= 16u64 && ri <= r_len
+    terminates by r_len - ri
+{
+    match ri == r_len {
+        true -> PolyResult { status: POLY_OK, form: acc },
+        false -> {
+            let rt: PolyTerm = right.terms[ri];
+            let coeff: i64 = |mnf|::normalize_coeff_mod(safe_mul_i64(left_term.coeff, rt.coeff), modulus);
+            match coeff == 0i64 {
+                true -> poly_product_inner(left_term, right, r_len, ri + 1u64, modulus, acc),
+                false -> {
+                    let mr: MonomialResult = multiply_monomials(left_term.monomial, rt.monomial);
+                    match mr.status != POLY_OK {
+                        true -> PolyResult { status: POLY_ERR_LIMIT, form: acc },
+                        false -> {
+                            mutable single: PolyNormalForm = poly_empty();
+                            single.terms[0u64] = PolyTerm { monomial: mr.monomial, coeff: coeff };
+                            single.len = 1u64;
+                            let merged: PolyResult = poly_merge(acc, single, false, modulus);
+                            match merged.status != POLY_OK {
+                                true -> merged,
+                                false -> poly_product_inner(left_term, right, r_len, ri + 1u64, modulus, merged.form)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine poly_product_outer(
+    left: PolyNormalForm,
+    right: PolyNormalForm,
+    l_len: u64,
+    r_len: u64,
+    li: u64,
+    modulus: i64,
+    acc: PolyNormalForm
+) -> PolyResult
+    requires l_len <= 16u64 && r_len <= 16u64 && li <= l_len
+    terminates by l_len - li
+{
+    match li == l_len {
+        true -> PolyResult { status: POLY_OK, form: acc },
+        false -> {
+            let step: PolyResult = poly_product_inner(left.terms[li], right, r_len, 0u64, modulus, acc);
+            match step.status != POLY_OK {
+                true -> step,
+                false -> poly_product_outer(left, right, l_len, r_len, li + 1u64, modulus, step.form)
+            }
+        }
+    }
+}
+
+// Mirrors `open_terms.rs::Normalizer::product` 1:1.
+public machine poly_product(
+    left: PolyNormalForm,
+    right: PolyNormalForm,
+    modulus: i64
+) -> PolyResult {
+    let ll: u64 = match left.len <= 16u64 {
+        true -> left.len,
+        false -> 16u64
+    };
+    let rl: u64 = match right.len <= 16u64 {
+        true -> right.len,
+        false -> 16u64
+    };
+    poly_product_outer(left, right, ll, rl, 0u64, modulus, poly_empty())
+}
+
+// Mirrors `open_terms.rs::integer_subject_offset` 1:1.
+public machine poly_subject_offset(
+    form: PolyNormalForm
+) -> SubjectOffsetResult {
+    match form.len == 1u64 {
+        true -> {
+            let t0: PolyTerm = form.terms[0u64];
+            match t0.monomial.len == 1u64 && t0.coeff == 1i64 && t0.monomial.factors[0u64].exp == 1u32 {
+                true -> SubjectOffsetResult {
+                        found: true,
+                        var_id: t0.monomial.factors[0u64].var_id,
+                        offset: 0i64
+                    },
+                false -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+            }
+        },
+        false ->
+            match form.len == 2u64 {
+                true -> {
+                    let t0: PolyTerm = form.terms[0u64];
+                    let t1: PolyTerm = form.terms[1u64];
+                    match t0.monomial.len == 0u64 && t1.monomial.len == 1u64 && t1.coeff == 1i64 && t1.monomial.factors[0u64].exp == 1u32 {
+                        true -> SubjectOffsetResult {
+                                found: true,
+                                var_id: t1.monomial.factors[0u64].var_id,
+                                offset: t0.coeff
+                            },
+                        false -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+                    }
+                },
+                false -> SubjectOffsetResult { found: false, var_id: 0u32, offset: 0i64 }
+            }
+    }
+}
+
+// Mirrors `open_terms.rs::constant_difference` 1:1.
+public machine poly_constant_difference(
+    left: PolyNormalForm,
+    right: PolyNormalForm
+) -> ConstDiffResult {
+    let diff: PolyResult = poly_merge(left, right, true, 0i64);
+    match diff.status != POLY_OK {
+        true -> ConstDiffResult { is_constant: false, diff: 0i64 },
+        false ->
+            match diff.form.len == 0u64 {
+                true -> ConstDiffResult { is_constant: true, diff: 0i64 },
+                false ->
+                    match diff.form.len == 1u64 && diff.form.terms[0u64].monomial.len == 0u64 {
+                        true -> ConstDiffResult { is_constant: true, diff: diff.form.terms[0u64].coeff },
+                        false -> ConstDiffResult { is_constant: false, diff: 0i64 }
+                    }
+            }
+    }
+}
