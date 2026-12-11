@@ -1,0 +1,79 @@
+use call_marshaling_and_dispatch.omg as cmd;
+
+public trait CallMarshalingAndDispatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_argument_slots_and_register_ordering()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_OPERATION) == |cmd|::SLOT_STRUCTURAL_CALL_ARG);
+    assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_INVOKE_NO_NORMAL) == |cmd|::SLOT_INVOCATION_ARG);
+    assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_CLEANUP) == |cmd|::SLOT_NONE);
+
+    // ABI order [2, 0] collects arg2's regs first (v20, v21), then arg0's reg (v10).
+    let order: [u64; 2] = [2u64, 0u64];
+    let ops: [|cmd|::ArgRegPair; 3] = [
+        |cmd|::ArgRegPair { arg_index: 0u64, vreg: 10u64 },
+        |cmd|::ArgRegPair { arg_index: 2u64, vreg: 20u64 },
+        |cmd|::ArgRegPair { arg_index: 2u64, vreg: 21u64 }
+    ];
+    mutable out_regs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let res: |cmd|::OrderedOperandsResult = |cmd|::register_ordered_operands(@order[..], @ops[..], @mutable out_regs[..]);
+    assert_true(res.ok && res.count == 3u64);
+    assert_true(out_regs[0u64] == 20u64 && out_regs[1u64] == 21u64 && out_regs[2u64] == 10u64);
+
+    // Operand whose arg_index is not in ABI order is rejected.
+    let bad_ops: [|cmd|::ArgRegPair; 1] = [|cmd|::ArgRegPair { arg_index: 5u64, vreg: 99u64 }];
+    assert_true(!|cmd|::register_ordered_operands(@order[..], @bad_ops[..], @mutable out_regs[..]).ok);
+
+    // Borrowed byte-carrier transport: 16-byte align-8 allowed; 24-byte rejected.
+    assert_true(|cmd|::valid_borrowed_byte_carrier_transport(false, true, 16u64, 8u64, 16u64, 8u64));
+    assert_true(!|cmd|::valid_borrowed_byte_carrier_transport(false, true, 24u64, 8u64, 24u64, 8u64));
+    assert_true(!|cmd|::valid_borrowed_byte_carrier_transport(true, true, 16u64, 8u64, 16u64, 8u64));
+}
+
+public machine test_cleanup_scalar_and_unit_call_policies()
+    satisfies CallMarshalingAndDispatchTests::run
+    crashes? Trap
+{
+    assert_true(|cmd|::validate_cleanup_call(true, 1u64, true, true, false, false, false, false, true));
+    assert_true(!|cmd|::validate_cleanup_call(true, 1u64, true, true, false, false, true, false, true));
+    assert_true(!|cmd|::validate_cleanup_call(true, 2u64, true, true, false, false, false, false, true));
+
+    // Scalar call result transfer routing.
+    assert_true(|cmd|::plan_scalar_call_result_transfer(true, true, true, false, true, true, true) == |cmd|::RESULT_BRIDGE_VEC128);
+    assert_true(|cmd|::plan_scalar_call_result_transfer(true, false, true, true, true, true, true) == |cmd|::RESULT_COPY_FLOAT64);
+    assert_true(|cmd|::plan_scalar_call_result_transfer(false, false, false, false, false, true, true) == |cmd|::RESULT_INCOMING_FLOAT);
+    assert_true(|cmd|::plan_scalar_call_result_transfer(false, false, false, false, false, false, true) == |cmd|::RESULT_COPY_I64);
+    assert_true(|cmd|::plan_scalar_call_result_transfer(false, false, false, false, false, false, false) == |cmd|::RESULT_INTEGER_CARRIER);
+
+    // Unit vs aggregate call classification & fragment retention.
+    assert_true(|cmd|::classify_unit_or_aggregate_call(true, false) == |cmd|::CALL_KIND_AGGREGATE);
+    assert_true(|cmd|::classify_unit_or_aggregate_call(true, true) == |cmd|::CALL_KIND_UNIT);
+    assert_true(|cmd|::can_retain_direct_fragments(false, 2u64, 2u64, false, true, false, false, true, false, true));
+    assert_true(!|cmd|::can_retain_direct_fragments(false, 2u64, 2u64, true, true, false, false, true, false, true));
+    assert_true(!|cmd|::can_retain_direct_fragments(false, 2u64, 2u64, false, true, false, false, true, true, true));
+
+    // Callable dispatch inserted right before trailing 2 result registers: [a0, a1, r0, r1] -> [a0, a1, disp, r0, r1].
+    mutable ops: [u64; 5] = [10u64, 11u64, 20u64, 21u64, 0u64];
+    let new_len: u64 = |cmd|::insert_dispatch_before_results(@mutable ops[..], 4u64, 2u64, 99u64);
+    assert_true(new_len == 5u64);
+    assert_true(ops[0u64] == 10u64 && ops[1u64] == 11u64 && ops[2u64] == 99u64 && ops[3u64] == 20u64 && ops[4u64] == 21u64);
+}

@@ -68,6 +68,7 @@ pub(crate) fn emit(
             .result_placement
             .as_ref()
             .ok_or_else(|| SelectedInstructionError::custody())?;
+        result_registers.reserve(result_placement.locations.len());
         for location in &result_placement.locations {
             let ValueLocation::Register {
                 value_byte_offset,

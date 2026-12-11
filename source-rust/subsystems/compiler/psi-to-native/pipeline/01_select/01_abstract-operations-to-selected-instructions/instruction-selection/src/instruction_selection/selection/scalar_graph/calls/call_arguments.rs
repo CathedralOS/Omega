@@ -168,7 +168,7 @@ pub(crate) fn marshal(
 ) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
     call.validate_source(operation.invocation_ownership())
         .map_err(|_| invalid())?;
-    let mut operands = Vec::new();
+    let mut operands = Vec::with_capacity(call.arguments.len());
     for (argument_index, argument) in call.arguments.iter().enumerate() {
         let (value, placement) = match argument {
             LegalizedScalarArgument::Structural {
@@ -239,15 +239,15 @@ pub(crate) fn register_ordered_operands(
     {
         return Err(invalid());
     }
-    Ok(order
-        .iter()
-        .flat_map(|index| {
-            operands
-                .iter()
-                .filter(move |(argument, _)| argument == index)
-                .map(|(_, register)| *register)
-        })
-        .collect())
+    let mut ordered = Vec::with_capacity(operands.len());
+    for index in &order {
+        for &(argument, register) in operands {
+            if argument == *index {
+                ordered.push(register);
+            }
+        }
+    }
+    Ok(ordered)
 }
 
 pub(crate) fn scalar_argument(
@@ -469,10 +469,9 @@ pub(crate) fn structural_argument(
     }
     if target.destination.shape.class != calling_conventions::ValueClass::BorrowedReference
         && source.structural.as_ref().is_some_and(|signature| {
-            signature.structural_types.iter().any(|declaration| {
-                declaration.id == target.structural_type
-                    && declaration.shape.is_borrowed_byte_carrier()
-            })
+            signature
+                .structural_type(target.structural_type)
+                .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
         })
     {
         if !matches!(target.shape.byte_size, 8 | 16)
