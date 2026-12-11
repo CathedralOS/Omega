@@ -151,18 +151,24 @@ impl CallGraphOrder {
                 entries: Vec::new(),
             };
         }
-        let mut machine_to_index: Vec<(MachineId, usize)> = plan
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(idx, func)| (func.machine, idx))
-            .collect();
-        machine_to_index.sort_unstable_by_key(|&(machine, _)| machine);
+        let functions_sorted = plan.functions.iter().is_sorted_by_key(|func| func.machine);
+        let machine_to_index: Vec<(MachineId, usize)> = if functions_sorted {
+            Vec::new()
+        } else {
+            let mut pairs: Vec<(MachineId, usize)> = plan
+                .functions
+                .iter()
+                .enumerate()
+                .map(|(func_index, func)| (func.machine, func_index))
+                .collect();
+            pairs.sort_unstable_by_key(|&(machine, _)| machine);
+            pairs
+        };
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut has_any_call = vec![false; count];
         let mut has_self_loop = vec![false; count];
         let mut has_direct_internal_nontail_caller = vec![false; count];
-        for (u, func) in plan.functions.iter().enumerate() {
+        for (caller_index, func) in plan.functions.iter().enumerate() {
             for block in &func.blocks {
                 let term = terminator_instruction(&block.terminator);
                 for inst in block.instructions.iter().chain(std::iter::once(term)) {
@@ -171,29 +177,49 @@ impl CallGraphOrder {
                             inst.kind,
                             SelectedInstructionKind::NormalizedForeignCall { .. }
                         ) {
-                            has_any_call[u] = true;
+                            has_any_call[caller_index] = true;
                         }
                         continue;
                     };
-                    has_any_call[u] = true;
-                    if let Some(callee_machine) = target.machine()
-                        && let Ok(pos) =
-                            machine_to_index.binary_search_by_key(&callee_machine, |&(m, _)| m)
-                    {
-                        let v = machine_to_index[pos].1;
-                        if v == u {
-                            has_self_loop[u] = true;
+                    has_any_call[caller_index] = true;
+                    let callee_index = target.machine().and_then(|callee_machine| {
+                        if functions_sorted {
+                            let mut lo = 0usize;
+                            let mut hi = plan.functions.len();
+                            while lo < hi {
+                                let mid = lo + (hi - lo) / 2;
+                                match plan.functions[mid].machine.cmp(&callee_machine) {
+                                    std::cmp::Ordering::Equal => return Some(mid),
+                                    std::cmp::Ordering::Less => lo = mid + 1,
+                                    std::cmp::Ordering::Greater => hi = mid,
+                                }
+                            }
+                            None
                         } else {
-                            adj[u].push(v);
+                            machine_to_index
+                                .binary_search_by_key(&callee_machine, |&(machine, _)| machine)
+                                .ok()
+                                .map(|pos| machine_to_index[pos].1)
+                        }
+                    });
+                    if let Some(callee_index) = callee_index {
+                        if callee_index == caller_index {
+                            has_self_loop[caller_index] = true;
+                        } else {
+                            adj[caller_index].push(callee_index);
                             if !matches!(inst.kind, SelectedInstructionKind::TailCall { .. }) {
-                                has_direct_internal_nontail_caller[v] = true;
+                                has_direct_internal_nontail_caller[callee_index] = true;
                             }
                         }
                     }
                 }
             }
-            adj[u].sort_unstable();
-            adj[u].dedup();
+            if adj[caller_index].len() > 1 {
+                if !adj[caller_index].is_sorted() {
+                    adj[caller_index].sort_unstable();
+                }
+                adj[caller_index].dedup();
+            }
         }
 
         // Iterative Tarjan's SCC produces components in reverse topological order
@@ -204,6 +230,7 @@ impl CallGraphOrder {
         let mut on_stack = vec![false; count];
         let mut tarjan_stack = Vec::with_capacity(count);
         let mut call_stack: Vec<(usize, usize)> = Vec::new();
+        let mut cycle_scc: Vec<usize> = Vec::new();
         let mut entries = Vec::with_capacity(count);
 
         for start in 0..count {
@@ -217,37 +244,32 @@ impl CallGraphOrder {
             on_stack[start] = true;
             call_stack.push((start, 0));
 
-            while let Some((u, edge_pos)) = call_stack.last_mut() {
-                let u = *u;
-                if *edge_pos < adj[u].len() {
-                    let v = adj[u][*edge_pos];
+            while let Some((node, edge_pos)) = call_stack.last_mut() {
+                let node = *node;
+                if *edge_pos < adj[node].len() {
+                    let neighbor = adj[node][*edge_pos];
                     *edge_pos += 1;
-                    if indices[v] == u32::MAX {
-                        indices[v] = next_index;
-                        lowlink[v] = next_index;
+                    if indices[neighbor] == u32::MAX {
+                        indices[neighbor] = next_index;
+                        lowlink[neighbor] = next_index;
                         next_index += 1;
-                        tarjan_stack.push(v);
-                        on_stack[v] = true;
-                        call_stack.push((v, 0));
-                    } else if on_stack[v] {
-                        lowlink[u] = lowlink[u].min(indices[v]);
+                        tarjan_stack.push(neighbor);
+                        on_stack[neighbor] = true;
+                        call_stack.push((neighbor, 0));
+                    } else if on_stack[neighbor] {
+                        lowlink[node] = lowlink[node].min(indices[neighbor]);
                     }
                 } else {
                     call_stack.pop();
                     if let Some(&(parent, _)) = call_stack.last() {
-                        lowlink[parent] = lowlink[parent].min(lowlink[u]);
+                        lowlink[parent] = lowlink[parent].min(lowlink[node]);
                     }
-                    if lowlink[u] == indices[u] {
-                        let mut scc = Vec::new();
-                        while let Some(w) = tarjan_stack.pop() {
-                            on_stack[w] = false;
-                            scc.push(w);
-                            if w == u {
-                                break;
-                            }
-                        }
-                        if scc.len() == 1 {
-                            let node = scc[0];
+                    if lowlink[node] == indices[node] {
+                        let Some(first_member) = tarjan_stack.pop() else {
+                            continue;
+                        };
+                        on_stack[first_member] = false;
+                        if first_member == node {
                             let is_hw_entry = plan
                                 .contracts
                                 .function_abi(plan.functions[node].machine)
@@ -262,10 +284,19 @@ impl CallGraphOrder {
                                     && plan.functions[node].virtual_registers.len() <= 16,
                             });
                         } else {
-                            scc.sort_unstable();
-                            for node in scc {
+                            cycle_scc.clear();
+                            cycle_scc.push(first_member);
+                            while let Some(member) = tarjan_stack.pop() {
+                                on_stack[member] = false;
+                                cycle_scc.push(member);
+                                if member == node {
+                                    break;
+                                }
+                            }
+                            cycle_scc.sort_unstable();
+                            for &member in &cycle_scc {
                                 entries.push(CallGraphOrderEntry {
-                                    index: node,
+                                    index: member,
                                     ipra_eligible: false,
                                     preserve_arg_regs: false,
                                 });
@@ -732,20 +763,24 @@ pub(crate) fn refine_caller_legality<'a>(
     if narrowed_sites.is_empty() {
         return Cow::Borrowed(legality);
     }
-    narrowed_sites.sort_by_key(|&(site, _)| site);
-    // Keep the last entry if duplicate keys ever appeared (matching BTreeMap::insert).
-    let mut write = 0usize;
-    for read in 0..narrowed_sites.len() {
-        if write > 0 && narrowed_sites[write - 1].0 == narrowed_sites[read].0 {
-            narrowed_sites.swap(write - 1, read);
-        } else {
-            if write != read {
-                narrowed_sites.swap(write, read);
-            }
-            write += 1;
-        }
+    if !narrowed_sites.is_sorted_by_key(|&(site, _)| site) {
+        narrowed_sites.sort_by_key(|&(site, _)| site);
     }
-    narrowed_sites.truncate(write);
+    // Keep the last entry if duplicate keys ever appeared (matching BTreeMap::insert).
+    if !narrowed_sites.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        let mut write = 0usize;
+        for read in 0..narrowed_sites.len() {
+            if write > 0 && narrowed_sites[write - 1].0 == narrowed_sites[read].0 {
+                narrowed_sites.swap(write - 1, read);
+            } else {
+                if write != read {
+                    narrowed_sites.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        narrowed_sites.truncate(write);
+    }
 
     // 2. Check if any virtual register actually has a span at a narrowed call
     //    site before scanning architectural units across all sites.
@@ -763,30 +798,32 @@ pub(crate) fn refine_caller_legality<'a>(
 
     // 3. For each narrowed call site, precompute the exact set of active
     //    architectural units at `(block, point)` after dropping spurious call
-    //    clobbers.
-    let mut blocked_units_by_site: Vec<UnitBitSet> = Vec::with_capacity(narrowed_sites.len());
-    for &((block, point), ref effective_clobbers) in &narrowed_sites {
-        let mut blocked = UnitBitSet::default();
-        for arch_unit in &ranges.architectural_units {
-            let live_fragment = arch_unit
-                .fragments
-                .iter()
-                .any(|f| f.block == block && f.start <= point && point < f.end);
-            if live_fragment {
-                blocked.insert(arch_unit.unit);
-                continue;
-            }
-            let active_action = arch_unit.actions.iter().any(|action| {
-                action.block == block
-                    && action.point == point
-                    && (action.kind != ArchitecturalUnitActionKind::Clobber
-                        || effective_clobbers.contains(arch_unit.unit))
-            });
-            if active_action {
-                blocked.insert(arch_unit.unit);
+    //    clobbers. Iterate architectural units once and probe sorted
+    //    `narrowed_sites` via binary search instead of scanning all fragments
+    //    and actions per site.
+    let mut blocked_units_by_site = vec![UnitBitSet::default(); narrowed_sites.len()];
+    for arch_unit in &ranges.architectural_units {
+        for fragment in &arch_unit.fragments {
+            let start_site = narrowed_sites
+                .partition_point(|&(site, _)| site < (fragment.block, fragment.start));
+            for (site_index, &((site_block, site_point), _)) in
+                narrowed_sites[start_site..].iter().enumerate()
+            {
+                if site_block != fragment.block || site_point >= fragment.end {
+                    break;
+                }
+                blocked_units_by_site[start_site + site_index].insert(arch_unit.unit);
             }
         }
-        blocked_units_by_site.push(blocked);
+        for action in &arch_unit.actions {
+            if let Ok(site_index) = narrowed_sites
+                .binary_search_by_key(&(action.block, action.point), |&(site, _)| site)
+                && (action.kind != ArchitecturalUnitActionKind::Clobber
+                    || narrowed_sites[site_index].1.contains(arch_unit.unit))
+            {
+                blocked_units_by_site[site_index].insert(arch_unit.unit);
+            }
+        }
     }
 
     // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.

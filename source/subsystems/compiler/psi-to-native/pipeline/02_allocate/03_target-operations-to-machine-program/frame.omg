@@ -15,9 +15,7 @@ use pipeline/02_allocate/03_target-operations-to-machine-program/ipra.omg;
 machine fail_body(
     code: u8,
     hdr: |tp|::TargetProgramHeader
-) -> |tp|::MachineBodySummary
-    terminates?
-{
+) -> |tp|::MachineBodySummary {
     |tp|::MachineBodySummary {
         ok: false,
         err_code: code,
@@ -38,9 +36,7 @@ public machine allocate_machine_body(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @mutable |ra|::RegAllocPlan
-) -> |tp|::MachineBodySummary
-    terminates?
-{
+) -> |tp|::MachineBodySummary {
     transition !hdr.ok || !ir.ok || ir.place_count >= 128 || ir.val_count >= 1024 {
         true -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
         _ -> run_plan(hdr, prog, ir, plan)
@@ -53,7 +49,6 @@ public machine allocate_machine_body(
         plan: @mutable |ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
-        terminates?
     {
         let self_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
         |ra|::plan_regalloc(prog, ir, hdr.regalloc_arch, self_sret, plan);
@@ -70,7 +65,6 @@ public machine allocate_machine_body(
         plan: @|ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
-        terminates?
     {
         let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
@@ -105,9 +99,7 @@ public machine allocate_machine_body_with_ipra(
     ipra_tbl: @mutable |ra|::IpraClobberTable,
     record_callee: bool,
     plan: @mutable |ra|::RegAllocPlan
-) -> |tp|::MachineBodySummary
-    terminates?
-{
+) -> |tp|::MachineBodySummary {
     allocate_machine_body_with_ipra_opts(hdr, prog, ir, ipra_tbl, record_callee, false, plan)
 }
 
@@ -119,9 +111,7 @@ public machine allocate_machine_body_with_ipra_opts(
     record_callee: bool,
     preserve_arg_regs: bool,
     plan: @mutable |ra|::RegAllocPlan
-) -> |tp|::MachineBodySummary
-    terminates?
-{
+) -> |tp|::MachineBodySummary {
     transition !hdr.ok || !ir.ok || ir.place_count >= 128 || ir.val_count >= 1024 {
         true -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr),
         _ -> run_plan_ipra(hdr, prog, ir, ipra_tbl, record_callee, preserve_arg_regs, plan)
@@ -137,7 +127,6 @@ public machine allocate_machine_body_with_ipra_opts(
         plan: @mutable |ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
-        terminates?
     {
         let self_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
         |ra|::plan_regalloc_with_ipra_opts(prog, ir, hdr.regalloc_arch, self_sret, ipra_tbl, preserve_arg_regs, plan);
@@ -157,7 +146,6 @@ public machine allocate_machine_body_with_ipra_opts(
         plan: @|ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
-        terminates?
     {
         let _rec: bool = |ipra|::record_finalized_callee(prog, ir, plan, record_callee, ipra_tbl);
         let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;

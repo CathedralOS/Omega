@@ -14,8 +14,7 @@ use pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg;
 
 public trait AllocateIpraTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -39,33 +38,32 @@ machine require_true(
 machine find_order_pos(
     ord: @|ipra|::CallGraphOrder,
     node: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     walk(ord, node, 0)
     machine walk(
         ord: @|ipra|::CallGraphOrder,
         node: u16,
-        i: u64
+        order_index: u64
     ) -> u64
-        terminates?
+        requires order_index <= |ipra|::MAX_CG_NODES
+        terminates by 2 * (|ipra|::MAX_CG_NODES - order_index) + 1
     {
-        transition i < (ord.count as u64) && i < |ipra|::MAX_CG_NODES {
-            true -> step(ord, node, i),
+        transition order_index < (ord.count as u64) && order_index < |ipra|::MAX_CG_NODES {
+            true -> step(ord, node, order_index),
             _ -> 999
         }
     }
     machine step(
         ord: @|ipra|::CallGraphOrder,
         node: u16,
-        i: u64
+        order_index: u64
     ) -> u64
-        requires i < |ipra|::MAX_CG_NODES
-        terminates?
+        requires order_index < |ipra|::MAX_CG_NODES
+        terminates by 2 * (|ipra|::MAX_CG_NODES - order_index)
     {
-        transition ord.node_idx[i] == node {
-            true -> i,
-            _ -> walk(ord, node, i + 1)
+        transition ord.node_idx[order_index] == node {
+            true -> order_index,
+            _ -> walk(ord, node, order_index + 1)
         }
     }
 }
@@ -73,9 +71,7 @@ machine find_order_pos(
 machine find_order_elig(
     ord: @|ipra|::CallGraphOrder,
     node: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     let p: u64 = find_order_pos(ord, node);
     transition p < |ipra|::MAX_CG_NODES {
         true -> rd(ord, p),
@@ -86,7 +82,6 @@ machine find_order_elig(
         p: u64
     ) -> u8
         requires p < |ipra|::MAX_CG_NODES
-        terminates?
     {
         ord.ipra_eligible[p]
     }
@@ -95,9 +90,7 @@ machine find_order_elig(
 machine find_order_preserve(
     ord: @|ipra|::CallGraphOrder,
     node: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     let p: u64 = find_order_pos(ord, node);
     transition p < |ipra|::MAX_CG_NODES {
         true -> rd(ord, p),
@@ -108,7 +101,6 @@ machine find_order_preserve(
         p: u64
     ) -> u8
         requires p < |ipra|::MAX_CG_NODES
-        terminates?
     {
         ord.preserve_arg_regs[p]
     }
@@ -120,7 +112,6 @@ machine find_order_preserve(
 machine g1_tarjan_scc_bottom_up_order()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable cg: |ipra|::CallGraph;
     |ipra|::call_graph_init(@mutable cg, 7);
@@ -162,9 +153,7 @@ machine g1_tarjan_scc_bottom_up_order()
 machine build_leaf_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine
-)
-    terminates?
-{
+) {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     |psi|::set_machine_address_bytes(ir, 8);
@@ -228,9 +217,7 @@ machine build_caller_ir(
     ir: @mutable |psi|::TerminalMachine,
     call_op: u8,
     callee_decl: u64
-)
-    terminates?
-{
+) {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     |psi|::set_machine_address_bytes(ir, 8);
@@ -312,7 +299,6 @@ machine build_caller_ir(
 machine g2_ipra_clobber_narrowing_arm64_and_x64()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
     mutable ir_buf: |psi|::TerminalMachine;
@@ -410,7 +396,6 @@ machine g2_ipra_clobber_narrowing_arm64_and_x64()
 machine g3_ipra_negative_soundness_ffi_indirect_recursive()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
     mutable ir_buf: |psi|::TerminalMachine;
@@ -455,9 +440,7 @@ machine g3_ipra_negative_soundness_ffi_indirect_recursive()
 machine get_val_weight(
     plan: @|ra|::RegAllocPlan,
     vid: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition vid > 0 && vid < 1024 {
         true -> rd(plan, vid),
         _ -> 0u32
@@ -467,7 +450,6 @@ machine get_val_weight(
         vid: u64
     ) -> u32
         requires vid < 1024
-        terminates?
     {
         plan.val_loop_weight[vid]
     }
@@ -480,7 +462,6 @@ machine get_val_weight(
 machine g4_cold_call_loop_depth_discounting()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
     mutable ir_buf: |psi|::TerminalMachine;
@@ -573,9 +554,7 @@ machine g4_cold_call_loop_depth_discounting()
 machine build_private_callee_ir(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine
-)
-    terminates?
-{
+) {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     |psi|::set_machine_address_bytes(ir, 8);
@@ -646,9 +625,7 @@ machine build_arg_passthrough_caller_ir(
     ir: @mutable |psi|::TerminalMachine,
     call_op: u8,
     callee_decl: u64
-)
-    terminates?
-{
+) {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
     |psi|::set_machine_address_bytes(ir, 8);
@@ -717,7 +694,6 @@ machine build_arg_passthrough_caller_ir(
 machine g5_internal_arg_reg_preservation_arm64_and_x64()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
     mutable ir_buf: |psi|::TerminalMachine;
@@ -852,7 +828,6 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
 machine g6_true_cold_call_live_range_splitting()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
     mutable ir_buf: |psi|::TerminalMachine;
@@ -969,7 +944,6 @@ machine g6_true_cold_call_live_range_splitting()
 
 public machine run_all_allocate_ipra_tests()
     crashes? Trap
-    terminates?
 {
     g1_tarjan_scc_bottom_up_order();
     g2_ipra_clobber_narrowing_arm64_and_x64();
