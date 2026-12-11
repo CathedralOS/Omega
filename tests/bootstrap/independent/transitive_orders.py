@@ -8889,6 +8889,185 @@ machine main() -> u8 { pick(0u8) }
     )
 
 
+def signed_negation_mul_quotient_guarded_litset_and_record_field_exit_cases():
+    st_src = (ROOT / "source/foundation/source-text/source_text.omg").read_bytes()
+    st_driver = b"""use source_text.omg as st;
+public machine main() -> u8 {
+    mutable text: [u8; 7] = [104u8, 105u8, 10u8, 97u8, 195u8, 169u8, 98u8];
+    let pos1: |st|::SourcePosition = |st|::source_position_of(@text[0..7], 6u64);
+    let pos0: |st|::SourcePosition = |st|::source_position_of(@text[0..7], 0u64);
+    let eq_ok: bool = |st|::source_bytes_eq(
+        "xxabc", |st|::SourceByteRange { start: 2u64, end: 5u64 },
+        "abc!!", |st|::SourceByteRange { start: 0u64, end: 3u64 }
+    );
+    mutable sample: [u8; 3] = [97u8, 10u8, 1u8];
+    let dlen: u64 = |st|::display_literal_bytes_len(@sample[0..3]);
+    mutable buf: [u8; 16];
+    let dr: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@sample[0..3], @mutable buf[0..16]);
+    match pos1.line == 2u64 && pos1.column == 3u64 &&
+          pos0.line == 1u64 && pos0.column == 1u64 &&
+          eq_ok && dlen == 9u64 && dr.ok && dr.out_len == 9u64 &&
+          buf[0] == 34u8 && buf[1] == 97u8 && buf[2] == 92u8 && buf[3] == 110u8 &&
+          buf[4] == 92u8 && buf[5] == 120u8 && buf[6] == 48u8 && buf[7] == 49u8 && buf[8] == 34u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_signed_neg = b"""machine neg_i64(v: i64) -> u64 {
+    match v >= 0i64 {
+        true -> v as u64,
+        _ -> match v == -9223372036854775808i64 {
+            true -> 9223372036854775808u64,
+            _ -> (-v) as u64
+        }
+    }
+}
+machine neg_narrow(a: i8, b: i16, c: i32) -> i32 requires a >= -127i8 && b >= -32767i16 && c >= -2147483647i32 {
+    let na: i8 = -a;
+    let nb: i16 = -b;
+    let nc: i32 = -c;
+    match na == 127i8 && nb == 300i16 && nc == 1000i32 { true -> 42i32, _ -> 1i32 }
+}
+public machine main() -> u8 {
+    let x: u64 = neg_i64(-42i64);
+    let y: u64 = neg_i64(-9223372036854775808i64);
+    let z: i32 = neg_narrow(-127i8, -300i16, -1000i32);
+    match x == 42u64 && y == 9223372036854775808u64 && z == 42i32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_guarded_litset = b"""machine use_radix(r: u8) -> u8 requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8 { r }
+machine check_radix(r: u8) -> u8 {
+    let valid: bool = r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8;
+    match !valid {
+        true -> 0u8,
+        _ -> use_radix(r)
+    }
+}
+public machine main() -> u8 {
+    match check_radix(16u8) == 16u8 && check_radix(7u8) == 0u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_mul_quotient = b"""machine mul_checked(mag: u64, base: u64) -> u64 requires base >= 2u64 {
+    let max_mul: u64 = 18446744073709551615u64 / base;
+    match mag <= max_mul {
+        true -> mag * base,
+        _ -> 0u64
+    }
+}
+machine mul_u32(a: u32, b: u32) -> u32 requires b >= 1u32 {
+    match a <= 4294967295u32 / b {
+        true -> a * b,
+        _ -> 0u32
+    }
+}
+public machine main() -> u8 {
+    match mul_checked(6u64, 7u64) == 42u64 && mul_u32(6u32, 7u32) == 42u32 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
+    def neg_case(name, code, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (2, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "signed-neg-unguarded-i64-refused",
+            b"machine bad(v: i64) -> i64 { -v }\npublic machine main() -> u8 { let r: i64 = bad(1i64); match r == 0i64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"-v",
+        ),
+        neg_case(
+            "signed-neg-unguarded-i8-refused",
+            b"machine bad(v: i8) -> i8 { -v }\npublic machine main() -> u8 { let r: i8 = bad(1i8); match r == 0i8 { true -> 1u8, _ -> 42u8 } }\n",
+            b"-v",
+        ),
+        neg_case(
+            "signed-neg-cast-positive-refused",
+            b"machine bad(v: i64) -> u64 requires v > 0i64 { (-v) as u64 }\npublic machine main() -> u8 { let r: u64 = bad(1i64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"(-v) as u64",
+        ),
+        neg_case(
+            "signed-neg-mutated-i64-refused",
+            b"machine bad(x: i64) -> i64 {\n    mutable v: i64 = x;\n    transition v != -9223372036854775808i64 {\n        true -> { v = -9223372036854775808i64; -v },\n        _ -> 0i64\n    }\n}\npublic machine main() -> u8 { let r: i64 = bad(1i64); match r == 0i64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"-v",
+        ),
+        neg_case(
+            "guarded-litset-wrong-member-refused",
+            b"machine use_radix(r: u8) -> u8 requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8 { r }\nmachine check_radix(r: u8) -> u8 {\n    let valid: bool = r == 2u8 || r == 12u8 || r == 16u8;\n    match !valid {\n        true -> 0u8,\n        _ -> use_radix(r)\n    }\n}\npublic machine main() -> u8 { check_radix(12u8) }\n",
+            b"use_radix(r)",
+        ),
+        neg_case(
+            "guarded-litset-inequality-refused",
+            b"machine use_radix(r: u8) -> u8 requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8 { r }\nmachine check_radix(r: u8) -> u8 {\n    match r <= 16u8 {\n        true -> use_radix(r),\n        _ -> 0u8\n    }\n}\npublic machine main() -> u8 { check_radix(5u8) }\n",
+            b"use_radix(r)",
+        ),
+        neg_case(
+            "mul-quotient-fallback-arm-refused",
+            b"machine bad(mag: u64, base: u64) -> u64 requires base >= 2u64 {\n    let max_mul: u64 = 18446744073709551615u64 / base;\n    match mag <= max_mul {\n        true -> 0u64,\n        _ -> mag * base\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(1u64, 2u64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"* base",
+        ),
+        neg_case(
+            "mul-quotient-wrong-divisor-refused",
+            b"machine bad(mag: u64, base: u64, other: u64) -> u64 requires base >= 2u64 && other >= 2u64 {\n    match mag <= 18446744073709551615u64 / other {\n        true -> mag * base,\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(1u64, 10u64, 2u64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"* base",
+        ),
+        neg_case(
+            "mul-quotient-mutated-base-refused",
+            b"machine bad(mag: u64, b0: u64) -> u64 requires b0 >= 2u64 {\n    mutable base: u64 = b0;\n    transition base >= 2u64 {\n        true -> {\n            let max_mul: u64 = 18446744073709551615u64 / base;\n            base = 100u64;\n            match mag <= max_mul {\n                true -> mag * base,\n                _ -> 0u64\n            }\n        },\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { let r: u64 = bad(1u64, 2u64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"* base",
+        ),
+        neg_case(
+            "record-field-exit-bad-arm-refused",
+            b"data Pair [copy] { a: u64; b: u64; }\nmachine bad(limit: u64, flag: bool) -> Pair\n    requires limit < 100u64\n    ensures result.a <= limit\n{\n    match flag {\n        true -> Pair { a: limit, b: 0u64 },\n        _ -> Pair { a: limit + 1u64, b: 0u64 }\n    }\n}\npublic machine main() -> u8 { let p: Pair = bad(5u64, true); match p.a == 5u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"ensures result.a <= limit",
+        ),
+        neg_case(
+            "record-field-exit-strict-from-weak-refused",
+            b"data Res [copy] { out_len: u64; }\nmachine weak(buf: @mutable [u8], off: u64) -> Res\n    requires off <= buf.length\n    ensures result.out_len <= buf.length\n{ Res { out_len: off } }\nmachine bad(buf: @mutable [u8], off: u64) -> Res\n    requires off <= buf.length\n    ensures result.out_len < buf.length\n{ weak(buf, off) }\npublic machine main() -> u8 { mutable b: [u8; 4]; let r: Res = bad(@mutable b[0..4], 0u64); match r.out_len == 0u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"ensures result.out_len < buf.length",
+        ),
+        neg_case(
+            "record-field-exit-wrong-slice-refused",
+            b"data Res [copy] { out_len: u64; }\nmachine helper(buf: @mutable [u8], off: u64) -> Res\n    requires off <= buf.length\n    ensures result.out_len <= buf.length\n{ Res { out_len: off } }\nmachine bad(a: @mutable [u8], b: @mutable [u8], off: u64) -> Res\n    requires off <= b.length\n    ensures result.out_len <= a.length\n{ helper(b, off) }\npublic machine main() -> u8 { mutable x: [u8; 2]; mutable y: [u8; 8]; let r: Res = bad(@mutable x[0..2], @mutable y[0..8], 0u64); match r.out_len == 0u64 { true -> 42u8, _ -> 1u8 } }\n",
+            b"ensures result.out_len <= a.length",
+        ),
+        neg_case(
+            "record-field-exit-mutated-local-refused",
+            b"data Pair [copy] { a: u64; }\nmachine make(limit: u64) -> Pair ensures result.a <= limit { Pair { a: limit } }\nmachine need(x: u64, limit: u64) -> u64 requires x <= limit { x }\npublic machine main() -> u8 {\n    let lim: u64 = 10u64;\n    mutable p: Pair = make(lim);\n    p.a = 999u64;\n    let r: u64 = need(p.a, lim);\n    match r == 0u64 { true -> 1u8, _ -> 42u8 }\n}\n",
+            b"need(p.a",
+        ),
+        neg_case(
+            "diff-headroom-oob-index-refused",
+            b"machine bad(buf: @mutable [u8], off: u64) -> u8 requires off <= buf.length {\n    transition buf.length >= 4u64 && off <= buf.length - 4u64 {\n        true -> { buf[off + 4u64] = 1u8; 1u8 },\n        _ -> 0u8\n    }\n}\npublic machine main() -> u8 { mutable b: [u8; 8]; bad(@mutable b[0..8], 0u64) }\n",
+            b"buf[off + 4u64]",
+        ),
+        neg_case(
+            "diff-headroom-overflow-add-refused",
+            b"machine bad(buf: @mutable [u8], off: u64) -> u64 requires off <= buf.length {\n    transition buf.length >= 4u64 && off <= buf.length - 4u64 {\n        true -> off + 5u64,\n        _ -> 0u64\n    }\n}\npublic machine main() -> u8 { mutable b: [u8; 8]; let r: u64 = bad(@mutable b[0..8], 0u64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }\n",
+            b"+ 5u64",
+        ),
+        neg_case(
+            "diff-headroom-zero-subtrahend-refused",
+            b"machine bad(buf: @mutable [u8], off: u64) -> u8 requires off <= buf.length {\n    transition off <= buf.length - 0u64 {\n        true -> buf[off],\n        _ -> 0u8\n    }\n}\npublic machine main() -> u8 { mutable b: [u8; 8]; bad(@mutable b[0..8], 0u64) }\n",
+            b"buf[off]",
+        ),
+    ]
+
+    return (
+        [
+            ("unmodified-source-text-live",
+             encode([("app", 1)], [], [(0, st_driver), (0, st_src)], 0, b"main", paths=["main.omg", "source_text.omg"])[0], 42),
+            ("signed-unary-negation-live",
+             encode([("app", 1)], [], [(0, pos_signed_neg)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("guarded-literal-set-live",
+             encode([("app", 1)], [], [(0, pos_guarded_litset)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("mul-quotient-guard-live",
+             encode([("app", 1)], [], [(0, pos_mul_quotient)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9072,5 +9251,8 @@ if __name__ == "__main__":
     gp_pr60_pos, gp_pr60_neg = guarded_place_snapshot_joined_match_diff_order_and_literal_set_cases()
     programs.extend(gp_pr60_pos)
     refusals.extend(gp_pr60_neg)
+    sn_pr61_pos, sn_pr61_neg = signed_negation_mul_quotient_guarded_litset_and_record_field_exit_cases()
+    programs.extend(sn_pr61_pos)
+    refusals.extend(sn_pr61_neg)
     run_cases(__doc__, programs, refusals)
 

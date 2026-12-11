@@ -196,6 +196,12 @@ machine OmegaScalarCompiler::check_exact_width(
     machine fallback() {
         transition width == 64 {
             true -> fallback_wide()
+            _ -> fallback_narrow()
+        }
+    }
+    machine fallback_narrow() {
+        transition (width == 32) && (self.quotient_mul_fits(state_index, before, row, 32) == 1) {
+            true -> proved(32)
             _ -> unsupported()
         }
     }
@@ -207,9 +213,10 @@ machine OmegaScalarCompiler::check_exact_width(
         }
     }
     machine fallback_scaled() {
-        transition self.scaled_wide_fits(source, state_index, before, row, -1, -1,
-            self.value_guard.condition, self.value_guard.truth) {
-            1 -> proved(64)
+        transition (self.scaled_wide_fits(source, state_index, before, row, -1, -1,
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.quotient_mul_fits(state_index, before, row, 64) == 1) {
+            true -> proved(64)
             _ -> unsupported()
         }
     }
@@ -226,6 +233,22 @@ machine OmegaScalarCompiler::check_exact_width(
         return 1;
     }
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
+}
+
+// Prove `left * right <= MAX(width)` when an active guard or enclosing match arm
+// establishes `left <= MAX(width) / right` (or symmetrically `right <= MAX(width) / left`).
+machine OmegaScalarCompiler::quotient_mul_fits(
+    @mutable self, state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax, width: i32
+) -> i32 {
+    transition row.operator {
+        OmegaBinaryOperatorKind::Multiply -> check()
+        _ -> return 0
+    }
+    machine check() {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::MulQuotient(row.left, row.right, width);
+        return (self.guard_implies(goal, self.value_guard.condition, self.value_guard.truth) == 1) ||
+            (self.statement_arm_stable_goal(state_index, before, goal) == 1);
+    }
 }
 
 // At most one carry bit can extend the larger operand. Adding zero preserves

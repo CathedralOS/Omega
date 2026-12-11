@@ -8,6 +8,7 @@ data OmegaCheckedValueKind {
     case BooleanBinary;
     case LogicalNot;
     case UnsignedComplement;
+    case SignedNegation;
     case RepresentationCast;
     case Place;
     case Borrow;
@@ -186,6 +187,13 @@ data OmegaDataLayoutStatus {
     case Unbound;
 }
 
+data OmegaResultFieldBound {
+    field: i32;
+    param_offset: i32;
+    is_slice_len: i32;
+    strict: i32;
+}
+
 data OmegaScalarCompiler {
     aliases_ready: i32;
     alias_carriers: [i32; 4096];
@@ -282,6 +290,10 @@ data OmegaScalarCompiler {
     result_bound_flags: [i32; 16384];
     result_param_upper: [i32; 16384];
     result_param_strict: [i32; 16384];
+    result_field_bound_first: [i32; 16384];
+    result_field_bound_count: [i32; 16384];
+    result_field_bounds: [OmegaResultFieldBound; 4096];
+    result_field_bound_total: i32;
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
     terminal_loans: OmegaTerminalLoanUses;
@@ -1780,14 +1792,14 @@ machine OmegaScalarCompiler::expression_type(
             OmegaUnaryOperatorKind::LogicalNot -> return 1
             OmegaUnaryOperatorKind::BitwiseNot -> return self.expression_type(source, owner, state_index, before, row.operand)
             OmegaUnaryOperatorKind::Dereference -> place()
-            OmegaUnaryOperatorKind::Negate -> magnitude_type(self.parser.expressions[row.operand])
+            OmegaUnaryOperatorKind::Negate -> negate_type(row, self.parser.expressions[row.operand])
             _ -> return 0
         }
     }
-    machine magnitude_type(row: OmegaExpressionSyntax) {
-        transition row.kind {
-            OmegaExpressionKind::Integer -> return self.literal_carrier(source, row)
-            _ -> return 0
+    machine negate_type(row: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Integer -> return self.literal_carrier(source, operand)
+            _ -> return self.expression_type(source, owner, state_index, before, row.operand)
         }
     }
     machine cast(row: OmegaCastExpressionSyntax) {
@@ -3120,11 +3132,26 @@ machine OmegaScalarCompiler::check_value(
     machine negate_operand(row: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
         transition operand.kind {
             OmegaExpressionKind::Integer -> negated_literal()
-            _ -> other_negation(row.operator_start)
+            _ -> other_negation(row)
         }
     }
-    machine other_negation(start: i32) {
-        transition omega_signed_width(expected) > 0 { true -> unsupported(start) _ -> constant() }
+    machine other_negation(row: OmegaUnaryExpressionSyntax) {
+        transition omega_signed_width(expected) > 0 {
+            true -> signed_negate(row)
+            _ -> constant()
+        }
+    }
+    machine signed_negate(row: OmegaUnaryExpressionSyntax) {
+        transition self.check_value(source, owner, state_index, before, row.operand, expected) {
+            1 -> signed_negate_safe(row)
+            _ -> return 0
+        }
+    }
+    machine signed_negate_safe(row: OmegaUnaryExpressionSyntax) {
+        transition self.prove_signed_negate_safe(source, state_index, before, row.operand, expected) {
+            1 -> retain(OmegaCheckedValueKind::SignedNegation, row.operand)
+            _ -> unsupported(row.operator_start)
+        }
     }
     machine negated_literal() {
         transition self.eval_const_expr(source, expression, expected) {
@@ -3867,6 +3894,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             self.parser.binary_expressions[self.value_payloads[expression]], 1, OmegaBooleanDestination::Value)
         OmegaCheckedValueKind::LogicalNot -> logical_not()
         OmegaCheckedValueKind::UnsignedComplement -> complement()
+        OmegaCheckedValueKind::SignedNegation -> signed_negate()
         OmegaCheckedValueKind::RepresentationCast -> return self.emit_value(self.value_payloads[expression])
         OmegaCheckedValueKind::Place -> return self.emit_place_value(expression)
         OmegaCheckedValueKind::Borrow -> return self.emit_place_address(self.value_payloads[expression])
@@ -3977,6 +4005,17 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     machine complement_from(low: i32, high: i32) {
         return (self.tape.emit_imm(1, low, high) == 1) &&
             (self.tape.emit_rr(4, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 1) == 1);
+    }
+    machine signed_negate() {
+        // Alpha sign-extends all signed integers to 64 bits and the checker
+        // has already proved operand > MIN, so 0 - operand cannot overflow.
+        transition (self.emit_value(self.value_payloads[expression]) == 1) &&
+            (self.tape.emit_imm(1, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
     }
     machine logical_not() {
         // Checked Booleans are exactly 0 or 1, so negation is 1 - value.
@@ -4830,6 +4869,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.storage_size = 0;
         self.bound_total = 0;
         self.entry_literal_total = 0;
+        self.result_field_bound_total = 0;
         self.equation_term_count = 0;
         self.call_effects.rewind(0);
         transition true { true -> reset_case_names(0) }
@@ -5009,6 +5049,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.result_bound_flags[index] = 0;
         self.result_param_upper[index] = -1;
         self.result_param_strict[index] = 0;
+        self.result_field_bound_first[index] = 0;
+        self.result_field_bound_count[index] = 0;
         self.reset_param_writes(index);
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {

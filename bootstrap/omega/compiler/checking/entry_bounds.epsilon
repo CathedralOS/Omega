@@ -8,6 +8,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     self.diagnostic_offset = self.parser.machine_items[self.state_owners[state_index]].start;
     self.bound_first[state_index] = self.bound_total;
     self.bound_count[state_index] = 0;
+    self.result_field_bound_first[state_index] = self.result_field_bound_total;
+    self.result_field_bound_count[state_index] = 0;
     transition true { true -> next(0) }
     machine next(offset: i32) {
         transition offset < self.parser.machine_states[self.local_state_row(state_index)].requirement_count {
@@ -62,6 +64,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     }
     machine complete() {
         self.bound_count[state_index] = self.bound_total - self.bound_first[state_index];
+        self.result_field_bound_count[state_index] = self.result_field_bound_total - self.result_field_bound_first[state_index];
         return 1;
     }
 }
@@ -1147,8 +1150,20 @@ machine OmegaScalarCompiler::prove_literal_set(
             OmegaCheckedValueKind::JoinedMatchValue ->
                 return self.joined_match_meets_bound(source, state_index,
                     self.value_payloads[value], OmegaMatchBound::LiteralSet(dst_first, dst_count))
-            OmegaCheckedValueKind::Place -> entry_set(value)
+            OmegaCheckedValueKind::Place -> place_set(value)
             _ -> return 0
+        }
+    }
+    machine place_set(value: i32) {
+        let root: i32 = self.place_roots[value];
+        let off: i32 = self.place_offsets[value];
+        transition (root >= 0) && (off >= 0) && (self.place_indirect[value] == 0) &&
+            ((self.guard_implies(OmegaGuardGoal::LiteralSet(root, off, dst_first, dst_count), guard, truth) == 1) ||
+             (self.statement_arm_goal(state_index, before, root, off,
+                self.place_fields[value], self.place_types[value],
+                OmegaGuardGoal::LiteralSet(root, off, dst_first, dst_count)) == 1)) {
+            true -> return 1
+            _ -> entry_set(value)
         }
     }
     machine entry_set(value: i32) {
