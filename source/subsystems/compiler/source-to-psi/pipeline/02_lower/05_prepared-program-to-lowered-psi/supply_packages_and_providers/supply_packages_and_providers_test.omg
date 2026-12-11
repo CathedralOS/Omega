@@ -1,0 +1,516 @@
+use packages.omg as pkg;
+use providers.omg as prov;
+use provider_methods.omg as pm;
+
+public trait Stage05SupplyPackagesAndProvidersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine base_type_table(
+) -> [|pkg|::TypeRefInfo; 16] {
+    mutable t: [|pkg|::TypeRefInfo; 16];
+    t[1u64] = |pkg|::TypeRefInfo {
+        valid: true,
+        normalized_identity: 101u64,
+        is_unsized_witness: false
+    };
+    t[2u64] = |pkg|::TypeRefInfo {
+        valid: true,
+        normalized_identity: 102u64,
+        is_unsized_witness: false
+    };
+    t[3u64] = |pkg|::TypeRefInfo {
+        valid: true,
+        normalized_identity: 103u64,
+        is_unsized_witness: false
+    };
+    t[4u64] = |pkg|::TypeRefInfo {
+        valid: true,
+        normalized_identity: 104u64,
+        is_unsized_witness: false
+    };
+    t[5u64] = |pkg|::TypeRefInfo {
+        valid: true,
+        normalized_identity: 105u64,
+        is_unsized_witness: true
+    };
+    t
+}
+
+machine base_construction_input(
+) -> |pkg|::CheckConstructionInput {
+    let reader: |pkg|::SymbolKey = |pkg|::sym_key(1u32, 1u32);
+    let witness: |pkg|::SymbolKey = |pkg|::sym_key(2u32, 1u32);
+    let state_f: |pkg|::SymbolKey = |pkg|::sym_key(3u32, 1u32);
+    let read_f: |pkg|::SymbolKey = |pkg|::sym_key(4u32, 1u32);
+    mutable members: [|pkg|::DataMemberEntry; 8];
+    members[0u64] = |pkg|::DataMemberEntry {
+        is_field: true,
+        symbol: state_f,
+        type_ref: 1u64,
+        expected_identity: 102u64
+    };
+    members[1u64] = |pkg|::DataMemberEntry {
+        is_field: true,
+        symbol: read_f,
+        type_ref: 1u64,
+        expected_identity: 103u64
+    };
+    let ef: |pkg|::PackageFieldEntry = |pkg|::empty_field();
+    let zs: |pkg|::SymbolKey = |pkg|::sym_key(0u32, 0u32);
+    mutable pfields: [|pkg|::PackageFieldEntry; 8] = [ef, ef, ef, ef, ef, ef, ef, ef];
+    // Out of sorted order to exercise insertion sort and binary search.
+    pfields[0u64] = |pkg|::PackageFieldEntry { symbol: read_f, type_ref: 3u64 };
+    pfields[1u64] = |pkg|::PackageFieldEntry { symbol: state_f, type_ref: 2u64 };
+    |pkg|::CheckConstructionInput {
+        package_param_count: 1u64,
+        has_package_evidence: true,
+        hidden_binders_valid: true,
+        hidden_binder_count: 1u64,
+        hidden_binders: [witness, zs, zs, zs],
+        witness_count: 1u64,
+        witnesses: [1u64, 0u64, 0u64, 0u64],
+        visible_param_count: 0u64,
+        visible_binders_valid: true,
+        visible_binders: [zs, zs, zs, zs],
+        app_type_valid: true,
+        app_type_is_generic: false,
+        app_base_symbol: reader,
+        data_symbol: reader,
+        visible_arg_count: 0u64,
+        visible_args: [0u64, 0u64, 0u64, 0u64],
+        binder_symbols_valid: true,
+        members_valid: true,
+        member_count: 2u64,
+        members: members,
+        package_field_count: 2u64,
+        package_fields: pfields
+    }
+}
+
+public machine test_package_construction_and_witness_storage()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let table: [|pkg|::TypeRefInfo; 16] = base_type_table();
+    let base: |pkg|::CheckConstructionInput = base_construction_input();
+
+    let ok_res: |pkg|::CheckConstructionResult = |pkg|::check_construction(@base, @table);
+    assert_true(ok_res.status == |pkg|::status_ok());
+    assert_true(ok_res.has_fields);
+    assert_true(ok_res.sorted_count == 2u64);
+    assert_true(|pkg|::package_fields_get(@ok_res.sorted_fields, ok_res.sorted_count, |pkg|::sym_key(3u32, 1u32)) == 3u64);
+
+    // Duplicate field symbol rejected.
+    mutable dup: |pkg|::CheckConstructionInput = base;
+    dup.package_fields[1u64].symbol = |pkg|::sym_key(4u32, 1u32);
+    assert_true(|pkg|::check_construction(@dup, @table).status == |pkg|::err_field_roster_mismatch());
+
+    // Foreign field generation rejected.
+    mutable foreign: |pkg|::CheckConstructionInput = base;
+    foreign.package_fields[1u64].symbol = |pkg|::sym_key(3u32, 2u32);
+    assert_true(|pkg|::check_construction(@foreign, @table).status == |pkg|::err_foreign_field());
+
+    // Mismatched witness substitution rejected.
+    mutable mismatch: |pkg|::CheckConstructionInput = base;
+    mismatch.package_fields[1u64].type_ref = 4u64;
+    assert_true(|pkg|::check_construction(@mismatch, @table).status == |pkg|::err_substitution_mismatch());
+
+    // Unsized witness rejected.
+    mutable unsized: |pkg|::CheckConstructionInput = base;
+    unsized.witnesses[0u64] = 5u64;
+    assert_true(|pkg|::check_construction(@unsized, @table).status == |pkg|::err_unsized_witness());
+
+    // Witness interning, schema retention, and array-of-reference storage agreement.
+    let data_sym: |pkg|::SymbolKey = |pkg|::sym_key(1u32, 1u32);
+    let w_sym: |pkg|::SymbolKey = |pkg|::sym_key(2u32, 1u32);
+    let zs: |pkg|::SymbolKey = |pkg|::sym_key(0u32, 0u32);
+    let ew: |pkg|::WitnessRow = |pkg|::empty_witness_row();
+    mutable owner_params: [|pkg|::SymbolKey; 8] = [zs, zs, zs, zs, zs, zs, zs, zs];
+    owner_params[0u64] = w_sym;
+    let opened: [|pkg|::SymbolKey; 8] = [zs, zs, zs, zs, zs, zs, zs, zs];
+    mutable schema_params: [|pkg|::WitnessSymbolInfo; 4];
+    schema_params[0u64] = |pkg|::WitnessSymbolInfo {
+        symbol: w_sym,
+        valid: true,
+        is_type_parameter: true,
+        parent: data_sym,
+        parent_valid: true,
+        identity_non_empty: true,
+        named_type_ref: 1u64,
+        has_named_type_ref: true
+    };
+    mutable interned: [|pkg|::WitnessRow; 8] = [ew, ew, ew, ew, ew, ew, ew, ew];
+    mutable interned_count: u64 = 0u64;
+    mutable next_row: u64 = 10u64;
+    let retained: |pkg|::SchemaRetainResult = |pkg|::retain_package_schema(
+        data_sym,
+        1u64,
+        true,
+        @schema_params,
+        @owner_params,
+        1u64,
+        @opened,
+        0u64,
+        @mutable interned,
+        @mutable interned_count,
+        @mutable next_row
+    );
+    assert_true(retained.status == |pkg|::status_ok());
+    assert_true(retained.pushed_schema);
+    assert_true(retained.witness_count == 1u64);
+    assert_true(retained.witnesses[0u64] == 10u64);
+
+    // Array[2] of @'a Concrete matching Array[2] of @'a Witness(row=10).
+    mutable recs: [|pkg|::RecordRefInfo; 16];
+    recs[1u64] = |pkg|::RecordRefInfo {
+        is_reference: true,
+        referent: 10u64,
+        access: 1u64,
+        is_array: false,
+        element_row: 0u64,
+        array_len: 0u64
+    };
+    recs[2u64] = |pkg|::RecordRefInfo {
+        is_reference: true,
+        referent: 77u64,
+        access: 1u64,
+        is_array: false,
+        element_row: 0u64,
+        array_len: 0u64
+    };
+    recs[3u64] = |pkg|::RecordRefInfo {
+        is_reference: false,
+        referent: 0u64,
+        access: 0u64,
+        is_array: true,
+        element_row: 1u64,
+        array_len: 2u64
+    };
+    recs[4u64] = |pkg|::RecordRefInfo {
+        is_reference: false,
+        referent: 0u64,
+        access: 0u64,
+        is_array: true,
+        element_row: 2u64,
+        array_len: 2u64
+    };
+    let agree_in: |pkg|::StorageAgreementInput = |pkg|::StorageAgreementInput {
+        storage_is_callable: false,
+        concrete_is_callable: false,
+        storage_row: 3u64,
+        concrete_row: 4u64,
+        storage_qual: 1u64,
+        concrete_qual: 1u64,
+        storage_region_id: 5u64,
+        concrete_region_id: 6u64,
+        storage_region_len: 1u64,
+        storage_outer_region: 9u64,
+        concrete_region_len: 2u64,
+        concrete_outer_region: 9u64,
+        has_data_decl: true,
+        binder_count: 1u64,
+        binders: [w_sym, zs, zs, zs],
+        witness_count: 1u64,
+        witness_rows: [77u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|pkg|::package_field_storage_agrees(@agree_in, @recs, @interned, interned_count));
+    mutable bad_outer: |pkg|::StorageAgreementInput = agree_in;
+    bad_outer.concrete_outer_region = 8u64;
+    assert_true(!|pkg|::package_field_storage_agrees(@bad_outer, @recs, @interned, interned_count));
+}
+
+machine base_native_machine(
+    sym: |pkg|::SymbolKey,
+    req_sym: |pkg|::SymbolKey,
+    is_sealed: bool
+) -> |prov|::NativeProviderMachine {
+    |prov|::NativeProviderMachine {
+        symbol: sym,
+        symbol_valid: true,
+        body_is_present: false,
+        supply_mode: match is_sealed {
+            true -> |prov|::supply_boundary(),
+            false -> |prov|::supply_external_realization()
+        },
+        binding_id: 42u64,
+        has_binding_id: !is_sealed,
+        mechanism_id: 7u64,
+        has_mechanism_id: !is_sealed,
+        registry_mechanism_id: 7u64,
+        registry_has_binding: !is_sealed,
+        sealed_realization_kind: match is_sealed {
+            true -> |prov|::sealed_fixed_image(),
+            false -> |prov|::sealed_none()
+        },
+        sealed_realization_op: match is_sealed {
+            true -> 9u64,
+            false -> 0u64
+        },
+        header_closed: true,
+        single_empty_state: true,
+        service_reach_is_null: is_sealed,
+        has_provider_owner: true,
+        provider_owner: |pkg|::sym_key(99u32, 1u32),
+        callable_identity_non_empty: true,
+        conformance_count: 1u64,
+        conformance_ids: [11u64, 0u64, 0u64, 0u64],
+        conformance_req_symbols: [
+            req_sym,
+            |pkg|::sym_key(0u32, 0u32),
+            |pkg|::sym_key(0u32, 0u32),
+            |pkg|::sym_key(0u32, 0u32)
+        ],
+        conformance_owner_is_boundary: [true, false, false, false],
+        conformance_unresolved_app: [false, false, false, false],
+        conformance_has_via: [false, false, false, false],
+        conformance_retained_binding_present: [!is_sealed, false, false, false],
+        conformance_retained_binding: [42u64, 0u64, 0u64, 0u64],
+        conformance_req_sealed_kind: [
+            match is_sealed {
+                true -> |prov|::sealed_fixed_image(),
+                false -> |prov|::sealed_none()
+            },
+            0u64,
+            0u64,
+            0u64
+        ],
+        conformance_req_sealed_op: [
+            match is_sealed {
+                true -> 9u64,
+                false -> 0u64
+            },
+            0u64,
+            0u64,
+            0u64
+        ],
+        conformance_req_has_authored_ceiling: [true, false, false, false],
+        conformance_req_service_id: [30u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine test_native_providers_and_bindings()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let ext_sym: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
+    let ext_req: |pkg|::SymbolKey = |pkg|::sym_key(20u32, 1u32);
+    let sealed_sym: |pkg|::SymbolKey = |pkg|::sym_key(11u32, 1u32);
+    let sealed_req: |pkg|::SymbolKey = |pkg|::sym_key(21u32, 1u32);
+
+    let ext_m: |prov|::NativeProviderMachine = base_native_machine(ext_sym, ext_req, false);
+    let sealed_m: |prov|::NativeProviderMachine = base_native_machine(sealed_sym, sealed_req, true);
+    mutable body_m: |prov|::NativeProviderMachine = ext_m;
+    body_m.body_is_present = true;
+
+    assert_true(|prov|::has_native_provider_owner(@ext_m));
+    assert_true(|prov|::has_native_provider_owner(@sealed_m));
+    assert_true(!|prov|::has_native_provider_owner(@body_m));
+
+    let zs: |pkg|::SymbolKey = |pkg|::sym_key(0u32, 0u32);
+    mutable selected: [|pkg|::SymbolKey; 8] = [zs, zs, zs, zs, zs, zs, zs, zs];
+    mutable selected_count: u64 = 0u64;
+    assert_true(|prov|::select_native_provider(@ext_m, @mutable selected, @mutable selected_count) == |prov|::prov_ok());
+    assert_true(selected_count == 1u64);
+
+    mutable machines: [|prov|::NativeProviderMachine; 4] = [ext_m, sealed_m, body_m, ext_m];
+    mutable boundaries: [|prov|::BoundaryEntry; 8];
+    boundaries[0u64] = |prov|::BoundaryEntry { id: 5u64, is_machine_kind: false, source: sealed_req };
+    boundaries[1u64] = |prov|::BoundaryEntry { id: 8u64, is_machine_kind: true, source: ext_sym };
+
+    mutable prepared: bool = false;
+    let res: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
+        @mutable prepared,
+        @machines,
+        3u64,
+        @selected,
+        selected_count,
+        @boundaries,
+        2u64
+    );
+    assert_true(res.status == |prov|::prov_ok());
+    assert_true(res.row_count == 2u64);
+    assert_true(res.rows[0u64].has_boundary && res.rows[0u64].boundary_id == 8u64);
+    assert_true(!res.rows[0u64].is_fixed_image_target);
+    assert_true(res.rows[1u64].is_fixed_image_target);
+    assert_true(res.rows[1u64].service_reach_count == 1u64 && res.rows[1u64].service_reach[0u64] == 30u64);
+
+    // Double prepare fails closed.
+    let res2: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
+        @mutable prepared,
+        @machines,
+        3u64,
+        @selected,
+        selected_count,
+        @boundaries,
+        2u64
+    );
+    assert_true(res2.status == |prov|::err_already_prepared());
+
+    // External realization with NULL service reach fails closed (only sealed intrinsics substitute EMPTY_ROW).
+    mutable bad_ext: |prov|::NativeProviderMachine = ext_m;
+    bad_ext.service_reach_is_null = true;
+    mutable dummy_row: |prov|::ExternalProviderRow = |prov|::empty_provider_row();
+    assert_true(|prov|::build_provider_source(@bad_ext, 0u64, @mutable dummy_row) == |prov|::err_unresolved_service_contract());
+}
+
+machine base_receipt(
+    tmpl: |pkg|::SymbolKey,
+    inst: |pkg|::SymbolKey,
+    closed_req: |pkg|::SymbolKey,
+    req_tmpl: |pkg|::SymbolKey
+) -> |pm|::SpecializationReceipt {
+    |pm|::SpecializationReceipt {
+        template: tmpl,
+        instance: inst,
+        binding_app_valid: true,
+        binding_declaration: tmpl,
+        closed_req_symbol: closed_req,
+        has_closed_req: true,
+        closed_template: req_tmpl,
+        binding_decl_valid: true,
+        closed_call_app_valid: true,
+        matches_contract_scope: true,
+        instance_machine_exists: true,
+        binding_count: 1u64,
+        argument_count: 1u64,
+        all_bindings_match: true
+    }
+}
+
+public machine test_provider_method_bodies_and_selection()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_sym: |pkg|::SymbolKey = |pkg|::sym_key(100u32, 1u32);
+    let sup_sym: |pkg|::SymbolKey = |pkg|::sym_key(200u32, 1u32);
+    let closed_a: |pkg|::SymbolKey = |pkg|::sym_key(302u32, 1u32);
+    let closed_b: |pkg|::SymbolKey = |pkg|::sym_key(301u32, 1u32);
+    let inst_a: |pkg|::SymbolKey = |pkg|::sym_key(402u32, 1u32);
+    let inst_b: |pkg|::SymbolKey = |pkg|::sym_key(401u32, 1u32);
+
+    let r1: |pm|::SpecializationReceipt = base_receipt(sup_sym, inst_a, closed_a, req_sym);
+    let r2: |pm|::SpecializationReceipt = base_receipt(sup_sym, inst_b, closed_b, req_sym);
+    mutable receipts: [|pm|::SpecializationReceipt; 8] = [r1, r1, r1, r1, r1, r1, r1, r1];
+    receipts[1u64] = r2;
+
+    // Generic conformance method bodies sorted by closed header symbol.
+    let res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @receipts, 2u64);
+    assert_true(res.status == |pm|::pm_ok());
+    assert_true(res.recorded_generic_template);
+    assert_true(res.count == 2u64);
+    assert_true(|pkg|::sym_key_eq(res.headers[0u64], closed_b));
+    assert_true(|pkg|::sym_key_eq(res.bodies[0u64], inst_b));
+    assert_true(|pkg|::sym_key_eq(res.headers[1u64], closed_a));
+    assert_true(|pkg|::sym_key_eq(res.bodies[1u64], inst_a));
+
+    // Duplicate closed header rejected.
+    mutable dup_receipts: [|pm|::SpecializationReceipt; 8] = receipts;
+    dup_receipts[1u64].closed_req_symbol = closed_a;
+    let dup_res: |pm|::MethodBodiesResult = |pm|::conformance_method_bodies(true, false, |pm|::zero_sym(), false, req_sym, sup_sym, @dup_receipts, 2u64);
+    assert_true(dup_res.status == |pm|::err_duplicate_method_body());
+
+    // selected_member_instance picks exact closed instance or falls back to member.
+    let sel_ok: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_b, @receipts, 2u64);
+    assert_true(sel_ok.status == |pm|::pm_ok());
+    assert_true(|pkg|::sym_key_eq(sel_ok.selected, inst_b));
+
+    let sel_non_closed: |pm|::SelectedMemberResult = |pm|::selected_member_instance(false, true, sup_sym, req_sym, closed_b, @receipts, 2u64);
+    assert_true(sel_non_closed.status == |pm|::pm_ok());
+    assert_true(|pkg|::sym_key_eq(sel_non_closed.selected, sup_sym));
+
+    // Duplicate instances for same closed target rejected.
+    let sel_dup: |pm|::SelectedMemberResult = |pm|::selected_member_instance(true, true, sup_sym, req_sym, closed_a, @dup_receipts, 2u64);
+    assert_true(sel_dup.status == |pm|::err_duplicate_method_body());
+}
+
+machine base_param(
+    sym: |pkg|::SymbolKey,
+    kind: u64
+) -> |pm|::StaticParam {
+    |pm|::StaticParam {
+        symbol: sym,
+        kind: kind,
+        strength_rank: 1u64,
+        has_named_ref: true,
+        named_ref: 7u64,
+        value_type: 1u64,
+        bound_trait: |pkg|::sym_key(50u32, 1u32),
+        bound_arg_type: 10u64,
+        bound_count: 1u64,
+        callback_nominal_kind: 1u64,
+        callback_nominal_id: 20u64,
+        callback_has_values: false,
+        callback_install_bound: false,
+        callback_sig_shape_id: 30u64,
+        callback_behavior_id: 40u64,
+        callback_envelope_id: 50u64
+    }
+}
+
+public machine test_method_parameter_contracts_and_callbacks()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_p: |pm|::StaticParam = base_param(|pm|::zero_sym(), |pm|::param_other());
+    mutable pub_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];
+    mutable priv_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];
+    mutable tmpl_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];
+
+    // 0: Type parameter (with distinct template binder), 1: Machine callback (contravariant behavior), 2: Implementation bound.
+    pub_p[0u64] = base_param(|pkg|::sym_key(1u32, 1u32), |pm|::param_type());
+    priv_p[0u64] = base_param(|pkg|::sym_key(2u32, 1u32), |pm|::param_type());
+    tmpl_p[0u64] = base_param(|pkg|::sym_key(3u32, 1u32), |pm|::param_type());
+
+    pub_p[1u64] = base_param(|pkg|::sym_key(4u32, 1u32), |pm|::param_machine());
+    priv_p[1u64] = base_param(|pkg|::sym_key(5u32, 1u32), |pm|::param_machine());
+    priv_p[1u64].callback_behavior_id = 41u64;
+
+    pub_p[2u64] = base_param(|pkg|::sym_key(6u32, 1u32), |pm|::param_impl());
+    priv_p[2u64] = base_param(|pkg|::sym_key(7u32, 1u32), |pm|::param_impl());
+
+    let ok: |pm|::MethodParamsResult = |pm|::check_method_parameters(@pub_p, 3u64, @priv_p, 3u64, @tmpl_p, true, 1u64, 1u64);
+    assert_true(ok.status == |pm|::pm_ok());
+    assert_true(ok.type_bindings_added == 2u64);
+    assert_true(ok.source_bindings_added == 2u64);
+    assert_true(ok.callback_conformances_emitted == 1u64);
+
+    // Stronger private type contract rejected.
+    mutable stronger: [|pm|::StaticParam; 4] = priv_p;
+    stronger[0u64].strength_rank = 2u64;
+    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @stronger, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_stronger_type_contract());
+
+    // Callback installation-bound disagreement rejected.
+    mutable bad_cb: [|pm|::StaticParam; 4] = priv_p;
+    bad_cb[1u64].callback_install_bound = true;
+    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @bad_cb, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_callback_signature_mismatch());
+
+    // Implementation evidence bound disagreement rejected.
+    mutable bad_impl: [|pm|::StaticParam; 4] = priv_p;
+    bad_impl[2u64].bound_arg_type = 99u64;
+    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @bad_impl, 3u64, @tmpl_p, true, 1u64, 1u64).status == |pm|::err_impl_bound_mismatch());
+
+    // Conformance bound count disagreement rejected.
+    assert_true(|pm|::check_method_parameters(@pub_p, 3u64, @priv_p, 3u64, @tmpl_p, true, 1u64, 2u64).status == |pm|::err_total_conformance_bounds());
+}
