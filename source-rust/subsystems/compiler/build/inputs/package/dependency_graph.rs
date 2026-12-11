@@ -263,8 +263,7 @@ impl PackageCompilationInputs {
             .with_package_names(
                 packages
                     .iter()
-                    .map(|(&id, record)| (id, record.canonical_name.clone()))
-                    .collect(),
+                    .map(|(&id, record)| (id, record.canonical_name.clone())),
             )
     }
     pub fn direct_dependencies(
