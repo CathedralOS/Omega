@@ -71,13 +71,27 @@ impl PendingPackageChange {
             return Ok(Some(Vec::new()));
         }
         let accepted = accepted.ok_or("selected package update has no accepted source graph")?;
+        let accepted_packages = accepted.targets()[0].source().packages();
+        if requested.len() > accepted_packages.len() {
+            return Err("package update selection differs from the accepted source graph".into());
+        }
         let mut keys = Vec::with_capacity(requested.len());
-        for package in accepted.targets()[0].source().packages() {
-            let key = package.key();
-            if requested.binary_search(&key.identity().digest()).is_ok() {
-                keys.push(key.clone());
-                if keys.len() == requested.len() {
+        if let [only_requested] = requested.as_slice() {
+            for package in accepted_packages {
+                let key = package.key();
+                if key.identity().digest() == *only_requested {
+                    keys.push(key.clone());
                     break;
+                }
+            }
+        } else {
+            for package in accepted_packages {
+                let key = package.key();
+                if requested.binary_search(&key.identity().digest()).is_ok() {
+                    keys.push(key.clone());
+                    if keys.len() == requested.len() {
+                        break;
+                    }
                 }
             }
         }
@@ -184,16 +198,19 @@ impl PendingPackageChange {
         if count == 0 {
             return Err("package proposal targets must be nonempty".into());
         }
-        let mut targets = [TargetProfile::CrossPlatformCli; MAXIMUM_TARGETS];
-        for target in &mut targets[..count] {
+        let mut owned_targets = Vec::new();
+        owned_targets
+            .try_reserve_exact(count)
+            .map_err(|_| "package proposal allocation failed".to_owned())?;
+        for _ in 0..count {
             let identity = reader.field("target")?;
-            *target = TargetProfile::ALL
+            let profile = TargetProfile::ALL
                 .into_iter()
                 .find(|profile| profile.identity().as_str() == identity)
                 .ok_or_else(|| "unknown package proposal target".to_owned())?;
+            owned_targets.push(profile);
         }
-        let targets = &targets[..count];
-        validate_targets(targets, targets[0])?;
+        validate_targets(&owned_targets, owned_targets[0])?;
         let refresh = match reader.field("refresh")? {
             "all" => None,
             "selected" => {
@@ -249,7 +266,7 @@ impl PendingPackageChange {
             }
             let source = CanonicalSourceClosureSubject::recover_text(source_text, source_limits)
                 .map_err(|error| error.to_string())?;
-            validate_targets(targets, source.target_profile())?;
+            validate_targets(&owned_targets, source.target_profile())?;
             Some(source)
         };
         let mut owned_build = String::new();
@@ -257,11 +274,6 @@ impl PendingPackageChange {
             .try_reserve_exact(proposed_build.len())
             .map_err(|_| "package proposal allocation failed".to_owned())?;
         owned_build.push_str(proposed_build);
-        let mut owned_targets = Vec::new();
-        owned_targets
-            .try_reserve_exact(count)
-            .map_err(|_| "package proposal allocation failed".to_owned())?;
-        owned_targets.extend_from_slice(targets);
         Ok(Self {
             kind,
             before_build,
@@ -284,14 +296,18 @@ fn write_build_inputs(
     let Some(request) = request else {
         return Ok(writer.row("build-inputs", "absent")?);
     };
-    let count = request.entries().count();
+    let entries = request.entries();
+    let count = match entries.size_hint() {
+        (lower, Some(upper)) if lower == upper => lower,
+        _ => request.entries().count(),
+    };
     if count > MAXIMUM_BUILD_INPUTS {
         return Err("package proposal build input count exceeds limit".into());
     }
     writer.row("build-inputs", "present")?;
     writer.row("build-input-count", count)?;
     let mut remaining_path_bytes = MAXIMUM_BUILD_INPUT_PATH_BYTES;
-    for (path, obligation) in request.entries() {
+    for (path, obligation) in entries {
         remaining_path_bytes = remaining_path_bytes
             .checked_sub(path.len())
             .ok_or("package proposal build input paths exceed byte limit")?;

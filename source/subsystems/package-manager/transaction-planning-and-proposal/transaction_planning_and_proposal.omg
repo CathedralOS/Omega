@@ -245,32 +245,75 @@ public data NameMatch [copy] {
     matched_pkg_id: u64;
 }
 
-machine find_non_root_by_name(
+machine lower_bound_package_name(
+    packages: @[ClosurePackage],
+    name_id: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires high_index <= packages.length, low_index <= high_index
+    ensures result <= packages.length
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0 {
+        true -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2;
+            transition low_index <= middle_index && middle_index < high_index {
+                true -> {
+                    match packages[middle_index].name_id < name_id {
+                        true -> lower_bound_package_name(packages, name_id, middle_index + 1, high_index, remaining_steps - 1),
+                        false -> lower_bound_package_name(packages, name_id, low_index, middle_index, remaining_steps - 1)
+                    }
+                },
+                false -> low_index
+            }
+        },
+        false -> low_index
+    }
+}
+
+machine scan_matching_package_name_run(
     root_pkg_id: u64,
     packages: @[ClosurePackage],
     name_id: u64,
-    idx: u64,
+    package_index: u64,
     found_count: u64,
     matched_pkg: u64
 ) -> NameMatch
-    requires idx <= packages.length, found_count <= 2
-    terminates by packages.length - idx
+    requires package_index <= packages.length, found_count <= 2
+    terminates by packages.length - package_index
 {
-    transition idx < packages.length {
+    transition package_index < packages.length {
         true -> {
-            let p: ClosurePackage = packages[idx];
-            match p.pkg_id != root_pkg_id && p.name_id == name_id {
-                true -> {
-                    match found_count == 0 {
-                        true -> find_non_root_by_name(root_pkg_id, packages, name_id, idx + 1, 1, p.pkg_id),
-                        false -> NameMatch { match_count: 2, matched_pkg_id: matched_pkg }
+            let package: ClosurePackage = packages[package_index];
+            match package.name_id != name_id {
+                true -> NameMatch { match_count: found_count, matched_pkg_id: matched_pkg },
+                false ->
+                    match package.pkg_id != root_pkg_id {
+                        true -> {
+                            match found_count == 0 {
+                                true -> scan_matching_package_name_run(root_pkg_id, packages, name_id, package_index + 1, 1, package.pkg_id),
+                                false -> NameMatch { match_count: 2, matched_pkg_id: matched_pkg }
+                            }
+                        },
+                        false -> scan_matching_package_name_run(root_pkg_id, packages, name_id, package_index + 1, found_count, matched_pkg)
                     }
-                },
-                false -> find_non_root_by_name(root_pkg_id, packages, name_id, idx + 1, found_count, matched_pkg)
             }
         },
         false -> NameMatch { match_count: found_count, matched_pkg_id: matched_pkg }
     }
+}
+
+// Mirrors `planning.rs::select_packages` O(log P) `partition_point` over
+// `packages` sorted by `name_id` (matching canonical `PackageKey` order).
+machine find_non_root_by_name(
+    root_pkg_id: u64,
+    packages: @[ClosurePackage],
+    name_id: u64
+) -> NameMatch {
+    let start_index: u64 = lower_bound_package_name(packages, name_id, 0, packages.length, packages.length);
+    scan_matching_package_name_run(root_pkg_id, packages, name_id, start_index, 0, 0)
 }
 
 machine select_update_packages_loop(
@@ -292,7 +335,7 @@ machine select_update_packages_loop(
             let aliased_len: u64 = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
             match aliased_len == 0 {
                 true -> {
-                    let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, name_id, 0, 0, 0);
+                    let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, name_id);
                     match nm.match_count == 0 {
                         true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
                         false ->
@@ -480,6 +523,34 @@ machine match_resume_loop(
     }
 }
 
+machine match_single_resume_loop(
+    accepted_digests: @[u64],
+    requested_digest: u64,
+    accepted_index: u64,
+    out_indices: @mutable [u64]
+) -> ResumeMatchResult
+    requires accepted_index <= accepted_digests.length
+    terminates by accepted_digests.length - accepted_index
+{
+    transition accepted_index < accepted_digests.length {
+        true -> {
+            match accepted_digests[accepted_index] == requested_digest {
+                true -> {
+                    transition out_indices.length > 0 {
+                        true -> {
+                            out_indices[0] = accepted_index;
+                            ResumeMatchResult { ok: true, matched_len: 1 }
+                        },
+                        false -> ResumeMatchResult { ok: false, matched_len: 0 }
+                    }
+                },
+                false -> match_single_resume_loop(accepted_digests, requested_digest, accepted_index + 1, out_indices)
+            }
+        },
+        false -> ResumeMatchResult { ok: false, matched_len: 0 }
+    }
+}
+
 public machine match_resume_refresh_keys(
     accepted_digests: @[u64],
     requested_sorted: @[u64],
@@ -487,7 +558,17 @@ public machine match_resume_refresh_keys(
 ) -> ResumeMatchResult {
     transition requested_sorted.length == 0 {
         true -> ResumeMatchResult { ok: true, matched_len: 0 },
-        false -> match_resume_loop(accepted_digests, requested_sorted, 0, out_indices, 0)
+        false -> {
+            transition requested_sorted.length > accepted_digests.length {
+                true -> ResumeMatchResult { ok: false, matched_len: 0 },
+                false -> {
+                    transition requested_sorted.length == 1 {
+                        true -> match_single_resume_loop(accepted_digests, requested_sorted[0], 0, out_indices),
+                        false -> match_resume_loop(accepted_digests, requested_sorted, 0, out_indices, 0)
+                    }
+                }
+            }
+        }
     }
 }
 
