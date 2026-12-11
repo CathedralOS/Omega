@@ -434,6 +434,42 @@ impl TerminalExecution<'_> {
                 .and_then(|occurrence| occurrence.ram.clone())
         });
         loop {
+            if aggregate_view.is_none()
+                && placed.is_none()
+                && let Some(loan) = &array_loan
+                && matches!(
+                    remaining.first(),
+                    Some(StructuralPathSegment::FixedIndex(_))
+                )
+                && matches!(
+                    types.declaration(&value.structural_type)?.shape,
+                    StructuralTypeShape::FixedArray { .. }
+                )
+                && terminal_semantics::scalar_array_leaf_shape(
+                    types.values(),
+                    value.structural_type,
+                )
+                .is_none()
+            {
+                // Aggregate elements keep their original structural identities.
+                // Resolve the rest of the path in the loan's backing coordinates.
+                let (backing, path) = loan.structural_projection(
+                    &types,
+                    remaining,
+                    access.is_some_and(|access| access != StructuralAccess::SharedBorrow),
+                )?;
+                return self.resolve_reference_view_path_with_leaf_type(
+                    &backing,
+                    &path,
+                    access,
+                    expected,
+                    leaf_type,
+                    None,
+                    None,
+                    None,
+                    package_endpoint,
+                );
+            }
             let mut boundary = None;
             for (position, segment) in remaining.iter().enumerate() {
                 if *segment == StructuralPathSegment::Referent {

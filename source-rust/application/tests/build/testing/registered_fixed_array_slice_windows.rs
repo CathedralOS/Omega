@@ -28,7 +28,12 @@ fn fixed_array_slice_windows_agree_on_psi_and_native() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(result.status.success(), "{report}");
-    for name in ["offset_windows", "simd_loop", "mutable_window"] {
+    for name in [
+        "offset_windows",
+        "simd_loop",
+        "mutable_window",
+        "record_window",
+    ] {
         let label = format!("test `{name}` in group `Checks::windows`");
         assert!(
             report.lines().any(|line| line.contains(&label)

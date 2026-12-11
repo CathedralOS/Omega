@@ -67,12 +67,6 @@ impl TerminalExecution<'_> {
         );
         let supported_memberships = fixed_array_formal
             || parameter.qualifications.is_empty() && parameter.projected_qualifications.is_empty();
-        if argument.access != parameter.access
-            || parameter.multiplicity != StructuralMultiplicity::Unrestricted
-            || !supported_memberships
-        {
-            return Err(malformed());
-        }
         let Some(captured) = self.capture_scalar_array_loan(
             parameter.structural_type,
             collection_type,
@@ -83,7 +77,11 @@ impl TerminalExecution<'_> {
         else {
             return Ok(None);
         };
-        if fixed_array_formal && !borrowed_array_memberships_match(&captured.value, parameter) {
+        if argument.access != parameter.access
+            || parameter.multiplicity != StructuralMultiplicity::Unrestricted
+            || !supported_memberships
+            || fixed_array_formal && !borrowed_array_memberships_match(&captured.value, parameter)
+        {
             return Err(malformed());
         }
         Ok(Some(captured.into_companion()))
@@ -108,12 +106,11 @@ impl TerminalExecution<'_> {
         let preserves_membership_carrier = |whole: &[_], projected: &[_]| {
             fixed_array_formal || whole.is_empty() && projected.is_empty()
         };
-        let StructuralTypeShape::FixedArray {
-            length: terminal_psi::ArrayExtent::Literal(length),
-            ..
-        } = self.structural_declaration(collection_type)?.shape
-        else {
-            return Err(malformed());
+        let Some(length) = (match self.structural_declaration(collection_type)?.shape {
+            StructuralTypeShape::FixedArray { length, .. } => length.literal(),
+            _ => return Err(malformed()),
+        }) else {
+            return Ok(None);
         };
         let length = usize::try_from(length).map_err(|_| malformed())?;
         let root_type = self.live_structural_type(argument.place)?;
@@ -189,6 +186,14 @@ impl TerminalExecution<'_> {
             }
             (projected.value, projected.collection_home)
         };
+        // Aggregate arrays without an established view keep their existing
+        // structural argument presentation.
+        if fixed_array_formal
+            && terminal_semantics::scalar_array_leaf_shape(types.values(), collection_type)
+                .is_none()
+        {
+            return Ok(None);
+        }
         if referent.structural_type != collection_type
             || !preserves_membership_carrier(
                 &referent.qualifications,
@@ -232,10 +237,7 @@ impl TerminalExecution<'_> {
     ) -> Option<StructuralTypeId> {
         let types = self.structural_types();
         match types.get(&structural_type)?.shape {
-            StructuralTypeShape::FixedArray { .. } => {
-                terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)?;
-                Some(structural_type)
-            }
+            StructuralTypeShape::FixedArray { .. } => Some(structural_type),
             StructuralTypeShape::ElementView { element, .. } => {
                 let root_type = self.live_structural_type(argument.place).ok()?;
                 let collection_type =

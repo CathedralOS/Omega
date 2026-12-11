@@ -76,8 +76,30 @@ machine mutable_window() satisfies Checks::windows crashes? Trap {
     machine fail() crashes Trap { crash Trap; }
 }
 
+data Item { weight: u16; }
+
+machine weight(window: @[Item; 2]) -> u16 {
+    window[1].weight
+}
+
+machine record_window() satisfies Checks::windows crashes? Trap {
+    let items: [Item; 4] = [
+        Item { weight: 11u16 }, Item { weight: 22u16 },
+        Item { weight: 33u16 }, Item { weight: 44u16 }
+    ];
+    let slice: @[Item] = @items[..];
+    let window: @[Item; 2] = @slice[1..3] as @[Item; 2];
+    transition weight(window) == 33u16 {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
 machine main() crashes? Trap {
     offset_windows();
     simd_loop();
     mutable_window();
+    record_window();
 }
