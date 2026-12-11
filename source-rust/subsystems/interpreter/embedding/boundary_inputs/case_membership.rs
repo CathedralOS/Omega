@@ -7,7 +7,7 @@ use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, PlaceId, StructuralCaseId, StructuralTypeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralPathSegment, StructuralTypeDeclaration,
     StructuralTypeShape, field_by_identity,
@@ -148,8 +148,10 @@ impl TerminalExecution<'_> {
                     .map(|(_, _, value)| value),
             )
             .collect::<Vec<_>>();
-        let mut visited: BTreeSet<(StructuralRuntimePlace, StructuralTypeId)> = BTreeSet::new();
-        let mut traversed: BTreeSet<(StructuralRuntimePlace, StructuralTypeId)> = BTreeSet::new();
+        let mut visited: crate::SortedIdSet<(StructuralRuntimePlace, StructuralTypeId)> =
+            crate::SortedIdSet::new();
+        let mut traversed: crate::SortedIdSet<(StructuralRuntimePlace, StructuralTypeId)> =
+            crate::SortedIdSet::new();
         let mut selected: Option<&TerminalStructuralValue> = None;
         let mut actual = None;
         while let Some(owner) = pending.pop() {
