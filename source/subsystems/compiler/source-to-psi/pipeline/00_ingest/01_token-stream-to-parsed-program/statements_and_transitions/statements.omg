@@ -1,0 +1,182 @@
+// Stage 01 statement dispatch, compound assignment classification, and block-value statement admission.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/statements/{parse.rs,sequence.rs}.
+
+public const STATEMENT_WORD_EXPRESSION: u32 = 0u32;
+public const STATEMENT_WORD_TRANSITION: u32 = 1u32;
+public const STATEMENT_WORD_ASM: u32 = 2u32;
+public const STATEMENT_WORD_DISCARD_UNDERSCORE: u32 = 3u32;
+public const STATEMENT_WORD_CRASH: u32 = 4u32;
+public const STATEMENT_WORD_RETIRED_IF: u32 = 5u32;
+public const STATEMENT_WORD_RETIRED_RELAX: u32 = 6u32;
+public const STATEMENT_WORD_RETIRED_SPAWN: u32 = 7u32;
+public const STATEMENT_WORD_RETIRED_TRAP: u32 = 8u32;
+
+public const PUNCTUATION_OTHER: u32 = 0u32;
+public const PUNCTUATION_EQUAL: u32 = 1u32;
+public const PUNCTUATION_PLUS_EQUAL: u32 = 2u32;
+public const PUNCTUATION_MINUS_EQUAL: u32 = 3u32;
+public const PUNCTUATION_ASTERISK_EQUAL: u32 = 4u32;
+public const PUNCTUATION_SLASH_EQUAL: u32 = 5u32;
+public const PUNCTUATION_PERCENT_EQUAL: u32 = 6u32;
+public const PUNCTUATION_RIGHT_BRACE: u32 = 7u32;
+public const PUNCTUATION_SEMICOLON: u32 = 8u32;
+
+public const STATEMENT_TAIL_SEMICOLON: u32 = 0u32;
+public const STATEMENT_TAIL_ASSIGN: u32 = 1u32;
+public const STATEMENT_TAIL_ADD_ASSIGN: u32 = 2u32;
+public const STATEMENT_TAIL_SUBTRACT_ASSIGN: u32 = 3u32;
+public const STATEMENT_TAIL_MULTIPLY_ASSIGN: u32 = 4u32;
+public const STATEMENT_TAIL_DIVIDE_ASSIGN: u32 = 5u32;
+public const STATEMENT_TAIL_MODULO_ASSIGN: u32 = 6u32;
+public const STATEMENT_TAIL_BARE_VALUE_TRANSITION: u32 = 7u32;
+
+public const BLOCK_STATEMENT_ALLOWED: u32 = 0u32;
+public const BLOCK_STATEMENT_TAIL_VALUE: u32 = 1u32;
+public const BLOCK_STATEMENT_REFUSED: u32 = 2u32;
+
+public const STATEMENT_KIND_ORDINARY: u32 = 0u32;
+public const STATEMENT_KIND_DISPATCH: u32 = 1u32;
+public const STATEMENT_KIND_CRASH_TRANSITION: u32 = 2u32;
+public const STATEMENT_KIND_BARE_VALUE_TRANSITION: u32 = 3u32;
+public const STATEMENT_KIND_OTHER_TRANSITION: u32 = 4u32;
+public const STATEMENT_KIND_ASSEMBLY: u32 = 5u32;
+public const STATEMENT_KIND_ROOT_OR_PROOF_BINDING: u32 = 6u32;
+
+// Single-lookup classification of statement-leading words.
+public machine classify_statement_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 1u64 {
+        true -> {
+            match word_bytes[0u64] == 95u8 {
+                true -> STATEMENT_WORD_DISCARD_UNDERSCORE,
+                false -> STATEMENT_WORD_EXPRESSION
+            }
+        },
+        false -> {
+            transition word_bytes.length == 2u64 {
+                true -> {
+                    let is_if: bool = word_bytes[0u64] == 105u8 && word_bytes[1u64] == 102u8;
+                    match is_if {
+                        true -> STATEMENT_WORD_RETIRED_IF,
+                        false -> STATEMENT_WORD_EXPRESSION
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 3u64 {
+                        true -> {
+                            let is_asm: bool = word_bytes[0u64] == 97u8 && word_bytes[1u64] == 115u8 && word_bytes[2u64] == 109u8;
+                            match is_asm {
+                                true -> STATEMENT_WORD_ASM,
+                                false -> STATEMENT_WORD_EXPRESSION
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 4u64 {
+                                true -> {
+                                    let is_trap: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 112u8;
+                                    match is_trap {
+                                        true -> STATEMENT_WORD_RETIRED_TRAP,
+                                        false -> STATEMENT_WORD_EXPRESSION
+                                    }
+                                },
+                                false -> {
+                                    transition word_bytes.length == 5u64 {
+                                        true -> {
+                                            transition word_bytes[0u64] == 99u8 {
+                                                true -> {
+                                                    let is_crash: bool = word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8
+                                                        && word_bytes[4u64] == 104u8;
+                                                    match is_crash {
+                                                        true -> STATEMENT_WORD_CRASH,
+                                                        false -> STATEMENT_WORD_EXPRESSION
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition word_bytes[0u64] == 114u8 {
+                                                        true -> {
+                                                            let is_relax: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 108u8 && word_bytes[3u64] == 97u8
+                                                                && word_bytes[4u64] == 120u8;
+                                                            match is_relax {
+                                                                true -> STATEMENT_WORD_RETIRED_RELAX,
+                                                                false -> STATEMENT_WORD_EXPRESSION
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let is_spawn: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 112u8 && word_bytes[2u64] == 97u8
+                                                                && word_bytes[3u64] == 119u8 && word_bytes[4u64] == 110u8;
+                                                            match is_spawn {
+                                                                true -> STATEMENT_WORD_RETIRED_SPAWN,
+                                                                false -> STATEMENT_WORD_EXPRESSION
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition word_bytes.length == 10u64 {
+                                                true -> {
+                                                    let is_transition: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8
+                                                        && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 115u8 && word_bytes[5u64] == 105u8
+                                                        && word_bytes[6u64] == 116u8 && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 111u8
+                                                        && word_bytes[9u64] == 110u8;
+                                                    match is_transition {
+                                                        true -> STATEMENT_WORD_TRANSITION,
+                                                        false -> STATEMENT_WORD_EXPRESSION
+                                                    }
+                                                },
+                                                false -> STATEMENT_WORD_EXPRESSION
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-lookup classification of the punctuation following a statement's leading expression.
+public machine classify_statement_tail(
+    following_punctuation: u32,
+    starts_nested_machine: bool
+) -> u32 {
+    match following_punctuation {
+        1u32 -> STATEMENT_TAIL_ASSIGN,
+        2u32 -> STATEMENT_TAIL_ADD_ASSIGN,
+        3u32 -> STATEMENT_TAIL_SUBTRACT_ASSIGN,
+        4u32 -> STATEMENT_TAIL_MULTIPLY_ASSIGN,
+        5u32 -> STATEMENT_TAIL_DIVIDE_ASSIGN,
+        6u32 -> STATEMENT_TAIL_MODULO_ASSIGN,
+        7u32 -> STATEMENT_TAIL_BARE_VALUE_TRANSITION,
+        _ -> {
+            match starts_nested_machine {
+                true -> STATEMENT_TAIL_BARE_VALUE_TRANSITION,
+                false -> STATEMENT_TAIL_SEMICOLON
+            }
+        }
+    }
+}
+
+// Admit or refuse a statement inside a dispatch-arm block value `{ ... }`.
+public machine classify_block_value_statement(
+    statement_kind: u32,
+    followed_by_right_brace: bool
+) -> u32 {
+    match statement_kind {
+        0u32 -> BLOCK_STATEMENT_ALLOWED,
+        1u32 -> BLOCK_STATEMENT_ALLOWED,
+        2u32 -> BLOCK_STATEMENT_ALLOWED,
+        3u32 -> {
+            match followed_by_right_brace {
+                true -> BLOCK_STATEMENT_TAIL_VALUE,
+                false -> BLOCK_STATEMENT_REFUSED
+            }
+        },
+        _ -> BLOCK_STATEMENT_REFUSED
+    }
+}

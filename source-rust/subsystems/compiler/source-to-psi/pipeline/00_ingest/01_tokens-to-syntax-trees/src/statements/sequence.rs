@@ -114,12 +114,16 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     let input = input
         .take_punctuation(PunctuationKind::RightBrace, "}")?
         .with_depth(block_start_depth);
-    let statements: Vec<StatementHandle> = syntax_trees
+    let mut statements = syntax_trees
         .items
-        .detach_statement_handles_since(statement_handle_frontier)
-        .into_iter()
-        .filter(|statement| Some(*statement) != tail_statement)
-        .collect();
+        .detach_statement_handles_since(statement_handle_frontier);
+    if let Some(tail) = tail_statement {
+        if statements.last() == Some(&tail) {
+            statements.pop();
+        } else {
+            statements.retain(|statement| *statement != tail);
+        }
+    }
     let statements = syntax_trees.statements.insert_block_statements(statements);
     let block = syntax_trees
         .expressions

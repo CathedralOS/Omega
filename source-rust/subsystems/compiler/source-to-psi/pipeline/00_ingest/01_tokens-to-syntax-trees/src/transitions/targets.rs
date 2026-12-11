@@ -25,16 +25,23 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     // whether a static path is a terminal machine target.
     // Keep the original parse mode for prefixes and classify
     // only the complete call afterwards.
-    let acknowledged = input.at_contextual("suspends") || input.at_contextual("blocks");
-    let mut acknowledged_path = input;
-    if acknowledged_path.at_contextual("suspends") {
-        let after = acknowledged_path.take_contextual("suspends")?;
-        (_, acknowledged_path) = crate::contracts::effects::operational_modality(after)?;
-    }
-    if acknowledged_path.at_contextual("blocks") {
-        let after = acknowledged_path.take_contextual("blocks")?;
-        (_, acknowledged_path) = crate::contracts::effects::operational_modality(after)?;
-    }
+    let (acknowledged, acknowledged_path) = match input.current_word_spelling() {
+        Some("suspends") => {
+            let after = input.take_contextual("suspends")?;
+            let (_, mut path) = crate::contracts::effects::operational_modality(after)?;
+            if path.at_contextual("blocks") {
+                let after = path.take_contextual("blocks")?;
+                (_, path) = crate::contracts::effects::operational_modality(after)?;
+            }
+            (true, path)
+        }
+        Some("blocks") => {
+            let after = input.take_contextual("blocks")?;
+            let (_, path) = crate::contracts::effects::operational_modality(after)?;
+            (true, path)
+        }
+        _ => (false, input),
+    };
     let acknowledged_target = acknowledged && acknowledged_path.at_name_like();
     let target_shaped = !has_unary_expression_prefix(input)?
         && !input.at_keyword(KeywordKind::True)
@@ -47,7 +54,11 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
         parse_expression_handle(syntax_trees, input)?
     };
 
-    let expression = rewrite_row_bindings(syntax_trees, expression, bindings);
+    let expression = if bindings.is_empty() {
+        expression
+    } else {
+        rewrite_row_bindings(syntax_trees, expression, bindings)
+    };
 
     Ok((
         classify_transition_target_handle(

@@ -1,0 +1,88 @@
+// Stage 01 transition block arm target and acknowledgement classification.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/transitions/{blocks.rs,targets.rs}.
+
+public const ARM_TARGET_EMPTY_TERMINAL: u32 = 0u32;
+public const ARM_TARGET_BLOCK_VALUE: u32 = 1u32;
+public const ARM_TARGET_NAMED_MACHINE: u32 = 2u32;
+public const ARM_TARGET_VALUE_EXPRESSION: u32 = 3u32;
+
+public const ACK_PREFIX_NONE: u32 = 0u32;
+public const ACK_PREFIX_SUSPENDS: u32 = 1u32;
+public const ACK_PREFIX_BLOCKS: u32 = 2u32;
+
+public const GUARD_PLACEMENT_NONE: u32 = 0u32;
+public const GUARD_PLACEMENT_ON_DESTRUCTURE: u32 = 1u32;
+public const GUARD_PLACEMENT_ON_ROW: u32 = 2u32;
+
+// Classify an operational acknowledgement prefix keyword (`suspends` or `blocks`).
+public machine classify_acknowledgement_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 6u64 {
+        true -> {
+            let is_blocks: bool = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
+                && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
+            match is_blocks {
+                true -> ACK_PREFIX_BLOCKS,
+                false -> ACK_PREFIX_NONE
+            }
+        },
+        false -> {
+            transition word_bytes.length == 8u64 {
+                true -> {
+                    let is_suspends: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 112u8
+                        && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 100u8 && word_bytes[7u64] == 115u8;
+                    match is_suspends {
+                        true -> ACK_PREFIX_SUSPENDS,
+                        false -> ACK_PREFIX_NONE
+                    }
+                },
+                false -> ACK_PREFIX_NONE
+            }
+        }
+    }
+}
+
+// Classify a transition arm target into empty `{}` terminal, `{ ... }` block value,
+// bare static machine transfer, or ordinary value expression.
+public machine classify_transition_arm_target(
+    starts_with_left_brace: bool,
+    immediately_closed_by_right_brace: bool,
+    target_shaped_or_acknowledged: bool,
+    is_static_call_without_machine_arguments: bool,
+    has_empty_receiver_path: bool
+) -> u32 {
+    transition starts_with_left_brace {
+        true -> {
+            match immediately_closed_by_right_brace {
+                true -> ARM_TARGET_EMPTY_TERMINAL,
+                false -> ARM_TARGET_BLOCK_VALUE
+            }
+        },
+        false -> {
+            let is_named_successor: bool = target_shaped_or_acknowledged && is_static_call_without_machine_arguments && has_empty_receiver_path;
+            match is_named_successor {
+                true -> ARM_TARGET_NAMED_MACHINE,
+                false -> ARM_TARGET_VALUE_EXPRESSION
+            }
+        }
+    }
+}
+
+// Decide whether a transition arm's row guard attaches to a single destructure pattern
+// or stays on the dispatch row (for tuple rows and non-destructure patterns).
+public machine classify_transition_guard_placement(
+    has_guard: bool,
+    pattern_slot_count: u32,
+    single_slot_is_destructure: bool
+) -> u32 {
+    transition !has_guard {
+        true -> GUARD_PLACEMENT_NONE,
+        false -> {
+            transition pattern_slot_count == 1u32 && single_slot_is_destructure {
+                true -> GUARD_PLACEMENT_ON_DESTRUCTURE,
+                false -> GUARD_PLACEMENT_ON_ROW
+            }
+        }
+    }
+}

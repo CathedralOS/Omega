@@ -20,18 +20,19 @@ use syntax_trees::statement::{
     StatementHandle, StatementNode, TableAssignment, TableTransition, TransitionExit,
     TransitionGuardNode, TransitionTargetHandle, TransitionTargetNode,
 };
-use tokens::{KeywordKind, PunctuationKind};
+use tokens::PunctuationKind;
 
 pub(crate) fn parse_statement_handles<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
     reject_retired_proof_output_binding(input)?;
-    if input.at_keyword(KeywordKind::Transition) {
-        parse_transition_block_handles(syntax_trees, input)
-    } else if input.at_contextual("asm") {
-        parse_asm_block_statement_handles(syntax_trees, input)
-    } else if let Some(parsed) = try_parse_proof_output_binding(syntax_trees, input) {
+    match input.current_word_spelling() {
+        Some("transition") => return parse_transition_block_handles(syntax_trees, input),
+        Some("asm") => return parse_asm_block_statement_handles(syntax_trees, input),
+        _ => {}
+    }
+    if let Some(parsed) = try_parse_proof_output_binding(syntax_trees, input) {
         Ok(parsed)
     } else if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
         Ok(parsed)
@@ -61,72 +62,68 @@ fn parse_statement_handle<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, StatementHandle> {
-    if input.at_keyword(KeywordKind::If) {
-        return parse_if_transition_statement_handle(syntax_trees, input);
-    }
-
-    if input.at_contextual("relax") {
-        return Err(input.error_here(
-            "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit",
-        ));
-    }
-
-    if input.at_contextual("spawn") {
-        let after_spawn = input.take_contextual("spawn")?;
-        if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
+    match input.current_word_spelling() {
+        Some("if") => return parse_if_transition_statement_handle(syntax_trees, input),
+        Some("relax") => {
             return Err(input.error_here(
-                "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`",
+                "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit",
             ));
         }
-    }
-
-    if input.at_contextual("_") {
-        let after_underscore = input.take_contextual("_")?;
-        if after_underscore.at_punctuation(PunctuationKind::Equal) {
-            return parse_discard_statement_handle(syntax_trees, after_underscore);
-        }
-    }
-
-    if input.at_contextual("trap") {
-        return Err(input.error_here(
-            "statement `trap` is retired; write `crash Trap;` and publish a covering `crashes Trap` route",
-        ));
-    }
-
-    if input.at_contextual("crash") {
-        let source_span = input.first_source_span().unwrap_or_default();
-        let input = input.take_contextual("crash")?;
-        let (cause, input) = input.take_identifier()?;
-        let cause = match cause.as_str(syntax_trees) {
-            "Trap" => syntax_trees::item::CrashCause::Trap,
-            "Abort" => syntax_trees::item::CrashCause::Abort,
-            _ => {
-                return Err(input.error_here(format!(
-                    "unknown crash cause `{}`; expected `Trap` or `Abort`",
-                    cause.as_str(syntax_trees)
-                )));
+        Some("spawn") => {
+            let after_spawn = input.take_contextual("spawn")?;
+            if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
+                return Err(input.error_here(
+                    "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`",
+                ));
             }
-        };
-        let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        let target = syntax_trees
-            .statements
-            .insert_transition_target(TransitionTargetNode::Terminal);
-        return Ok((
-            syntax_trees
+        }
+        Some("_") => {
+            let after_underscore = input.take_contextual("_")?;
+            if after_underscore.at_punctuation(PunctuationKind::Equal) {
+                return parse_discard_statement_handle(syntax_trees, after_underscore);
+            }
+        }
+        Some("trap") => {
+            return Err(input.error_here(
+                "statement `trap` is retired; write `crash Trap;` and publish a covering `crashes Trap` route",
+            ));
+        }
+        Some("crash") => {
+            let source_span = input.first_source_span().unwrap_or_default();
+            let input = input.take_contextual("crash")?;
+            let (cause, input) = input.take_identifier()?;
+            let cause = match cause.as_str(syntax_trees) {
+                "Trap" => syntax_trees::item::CrashCause::Trap,
+                "Abort" => syntax_trees::item::CrashCause::Abort,
+                _ => {
+                    return Err(input.error_here(format!(
+                        "unknown crash cause `{}`; expected `Trap` or `Abort`",
+                        cause.as_str(syntax_trees)
+                    )));
+                }
+            };
+            let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            let target = syntax_trees
                 .statements
-                .insert(StatementNode::Transition(TableTransition {
-                    patterns: HandleSpan::empty(),
-                    target,
-                    continuation: TransitionTargetHandle::invalid(),
-                    guard: TransitionGuardNode::Always,
-                    proof_selectors: HandleSpan::empty(),
-                    exit: TransitionExit::Crash(cause),
-                    subject_count: 0,
-                    ends_dispatch: true,
-                    source_span,
-                })),
-            input,
-        ));
+                .insert_transition_target(TransitionTargetNode::Terminal);
+            return Ok((
+                syntax_trees
+                    .statements
+                    .insert(StatementNode::Transition(TableTransition {
+                        patterns: HandleSpan::empty(),
+                        target,
+                        continuation: TransitionTargetHandle::invalid(),
+                        guard: TransitionGuardNode::Always,
+                        proof_selectors: HandleSpan::empty(),
+                        exit: TransitionExit::Crash(cause),
+                        subject_count: 0,
+                        ends_dispatch: true,
+                        source_span,
+                    })),
+                input,
+            ));
+        }
+        _ => {}
     }
 
     let (expression, input) = parse_expression_handle(syntax_trees, input)?;
@@ -157,77 +154,101 @@ fn parse_statement_handle<'tokens, 'source>(
         }
     }
 
-    if input.at_punctuation(PunctuationKind::Equal) {
-        let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
-        let (value, input) = parse_expression_handle(syntax_trees, input)?;
-        return finish_semicolon_statement(
-            syntax_trees,
-            StatementNode::Assignment(TableAssignment {
-                target: expression,
-                value,
-            }),
-            input,
-        );
-    }
-
-    for (punctuation, label, operator) in [
-        (PunctuationKind::PlusEqual, "+=", BinaryOperator::Add),
-        (PunctuationKind::MinusEqual, "-=", BinaryOperator::Subtract),
-        (
-            PunctuationKind::AsteriskEqual,
-            "*=",
-            BinaryOperator::Multiply,
-        ),
-        (PunctuationKind::SlashEqual, "/=", BinaryOperator::Divide),
-        (PunctuationKind::PercentEqual, "%=", BinaryOperator::Modulo),
-    ] {
-        if !input.at_punctuation(punctuation) {
-            continue;
+    match input.first_punctuation() {
+        Some(PunctuationKind::Equal) => {
+            let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
+            let (value, input) = parse_expression_handle(syntax_trees, input)?;
+            return finish_semicolon_statement(
+                syntax_trees,
+                StatementNode::Assignment(TableAssignment {
+                    target: expression,
+                    value,
+                }),
+                input,
+            );
         }
-        let read_target = copy_compound_assignment_target(syntax_trees, expression)
-            .ok_or_else(|| input.error_here("compound assignment target must be a place"))?;
-        let operator_span = input.current_source_span();
-        let input = input.take_punctuation(punctuation, label)?;
-        let (right, input) = parse_expression_handle(syntax_trees, input)?;
-        let value = crate::expressions::operators::insert_binary_expression(
-            syntax_trees,
-            read_target,
-            operator,
-            numerics::arithmetic::ArithmeticDomain::Exact,
-            right,
-            operator_span,
-        );
-        return finish_semicolon_statement(
-            syntax_trees,
-            StatementNode::Assignment(TableAssignment {
-                target: expression,
-                value,
-            }),
-            input,
-        );
-    }
-
-    if input.at_punctuation(PunctuationKind::RightBrace) || starts_machine_declaration(input) {
-        let target = syntax_trees
-            .statements
-            .insert_transition_target(TransitionTargetNode::Value(expression));
-        let source_span = syntax_trees.expressions.source_span(expression);
-        return Ok((
-            syntax_trees
+        Some(
+            punctuation @ (PunctuationKind::PlusEqual
+            | PunctuationKind::MinusEqual
+            | PunctuationKind::AsteriskEqual
+            | PunctuationKind::SlashEqual
+            | PunctuationKind::PercentEqual),
+        ) => {
+            let (label, operator) = match punctuation {
+                PunctuationKind::PlusEqual => ("+=", BinaryOperator::Add),
+                PunctuationKind::MinusEqual => ("-=", BinaryOperator::Subtract),
+                PunctuationKind::AsteriskEqual => ("*=", BinaryOperator::Multiply),
+                PunctuationKind::SlashEqual => ("/=", BinaryOperator::Divide),
+                PunctuationKind::PercentEqual => ("%=", BinaryOperator::Modulo),
+                _ => unreachable!("matched compound assignment operator"),
+            };
+            let read_target = copy_compound_assignment_target(syntax_trees, expression)
+                .ok_or_else(|| input.error_here("compound assignment target must be a place"))?;
+            let operator_span = input.current_source_span();
+            let input = input.take_punctuation(punctuation, label)?;
+            let (right, input) = parse_expression_handle(syntax_trees, input)?;
+            let value = crate::expressions::operators::insert_binary_expression(
+                syntax_trees,
+                read_target,
+                operator,
+                numerics::arithmetic::ArithmeticDomain::Exact,
+                right,
+                operator_span,
+            );
+            return finish_semicolon_statement(
+                syntax_trees,
+                StatementNode::Assignment(TableAssignment {
+                    target: expression,
+                    value,
+                }),
+                input,
+            );
+        }
+        Some(PunctuationKind::RightBrace) => {
+            let target = syntax_trees
                 .statements
-                .insert(StatementNode::Transition(TableTransition {
-                    patterns: HandleSpan::empty(),
-                    target,
-                    continuation: TransitionTargetHandle::invalid(),
-                    guard: TransitionGuardNode::Always,
-                    proof_selectors: HandleSpan::empty(),
-                    exit: TransitionExit::Ordinary,
-                    subject_count: 0,
-                    ends_dispatch: true,
-                    source_span,
-                })),
-            input,
-        ));
+                .insert_transition_target(TransitionTargetNode::Value(expression));
+            let source_span = syntax_trees.expressions.source_span(expression);
+            return Ok((
+                syntax_trees
+                    .statements
+                    .insert(StatementNode::Transition(TableTransition {
+                        patterns: HandleSpan::empty(),
+                        target,
+                        continuation: TransitionTargetHandle::invalid(),
+                        guard: TransitionGuardNode::Always,
+                        proof_selectors: HandleSpan::empty(),
+                        exit: TransitionExit::Ordinary,
+                        subject_count: 0,
+                        ends_dispatch: true,
+                        source_span,
+                    })),
+                input,
+            ));
+        }
+        _ if starts_machine_declaration(input) => {
+            let target = syntax_trees
+                .statements
+                .insert_transition_target(TransitionTargetNode::Value(expression));
+            let source_span = syntax_trees.expressions.source_span(expression);
+            return Ok((
+                syntax_trees
+                    .statements
+                    .insert(StatementNode::Transition(TableTransition {
+                        patterns: HandleSpan::empty(),
+                        target,
+                        continuation: TransitionTargetHandle::invalid(),
+                        guard: TransitionGuardNode::Always,
+                        proof_selectors: HandleSpan::empty(),
+                        exit: TransitionExit::Ordinary,
+                        subject_count: 0,
+                        ends_dispatch: true,
+                        source_span,
+                    })),
+                input,
+            ));
+        }
+        _ => {}
     }
 
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;

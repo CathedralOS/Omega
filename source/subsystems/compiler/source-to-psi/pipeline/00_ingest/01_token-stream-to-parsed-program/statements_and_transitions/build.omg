@@ -1,0 +1,8 @@
+use statements_and_transitions_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_statements_and_transitions" };
+    _ = builder.tests.group::<|statements_and_transitions_test|::Stage01StatementsAndTransitionsTests::run>();
+}
