@@ -98,8 +98,8 @@ impl WasmNativeArtifact {
             providers: input.providers,
             identity: WasmNativeArtifactIdentity([0; 32]),
         };
+        retained.validate_contents()?;
         retained.identity = retained.recomputed_identity();
-        retained.validate()?;
         Ok(Self(retained))
     }
 
@@ -109,7 +109,7 @@ impl WasmNativeArtifact {
 }
 
 impl RetainedWasmArtifact {
-    pub fn validate(&self) -> Result<(), &'static str> {
+    fn validate_contents(&self) -> Result<(), &'static str> {
         if !self.target_profile.is_wasm() {
             return Err("wasm artifact does not name a WebAssembly target profile");
         }
@@ -125,6 +125,11 @@ impl RetainedWasmArtifact {
         if self.file_name.is_empty() {
             return Err("wasm artifact lacks a publication file name");
         }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_contents()?;
         if self.identity != self.recomputed_identity() {
             return Err("wasm artifact identity digest mismatch");
         }

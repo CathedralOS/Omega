@@ -1,0 +1,232 @@
+// Mixed structural/scalar ABI validation, WebAssembly header checks, and hosted
+// builtin width/layout validation.
+// 1:1 port of native-artifact/src/{native_artifact/{mixed_structural_scalar,wasm},physical/derivation/hosted_builtins}.rs.
+
+public const ARCH_AARCH64: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+
+public const PROFILE_NATIVE: u64 = 0u64;
+public const PROFILE_WASM_CORE: u64 = 1u64;
+public const PROFILE_WASM32_WASI_P2: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public data ScalarParamRow [copy] {
+    value_id: u64;
+    scalar_type_tag: u64;
+}
+
+public data StructuralParamRow [copy] {
+    position: u64;
+    slot_id: u64;
+    structural_type: u64;
+    multiplicity: u64;
+    access: u64;
+    qualifications_hash: u64;
+}
+
+public data ReadByteLayoutCheck [copy] {
+    defining_op: u64;
+    expected_op: u64;
+    is_tagged_discriminant: bool;
+    has_ordinal_case_tags: bool;
+    tag_byte_offset: u64;
+    tag_size: u64;
+    tag_align: u64;
+    layout_size: u64;
+    layout_align: u64;
+    payload_byte_offset: u64;
+    common_field_count: u64;
+    case_count: u64;
+    case0_field_count: u64;
+    case1_field_count: u64;
+    case1_field_size: u64;
+    case1_field_align: u64;
+    case1_field_offset: u64;
+    home_byte_offset: u64;
+}
+
+public data ReadByteResult [copy] {
+    ok: bool;
+    home: u64;
+    byte_count: u64;
+}
+
+machine scalar_params_match_loop(
+    declared: @[ScalarParamRow],
+    retained: @[ScalarParamRow],
+    index: u64
+) -> bool
+    requires declared.length == retained.length && index <= declared.length
+    terminates by declared.length - index
+{
+    match index >= declared.length {
+        true -> true,
+        false -> {
+            let d: ScalarParamRow = declared[index];
+            let r: ScalarParamRow = retained[index];
+            match d.value_id == r.value_id && d.scalar_type_tag == r.scalar_type_tag {
+                false -> false,
+                true -> scalar_params_match_loop(declared, retained, index + 1u64)
+            }
+        }
+    }
+}
+
+machine structural_params_match_loop(
+    declared: @[StructuralParamRow],
+    retained: @[StructuralParamRow],
+    index: u64
+) -> bool
+    requires declared.length == retained.length && index <= declared.length
+    terminates by declared.length - index
+{
+    match index >= declared.length {
+        true -> true,
+        false -> {
+            let d: StructuralParamRow = declared[index];
+            let r: StructuralParamRow = retained[index];
+            let eq: bool = d.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
+                && d.access == r.access && d.qualifications_hash == r.qualifications_hash;
+            match eq {
+                false -> false,
+                true -> structural_params_match_loop(declared, retained, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine matches_terminal_machine_abi(
+    declared_attachment: u64,
+    retained_attachment: u64,
+    declared_scalars: @[ScalarParamRow],
+    retained_scalars: @[ScalarParamRow],
+    has_scalar_result: bool,
+    declared_result: ScalarParamRow,
+    retained_result: ScalarParamRow,
+    declared_structurals: @[StructuralParamRow],
+    retained_structurals: @[StructuralParamRow]
+) -> bool {
+    match declared_attachment == retained_attachment && has_scalar_result && declared_result.value_id == retained_result.value_id && declared_result.scalar_type_tag == retained_result.scalar_type_tag
+            && declared_scalars.length == retained_scalars.length && declared_structurals.length == retained_structurals.length {
+        false -> false,
+        true ->
+            scalar_params_match_loop(declared_scalars, retained_scalars, 0u64) && structural_params_match_loop(declared_structurals, retained_structurals, 0u64)
+    }
+}
+
+public machine validate_wasm_header_and_name(
+    profile: u64,
+    wasm_bytes: @[u8],
+    file_name_len: u64
+) -> bool {
+    match file_name_len > 0u64 && wasm_bytes.length >= 8u64 {
+        false -> false,
+        true -> {
+            let magic_ok: bool = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
+            match magic_ok {
+                false -> false,
+                true ->
+                    match profile == PROFILE_WASM32_WASI_P2 {
+                        true -> wasm_bytes[4u64] == 0x0du8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x01u8 && wasm_bytes[7u64] == 0x00u8,
+                        false ->
+                            match profile == PROFILE_WASM_CORE {
+                                true -> wasm_bytes[4u64] == 0x01u8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x00u8 && wasm_bytes[7u64] == 0x00u8,
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine signed_immediate_fits_declared(
+    value: i64,
+    is_signed_integer: bool,
+    has_known_width: bool,
+    width_bits: u64
+) -> bool {
+    match is_signed_integer && has_known_width {
+        false -> false,
+        true ->
+            match width_bits == 8u64 {
+                true -> value >= -128i64 && value <= 127i64,
+                false ->
+                    match width_bits == 16u64 {
+                        true -> value >= -32768i64 && value <= 32767i64,
+                        false ->
+                            match width_bits == 32u64 {
+                                true -> value >= -2147483648i64 && value <= 2147483647i64,
+                                false -> width_bits == 64u64 || width_bits == 128u64
+                            }
+                    }
+            }
+    }
+}
+
+public machine aarch64_address_word_count(
+    offset: u64
+) -> u64 {
+    match offset <= 0xfffu64 {
+        true -> 1u64,
+        false ->
+            match offset <= 0xffffu64 {
+                true -> 2u64,
+                false ->
+                    match offset <= 0xffffffffu64 {
+                        true -> 3u64,
+                        false -> 5u64
+                    }
+            }
+    }
+}
+
+public machine validate_hosted_read_byte_result(
+    layout: ReadByteLayoutCheck,
+    architecture: u64,
+    is_macos_arm64: bool,
+    x86_leaf_bytes: u64
+) -> ReadByteResult {
+    let shape_ok: bool = layout.defining_op == layout.expected_op && layout.is_tagged_discriminant && layout.has_ordinal_case_tags && layout.tag_byte_offset == 0u64
+        && layout.tag_size == 4u64 && layout.tag_align == 4u64 && layout.layout_size == 8u64 && layout.layout_align == 4u64 && layout.payload_byte_offset == 4u64
+        && layout.common_field_count == 0u64 && layout.case_count == 2u64 && layout.case0_field_count == 0u64 && layout.case1_field_count == 1u64
+        && layout.case1_field_size == 4u64 && layout.case1_field_align == 4u64 && layout.case1_field_offset == 4u64;
+    match shape_ok && layout.home_byte_offset <= 0xffffffffu64 - 4u64 {
+        false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
+        true -> {
+            let payload_offset: u64 = layout.home_byte_offset + 4u64;
+            match architecture == ARCH_X86_64 {
+                true -> ReadByteResult {
+                        ok: true,
+                        home: layout.home_byte_offset,
+                        byte_count: x86_leaf_bytes
+                    },
+                false ->
+                    match architecture == ARCH_AARCH64 && layout.home_byte_offset % 4u64 == 0u64 {
+                        false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
+                        true -> {
+                            let reach: u64 = aarch64_address_word_count(payload_offset);
+                            match reach <= 5u64 {
+                                false -> ReadByteResult { ok: false, home: 0u64, byte_count: 0u64 },
+                                true -> {
+                                    let byte_count: u64 = match is_macos_arm64 {
+                                        true -> (14u64 + 2u64 * reach) * 4u64,
+                                        false -> (13u64 + reach) * 4u64
+                                    };
+                                    ReadByteResult {
+                                        ok: true,
+                                        home: layout.home_byte_offset,
+                                        byte_count: byte_count
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
