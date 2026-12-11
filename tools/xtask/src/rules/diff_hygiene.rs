@@ -79,68 +79,72 @@ pub(super) fn measurement_violations(root: &Path, changes: &[(char, String)]) ->
 /// so attribute checks only trigger on real Rust syntax, never test fixture strings.
 pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
     let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
+    let mut stripped_line = String::with_capacity(line.len());
+    let mut line_byte_index = 0usize;
+    while line_byte_index < bytes.len() {
         // Line comment outside string.
-        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+        if bytes[line_byte_index] == b'/' && bytes.get(line_byte_index + 1) == Some(&b'/') {
             break;
         }
         // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`.
-        if bytes[i] == b'r'
-            && (i == 0
-                || bytes[i - 1] == b'b'
-                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        if bytes[line_byte_index] == b'r'
+            && (line_byte_index == 0
+                || bytes[line_byte_index - 1] == b'b'
+                || !(bytes[line_byte_index - 1].is_ascii_alphanumeric()
+                    || bytes[line_byte_index - 1] == b'_'))
         {
-            let mut j = i + 1;
-            let mut hashes = 0usize;
-            while j < bytes.len() && bytes[j] == b'#' {
-                hashes += 1;
-                j += 1;
+            let mut raw_string_index = line_byte_index + 1;
+            let mut delimiter_hash_count = 0usize;
+            while raw_string_index < bytes.len() && bytes[raw_string_index] == b'#' {
+                delimiter_hash_count += 1;
+                raw_string_index += 1;
             }
-            if j < bytes.len() && bytes[j] == b'"' {
-                j += 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'"' {
-                        let mut k = j + 1;
-                        let mut matched = 0usize;
-                        while matched < hashes && k < bytes.len() && bytes[k] == b'#' {
-                            matched += 1;
-                            k += 1;
+            if raw_string_index < bytes.len() && bytes[raw_string_index] == b'"' {
+                raw_string_index += 1;
+                while raw_string_index < bytes.len() {
+                    if bytes[raw_string_index] == b'"' {
+                        let mut closing_hash_index = raw_string_index + 1;
+                        let mut matched_hash_count = 0usize;
+                        while matched_hash_count < delimiter_hash_count
+                            && closing_hash_index < bytes.len()
+                            && bytes[closing_hash_index] == b'#'
+                        {
+                            matched_hash_count += 1;
+                            closing_hash_index += 1;
                         }
-                        if matched == hashes {
-                            j = k;
+                        if matched_hash_count == delimiter_hash_count {
+                            raw_string_index = closing_hash_index;
                             break;
                         }
                     }
-                    j += 1;
+                    raw_string_index += 1;
                 }
-                out.push(' ');
-                i = j;
+                stripped_line.push(' ');
+                line_byte_index = raw_string_index;
                 continue;
             }
         }
         // Regular string literal `"..."`.
-        if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i += 2;
+        if bytes[line_byte_index] == b'"' {
+            line_byte_index += 1;
+            while line_byte_index < bytes.len() {
+                if bytes[line_byte_index] == b'\\' {
+                    line_byte_index += 2;
                     continue;
                 }
-                if bytes[i] == b'"' {
-                    i += 1;
+                if bytes[line_byte_index] == b'"' {
+                    line_byte_index += 1;
                     break;
                 }
-                i += 1;
+                line_byte_index += 1;
             }
-            out.push(' ');
+            stripped_line.push(' ');
             continue;
         }
-        out.push(bytes[i] as char);
-        i += 1;
+        stripped_line.push(bytes[line_byte_index] as char);
+        line_byte_index += 1;
     }
-    out
+    stripped_line
 }
 
 /// Extract normalized attribute payloads (`#[...]` / `#![...]`) from one cleaned line.
