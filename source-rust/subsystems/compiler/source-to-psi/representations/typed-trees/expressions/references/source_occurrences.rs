@@ -583,70 +583,87 @@ pub(crate) mod call_applications {
             use crate::source_state::static_applications::StaticMachineBindingValue;
 
             let owner = self.static_machine_application(application).lexical_owner;
-            let mut arguments = self
+            let has_arguments = !self
                 .static_machine_application_arguments(application)
-                .to_vec();
-            if arguments == original {
-                arguments.clone_from_slice(supplied);
-            } else {
-                self.retain_static_operand_sources(&mut arguments, owner)?;
+                .is_empty();
+            if has_arguments {
+                let mut arguments = self
+                    .static_machine_application_arguments(application)
+                    .to_vec();
+                if arguments == original {
+                    arguments.clone_from_slice(supplied);
+                } else {
+                    self.retain_static_operand_sources(&mut arguments, owner)?;
+                }
+                if self.static_machine_application_arguments(application) != arguments {
+                    self.expression_table
+                        .static_machine_application_arguments_mut(application)
+                        .clone_from_slice(&arguments);
+                }
+                let declaration = self
+                    .static_machine_application(application)
+                    .binding_declaration;
+                if self.machine_by_symbol(declaration).is_some() {
+                    let selected = StaticMachineArgument {
+                        symbol: declaration,
+                        path: Box::from([self
+                            .static_machine_application(application)
+                            .target
+                            .clone()]),
+                        application: Some(Box::new(
+                            crate::source_state::expression::StaticSymbolApplication {
+                                member: arena::Handle::invalid(),
+                                lifetime_arguments: self
+                                    .static_machine_application_lifetimes(application)
+                                    .iter()
+                                    .map(|binding| binding.argument.clone())
+                                    .collect(),
+                                arguments: arguments.into_boxed_slice(),
+                            },
+                        )),
+                        ..StaticMachineArgument::default()
+                    };
+                    // Formation is shared with declaration operands. Unsupported
+                    // applications remain requests of their ordinary consumer.
+                    if let Ok((_, bindings)) =
+                        self.prepare_callable_operand_application(&selected, owner)
+                    {
+                        self.expression_table
+                            .set_static_machine_application_bindings(application, &bindings);
+                    }
+                }
             }
-            if self.static_machine_application_arguments(application) != arguments {
-                self.expression_table
-                    .static_machine_application_arguments_mut(application)
-                    .clone_from_slice(&arguments);
-            }
-            let declaration = self
-                .static_machine_application(application)
-                .binding_declaration;
-            if !arguments.is_empty() && self.machine_by_symbol(declaration).is_some() {
-                let selected = StaticMachineArgument {
-                    symbol: declaration,
-                    path: Box::from([self.static_machine_application(application).target.clone()]),
-                    application: Some(Box::new(
-                        crate::source_state::expression::StaticSymbolApplication {
-                            member: arena::Handle::invalid(),
-                            lifetime_arguments: self
-                                .static_machine_application_lifetimes(application)
-                                .iter()
-                                .map(|binding| binding.argument.clone())
-                                .collect(),
-                            arguments: arguments.clone().into_boxed_slice(),
-                        },
-                    )),
-                    ..StaticMachineArgument::default()
-                };
-                // Formation is shared with declaration operands. Unsupported
-                // applications remain requests of their ordinary consumer.
-                if let Ok((_, bindings)) =
-                    self.prepare_callable_operand_application(&selected, owner)
-                {
+            if !self
+                .static_machine_application_bindings(application)
+                .is_empty()
+            {
+                let mut bindings = self
+                    .static_machine_application_bindings(application)
+                    .to_vec();
+                for binding in &mut bindings {
+                    match &mut binding.value {
+                        StaticMachineBindingValue::Type(reference)
+                        | StaticMachineBindingValue::Const(reference) => {
+                            if reference.is_valid() {
+                                self.type_reference_table
+                                    .retain_operand_lifetime_owner(*reference, owner)?;
+                            }
+                        }
+                        StaticMachineBindingValue::Machine(argument)
+                        | StaticMachineBindingValue::Proof(argument)
+                        | StaticMachineBindingValue::Conformance(argument) => {
+                            self.retain_static_operand_sources(
+                                std::slice::from_mut(argument),
+                                owner,
+                            )?;
+                        }
+                        _ => {}
+                    }
+                }
+                if bindings != self.static_machine_application_bindings(application) {
                     self.expression_table
                         .set_static_machine_application_bindings(application, &bindings);
                 }
-            }
-            let original = self.static_machine_application_bindings(application);
-            let mut bindings = original.to_vec();
-            for binding in &mut bindings {
-                match &mut binding.value {
-                    StaticMachineBindingValue::Type(reference)
-                    | StaticMachineBindingValue::Const(reference) => {
-                        if reference.is_valid() {
-                            self.type_reference_table
-                                .retain_operand_lifetime_owner(*reference, owner)?;
-                        }
-                    }
-                    StaticMachineBindingValue::Machine(argument)
-                    | StaticMachineBindingValue::Proof(argument)
-                    | StaticMachineBindingValue::Conformance(argument) => {
-                        self.retain_static_operand_sources(std::slice::from_mut(argument), owner)?;
-                    }
-                    _ => {}
-                }
-            }
-            if bindings != self.static_machine_application_bindings(application) {
-                self.expression_table
-                    .set_static_machine_application_bindings(application, &bindings);
             }
             Ok(())
         }
@@ -686,6 +703,9 @@ pub fn authored_type_occurrences(
     program: &TypedTrees,
     owners: &[SymbolHandle],
 ) -> Vec<TypeOccurrence> {
+    if owners.is_empty() {
+        return Vec::new();
+    }
     let mut requested = crate::storage::HandleSet::<symbols::Symbol>::new();
     let mut ancestors = Vec::new();
     let mut descriptions = Vec::new();
@@ -726,6 +746,9 @@ pub fn authored_type_occurrences(
         {
             descriptions.push(description);
         }
+    }
+    if requested.is_empty() {
+        return Vec::new();
     }
     let mut source = AuthoredTypeOccurrences(TypeOccurrences {
         selection: DeclarationSelection::from_symbols(ancestors),

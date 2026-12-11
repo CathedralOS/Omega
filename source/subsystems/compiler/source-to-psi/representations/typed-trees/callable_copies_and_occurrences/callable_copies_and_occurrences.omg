@@ -1,0 +1,254 @@
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_copies.rs`
+// and `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/references/source_occurrences.rs`.
+// Covers payload-bearing expression classification, cycle-safe contract handle reservation,
+// match-pattern destructure rewrite gating, consistent header agreement, and lexical ancestor collection.
+// Expression kind tags matching `ExpressionNode` variants in `callable_copies.rs`.
+public const EXPR_MACHINE_VALUE: u8 = 0u8;
+public const EXPR_CALL: u8 = 1u8;
+public const EXPR_CAST: u8 = 2u8;
+public const EXPR_TYPE_EXPRESSION: u8 = 3u8;
+public const EXPR_ZERO_VALUE: u8 = 4u8;
+public const EXPR_STRUCT_LITERAL: u8 = 5u8;
+public const EXPR_MATCH: u8 = 6u8;
+public const EXPR_BLOCK: u8 = 7u8;
+public const EXPR_BINARY: u8 = 8u8;
+public const EXPR_INTEGER: u8 = 9u8;
+public const EXPR_NAME: u8 = 10u8;
+public const EXPR_MEMBER: u8 = 11u8;
+
+// Match pattern kind tags.
+public const PAT_WILDCARD: u8 = 0u8;
+public const PAT_LITERAL: u8 = 1u8;
+public const PAT_DESTRUCTURE: u8 = 2u8;
+
+// Consistent header outcomes matching `consistent_header` in `source_occurrences.rs`.
+public const HEADER_NONE: u8 = 0u8;
+public const HEADER_UNIQUE: u8 = 1u8;
+public const HEADER_AMBIGUOUS: u8 = 2u8;
+
+public data HandlePair [copy] {
+    source: u32;
+    copied: u32;
+}
+
+public data ReserveResult [copy] {
+    handle: u32;
+    inserted: bool;
+    count: u64;
+}
+
+public data MatchPatternRow [copy] {
+    kind: u8;
+    application_type: u32;
+}
+
+public data HeaderDecision [copy] {
+    status: u8;
+    selected_fingerprint: u64;
+}
+
+public data AncestorWalkResult [copy] {
+    count: u64;
+    hit_cycle: bool;
+}
+
+// Fast classification matching `expression_type_payloads` in `callable_copies.rs`:
+// skips cloning and writing back the ~15 payload-free `ExpressionNode` variants.
+public machine expr_has_type_payloads(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind <= EXPR_MATCH
+}
+
+// Cycle-safe pre-reservation lookup matching `TypeCopy::contract`:
+// reserves a destination coordinate before following children so shared and recursive
+// references map to a single destination coordinate.
+public machine reserve_or_lookup_handle(
+    pairs: @mutable [HandlePair],
+    count: u64,
+    source_handle: u32,
+    next_dest: u32
+) -> ReserveResult
+    reaches none
+{
+    match count <= pairs.length {
+        false -> ReserveResult { handle: 0u32, inserted: false, count: count },
+        true -> {
+            let found: u64 = find_source(pairs, count, source_handle, 0u64);
+            match found < count {
+                true -> ReserveResult { handle: pairs[found].copied, inserted: false, count: count },
+                false ->
+                    match count < pairs.length {
+                        false -> ReserveResult { handle: 0u32, inserted: false, count: count },
+                        true -> {
+                            pairs[count] = HandlePair { source: source_handle, copied: next_dest };
+                            ReserveResult { handle: next_dest, inserted: true, count: count + 1u64 }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_source(
+        table: @mutable [HandlePair],
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= len, len <= table.length
+        reaches none
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> len,
+            true ->
+                match table[idx].source == target {
+                    true -> idx,
+                    false -> find_source(table, len, target, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Checks whether a slice of match arm patterns contains any `Destructure` with a valid
+// `application_type`, mirroring the zero-alloc short-circuit in `expression_type_payloads`.
+public machine patterns_need_type_rewrite(
+    patterns: @[MatchPatternRow]
+) -> bool
+    reaches none
+{
+    scan(patterns, 0u64)
+
+    machine scan(
+        rows: @[MatchPatternRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> false,
+            true -> {
+                let row: MatchPatternRow = rows[idx];
+                match row.kind == PAT_DESTRUCTURE && row.application_type != 0u32 {
+                    true -> true,
+                    false -> scan(rows, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `consistent_header` in `source_occurrences.rs`:
+// prefers an active current header; otherwise accepts projected copies only when every copy agrees.
+public machine check_consistent_header(
+    has_current: bool,
+    current_fp: u64,
+    copy_fps: @[u64]
+) -> HeaderDecision
+    reaches none
+{
+    match has_current {
+        true -> HeaderDecision { status: HEADER_UNIQUE, selected_fingerprint: current_fp },
+        false ->
+            match copy_fps.length == 0u64 {
+                true -> HeaderDecision { status: HEADER_NONE, selected_fingerprint: 0u64 },
+                false -> {
+                    let first: u64 = copy_fps[0];
+                    match all_match(copy_fps, first, 1u64) {
+                        true -> HeaderDecision { status: HEADER_UNIQUE, selected_fingerprint: first },
+                        false -> HeaderDecision { status: HEADER_AMBIGUOUS, selected_fingerprint: 0u64 }
+                    }
+                }
+            }
+    }
+
+    machine all_match(
+        fps: @[u64],
+        expected: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= fps.length
+        reaches none
+        terminates by fps.length - idx
+    {
+        match idx < fps.length {
+            false -> true,
+            true ->
+                match fps[idx] == expected {
+                    false -> false,
+                    true -> all_match(fps, expected, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of the lexical ancestor walk in `authored_type_occurrences` (`source_occurrences.rs`).
+// Walks `parents[current]` until reaching invalid symbol `0` or detecting a cycle.
+public machine collect_owner_ancestors(
+    parents: @[u32],
+    owner: u32,
+    out_scope: @mutable [u32]
+) -> AncestorWalkResult
+    reaches none
+{
+    let max_steps: u64 = out_scope.length;
+    walk(parents, owner, out_scope, 0u64, max_steps)
+
+    machine contains_u32(
+        buf: @mutable [u32],
+        len: u64,
+        target: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= len, len <= buf.length
+        reaches none
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> false,
+            true ->
+                match buf[idx] == target {
+                    true -> true,
+                    false -> contains_u32(buf, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        parent_table: @[u32],
+        current: u32,
+        out: @mutable [u32],
+        count: u64,
+        fuel: u64
+    ) -> AncestorWalkResult
+        requires count <= out.length
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 || current == 0u32 {
+            true -> AncestorWalkResult { count: count, hit_cycle: false },
+            false -> {
+                match contains_u32(out, count, current, 0u64) {
+                    true -> AncestorWalkResult { count: count, hit_cycle: true },
+                    false ->
+                        match count < out.length {
+                            false -> AncestorWalkResult { count: count, hit_cycle: false },
+                            true -> {
+                                out[count] = current;
+                                let cur_idx: u64 = current as u64;
+                                let next_parent: u32 = match cur_idx < parent_table.length {
+                                    true -> parent_table[cur_idx],
+                                    false -> 0u32
+                                };
+                                walk(parent_table, next_parent, out, count + 1u64, fuel - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
