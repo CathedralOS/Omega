@@ -36,15 +36,13 @@ public trait RuntimeAbiTests {
     machine run(
         bufs: @mutable RuntimeAbiTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data RuntimeAbiTestFn = machine(bufs: @mutable RuntimeAbiTestBufs) crashes? Trap terminates?;
+public data RuntimeAbiTestFn = machine(bufs: @mutable RuntimeAbiTestBufs) crashes? Trap;
 
 public machine with_runtime_abi_bufs<const Test: RuntimeAbiTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RuntimeAbiTestBufs;
     Test(@mutable bufs);
@@ -67,23 +65,21 @@ machine require_true(
 machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     step(a, b, 0u64)
 
     machine step(
         a: [u8; 32],
         b: [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, i + 1u64),
+                transition a[byte_index] == b[byte_index] {
+                    true -> step(a, b, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -95,9 +91,7 @@ machine digest32_eq(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length != b.length {
         true -> false,
         _ -> step(a, b, 0u64)
@@ -106,16 +100,16 @@ machine bytes_eq(
     machine step(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires a.length == b.length
-        requires i <= a.length
-        terminates?
+        requires byte_index <= a.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true -> {
-                transition a[i] == b[i] {
-                    true -> step(a, b, i + 1u64),
+                transition a[byte_index] == b[byte_index] {
+                    true -> step(a, b, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -129,7 +123,6 @@ machine test_descriptor_geometry_and_carrier_layout(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let t4: |ra|::NativeTarget = |ra|::NativeTarget {
         architecture: |ra|::ARCH_X86_64,
@@ -167,7 +160,6 @@ machine test_activation_owners(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let t8: |ra|::NativeTarget = |ra|::NativeTarget {
         architecture: |ra|::ARCH_AARCH64,
@@ -203,7 +195,6 @@ machine test_scalar_storage_codec_exhaustive(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_unclosed_param(|ic|::SIGN_SIGNED)).some);
     require_true(!|sr|::scalar_storage_codec_from_scalar(|bs|::scalar_unclosed_param(|ic|::SIGN_UNSIGNED)).some);
@@ -258,7 +249,7 @@ machine test_scalar_storage_codec_exhaustive(
     )
         crashes? Trap
         requires bits <= 129u16
-        terminates?
+        terminates by 129u16 - bits
     {
         transition bits <= 128u16 {
             true -> {
@@ -292,7 +283,7 @@ machine test_scalar_storage_codec_exhaustive(
         crashes? Trap
         requires word <= 4097u64
         requires acc <= word
-        terminates?
+        terminates by 4097u64 - word
     {
         transition word <= 4096u64 {
             true -> {
@@ -318,7 +309,6 @@ machine test_static_interrupts_geometry(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|si|::ROOT_BYTES == 56u32 && |si|::ACK_BYTES == 40u32 && |si|::PERMIT_BYTES == 24u32);
 
@@ -350,7 +340,6 @@ machine test_network_address_classful(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let a1: |na|::HostInternetAddress = |na|::host_internet_address_make(10u32, 66051u32);
     require_true(|na|::host_internet_address_host_number(a1) == 66051u32);
@@ -367,7 +356,6 @@ machine test_windows_provider_companion(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let pool: [u8; 56] = "omega_host.dllOMEGA_HOST.DLLinet_lnaofinet_makeaddrother";
 
@@ -407,7 +395,6 @@ machine test_descriptor_io_identities_and_syscalls(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let libc: [u8; 9] = "libc.so.6";
     let other_so: [u8; 10] = "other.so.6";
@@ -466,7 +453,6 @@ machine test_borrowed_storage_canonical_bytes_and_roundtrip(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let layouts: [|bs|::NativeBorrowedStorageLayout; 1] = [|bs|::NativeBorrowedStorageLayout { structural_type: 1u64, byte_size: 8u32, alignment: 4u16, fields_start: 0u64, fields_len: 1u64, disc_start: 0u64, disc_len: 0u64, opaque_start: 0u64, opaque_len: 0u64 }];
     let fields: [|bs|::NativeBorrowedStorageField; 1] = [|bs|::NativeBorrowedStorageField { path_start: 0u64, path_len: 0u64, rep_start: 0u64, rep_len: 0u64, byte_offset: 4u32, logical_scalar: |bs|::scalar_boolean(), stored_scalar: |bs|::scalar_fixed_int(|ic|::SIGN_UNSIGNED, 13u16) }];
@@ -651,7 +637,6 @@ machine test_borrowed_storage_full_truncation_and_v2(
 )
     satisfies RuntimeAbiTests::run
     crashes? Trap
-    terminates?
 {
     let paths: [|bs|::NativeStoragePathStep; 4] = [
         |bs|::NativeStoragePathStep { tag: |bs|::PATH_SEG_FIELD, value: 2u64 },
@@ -874,7 +859,6 @@ machine test_borrowed_storage_full_truncation_and_v2(
         expected_id: [u8; 32]
     )
         crashes? Trap
-        terminates?
     {
         transition wlen == 0u64 || wlen >= 512u64 {
             true -> {
@@ -919,7 +903,6 @@ machine test_borrowed_storage_full_truncation_and_v2(
         expected_id: [u8; 32]
     )
         crashes? Trap
-        terminates?
     {
         transition wlen > 512u64 {
             true -> {
@@ -948,7 +931,6 @@ machine test_borrowed_storage_full_truncation_and_v2(
         wlen: u64
     )
         crashes? Trap
-        terminates?
     {
         transition wlen < 2u64 || wlen > 512u64 {
             true -> {
@@ -975,18 +957,18 @@ machine test_borrowed_storage_full_truncation_and_v2(
     machine check_all_prefixes(
         bufs: @mutable RuntimeAbiTestBufs,
         wlen: u64,
-        end: u64
+        prefix_end: u64
     )
         crashes? Trap
         requires wlen <= 512u64
-        requires end <= wlen
-        terminates?
+        requires prefix_end <= wlen
+        terminates by wlen - prefix_end
     {
-        transition end < wlen {
+        transition prefix_end < wlen {
             true -> {
                 let d: |bs|::DecodeResult = |bs|::decode_borrowed_storage_layouts(
                     @mutable bufs.hasher,
-                    @bufs.wire[0..end],
+                    @bufs.wire[0..prefix_end],
                     @mutable bufs.dec_layouts[..],
                     @mutable bufs.dec_fields[..],
                     @mutable bufs.dec_discs[..],
@@ -997,7 +979,7 @@ machine test_borrowed_storage_full_truncation_and_v2(
                     @mutable bufs.reencode[..]
                 );
                 require_true(d.error != |bs|::BS_ERR_OK);
-                check_all_prefixes(bufs, wlen, end + 1u64)
+                check_all_prefixes(bufs, wlen, prefix_end + 1u64)
             },
             _ -> {
             }
