@@ -32,19 +32,19 @@ impl SymbolTable {
             module_scope_index: _,
         } = self;
         if symbols.len() < base.symbols.len()
+            || names.len() < base.names.len()
+            || root != &base.root
+            || sources != &base.sources
+            || source_scoped_top_level_bindings != &base.source_scoped_top_level_bindings
+            || module_symbols != &base.module_symbols
+            || source_module_index != &base.source_module_index
+            || inherited_symbols != &base.inherited_symbols
             || !symbols
                 .nodes()
                 .iter()
                 .take(base.symbols.len())
                 .eq(base.symbols.nodes().iter())
-            || names.len() < base.names.len()
             || !names.iter().take(base.names.len()).eq(base.names.iter())
-            || sources != &base.sources
-            || source_scoped_top_level_bindings != &base.source_scoped_top_level_bindings
-            || root != &base.root
-            || module_symbols != &base.module_symbols
-            || source_module_index != &base.source_module_index
-            || inherited_symbols != &base.inherited_symbols
         {
             return false;
         }
@@ -214,7 +214,10 @@ impl SymbolTable {
             return Err("owned realization lost its declaration or enclosing capture scope");
         }
         let previous = self.get(declaration).declaration_owner;
-        if previous.is_valid() && previous != owner {
+        if previous == owner {
+            return Ok(());
+        }
+        if previous.is_valid() {
             return Err("owned conformance realization has ambiguous enclosing capture scope");
         }
         self.symbols.get_mut(declaration).declaration_owner = owner;
@@ -223,7 +226,9 @@ impl SymbolTable {
 
     /* A discarded synthesized declaration cannot lend its old capture scope. */
     pub fn clear_declaration_owner(&mut self, declaration: SymbolHandle) {
-        self.symbols.get_mut(declaration).declaration_owner = SymbolHandle::invalid();
+        if self.get(declaration).declaration_owner.is_valid() {
+            self.symbols.get_mut(declaration).declaration_owner = SymbolHandle::invalid();
+        }
     }
 
     /*
@@ -234,6 +239,9 @@ impl SymbolTable {
         provenance and diagnostics are unchanged.
     */
     pub fn rename(&mut self, symbol: SymbolHandle, name: &str) {
+        if self.name(symbol) == name {
+            return;
+        }
         let name = match self.names.get(self.get(symbol).name).source_span() {
             Some(source_span) => {
                 self.names
@@ -267,10 +275,9 @@ impl SymbolTable {
         // A resolution pass that re-supplies its loader roster after an
         // earlier pass already bound it must not add a second copy: two equal
         // file-alias rows make every `|alias|::Name` lookup ambiguous.
-        let bindings = Arc::make_mut(&mut self.source_scoped_top_level_bindings);
         for binding in additional_source_scoped_top_level_bindings {
-            if !bindings.contains(&binding) {
-                bindings.push(binding);
+            if !self.source_scoped_top_level_bindings.contains(&binding) {
+                Arc::make_mut(&mut self.source_scoped_top_level_bindings).push(binding);
             }
         }
         SymbolTableExtension { table: self }
@@ -304,7 +311,18 @@ impl SymbolTable {
                     .provenance_source_span(handle)
                     .is_none_or(|span| sources.source_is_selected(span.source_id));
         }
-        if let Some(previous) = self.sources.as_deref() {
+        if let Some(previous) = self.sources.as_deref()
+            && self
+                .source_module_index
+                .iter()
+                .enumerate()
+                .any(|(position, module)| {
+                    let source = SourceId(position);
+                    module.is_valid()
+                        && sources.source_is_selected(source)
+                        && !previous.source_is_selected(source)
+                })
+        {
             for (position, module) in Arc::make_mut(&mut self.source_module_index)
                 .iter_mut()
                 .enumerate()

@@ -1,5 +1,6 @@
 use lexical_lookup.omg as lex;
 use source_custody_queries.omg as scq;
+use symbol_table_mutation.omg as stm;
 
 public trait LookupAndSourceQueriesTests {
     machine run()
@@ -298,4 +299,117 @@ public machine test_provenance_custody_and_product_selection()
     ];
     let conflict_sel: |scq|::ProductSelection = |scq|::find_product_declaration(@conflict[..], 2u64, true);
     require_true(!conflict_sel.found);
+}
+
+public machine test_symbol_table_mutation_invariants()
+    satisfies LookupAndSourceQueriesTests::run
+    crashes? Trap
+{
+    // record_declaration_owner: invalid kind/handle rejected; identical owner skips CoW write; conflicting owner rejected.
+    let bad_kind: |stm|::OwnerRecordDecision = |stm|::validate_record_declaration_owner(
+        true,
+        true,
+        |stm|::SYM_KIND_OTHER,
+        |stm|::SYM_KIND_CONFORMANCE,
+        0u32,
+        7u32
+    );
+    let fresh: |stm|::OwnerRecordDecision = |stm|::validate_record_declaration_owner(
+        true,
+        true,
+        |stm|::SYM_KIND_MACHINE,
+        |stm|::SYM_KIND_CONFORMANCE,
+        0u32,
+        7u32
+    );
+    let idempotent: |stm|::OwnerRecordDecision = |stm|::validate_record_declaration_owner(
+        true,
+        true,
+        |stm|::SYM_KIND_MACHINE,
+        |stm|::SYM_KIND_CONFORMANCE,
+        7u32,
+        7u32
+    );
+    let conflicting: |stm|::OwnerRecordDecision = |stm|::validate_record_declaration_owner(
+        true,
+        true,
+        |stm|::SYM_KIND_MACHINE,
+        |stm|::SYM_KIND_CONFORMANCE,
+        7u32,
+        8u32
+    );
+
+    require_true(bad_kind.error == |stm|::OWNER_ERR_INVALID_DECL_OR_OWNER && !bad_kind.needs_write);
+    require_true(fresh.error == |stm|::OWNER_ERR_NONE && fresh.needs_write);
+    require_true(idempotent.error == |stm|::OWNER_ERR_NONE && !idempotent.needs_write);
+    require_true(conflicting.error == |stm|::OWNER_ERR_AMBIGUOUS_OWNER && !conflicting.needs_write);
+
+    require_true(!|stm|::clear_declaration_owner_needs_write(|stm|::INVALID_HANDLE));
+    require_true(|stm|::clear_declaration_owner_needs_write(7u32));
+    require_true(!|stm|::rename_needs_rebuild(true));
+    require_true(|stm|::rename_needs_rebuild(false));
+    require_true(|stm|::should_clear_source_module_slot(true, false, 4u32));
+    require_true(!|stm|::should_clear_source_module_slot(true, true, 4u32));
+    require_true(!|stm|::should_clear_source_module_slot(true, false, |stm|::INVALID_HANDLE));
+
+    let good_meta: |stm|::ExtensionPrefixMeta = |stm|::ExtensionPrefixMeta {
+        symbols_len: 12u64,
+        names_len: 15u64,
+        root: 1u32,
+        sources_equal: true,
+        bindings_equal: true,
+        modules_equal: true,
+        source_module_index_equal: true,
+        inherited_equal: true
+    };
+    let bad_meta: |stm|::ExtensionPrefixMeta = |stm|::ExtensionPrefixMeta {
+        symbols_len: 12u64,
+        names_len: 15u64,
+        root: 2u32,
+        sources_equal: true,
+        bindings_equal: true,
+        modules_equal: true,
+        source_module_index_equal: true,
+        inherited_equal: true
+    };
+    require_true(|stm|::is_generated_extension_meta_compatible(good_meta, 10u64, 10u64, 1u32));
+    require_true(!|stm|::is_generated_extension_meta_compatible(good_meta, 13u64, 10u64, 1u32));
+    require_true(!|stm|::is_generated_extension_meta_compatible(bad_meta, 10u64, 10u64, 1u32));
+
+    let good_entry: |stm|::GeneratedSymbolCheck = |stm|::GeneratedSymbolCheck {
+        handle_index: 9u32,
+        handle_generation: 1u32,
+        origin_valid: true,
+        origin_index: 4u32,
+        origin_generation: 1u32,
+        origin_kind: |stm|::SYM_KIND_MACHINE,
+        symbol_kind: |stm|::SYM_KIND_MACHINE,
+        declaration_owner_valid: false,
+        name_valid: true,
+        name_has_source_span: false,
+        parent_valid: true,
+        parent_index: 2u32,
+        parent_generation: 1u32,
+        in_primary_children: false,
+        supplemental_count: 1u64
+    };
+    let dup_child_entry: |stm|::GeneratedSymbolCheck = |stm|::GeneratedSymbolCheck {
+        handle_index: 9u32,
+        handle_generation: 1u32,
+        origin_valid: true,
+        origin_index: 4u32,
+        origin_generation: 1u32,
+        origin_kind: |stm|::SYM_KIND_MACHINE,
+        symbol_kind: |stm|::SYM_KIND_MACHINE,
+        declaration_owner_valid: false,
+        name_valid: true,
+        name_has_source_span: false,
+        parent_valid: true,
+        parent_index: 2u32,
+        parent_generation: 1u32,
+        in_primary_children: true,
+        supplemental_count: 1u64
+    };
+    require_true(|stm|::generated_symbol_entry_valid(good_entry));
+    require_true(!|stm|::generated_symbol_entry_valid(dup_child_entry));
 }

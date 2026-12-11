@@ -1,0 +1,144 @@
+/*
+    SymbolTable mutation contracts, CoW write guards, and generated-extension
+    invariants matching `symbol-table/source_symbols/table/mutation.rs`.
+*/
+
+public const INVALID_HANDLE: u32 = 0u32;
+
+public const SYM_KIND_UNKNOWN: u8 = 0u8;
+public const SYM_KIND_MACHINE: u8 = 1u8;
+public const SYM_KIND_CONFORMANCE: u8 = 2u8;
+public const SYM_KIND_OTHER: u8 = 3u8;
+
+public const OWNER_ERR_NONE: u8 = 0u8;
+public const OWNER_ERR_INVALID_DECL_OR_OWNER: u8 = 1u8;
+public const OWNER_ERR_AMBIGUOUS_OWNER: u8 = 2u8;
+
+public data OwnerRecordDecision [copy] {
+    error: u8;
+    needs_write: bool;
+}
+
+public data ExtensionPrefixMeta [copy] {
+    symbols_len: u64;
+    names_len: u64;
+    root: u32;
+    sources_equal: bool;
+    bindings_equal: bool;
+    modules_equal: bool;
+    source_module_index_equal: bool;
+    inherited_equal: bool;
+}
+
+public data GeneratedSymbolCheck [copy] {
+    handle_index: u32;
+    handle_generation: u32;
+    origin_valid: bool;
+    origin_index: u32;
+    origin_generation: u32;
+    origin_kind: u8;
+    symbol_kind: u8;
+    declaration_owner_valid: bool;
+    name_valid: bool;
+    name_has_source_span: bool;
+    parent_valid: bool;
+    parent_index: u32;
+    parent_generation: u32;
+    in_primary_children: bool;
+    supplemental_count: u64;
+}
+
+/*
+    Validate `SymbolTable::record_declaration_owner`: refuse invalid handles,
+    non-Machine declarations, non-Conformance owners, or conflicting prior
+    owners; skip the arena `get_mut` write when `previous == owner` to preserve
+    CoW page sharing.
+*/
+public machine validate_record_declaration_owner(
+    declaration_valid: bool,
+    owner_valid: bool,
+    declaration_kind: u8,
+    owner_kind: u8,
+    previous_owner: u32,
+    new_owner: u32
+) -> OwnerRecordDecision {
+    match !declaration_valid || !owner_valid || declaration_kind != SYM_KIND_MACHINE || owner_kind != SYM_KIND_CONFORMANCE {
+        true -> OwnerRecordDecision { error: OWNER_ERR_INVALID_DECL_OR_OWNER, needs_write: false },
+        false ->
+            match previous_owner != INVALID_HANDLE && previous_owner != new_owner {
+                true -> OwnerRecordDecision { error: OWNER_ERR_AMBIGUOUS_OWNER, needs_write: false },
+                false -> OwnerRecordDecision {
+                        error: OWNER_ERR_NONE,
+                        needs_write: previous_owner != new_owner
+                    }
+            }
+    }
+}
+
+/*
+    CoW write guard for `SymbolTable::clear_declaration_owner`.
+*/
+public machine clear_declaration_owner_needs_write(
+    previous_owner: u32
+) -> bool {
+    previous_owner != INVALID_HANDLE
+}
+
+/*
+    Skip name insertion, mutation, and `rebuild_all_indexes()` in
+    `SymbolTable::rename` when the target spelling is unchanged.
+*/
+public machine rename_needs_rebuild(
+    spelling_unchanged: bool
+) -> bool {
+    !spelling_unchanged
+}
+
+/*
+    CoW guard for `SymbolTable::begin_source_activation`: only mutate
+    `source_module_index` when a newly selected source still holds a valid
+    stale module handle.
+*/
+public machine should_clear_source_module_slot(
+    next_selected: bool,
+    previous_selected: bool,
+    current_module: u32
+) -> bool {
+    next_selected && !previous_selected && current_module != INVALID_HANDLE
+}
+
+/*
+    O(1) fail-fast metadata check before the O(N) prefix equality loops in
+    `SymbolTable::is_generated_extension_of`.
+*/
+public machine is_generated_extension_meta_compatible(
+    current: ExtensionPrefixMeta,
+    base_symbols_len: u64,
+    base_names_len: u64,
+    base_root: u32
+) -> bool {
+    current.symbols_len >= base_symbols_len && current.names_len >= base_names_len && current.root == base_root && current.sources_equal && current.bindings_equal
+        && current.modules_equal && current.source_module_index_equal && current.inherited_equal
+}
+
+/*
+    Verify all invariants on an appended generated symbol row in
+    `SymbolTable::is_generated_extension_of`.
+*/
+public machine generated_symbol_entry_valid(
+    entry: GeneratedSymbolCheck
+) -> bool {
+    let origin_ok: bool = entry.origin_valid && !entry.declaration_owner_valid && entry.origin_generation == entry.handle_generation && entry.origin_index < entry.handle_index
+        && entry.origin_kind != SYM_KIND_UNKNOWN && entry.symbol_kind != SYM_KIND_UNKNOWN && entry.name_valid && !entry.name_has_source_span;
+    let parent_ok: bool = match entry.parent_valid {
+        false -> true,
+        true -> {
+            let unique_child: bool = match entry.in_primary_children {
+                true -> entry.supplemental_count == 0u64,
+                false -> entry.supplemental_count == 1u64
+            };
+            entry.parent_generation == entry.handle_generation && entry.parent_index < entry.handle_index && unique_child
+        }
+    };
+    origin_ok && parent_ok
+}

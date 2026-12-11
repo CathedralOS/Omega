@@ -296,6 +296,9 @@ impl SymbolTable {
             return None;
         }
         let file = self.product_file_selection(path, occurrence);
+        if file.is_some_and(|selection| selection.source.is_none()) {
+            return None;
+        }
         let qualified = path.split_once("::");
         let dependency =
             qualified.and_then(|(alias, _)| self.product_dependency_target(occurrence, alias));
@@ -303,11 +306,26 @@ impl SymbolTable {
             (Some((_, remaining)), Some(_)) => remaining,
             _ => path,
         };
+        let declaration_leaf = declaration_path
+            .rsplit_once("::")
+            .map_or(declaration_path, |(_, leaf)| leaf);
         let mut selected = None;
         let mut selected_exact = false;
         let mut ambiguous = false;
         for (symbol, is_public) in candidates {
-            if !symbol.is_valid() || !self.symbol_source_is_selected(symbol) {
+            if !symbol.is_valid() {
+                continue;
+            }
+            if file.is_none() && symbol != self.root {
+                let symbol_name = self.name(symbol);
+                let symbol_leaf = symbol_name
+                    .rsplit_once("::")
+                    .map_or(symbol_name, |(_, leaf)| leaf);
+                if symbol_leaf != declaration_leaf {
+                    continue;
+                }
+            }
+            if !self.symbol_source_is_selected(symbol) {
                 continue;
             }
             let authorized = match (file, dependency) {
@@ -342,7 +360,7 @@ impl SymbolTable {
                 selected = Some(symbol);
                 selected_exact = exact;
                 ambiguous = false;
-            } else if exact == selected_exact && selected != Some(symbol) {
+            } else if exact == selected_exact && selected != Some(symbol) && !ambiguous {
                 let same_operator_family = selected.is_some_and(|previous| {
                     ((self.get(previous).kind == SymbolKind::Operator
                         && self.get(symbol).kind == SymbolKind::Operator)
@@ -358,7 +376,12 @@ impl SymbolTable {
                             == self.symbol_package_identity(symbol)
                         && self.same_symbol_source_package(previous, symbol)
                 });
-                ambiguous |= !same_operator_family;
+                if !same_operator_family {
+                    if selected_exact {
+                        return None;
+                    }
+                    ambiguous = true;
+                }
             }
         }
         if ambiguous { None } else { selected }
@@ -444,27 +467,24 @@ impl SymbolTable {
     // #9971 decoupled bundled core symbol identities from folder paths).
     // Loading a closed contract cohort grants its siblings local scope only.
     pub(super) fn is_ambient_toolchain_symbol(&self, symbol: SymbolHandle) -> bool {
-        match self.symbol_source_origin(symbol) {
-            Some(SourceOrigin::Toolchain) => !self.is_explicit_import_core_file(symbol),
-            None => self.symbol_provenance_source_span(symbol).is_none(),
-            Some(
-                SourceOrigin::User
-                | SourceOrigin::ToolchainContract
-                | SourceOrigin::ToolchainLibrary,
-            ) => false,
-        }
-    }
-
-    fn is_explicit_import_core_file(&self, symbol: SymbolHandle) -> bool {
-        let Some(sources) = self.sources.as_deref() else {
-            return false;
-        };
         let Some(source_span) = self.provenance_source_span(symbol) else {
+            return true;
+        };
+        let Some(sources) = self.sources.as_deref() else {
             return false;
         };
         let Some(file) = sources.file_at(source_span) else {
             return false;
         };
+        match file.origin {
+            SourceOrigin::Toolchain => !Self::file_is_explicit_import_core_file(file),
+            SourceOrigin::User
+            | SourceOrigin::ToolchainContract
+            | SourceOrigin::ToolchainLibrary => false,
+        }
+    }
+
+    fn file_is_explicit_import_core_file(file: &SourceFile) -> bool {
         let Ok(relative) = file.path.strip_prefix(&file.package_root) else {
             return false;
         };
