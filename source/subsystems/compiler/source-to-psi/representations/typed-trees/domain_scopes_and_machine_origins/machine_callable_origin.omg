@@ -1,0 +1,192 @@
+// Applied machine callable origin resolution with cheap scalar guards before
+// machine-head/entry checks and selected binding equivalence.
+
+public const ORIGIN_RESOLVED: u64 = 0u64;
+public const ORIGIN_NONE_SCALAR_MISMATCH: u64 = 1u64;
+public const ORIGIN_NONE_OP_MISMATCH: u64 = 2u64;
+public const ORIGIN_NONE_LIFETIME_MISMATCH: u64 = 3u64;
+public const ORIGIN_NONE_BINDING_MISMATCH: u64 = 4u64;
+
+public data MachineAppRecord [copy] {
+    handle: u64;
+    registration_op: u64;
+    contract_source: u64;
+    binding_decl: u64;
+    lexical_owner: u64;
+    lifetime_decl: u64;
+    conformance_selection: u64;
+    lifetime_hash: u64;
+    has_lifetimes: bool;
+    binding_start: u64;
+    binding_count: u64;
+}
+
+public data SelectedBindingItem [copy] {
+    param_symbol: u64;
+    kind_tag: u64;
+    raw_handle: u64;
+    canonical_id: u64;
+}
+
+public data MachineHeadEntryPair [copy] {
+    machine_symbol: u64;
+    entry_state_symbol: u64;
+}
+
+public data OriginResolutionResult [copy] {
+    status: u64;
+    origin_handle: u64;
+    checked_op_table: bool;
+}
+
+machine head_and_entry_match_loop(
+    pairs: @[MachineHeadEntryPair],
+    count: u64,
+    head: u64,
+    entry: u64,
+    idx: u64
+) -> bool
+    requires count <= pairs.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false -> {
+            let p: MachineHeadEntryPair = pairs[idx];
+            match p.machine_symbol == head && p.entry_state_symbol == entry {
+                true -> true,
+                false -> head_and_entry_match_loop(pairs, count, head, entry, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine same_registered_machine_operation(
+    pairs: @[MachineHeadEntryPair],
+    pair_count: u64,
+    left: u64,
+    right: u64
+) -> bool
+    requires pair_count <= pairs.length
+{
+    left == right || head_and_entry_match_loop(pairs, pair_count, left, right, 0u64) || head_and_entry_match_loop(pairs, pair_count, right, left, 0u64)
+}
+
+machine same_selected_bindings_loop(
+    bindings: @[SelectedBindingItem],
+    left_start: u64,
+    right_start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires left_start <= bindings.length
+    requires right_start <= bindings.length
+    requires count <= bindings.length - left_start
+    requires count <= bindings.length - right_start
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let l: SelectedBindingItem = bindings[left_start + idx];
+            let r: SelectedBindingItem = bindings[right_start + idx];
+            let eq: bool = l.param_symbol == r.param_symbol && l.kind_tag == r.kind_tag && (l.raw_handle == r.raw_handle || (l.canonical_id != 0u64
+                && l.canonical_id == r.canonical_id));
+            match eq {
+                true -> same_selected_bindings_loop(bindings, left_start, right_start, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine resolve_applied_machine_callable_origin(
+    retained: MachineAppRecord,
+    original: MachineAppRecord,
+    pairs: @[MachineHeadEntryPair],
+    pair_count: u64,
+    bindings: @[SelectedBindingItem]
+) -> OriginResolutionResult
+    requires pair_count <= pairs.length
+{
+    match retained.handle == 0u64 || retained.registration_op == 0u64 {
+        true -> OriginResolutionResult {
+                status: ORIGIN_NONE_SCALAR_MISMATCH,
+                origin_handle: 0u64,
+                checked_op_table: false
+            },
+        false ->
+            match retained.contract_source == 0u64 {
+                true -> OriginResolutionResult {
+                        status: ORIGIN_RESOLVED,
+                        origin_handle: retained.handle,
+                        checked_op_table: false
+                    },
+                // Cheap scalar validity and equality guards run before op-table lookup and bindings scan.
+                false -> {
+                    let scalars_ok: bool = original.contract_source == 0u64 && original.registration_op != 0u64 && original.binding_decl != 0u64
+                        && original.lexical_owner != 0u64 && retained.binding_decl == original.binding_decl && retained.lexical_owner == original.lexical_owner
+                        && retained.conformance_selection == original.conformance_selection && retained.binding_count == original.binding_count;
+                    match !scalars_ok {
+                        true -> OriginResolutionResult {
+                                status: ORIGIN_NONE_SCALAR_MISMATCH,
+                                origin_handle: 0u64,
+                                checked_op_table: false
+                            },
+                        false ->
+                            match !same_registered_machine_operation(pairs, pair_count, retained.registration_op, original.registration_op) {
+                                true -> OriginResolutionResult {
+                                        status: ORIGIN_NONE_OP_MISMATCH,
+                                        origin_handle: 0u64,
+                                        checked_op_table: true
+                                    },
+                                false -> {
+                                    let lifetimes_ok: bool = retained.has_lifetimes == original.has_lifetimes && retained.lifetime_hash == original.lifetime_hash
+                                        && (!retained.has_lifetimes || retained.lifetime_decl == original.lifetime_decl);
+                                    match !lifetimes_ok {
+                                        true -> OriginResolutionResult {
+                                                status: ORIGIN_NONE_LIFETIME_MISMATCH,
+                                                origin_handle: 0u64,
+                                                checked_op_table: true
+                                            },
+                                        false ->
+                                            match retained.binding_start <= bindings.length && original.binding_start <= bindings.length && retained.binding_count <= bindings.length - retained.binding_start
+                                                    && original.binding_count <= bindings.length - original.binding_start {
+                                                false ->
+                                                    OriginResolutionResult {
+                                                        status: ORIGIN_NONE_BINDING_MISMATCH,
+                                                        origin_handle: 0u64,
+                                                        checked_op_table: true
+                                                    },
+                                                true ->
+                                                    match same_selected_bindings_loop(
+                                                            bindings,
+                                                            retained.binding_start,
+                                                            original.binding_start,
+                                                            retained.binding_count,
+                                                            0u64
+                                                        ) {
+                                                        true ->
+                                                            OriginResolutionResult {
+                                                                status: ORIGIN_RESOLVED,
+                                                                origin_handle: retained.contract_source,
+                                                                checked_op_table: true
+                                                            },
+                                                        false ->
+                                                            OriginResolutionResult {
+                                                                status: ORIGIN_NONE_BINDING_MISMATCH,
+                                                                origin_handle: 0u64,
+                                                                checked_op_table: true
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

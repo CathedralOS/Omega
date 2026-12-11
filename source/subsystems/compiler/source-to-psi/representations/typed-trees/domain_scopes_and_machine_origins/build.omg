@@ -1,0 +1,8 @@
+use domain_scopes_and_machine_origins_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_domain_scopes_and_machine_origins" };
+    _ = builder.tests.group::<|tests|::DomainScopesAndMachineOriginsTests::run>();
+}

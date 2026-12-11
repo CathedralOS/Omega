@@ -1,0 +1,187 @@
+// Domain application retention, unindexed zero-alloc fast paths,
+// early arity validation before carrier transformation, and constraint rebinding.
+
+public const DOMAIN_OK: u64 = 0u64;
+public const DOMAIN_ERR_MISSING_DECL: u64 = 1u64;
+public const DOMAIN_ERR_UNINDEXED_RECEIVED_ARGS: u64 = 2u64;
+public const DOMAIN_ERR_ARITY_MISMATCH: u64 = 3u64;
+public const DOMAIN_ERR_CARRIER_INVALID: u64 = 4u64;
+public const DOMAIN_ERR_MISSING_RETAINED: u64 = 5u64;
+
+public data DomainDeclMeta [copy] {
+    valid: bool;
+    semantic_id: u64;
+    total_type_params: u64;
+    index_param_count: u64;
+    has_carrier_param: bool;
+}
+
+public data DomainPlanResult [copy] {
+    status: u64;
+    semantic_id: u64;
+    needed_intern: bool;
+    cloned_retained: bool;
+}
+
+public data DomainConstraintState [copy] {
+    semantic_id: u64;
+    has_arithmetic_policy: bool;
+    arithmetic_policy_id: u64;
+}
+
+public machine plan_domain_identity(
+    decl_valid: bool,
+    meta: DomainDeclMeta,
+    explicit_arg_count: u64,
+    has_retained_coords: bool,
+    original_semantic_id: u64,
+    interned_id: u64
+) -> DomainPlanResult {
+    match !decl_valid {
+        true -> DomainPlanResult {
+                status: DOMAIN_OK,
+                semantic_id: original_semantic_id,
+                needed_intern: false,
+                cloned_retained: false
+            },
+        false ->
+            match !meta.valid {
+                true -> DomainPlanResult {
+                        status: DOMAIN_ERR_MISSING_DECL,
+                        semantic_id: 0u64,
+                        needed_intern: false,
+                        cloned_retained: false
+                    },
+                false ->
+                    match meta.total_type_params == 0u64 {
+                        true ->
+                            match explicit_arg_count != 0u64 {
+                                true ->
+                                    DomainPlanResult {
+                                        status: DOMAIN_ERR_UNINDEXED_RECEIVED_ARGS,
+                                        semantic_id: 0u64,
+                                        needed_intern: false,
+                                        cloned_retained: false
+                                    },
+                                false -> DomainPlanResult {
+                                        status: DOMAIN_OK,
+                                        semantic_id: meta.semantic_id,
+                                        needed_intern: false,
+                                        cloned_retained: false
+                                    }
+                            },
+                        false ->
+                            match !meta.has_carrier_param {
+                                true -> DomainPlanResult {
+                                        status: DOMAIN_OK,
+                                        semantic_id: interned_id,
+                                        needed_intern: true,
+                                        cloned_retained: false
+                                    },
+                                // Check explicit index arity BEFORE cloning/remapping retained carrier coordinates.
+                                false ->
+                                    match explicit_arg_count != meta.index_param_count {
+                                        true ->
+                                            DomainPlanResult {
+                                                status: DOMAIN_ERR_ARITY_MISMATCH,
+                                                semantic_id: 0u64,
+                                                needed_intern: false,
+                                                cloned_retained: false
+                                            },
+                                        false ->
+                                            match !has_retained_coords {
+                                                true ->
+                                                    DomainPlanResult {
+                                                        status: DOMAIN_ERR_MISSING_RETAINED,
+                                                        semantic_id: 0u64,
+                                                        needed_intern: false,
+                                                        cloned_retained: false
+                                                    },
+                                                false ->
+                                                    DomainPlanResult {
+                                                        status: DOMAIN_OK,
+                                                        semantic_id: interned_id,
+                                                        needed_intern: true,
+                                                        cloned_retained: true
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_retain_domain_application(
+    meta: DomainDeclMeta,
+    carrier_live: bool,
+    explicit_arg_count: u64,
+    interned_id: u64
+) -> DomainPlanResult {
+    match !meta.valid {
+        true -> DomainPlanResult {
+                status: DOMAIN_ERR_MISSING_DECL,
+                semantic_id: 0u64,
+                needed_intern: false,
+                cloned_retained: false
+            },
+        false ->
+            match explicit_arg_count != meta.index_param_count {
+                true -> DomainPlanResult {
+                        status: DOMAIN_ERR_ARITY_MISMATCH,
+                        semantic_id: 0u64,
+                        needed_intern: false,
+                        cloned_retained: false
+                    },
+                false ->
+                    match !carrier_live {
+                        true -> DomainPlanResult {
+                                status: DOMAIN_ERR_CARRIER_INVALID,
+                                semantic_id: 0u64,
+                                needed_intern: false,
+                                cloned_retained: false
+                            },
+                        // Unindexed domains return declared semantic_id with zero string formatting/interning.
+                        false ->
+                            match meta.total_type_params == 0u64 {
+                                true -> DomainPlanResult {
+                                        status: DOMAIN_OK,
+                                        semantic_id: meta.semantic_id,
+                                        needed_intern: false,
+                                        cloned_retained: false
+                                    },
+                                // Non-carrier-parameterized domains pass arguments directly without cloning definition.
+                                false ->
+                                    match !meta.has_carrier_param {
+                                        true -> DomainPlanResult {
+                                                status: DOMAIN_OK,
+                                                semantic_id: interned_id,
+                                                needed_intern: true,
+                                                cloned_retained: false
+                                            },
+                                        false -> DomainPlanResult {
+                                                status: DOMAIN_OK,
+                                                semantic_id: interned_id,
+                                                needed_intern: true,
+                                                cloned_retained: true
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine rebind_domain_constraint(
+    state: DomainConstraintState,
+    new_identity: u64
+) -> DomainConstraintState {
+    DomainConstraintState {
+        semantic_id: new_identity,
+        has_arithmetic_policy: state.has_arithmetic_policy,
+        arithmetic_policy_id: match state.has_arithmetic_policy {
+            true -> new_identity,
+            false -> state.arithmetic_policy_id
+        }
+    }
+}
