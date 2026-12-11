@@ -1,0 +1,252 @@
+// Stage 05 conformance witness selection, signature agreement, applied service
+// validation, and requirement header deduplication.
+// Mirrors `read/bodies/machine/witnesses.rs` with zero-alloc lifetime fast
+// paths and direct binder-arity checks.
+
+use rows.omg as rw;
+
+public const WITNESS_DECLARED: u64 = 0u64;
+public const WITNESS_SELECTED: u64 = 1u64;
+
+public const ORIGIN_DECLARED: u64 = 0u64;
+public const ORIGIN_CALLABLE_PARAM: u64 = 1u64;
+public const ORIGIN_APPLIED_SERVICE: u64 = 2u64;
+
+public data WitnessSelectionInput [copy] {
+    rigid: bool;
+    declaring_trait: u64;
+    requirement_symbol: u64;
+    has_refined: bool;
+    refined_template: u64;
+    refined_header: u64;
+    declared_header: u64;
+    declared_has_type_params: bool;
+    owner_has_type_or_lt_params: bool;
+    has_conformer: bool;
+    conformer_owner: u64;
+    conformer_applied_header: u64;
+    conformer_applies_req: bool;
+    has_expected: bool;
+    expected_header: u64;
+    expected_template: u64;
+}
+
+public data WitnessSelectionResult [copy] {
+    status: u64;
+    selected_header: u64;
+    source_kind: u64;
+}
+
+public data SignatureCompareResult [copy] {
+    status: u64;
+    checked_lifetime_renaming: bool;
+}
+
+public data AppliedServiceInput [copy] {
+    is_trait_method: bool;
+    owner_is_boundary: bool;
+    declared_matches_target: bool;
+    has_lifetime_params: bool;
+    all_params_are_type: bool;
+    method_param_count: u64;
+    arg_type_count: u64;
+    completion_is_normal_return: bool;
+    has_declaring_scope: bool;
+    has_receiver_key: bool;
+    has_applied_header: bool;
+    header_binder_count: u64;
+}
+
+public data RequirementHeaderRow [copy] {
+    origin_kind: u64;
+    origin_symbol: u64;
+    receiver_key: u64;
+    machine_id: u64;
+    row_symbol: u64;
+    value_args_hash: u64;
+    value_parameters: u64;
+    scope_hash: u64;
+    source_scope_hash: u64;
+}
+
+// Mirrors Program::witnessed header selection and validation.
+public machine select_witness_header(
+    input: WitnessSelectionInput
+) -> WitnessSelectionResult {
+    let req: u64 = match input.has_refined {
+        true -> input.refined_template,
+        false -> input.requirement_symbol
+    };
+    let initial_declared: u64 = match input.has_refined {
+        true -> input.refined_header,
+        false -> input.declared_header
+    };
+    let bad_expected: bool = input.has_expected && input.expected_header != req && input.expected_template != req;
+    match input.has_conformer {
+        true ->
+            match input.conformer_owner != input.declaring_trait || !input.conformer_applies_req {
+                true -> WitnessSelectionResult {
+                        status: |rw|::STATUS_VIOLATION,
+                        selected_header: 0u64,
+                        source_kind: WITNESS_DECLARED
+                    },
+                false ->
+                    match bad_expected {
+                        true -> WitnessSelectionResult {
+                                status: |rw|::STATUS_FOREIGN,
+                                selected_header: 0u64,
+                                source_kind: WITNESS_DECLARED
+                            },
+                        false -> {
+                            let chosen: u64 = match input.has_refined {
+                                true -> initial_declared,
+                                false -> input.conformer_applied_header
+                            };
+                            WitnessSelectionResult {
+                                status: |rw|::STATUS_OK,
+                                selected_header: chosen,
+                                source_kind: WITNESS_DECLARED
+                            }
+                        }
+                    }
+            },
+        false -> {
+            let needs_closed_expected: bool = !input.has_refined && (input.owner_has_type_or_lt_params || (!input.rigid && input.declared_has_type_params));
+            match needs_closed_expected {
+                true ->
+                    match !input.has_expected || input.expected_template != req {
+                        true -> WitnessSelectionResult {
+                                status: |rw|::STATUS_FOREIGN,
+                                selected_header: 0u64,
+                                source_kind: WITNESS_SELECTED
+                            },
+                        false -> WitnessSelectionResult {
+                                status: |rw|::STATUS_OK,
+                                selected_header: input.expected_header,
+                                source_kind: WITNESS_SELECTED
+                            }
+                    },
+                false ->
+                    match bad_expected {
+                        true -> WitnessSelectionResult {
+                                status: |rw|::STATUS_FOREIGN,
+                                selected_header: 0u64,
+                                source_kind: WITNESS_DECLARED
+                            },
+                        false -> WitnessSelectionResult {
+                                status: |rw|::STATUS_OK,
+                                selected_header: initial_declared,
+                                source_kind: WITNESS_DECLARED
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Program::witnessed_row: fast-paths when signatures already agree
+// instead of allocating expected_free/declared_free lifetime tables up front.
+public machine compare_witness_signatures(
+    signatures_equal: bool,
+    same_forward_with_free: bool,
+    same_backward_with_free: bool,
+    equal_after_renaming: bool
+) -> SignatureCompareResult {
+    match signatures_equal {
+        true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: false },
+        false ->
+            match same_forward_with_free && same_backward_with_free && equal_after_renaming {
+                true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: true },
+                false -> SignatureCompareResult {
+                        status: |rw|::STATUS_VIOLATION,
+                        checked_lifetime_renaming: true
+                    }
+            }
+    }
+}
+
+// Mirrors Program::applied_service_requirement_at validation, checking header
+// binder count directly without collecting an intermediate Vec.
+public machine validate_applied_service_call(
+    input: AppliedServiceInput
+) -> u64 {
+    match !input.is_trait_method || !input.owner_is_boundary || !input.declared_matches_target {
+        true -> |rw|::STATUS_FOREIGN,
+        false ->
+            match input.has_lifetime_params || !input.all_params_are_type {
+                true -> |rw|::STATUS_UNSERVED,
+                false ->
+                    match input.method_param_count != input.arg_type_count {
+                        true -> |rw|::STATUS_FOREIGN,
+                        false ->
+                            match !input.completion_is_normal_return {
+                                true -> |rw|::STATUS_UNSERVED,
+                                false ->
+                                    match !input.has_declaring_scope || !input.has_receiver_key || !input.has_applied_header {
+                                        true -> |rw|::STATUS_FOREIGN,
+                                        false ->
+                                            match input.header_binder_count != input.arg_type_count {
+                                                true -> |rw|::STATUS_FOREIGN,
+                                                false -> |rw|::STATUS_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_req_header_loop(
+    headers: @[RequirementHeaderRow],
+    idx: u64,
+    origin_kind: u64,
+    origin_symbol: u64,
+    receiver_key: u64,
+    value_args_hash: u64,
+    value_parameters: u64,
+    scope_hash: u64,
+    source_scope_hash: u64
+) -> u64
+    requires idx <= headers.length
+    terminates?
+{
+    match idx >= headers.length {
+        true -> 0u64,
+        false -> {
+            let h: RequirementHeaderRow = headers[idx];
+            let matched: bool = h.origin_kind == origin_kind && h.origin_symbol == origin_symbol && h.receiver_key == receiver_key && h.row_symbol == origin_symbol
+                && h.value_args_hash == value_args_hash && h.value_parameters == value_parameters && h.scope_hash == scope_hash && h.source_scope_hash == source_scope_hash;
+            match matched {
+                true -> h.machine_id,
+                false ->
+                    find_req_header_loop(
+                        headers,
+                        idx + 1u64,
+                        origin_kind,
+                        origin_symbol,
+                        receiver_key,
+                        value_args_hash,
+                        value_parameters,
+                        scope_hash,
+                        source_scope_hash
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors Program::requirement_form header reuse lookup.
+public machine find_cached_requirement_header(
+    headers: @[RequirementHeaderRow],
+    origin_kind: u64,
+    origin_symbol: u64,
+    receiver_key: u64,
+    value_args_hash: u64,
+    value_parameters: u64,
+    scope_hash: u64,
+    source_scope_hash: u64
+) -> u64
+    terminates?
+{
+    find_req_header_loop(headers, 0u64, origin_kind, origin_symbol, receiver_key, value_args_hash, value_parameters, scope_hash, source_scope_hash)
+}

@@ -1,0 +1,369 @@
+// Stage 05 machine row reservation, completion, abandonment, and callee
+// reading selection. Mirrors `read/bodies/machine/rows.rs` over flat tables
+// with O(1) dense closed-machine lookup and zero redundant declaration lookups.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN: u64 = 1u64;
+public const STATUS_VIOLATION: u64 = 2u64;
+public const STATUS_UNSERVED: u64 = 3u64;
+
+public const READING_CLOSED: u64 = 0u64;
+public const READING_GENERIC_ENTRY: u64 = 1u64;
+public const READING_ALTERNATIVE: u64 = 2u64;
+public const READING_REUSE_EXISTING: u64 = 3u64;
+
+public const PURPOSE_ORDINARY: u64 = 0u64;
+public const PURPOSE_STORAGE_DESCRIPTION: u64 = 1u64;
+
+public data ReservedRow [copy] {
+    symbol: u64;
+    complete: bool;
+    signature_tag: u64;
+    value_parameters: u64;
+    is_applied_root: bool;
+}
+
+public data RowTable [copy] {
+    len: u64;
+    rows: [ReservedRow; 16];
+    closed_by_sym: [u64; 32];
+}
+
+public data ReserveResult [copy] {
+    status: u64;
+    machine_id: u64;
+}
+
+public data MachineLookupInput [copy] {
+    symbol: u64;
+    rigid: bool;
+    mathematical: bool;
+    implementation_body: u64;
+    is_refused_signature: bool;
+    unapplied_type_map: bool;
+    is_generic_math_origin: bool;
+    returns_float_meaning: bool;
+    is_generic_template: bool;
+    has_boundary_conformer: bool;
+    is_open_type_template: bool;
+    is_math_template: bool;
+    is_family_theorem: bool;
+    type_purpose: u64;
+    has_alternative: bool;
+    alternative_arg_count: u64;
+    declared_param_count: u64;
+}
+
+public data MachineLookupResult [copy] {
+    status: u64;
+    reading_kind: u64;
+    machine_id: u64;
+}
+
+public machine empty_row(
+) -> ReservedRow {
+    ReservedRow {
+        symbol: 0u64,
+        complete: false,
+        signature_tag: 0u64,
+        value_parameters: 0u64,
+        is_applied_root: false
+    }
+}
+
+public machine empty_row_table(
+) -> RowTable
+    ensures result.len == 0u64
+{
+    let e: ReservedRow = empty_row();
+    RowTable {
+        len: 0u64,
+        rows: [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e],
+        closed_by_sym: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ]
+    }
+}
+
+// Mirrors Program::next_identity (1-based dense MachineId).
+public machine next_identity(
+    table: @RowTable
+) -> u64
+    requires table.len <= 16u64
+{
+    table.len + 1u64
+}
+
+// Mirrors Program::reserve_row.
+public machine reserve_row(
+    table: @mutable RowTable,
+    symbol: u64
+) -> ReserveResult
+    requires table.len <= 16u64
+    ensures table.len <= 16u64
+{
+    match table.len >= 16u64 {
+        true -> ReserveResult { status: STATUS_FOREIGN, machine_id: 0u64 },
+        false -> {
+            let idx: u64 = table.len;
+            table.rows[idx] = ReservedRow {
+                symbol: symbol,
+                complete: false,
+                signature_tag: 0u64,
+                value_parameters: 0u64,
+                is_applied_root: false
+            };
+            table.len = idx + 1u64;
+            ReserveResult { status: STATUS_OK, machine_id: idx + 1u64 }
+        }
+    }
+}
+
+// Mirrors Program::complete_row: requires an uncompleted reserved row at id.
+public machine complete_row(
+    table: @mutable RowTable,
+    machine_id: u64,
+    signature_tag: u64,
+    value_parameters: u64,
+    is_closed: bool,
+    is_applied_root: bool
+) -> u64
+    requires table.len <= 16u64
+    ensures table.len <= 16u64
+{
+    match machine_id == 0u64 || machine_id > table.len {
+        true -> STATUS_FOREIGN,
+        false -> {
+            let idx: u64 = machine_id - 1u64;
+            let cur: ReservedRow = table.rows[idx];
+            match cur.complete {
+                true -> STATUS_FOREIGN,
+                false -> {
+                    table.rows[idx] = ReservedRow {
+                        symbol: cur.symbol,
+                        complete: true,
+                        signature_tag: signature_tag,
+                        value_parameters: value_parameters,
+                        is_applied_root: is_applied_root
+                    };
+                    match is_closed && cur.symbol > 0u64 && cur.symbol < 32u64 {
+                        true -> {
+                            match table.closed_by_sym[cur.symbol] == 0u64 {
+                                true -> {
+                                    table.closed_by_sym[cur.symbol] = machine_id;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    STATUS_OK
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Program::abandon_row: pops only if id is still the last row.
+public machine abandon_row(
+    table: @mutable RowTable,
+    machine_id: u64
+)
+    requires table.len <= 16u64
+    ensures table.len <= 16u64
+{
+    match table.len > 0u64 && table.len == machine_id {
+        true -> {
+            let last_idx: u64 = table.len - 1u64;
+            table.rows[last_idx] = empty_row();
+            table.len = last_idx;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine row_is_read(
+    table: @RowTable,
+    machine_id: u64
+) -> bool
+    requires table.len <= 16u64
+{
+    match machine_id == 0u64 || machine_id > table.len {
+        true -> false,
+        false -> table.rows[machine_id - 1u64].complete
+    }
+}
+
+machine find_existing_loop(
+    table: @RowTable,
+    idx: u64,
+    symbol: u64,
+    implementation_body: u64,
+    is_open_template: bool
+) -> u64
+    requires table.len <= 16u64 && idx <= table.len
+    terminates?
+{
+    match idx >= table.len {
+        true -> 0u64,
+        false -> {
+            let id: u64 = idx + 1u64;
+            let row: ReservedRow = table.rows[idx];
+            let ok: bool = id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
+            match ok {
+                true -> id,
+                false -> find_existing_loop(table, idx + 1u64, symbol, implementation_body, is_open_template)
+            }
+        }
+    }
+}
+
+// Mirrors Program::machine_inner routing and reading selection, reusing the
+// already-resolved declaration without redundant symbol lookups.
+public machine resolve_machine_reading(
+    table: @RowTable,
+    input: MachineLookupInput
+) -> MachineLookupResult
+    requires table.len <= 16u64
+    terminates?
+{
+    let fast_closed_id: u64 = match !input.rigid && !input.mathematical && input.symbol > 0u64 && input.symbol < 32u64 {
+        true -> table.closed_by_sym[input.symbol],
+        false -> 0u64
+    };
+    let fast_hit: bool = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(table, fast_closed_id);
+    match fast_hit {
+        true -> MachineLookupResult {
+                status: STATUS_OK,
+                reading_kind: READING_REUSE_EXISTING,
+                machine_id: fast_closed_id
+            },
+        false ->
+            match input.is_refused_signature {
+                true -> MachineLookupResult {
+                        status: STATUS_VIOLATION,
+                        reading_kind: READING_CLOSED,
+                        machine_id: 0u64
+                    },
+                false ->
+                    match input.unapplied_type_map && !(input.rigid && table.len == 0u64) {
+                        true -> MachineLookupResult {
+                                status: STATUS_UNSERVED,
+                                reading_kind: READING_CLOSED,
+                                machine_id: 0u64
+                            },
+                        false ->
+                            match (input.mathematical && input.is_generic_math_origin) || input.returns_float_meaning {
+                                true -> MachineLookupResult {
+                                        status: STATUS_VIOLATION,
+                                        reading_kind: READING_CLOSED,
+                                        machine_id: 0u64
+                                    },
+                                false -> {
+                                    let generic_subject: bool = input.rigid && table.len == 0u64 && input.is_generic_template;
+                                    match !generic_subject && input.has_boundary_conformer {
+                                        true -> MachineLookupResult {
+                                                status: STATUS_VIOLATION,
+                                                reading_kind: READING_CLOSED,
+                                                machine_id: 0u64
+                                            },
+                                        false -> {
+                                            let existing: u64 = match input.symbol > 0u64 {
+                                                true -> find_existing_loop(table, 0u64, input.symbol, input.implementation_body, input.is_open_type_template),
+                                                false -> 0u64
+                                            };
+                                            match existing > 0u64 {
+                                                true -> MachineLookupResult {
+                                                        status: STATUS_OK,
+                                                        reading_kind: READING_REUSE_EXISTING,
+                                                        machine_id: existing
+                                                    },
+                                                false ->
+                                                    match input.type_purpose == PURPOSE_STORAGE_DESCRIPTION {
+                                                        true -> MachineLookupResult {
+                                                                status: STATUS_FOREIGN,
+                                                                reading_kind: READING_CLOSED,
+                                                                machine_id: 0u64
+                                                            },
+                                                        false -> {
+                                                            let next_id: u64 = table.len + 1u64;
+                                                            match table.len == 0u64 && input.has_alternative {
+                                                                true ->
+                                                                    match input.alternative_arg_count != input.declared_param_count {
+                                                                        true ->
+                                                                            MachineLookupResult {
+                                                                                status: STATUS_FOREIGN,
+                                                                                reading_kind: READING_CLOSED,
+                                                                                machine_id: 0u64
+                                                                            },
+                                                                        false ->
+                                                                            MachineLookupResult {
+                                                                                status: STATUS_OK,
+                                                                                reading_kind: READING_ALTERNATIVE,
+                                                                                machine_id: next_id
+                                                                            }
+                                                                    },
+                                                                false -> {
+                                                                    let is_generic: bool = (input.rigid && table.len == 0u64) || input.is_math_template
+                                                                        || input.is_open_type_template || (input.mathematical && input.is_family_theorem);
+                                                                    match is_generic {
+                                                                        true ->
+                                                                            MachineLookupResult {
+                                                                                status: STATUS_OK,
+                                                                                reading_kind: READING_GENERIC_ENTRY,
+                                                                                machine_id: next_id
+                                                                            },
+                                                                        false ->
+                                                                            MachineLookupResult {
+                                                                                status: STATUS_OK,
+                                                                                reading_kind: READING_CLOSED,
+                                                                                machine_id: next_id
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

@@ -1,0 +1,8 @@
+use machine_rows_and_witnesses_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_machine_rows_and_witnesses" };
+    _ = builder.tests.group::<|tests|::Stage05MachineRowsAndWitnessesTests::run>();
+}
