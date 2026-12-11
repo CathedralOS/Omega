@@ -176,12 +176,12 @@ pub fn lex_units_compact_parallel_reusing<'source>(
 
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
-        for (idx, &source) in sources.iter().enumerate() {
-            match lex_unit_compact_reusing(source, &mut scratch.slots[idx]) {
+        for (source_index, &source) in sources.iter().enumerate() {
+            match lex_unit_compact_reusing(source, &mut scratch.slots[source_index]) {
                 Ok(stream) => out.push(stream),
                 Err(err) => {
                     scratch.recycle(out);
-                    return Err((idx, err));
+                    return Err((source_index, err));
                 }
             }
         }
@@ -195,71 +195,79 @@ pub fn lex_units_compact_parallel_reusing<'source>(
 
     let slot_mutexes: Vec<Mutex<CompactTokenScratch>> =
         scratch.slots.drain(..count).map(Mutex::new).collect();
-    let next_pos = AtomicUsize::new(0);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
-    let first_err: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
+    let next_work_order_index = AtomicUsize::new(0);
+    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
+    let earliest_source_error: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
 
-    let per_worker: Vec<Vec<(usize, CompactTokenStream<'source>)>> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(worker_count);
-        for _ in 0..worker_count {
-            let slot_mutexes = &slot_mutexes;
-            let work_order = &work_order;
-            let next_pos = &next_pos;
-            let min_err_idx = &min_err_idx;
-            let first_err = &first_err;
-            handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity((count / worker_count) + 8);
-                loop {
-                    let pos = next_pos.fetch_add(1, Ordering::Relaxed);
-                    if pos >= count {
-                        break;
-                    }
-                    let idx = work_order[pos];
-                    if idx >= min_err_idx.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    let mut guard = slot_mutexes[idx].lock().unwrap();
-                    match lex_unit_compact_reusing(sources[idx], &mut guard) {
-                        Ok(stream) => local.push((idx, stream)),
-                        Err(err) => {
-                            min_err_idx.fetch_min(idx, Ordering::Relaxed);
-                            let mut err_guard = first_err.lock().unwrap();
-                            if err_guard.as_ref().is_none_or(|(prev, _)| idx < *prev) {
-                                *err_guard = Some((idx, err));
+    let streams_by_worker: Vec<Vec<(usize, CompactTokenStream<'source>)>> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                let slot_mutexes = &slot_mutexes;
+                let work_order = &work_order;
+                let next_work_order_index = &next_work_order_index;
+                let earliest_error_source_index = &earliest_error_source_index;
+                let earliest_source_error = &earliest_source_error;
+                handles.push(scope.spawn(move || {
+                    let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
+                    loop {
+                        let work_order_index =
+                            next_work_order_index.fetch_add(1, Ordering::Relaxed);
+                        if work_order_index >= count {
+                            break;
+                        }
+                        let source_index = work_order[work_order_index];
+                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        let mut guard = slot_mutexes[source_index].lock().unwrap();
+                        match lex_unit_compact_reusing(sources[source_index], &mut guard) {
+                            Ok(stream) => worker_streams.push((source_index, stream)),
+                            Err(err) => {
+                                earliest_error_source_index
+                                    .fetch_min(source_index, Ordering::Relaxed);
+                                let mut source_error_guard = earliest_source_error.lock().unwrap();
+                                if source_error_guard.as_ref().is_none_or(
+                                    |(previous_error_source_index, _)| {
+                                        source_index < *previous_error_source_index
+                                    },
+                                ) {
+                                    *source_error_guard = Some((source_index, err));
+                                }
                             }
                         }
                     }
-                }
-                local
-            }));
-        }
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("compact lexer worker panicked"))
-            .collect()
-    });
+                    worker_streams
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("compact lexer worker panicked"))
+                .collect()
+        });
 
     // Restore untouched scratch shells (their capacity lives in the returned streams until recycled).
     scratch
         .slots
         .extend(slot_mutexes.into_iter().map(|m| m.into_inner().unwrap()));
 
-    if let Some(err) = first_err.into_inner().unwrap() {
-        for batch in per_worker {
-            for (idx, stream) in batch {
-                stream.recycle(&mut scratch.slots[idx]);
+    if let Some(err) = earliest_source_error.into_inner().unwrap() {
+        for batch in streams_by_worker {
+            for (source_index, stream) in batch {
+                stream.recycle(&mut scratch.slots[source_index]);
             }
         }
         return Err(err);
     }
 
-    let mut ordered: Vec<Option<CompactTokenStream<'source>>> = (0..count).map(|_| None).collect();
-    for batch in per_worker {
-        for (idx, stream) in batch {
-            ordered[idx] = Some(stream);
+    let mut streams_by_source: Vec<Option<CompactTokenStream<'source>>> =
+        (0..count).map(|_| None).collect();
+    for batch in streams_by_worker {
+        for (source_index, stream) in batch {
+            streams_by_source[source_index] = Some(stream);
         }
     }
-    Ok(ordered
+    Ok(streams_by_source
         .into_iter()
         .map(|slot| slot.expect("every source index lexed"))
         .collect())
@@ -283,10 +291,10 @@ pub fn lex_units_parallel<'source>(
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
         let mut scratch = tokens::TokenScratch::default();
-        for (idx, &source) in sources.iter().enumerate() {
+        for (source_index, &source) in sources.iter().enumerate() {
             match lex_unit_reusing(source, &mut scratch) {
                 Ok(stream) => out.push(stream),
-                Err(err) => return Err((idx, err)),
+                Err(err) => return Err((source_index, err)),
             }
         }
         return Ok(out);
@@ -297,41 +305,45 @@ pub fn lex_units_parallel<'source>(
         work_order.sort_unstable_by(|&a, &b| sources[b].len().cmp(&sources[a].len()));
     }
 
-    let next_pos = AtomicUsize::new(0);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
-    let first_err: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
+    let next_work_order_index = AtomicUsize::new(0);
+    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
+    let earliest_source_error: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
 
-    let per_worker: Vec<Vec<(usize, TokenStream<'source>)>> = std::thread::scope(|scope| {
+    let streams_by_worker: Vec<Vec<(usize, TokenStream<'source>)>> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
             let work_order = &work_order;
-            let next_pos = &next_pos;
-            let min_err_idx = &min_err_idx;
-            let first_err = &first_err;
+            let next_work_order_index = &next_work_order_index;
+            let earliest_error_source_index = &earliest_error_source_index;
+            let earliest_source_error = &earliest_source_error;
             handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity((count / worker_count) + 8);
+                let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
                 let mut scratch = tokens::TokenScratch::default();
                 loop {
-                    let pos = next_pos.fetch_add(1, Ordering::Relaxed);
-                    if pos >= count {
+                    let work_order_index = next_work_order_index.fetch_add(1, Ordering::Relaxed);
+                    if work_order_index >= count {
                         break;
                     }
-                    let idx = work_order[pos];
-                    if idx >= min_err_idx.load(Ordering::Relaxed) {
+                    let source_index = work_order[work_order_index];
+                    if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                         continue;
                     }
-                    match lex_unit_reusing(sources[idx], &mut scratch) {
-                        Ok(stream) => local.push((idx, stream)),
+                    match lex_unit_reusing(sources[source_index], &mut scratch) {
+                        Ok(stream) => worker_streams.push((source_index, stream)),
                         Err(err) => {
-                            min_err_idx.fetch_min(idx, Ordering::Relaxed);
-                            let mut err_guard = first_err.lock().unwrap();
-                            if err_guard.as_ref().is_none_or(|(prev, _)| idx < *prev) {
-                                *err_guard = Some((idx, err));
+                            earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
+                            let mut source_error_guard = earliest_source_error.lock().unwrap();
+                            if source_error_guard.as_ref().is_none_or(
+                                |(previous_error_source_index, _)| {
+                                    source_index < *previous_error_source_index
+                                },
+                            ) {
+                                *source_error_guard = Some((source_index, err));
                             }
                         }
                     }
                 }
-                local
+                worker_streams
             }));
         }
         handles
@@ -340,17 +352,18 @@ pub fn lex_units_parallel<'source>(
             .collect()
     });
 
-    if let Some(err) = first_err.into_inner().unwrap() {
+    if let Some(err) = earliest_source_error.into_inner().unwrap() {
         return Err(err);
     }
 
-    let mut ordered: Vec<Option<TokenStream<'source>>> = (0..count).map(|_| None).collect();
-    for batch in per_worker {
-        for (idx, stream) in batch {
-            ordered[idx] = Some(stream);
+    let mut streams_by_source: Vec<Option<TokenStream<'source>>> =
+        (0..count).map(|_| None).collect();
+    for batch in streams_by_worker {
+        for (source_index, stream) in batch {
+            streams_by_source[source_index] = Some(stream);
         }
     }
-    Ok(ordered
+    Ok(streams_by_source
         .into_iter()
         .map(|slot| slot.expect("every source index lexed"))
         .collect())
