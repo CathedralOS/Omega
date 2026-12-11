@@ -10,6 +10,7 @@ use machine_contracts.omg as mc;
 use declaration_selection.omg as ds;
 use source_selections.omg as ss;
 use span_index.omg as si;
+use flat_span_positions.omg as fsp;
 
 public data DeclarationsTestBufs {
     rows_a: [|ss|::AuthoredDeclarationSelection; 16];
@@ -18,6 +19,7 @@ public data DeclarationsTestBufs {
     operands: [|ds|::ProductDeclarationOperandView; 8];
     pool: [u8; 256];
     span_index: |si|::SpanIndex;
+    flat_span_positions: |fsp|::FlatSpanPositions;
 }
 
 public trait SourceDeclarationsTests {
@@ -622,4 +624,110 @@ public machine test_span_index_inline_single_and_overflow_wire_order(
     // Negative twin: absent span is not matched.
     let hit_miss: |si|::SpanPositionHit = |si|::si_lookup(@bufs.span_index, s_missing);
     assert_true(hit_miss.count == 0u64 && hit_miss.first == 0u32 && hit_miss.second == 0u32);
+}
+
+// Mirrors Rust `flat_span_positions_inline_spill_rehash_and_duplicate_key_wire_rejection`:
+// inline <= 8 linear scan, spill to open-addressed power-of-two buckets > 8,
+// growth/rehash across 16 -> 32 -> 64 buckets, duplicate position overflow,
+// absent lookup, and fail-closed duplicate-key rejection on wire decode.
+public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_rejection(
+    bufs: @mutable DeclarationsTestBufs
+)
+    satisfies SourceDeclarationsTests::run
+    crashes? Trap
+    terminates?
+{
+    |fsp|::fsp_reset(@mutable bufs.flat_span_positions);
+
+    // Negative twin: empty map lookup fails closed.
+    let empty_hit: |si|::SpanPositionHit = |fsp|::fsp_lookup(@bufs.flat_span_positions, mk_span(0u64, 2u64));
+    assert_true(empty_hit.count == 0u64);
+    assert_true(!|fsp|::fsp_is_hashed(@bufs.flat_span_positions));
+
+    // Fill inline 8 spans: stays inline with 0 bucket count.
+    fill_spans(@mutable bufs.flat_span_positions, 0u64, 8u64);
+    assert_true(bufs.flat_span_positions.len == 8u64);
+    assert_true(!|fsp|::fsp_is_hashed(@bufs.flat_span_positions));
+
+    // Duplicate position append in inline mode (Single -> overflow).
+    assert_true(|fsp|::fsp_push_position(@mutable bufs.flat_span_positions, mk_span(4u64, 6u64), 100u32));
+    let hit_inline: |si|::SpanPositionHit = |fsp|::fsp_lookup(@bufs.flat_span_positions, mk_span(4u64, 6u64));
+    assert_true(hit_inline.count == 2u64 && hit_inline.first == 1u32 && hit_inline.second == 100u32);
+
+    // Spill past 8 and rehash across 16 -> 32 -> 64 buckets (28 total unique spans).
+    fill_spans(@mutable bufs.flat_span_positions, 8u64, 28u64);
+    assert_true(bufs.flat_span_positions.len == 28u64);
+    assert_true(|fsp|::fsp_is_hashed(@bufs.flat_span_positions));
+    assert_true(bufs.flat_span_positions.bucket_count == 64u64);
+
+    // Duplicate position append in hashed mode.
+    assert_true(|fsp|::fsp_push_position(@mutable bufs.flat_span_positions, mk_span(80u64, 82u64), 200u32));
+
+    // Verify every inserted span survives spill and rehashes.
+    verify_spans(@bufs.flat_span_positions, 0u64, 28u64);
+
+    // Negative twin: absent span returns count 0 in hashed mode.
+    let miss: |si|::SpanPositionHit = |fsp|::fsp_lookup(@bufs.flat_span_positions, mk_span(999u64, 1000u64));
+    assert_true(miss.count == 0u64);
+
+    // Negative twin: duplicate key rejected by insert_unique (wire decode contract).
+    assert_true(|fsp|::fsp_insert_unique(@mutable bufs.flat_span_positions, mk_span(4u64, 6u64), 777u32) == |fsp|::FSP_INS_ERR_DUPLICATE);
+    assert_true(|fsp|::fsp_insert_unique(@mutable bufs.flat_span_positions, mk_span(500u64, 502u64), 777u32) == |fsp|::FSP_INS_OK);
+    let added: |si|::SpanPositionHit = |fsp|::fsp_lookup(@bufs.flat_span_positions, mk_span(500u64, 502u64));
+    assert_true(added.count == 1u64 && added.first == 777u32);
+
+    machine fill_spans(
+        map: @mutable |fsp|::FlatSpanPositions,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= 32u64
+        crashes? Trap
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                assert_true(|fsp|::fsp_push_position(map, mk_span(idx * 4u64, idx * 4u64 + 2u64), idx as u32));
+                fill_spans(map, idx + 1u64, limit)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine verify_spans(
+        map: @|fsp|::FlatSpanPositions,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= 32u64
+        crashes? Trap
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                let hit: |si|::SpanPositionHit = |fsp|::fsp_lookup(map, mk_span(idx * 4u64, idx * 4u64 + 2u64));
+                transition idx == 1u64 {
+                    true -> {
+                        assert_true(hit.count == 2u64 && hit.first == 1u32 && hit.second == 100u32);
+                        verify_spans(map, idx + 1u64, limit)
+                    },
+                    _ -> {
+                        transition idx == 20u64 {
+                            true -> {
+                                assert_true(hit.count == 2u64 && hit.first == 20u32 && hit.second == 200u32);
+                                verify_spans(map, idx + 1u64, limit)
+                            },
+                            _ -> {
+                                assert_true(hit.count == 1u64 && hit.first == (idx as u32));
+                                verify_spans(map, idx + 1u64, limit)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
 }

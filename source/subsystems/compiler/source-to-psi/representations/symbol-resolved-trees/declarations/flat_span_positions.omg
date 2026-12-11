@@ -1,0 +1,439 @@
+/*
+Representations/symbol-resolved-trees/declarations/flat_span_positions.omg:
+1:1 Omega port of flat inline-8 + open-addressed `SpanPositions` from
+`source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs`.
+*/
+
+use {omega_source_text}/source_text.omg as st;
+use span_index.omg as si;
+
+public const FSP_INLINE_LIMIT: u64 = 8u64;
+public const FSP_MAX_ENTRIES: u64 = 64u64;
+public const FSP_MAX_OVERFLOW: u64 = 128u64;
+public const FSP_MAX_BUCKETS: u64 = 128u64;
+public const FSP_BUCKET_EMPTY: u32 = 4294967295u32;
+
+public const FSP_INS_OK: u8 = 0u8;
+public const FSP_INS_ERR_DUPLICATE: u8 = 1u8;
+public const FSP_INS_ERR_FULL: u8 = 2u8;
+
+public data FlatSpanPositions [copy] {
+    entries: [|si|::SpanEntry; 64];
+    len: u64;
+    overflow: [|si|::SpanOverflowEdge; 128];
+    overflow_len: u64;
+    buckets: [u32; 128];
+    bucket_count: u64;
+}
+
+machine fsp_span_eq(
+    a: |st|::SourceSpan,
+    b: |st|::SourceSpan
+) -> bool
+    reaches none
+{
+    a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
+}
+
+machine fsp_valid_bucket_count(
+    n: u64
+) -> bool
+    reaches none
+{
+    n == 16u64 || n == 32u64 || n == 64u64 || n == 128u64
+}
+
+machine fsp_next_bucket_count(
+    n: u64
+) -> u64
+    ensures result > 0u64 && result <= FSP_MAX_BUCKETS
+    reaches none
+{
+    match n {
+        16u64 -> 32u64,
+        32u64 -> 64u64,
+        _ -> 128u64
+    }
+}
+
+public machine fsp_hash_span(
+    span: |st|::SourceSpan
+) -> u64
+    reaches none
+{
+    let h0: u64 = span.source_id.index ^ 11400714819323198485u64;
+    let h1: u64 = (h0 ^ (h0 >> 30u64)) ^ span.span.start;
+    let h2: u64 = (h1 ^ (h1 >> 27u64)) ^ span.span.end;
+    h2 ^ (h2 >> 31u64)
+}
+
+public machine fsp_reset(
+    map: @mutable FlatSpanPositions
+)
+    reaches none
+{
+    map.len = 0u64;
+    map.overflow_len = 0u64;
+    map.bucket_count = 0u64;
+}
+
+public machine fsp_is_hashed(
+    map: @FlatSpanPositions
+) -> bool
+    reaches none
+{
+    map.bucket_count > 0u64
+}
+
+machine fsp_clear_buckets(
+    map: @mutable FlatSpanPositions,
+    idx: u64,
+    count: u64
+)
+    requires count <= FSP_MAX_BUCKETS && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            map.buckets[idx] = FSP_BUCKET_EMPTY;
+            fsp_clear_buckets(map, idx + 1u64, count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine fsp_place_bucket_loop(
+    map: @mutable FlatSpanPositions,
+    entry_index: u32,
+    slot: u64,
+    mask: u64,
+    remaining: u64
+)
+    requires mask < FSP_MAX_BUCKETS && slot <= mask
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            transition map.buckets[slot] == FSP_BUCKET_EMPTY {
+                true -> {
+                    map.buckets[slot] = entry_index;
+                },
+                _ -> {
+                    let next_slot: u64 = (slot + 1u64) & mask;
+                    fsp_place_bucket_loop(map, entry_index, next_slot, mask, remaining - 1u64)
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine fsp_reinsert_entries(
+    map: @mutable FlatSpanPositions,
+    idx: u64,
+    len: u64,
+    bucket_count: u64
+)
+    requires len <= FSP_MAX_ENTRIES && idx <= len && bucket_count > 0u64 && bucket_count <= FSP_MAX_BUCKETS
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let mask: u64 = bucket_count - 1u64;
+            let slot: u64 = fsp_hash_span(map.entries[idx].span) & mask;
+            fsp_place_bucket_loop(map, idx as u32, slot, mask, bucket_count);
+            fsp_reinsert_entries(map, idx + 1u64, len, bucket_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine fsp_rebuild_buckets(
+    map: @mutable FlatSpanPositions,
+    new_bucket_count: u64
+)
+    requires new_bucket_count > 0u64 && new_bucket_count <= FSP_MAX_BUCKETS
+    reaches none
+{
+    let len: u64 = map.len;
+    match len <= FSP_MAX_ENTRIES {
+        true -> {
+            fsp_clear_buckets(map, 0u64, new_bucket_count);
+            map.bucket_count = new_bucket_count;
+            fsp_reinsert_entries(map, 0u64, len, new_bucket_count);
+        },
+        _ -> {
+        }
+    }
+}
+
+machine fsp_linear_find(
+    map: @FlatSpanPositions,
+    span: |st|::SourceSpan,
+    idx: u64,
+    len: u64
+) -> u64
+    requires len <= FSP_MAX_ENTRIES && idx <= len
+    ensures result <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            transition fsp_span_eq(map.entries[idx].span, span) {
+                true -> idx,
+                _ -> fsp_linear_find(map, span, idx + 1u64, len)
+            }
+        },
+        _ -> len
+    }
+}
+
+// Probe open-addressed buckets; returns `len` if absent, otherwise `0..len`.
+machine fsp_probe_find(
+    map: @FlatSpanPositions,
+    span: |st|::SourceSpan,
+    len: u64,
+    slot: u64,
+    mask: u64,
+    remaining: u64
+) -> u64
+    requires len <= FSP_MAX_ENTRIES && mask < FSP_MAX_BUCKETS && slot <= mask
+    ensures result <= len
+    reaches none
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let bucket_val: u32 = map.buckets[slot];
+            transition bucket_val == FSP_BUCKET_EMPTY {
+                true -> len,
+                _ -> {
+                    let entry_idx: u64 = bucket_val as u64;
+                    transition entry_idx < len {
+                        true -> {
+                            transition fsp_span_eq(map.entries[entry_idx].span, span) {
+                                true -> entry_idx,
+                                _ -> {
+                                    let next_slot: u64 = (slot + 1u64) & mask;
+                                    fsp_probe_find(map, span, len, next_slot, mask, remaining - 1u64)
+                                }
+                            }
+                        },
+                        _ -> len
+                    }
+                }
+            }
+        },
+        _ -> len
+    }
+}
+
+machine fsp_find_entry(
+    map: @FlatSpanPositions,
+    span: |st|::SourceSpan,
+    len: u64
+) -> u64
+    requires len <= FSP_MAX_ENTRIES
+    ensures result <= len
+    reaches none
+{
+    let bc: u64 = map.bucket_count;
+    transition bc == 0u64 {
+        true -> fsp_linear_find(map, span, 0u64, len),
+        _ -> {
+            transition bc > 0u64 && bc <= FSP_MAX_BUCKETS && fsp_valid_bucket_count(bc) {
+                true -> {
+                    let mask: u64 = bc - 1u64;
+                    let slot: u64 = fsp_hash_span(span) & mask;
+                    fsp_probe_find(map, span, len, slot, mask, bc)
+                },
+                _ -> len
+            }
+        }
+    }
+}
+
+machine fsp_append_overflow(
+    map: @mutable FlatSpanPositions,
+    entry_idx: u64,
+    position: u32
+) -> bool
+    requires entry_idx < FSP_MAX_ENTRIES
+    reaches none
+{
+    let olen: u64 = map.overflow_len;
+    let ec: u32 = map.entries[entry_idx].extra_count;
+    transition olen < FSP_MAX_OVERFLOW && ec < 128u32 {
+        true -> {
+            map.overflow[olen] = |si|::SpanOverflowEdge { span_slot: entry_idx as u32, position: position };
+            map.overflow_len = olen + 1u64;
+            map.entries[entry_idx].extra_count = ec + 1u32;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine fsp_insert_new_entry(
+    map: @mutable FlatSpanPositions,
+    span: |st|::SourceSpan,
+    position: u32,
+    len: u64
+) -> bool
+    requires len < FSP_MAX_ENTRIES
+    reaches none
+{
+    let next_len: u64 = len + 1u64;
+    map.entries[len] = |si|::SpanEntry { span: span, first_pos: position, extra_count: 0u32 };
+    map.len = next_len;
+
+    let bc: u64 = map.bucket_count;
+    transition bc == 0u64 {
+        true -> {
+            transition next_len > FSP_INLINE_LIMIT {
+                true -> {
+                    fsp_rebuild_buckets(map, 16u64);
+                    true
+                },
+                _ -> true
+            }
+        },
+        _ -> {
+            transition bc > 0u64 && bc <= FSP_MAX_BUCKETS && fsp_valid_bucket_count(bc) {
+                true -> {
+                    // Grow at > 70% load factor (next_len * 10 > bc * 7).
+                    transition next_len * 10u64 > bc * 7u64 && bc < FSP_MAX_BUCKETS {
+                        true -> {
+                            let grown: u64 = fsp_next_bucket_count(bc);
+                            fsp_rebuild_buckets(map, grown);
+                            true
+                        },
+                        _ -> {
+                            let mask: u64 = bc - 1u64;
+                            let slot: u64 = fsp_hash_span(span) & mask;
+                            fsp_place_bucket_loop(map, len as u32, slot, mask, bc);
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors Rust `SpanPositions::push_position`: linear scan <= 8, open-addressed buckets > 8.
+public machine fsp_push_position(
+    map: @mutable FlatSpanPositions,
+    span: |st|::SourceSpan,
+    position: u32
+) -> bool
+    reaches none
+{
+    let len: u64 = map.len;
+    transition len <= FSP_MAX_ENTRIES {
+        true -> {
+            let found: u64 = fsp_find_entry(map, span, len);
+            transition found < len {
+                true -> fsp_append_overflow(map, found, position),
+                _ -> {
+                    transition len < FSP_MAX_ENTRIES {
+                        true -> fsp_insert_new_entry(map, span, position, len),
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors Rust `SpanPositions::insert_unique` (rejects duplicate keys on wire decode).
+public machine fsp_insert_unique(
+    map: @mutable FlatSpanPositions,
+    span: |st|::SourceSpan,
+    first_pos: u32
+) -> u8
+    reaches none
+{
+    let len: u64 = map.len;
+    transition len <= FSP_MAX_ENTRIES {
+        true -> {
+            let found: u64 = fsp_find_entry(map, span, len);
+            transition found < len {
+                true -> FSP_INS_ERR_DUPLICATE,
+                _ -> {
+                    transition len < FSP_MAX_ENTRIES {
+                        true -> {
+                            match fsp_insert_new_entry(map, span, first_pos, len) {
+                                true -> FSP_INS_OK,
+                                _ -> FSP_INS_ERR_FULL
+                            }
+                        },
+                        _ -> FSP_INS_ERR_FULL
+                    }
+                }
+            }
+        },
+        _ -> FSP_INS_ERR_FULL
+    }
+}
+
+machine fsp_find_first_overflow(
+    map: @FlatSpanPositions,
+    slot: u32,
+    i: u64,
+    n: u64
+) -> u32
+    requires n <= FSP_MAX_OVERFLOW && i <= n
+    reaches none
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            transition map.overflow[i].span_slot == slot {
+                true -> map.overflow[i].position,
+                _ -> fsp_find_first_overflow(map, slot, i + 1u64, n)
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+public machine fsp_lookup(
+    map: @FlatSpanPositions,
+    span: |st|::SourceSpan
+) -> |si|::SpanPositionHit
+    reaches none
+{
+    let len: u64 = map.len;
+    let olen: u64 = map.overflow_len;
+    transition len > 0u64 && len <= FSP_MAX_ENTRIES && olen <= FSP_MAX_OVERFLOW {
+        true -> {
+            let found: u64 = fsp_find_entry(map, span, len);
+            transition found < len {
+                true -> {
+                    let entry: |si|::SpanEntry = map.entries[found];
+                    let second: u32 = match entry.extra_count > 0u32 {
+                        true -> fsp_find_first_overflow(map, found as u32, 0u64, olen),
+                        _ -> 0u32
+                    };
+                    |si|::SpanPositionHit {
+                        count: 1u64 + (entry.extra_count as u64),
+                        first: entry.first_pos,
+                        second: second
+                    }
+                },
+                _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+            }
+        },
+        _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
+    }
+}
