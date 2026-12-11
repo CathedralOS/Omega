@@ -198,13 +198,13 @@ impl<'t> Program<'t> {
         if !self.mathematical {
             return None;
         }
-        typed.machines().iter().find_map(|machine| {
+        let lookup_in = |machine: &'t Machine| {
             if !self.mathematical_template(machine) {
                 return None;
             }
             typed
                 .machine_type_parameters(machine)
-                .into_iter()
+                .iter()
                 .find(|parameter| parameter.symbol == symbol)
                 .and_then(|parameter| {
                     if let TypeParameterKind::Machine {
@@ -216,7 +216,14 @@ impl<'t> Program<'t> {
                         None
                     }
                 })
-        })
+        };
+        let parent = typed.symbols.get(symbol).parent;
+        if let Some(machine) = typed.machine_by_symbol(parent)
+            && let Some(signature) = lookup_in(machine)
+        {
+            return Some(signature);
+        }
+        typed.machines().iter().find_map(lookup_in)
     }
 
     /// The generic mathematical machine that `instance` is a closed copy
@@ -684,16 +691,18 @@ impl<'t> Program<'t> {
             .any(|clause| {
                 clause.kind == crate::source_state::signature::SignatureContractKind::Ensures
             });
-        if states_nothing
-            || self.dispatches(id, machine)?
-            || std::iter::successors(self.enclosing_machine(machine), |&outer| {
-                self.enclosing_machine(outer)
-            })
-            .map(|outer| self.dispatches(id, outer))
-            .collect::<Checked<Vec<_>>>()?
-            .into_iter()
-            .any(|dispatches| dispatches)
-        {
+        let mut needs_lowering = states_nothing || self.dispatches(id, machine)?;
+        if !needs_lowering {
+            let mut outer = self.enclosing_machine(machine);
+            while let Some(enclosing) = outer {
+                if self.dispatches(id, enclosing)? {
+                    needs_lowering = true;
+                    break;
+                }
+                outer = self.enclosing_machine(enclosing);
+            }
+        }
+        if needs_lowering {
             body.lowered = true;
             return Ok(body);
         }
