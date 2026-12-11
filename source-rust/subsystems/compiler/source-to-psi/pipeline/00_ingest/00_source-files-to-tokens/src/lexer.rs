@@ -1780,23 +1780,38 @@ mod tests {
 
     #[test]
     fn simd_find_byte_helpers_match_scalar_across_all_lengths_and_positions() {
-        for len in [
+        for buffer_length in [
             0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 160,
         ] {
-            let mut buf = vec![b'a'; len];
-            assert_eq!(find_byte(b'\n', &buf), None);
-            assert_eq!(find_byte2(b'/', b'*', &buf), None);
-            assert_eq!(find_byte4(b'"', b'\\', b'\n', b'\r', &buf), None);
-            for pos in [0, 1, 15, 16, 17, 31, 32, 63, 64, 65, len.saturating_sub(1)] {
-                if pos >= len {
+            let mut search_buffer = vec![b'a'; buffer_length];
+            assert_eq!(find_byte(b'\n', &search_buffer), None);
+            assert_eq!(find_byte2(b'/', b'*', &search_buffer), None);
+            assert_eq!(find_byte4(b'"', b'\\', b'\n', b'\r', &search_buffer), None);
+            for match_offset in [
+                0,
+                1,
+                15,
+                16,
+                17,
+                31,
+                32,
+                63,
+                64,
+                65,
+                buffer_length.saturating_sub(1),
+            ] {
+                if match_offset >= buffer_length {
                     continue;
                 }
-                buf[pos] = b'\n';
-                assert_eq!(find_byte(b'\n', &buf), Some(pos));
-                assert_eq!(find_byte4(b'"', b'\\', b'\n', b'\r', &buf), Some(pos));
-                buf[pos] = b'*';
-                assert_eq!(find_byte2(b'/', b'*', &buf), Some(pos));
-                buf[pos] = b'a';
+                search_buffer[match_offset] = b'\n';
+                assert_eq!(find_byte(b'\n', &search_buffer), Some(match_offset));
+                assert_eq!(
+                    find_byte4(b'"', b'\\', b'\n', b'\r', &search_buffer),
+                    Some(match_offset)
+                );
+                search_buffer[match_offset] = b'*';
+                assert_eq!(find_byte2(b'/', b'*', &search_buffer), Some(match_offset));
+                search_buffer[match_offset] = b'a';
             }
         }
     }

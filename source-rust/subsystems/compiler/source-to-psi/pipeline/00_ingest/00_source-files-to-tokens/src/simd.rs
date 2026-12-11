@@ -547,19 +547,19 @@ pub(crate) const fn ascii_class_byte(b: u8) -> u8 {
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 const fn build_ascii_class_tables() -> ([u8; 64], [u8; 64]) {
-    let mut lo = [0u8; 64];
-    let mut hi = [0u8; 64];
-    let mut b = 0usize;
-    while b < 128 {
-        let cls = ascii_class_byte(b as u8);
-        if b < 64 {
-            lo[b] = cls;
+    let mut lower_ascii_classes = [0u8; 64];
+    let mut upper_ascii_classes = [0u8; 64];
+    let mut ascii_byte_index = 0usize;
+    while ascii_byte_index < 128 {
+        let byte_class = ascii_class_byte(ascii_byte_index as u8);
+        if ascii_byte_index < 64 {
+            lower_ascii_classes[ascii_byte_index] = byte_class;
         } else {
-            hi[b - 64] = cls;
+            upper_ascii_classes[ascii_byte_index - 64] = byte_class;
         }
-        b += 1;
+        ascii_byte_index += 1;
     }
-    (lo, hi)
+    (lower_ascii_classes, upper_ascii_classes)
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
