@@ -213,3 +213,72 @@ public machine verify_batch_request_attempt_budget(
         false -> STATUS_OK
     }
 }
+
+machine advance_directory_cursor_loop(
+    directory_paths: @[u64],
+    directory_count: u64,
+    directory_cursor: u64,
+    target_parent: u64
+) -> u64
+    requires directory_count <= directory_paths.length
+    requires directory_cursor <= directory_count
+    ensures result <= directory_count
+    terminates by directory_count - directory_cursor
+{
+    transition directory_cursor < directory_count {
+        false -> directory_cursor,
+        true -> {
+            transition directory_paths[directory_cursor] < target_parent {
+                true -> advance_directory_cursor_loop(directory_paths, directory_count, directory_cursor + 1u64, target_parent),
+                false -> directory_cursor
+            }
+        }
+    }
+}
+
+machine count_orphan_parents_loop(
+    member_parents: @[u64],
+    member_parent_count: u64,
+    member_index: u64,
+    directory_paths: @[u64],
+    directory_count: u64,
+    directory_cursor: u64,
+    orphan_count: u64
+) -> u64
+    requires member_parent_count <= member_parents.length
+    requires member_index <= member_parent_count
+    requires directory_count <= directory_paths.length
+    requires directory_cursor <= directory_count
+    requires orphan_count <= member_index
+    terminates by member_parent_count - member_index
+{
+    transition member_index < member_parent_count {
+        false -> orphan_count,
+        true -> {
+            let parent_id: u64 = member_parents[member_index];
+            let next_cursor: u64 = advance_directory_cursor_loop(directory_paths, directory_count, directory_cursor, parent_id);
+            let is_orphan: bool = next_cursor >= directory_count || directory_paths[next_cursor] != parent_id;
+            let next_orphans: u64 = match is_orphan {
+                true -> {
+                    orphan_count + 1u64
+                },
+                false -> orphan_count
+            };
+            count_orphan_parents_loop(member_parents, member_parent_count, member_index + 1u64, directory_paths, directory_count, next_cursor, next_orphans)
+        }
+    }
+}
+
+// Mirrors `traversal.rs::verify_captured_tree` O(D + M) two-pointer merge finding
+// member parents absent from sorted recorded directory paths.
+public machine count_orphan_member_parents_sorted_merge(
+    member_parents: @[u64],
+    member_parent_count: u64,
+    directory_paths: @[u64],
+    directory_count: u64
+) -> u64
+    requires member_parent_count <= member_parents.length
+    requires directory_count <= directory_paths.length
+{
+    count_orphan_parents_loop(member_parents, member_parent_count, 0u64, directory_paths, directory_count, 0u64, 0u64)
+}
