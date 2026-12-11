@@ -1,0 +1,122 @@
+use execution_capabilities.omg as cap;
+
+public trait InterpreterExecutionCapabilitiesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_import_call_path_and_native_borrow_classification()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Call chain: entry machine 10 -> machine 20 -> machine 30 -> import boundary 7.
+    let machines: [|cap|::ImportPathMachineNode; 3] = [
+        |cap|::ImportPathMachineNode { machine_id: 10u64, has_parent: false, parent_ordinal: 0u64 },
+        |cap|::ImportPathMachineNode { machine_id: 20u64, has_parent: true, parent_ordinal: 0u64 },
+        |cap|::ImportPathMachineNode { machine_id: 30u64, has_parent: true, parent_ordinal: 1u64 }
+    ];
+    let imports: [|cap|::ImportPathEntry; 2] = [
+        |cap|::ImportPathEntry { boundary_id: 3u64, machine_ordinal: 1u64 },
+        |cap|::ImportPathEntry { boundary_id: 7u64, machine_ordinal: 2u64 }
+    ];
+    mutable path_buffer: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let reconstructed: |cap|::ImportPathReconstructResult = |cap|::reconstruct_import_call_path(
+        @machines[..],
+        @imports[..],
+        2u64,
+        7u64,
+        @mutable path_buffer[..]
+    );
+    require_true(reconstructed.found && reconstructed.path_length == 3u64);
+    require_true(path_buffer[0u64] == 10u64 && path_buffer[1u64] == 20u64 && path_buffer[2u64] == 30u64);
+
+    require_true(!|cap|::reconstruct_import_call_path(@machines[..], @imports[..], 2u64, 5u64, @mutable path_buffer[..]).found);
+
+    // Native address borrow classification.
+    let shared_borrow: |cap|::NativeAddressBorrowClassification = |cap|::classify_native_address_borrow(true, true, true, |cap|::ACCESS_SHARED_BORROW);
+    require_true(shared_borrow.status == |cap|::CAP_ERR_UNSUPPORTED_CAPABILITY && shared_borrow.borrow_operation_kind == |cap|::BORROW_OP_SHARED);
+    let mutable_borrow: |cap|::NativeAddressBorrowClassification = |cap|::classify_native_address_borrow(true, true, true, |cap|::ACCESS_MUTABLE_BORROW);
+    require_true(mutable_borrow.status == |cap|::CAP_ERR_UNSUPPORTED_CAPABILITY && mutable_borrow.borrow_operation_kind == |cap|::BORROW_OP_MUTABLE);
+    require_true(|cap|::classify_native_address_borrow(true, true, true, |cap|::ACCESS_OWNED).status == |cap|::CAP_ERR_MALFORMED);
+}
+
+public machine test_recipes_assembly_return_capabilities_and_boundary_routing()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Private entry RAM recipes: layout mismatch precedes malformed identity/entry error.
+    let valid_recipes: [|cap|::PrivateEntryRamRecipeCheck; 1] = [|cap|::PrivateEntryRamRecipeCheck { installation_layouts_match: true, program_layouts_match: true, terminal_identity_matches: true, entry_machine_matches: true, in_access_view_inputs: true }];
+    require_true(|cap|::validate_private_entry_ram_recipes(@valid_recipes[..], 1u64) == |cap|::CAP_OK);
+
+    let layout_mismatch_recipes: [|cap|::PrivateEntryRamRecipeCheck; 1] = [|cap|::PrivateEntryRamRecipeCheck { installation_layouts_match: false, program_layouts_match: true, terminal_identity_matches: false, entry_machine_matches: false, in_access_view_inputs: false }];
+    require_true(|cap|::validate_private_entry_ram_recipes(@layout_mismatch_recipes[..], 1u64) == |cap|::CAP_ERR_TARGET_LAYOUT_MISMATCH);
+
+    // 2. Assembly return check.
+    let valid_asm_return: |cap|::AssemblyReturnCheck = |cap|::AssemblyReturnCheck {
+        has_structural_parameters: false,
+        has_entry_claims: false,
+        is_provider_candidate: false,
+        has_concrete_native_target: true,
+        result_is_non_address_i32_or_u32: true,
+        view_parent_matches_first_int_return_reg: true
+    };
+    require_true(|cap|::validate_assembly_return(valid_asm_return) == |cap|::CAP_OK);
+    let provider_asm_return: |cap|::AssemblyReturnCheck = |cap|::AssemblyReturnCheck {
+        has_structural_parameters: false,
+        has_entry_claims: false,
+        is_provider_candidate: true,
+        has_concrete_native_target: true,
+        result_is_non_address_i32_or_u32: true,
+        view_parent_matches_first_int_return_reg: true
+    };
+    require_true(|cap|::validate_assembly_return(provider_asm_return) == |cap|::CAP_ERR_UNSUPPORTED_VARIANT);
+
+    // 3. Operation capability admission (including CR4 guard for Code segment reload).
+    let flags_without_cr4: |cap|::InstalledCapabilityFlags = |cap|::InstalledCapabilityFlags {
+        has_native_code_layout_for_machine: true,
+        has_x86_flags: true,
+        memory_ordering_supports_fence: true,
+        processor_supports_system_read: true,
+        processor_supports_system_write: false,
+        processor_supports_interrupt_control: true,
+        processor_supports_msrs: true,
+        processor_supports_port_read: false,
+        processor_supports_descriptor_tables: true,
+        processor_supports_cr4_read: false
+    };
+    require_true(|cap|::validate_operation_capability(|cap|::OP_KIND_RELOAD_SEGMENT_NON_CODE, flags_without_cr4) == |cap|::CAP_OK);
+    require_true(|cap|::validate_operation_capability(|cap|::OP_KIND_RELOAD_SEGMENT_CODE, flags_without_cr4) == |cap|::CAP_ERR_UNSUPPORTED_CAPABILITY);
+    require_true(|cap|::validate_operation_capability(|cap|::OP_KIND_FX_STATE, flags_without_cr4) == |cap|::CAP_ERR_UNSUPPORTED_CAPABILITY);
+    require_true(|cap|::validate_operation_capability(|cap|::OP_KIND_CPU_PAUSE_OR_PREFETCH, flags_without_cr4) == |cap|::CAP_OK);
+
+    // 4. Boundary call routing & internally-bound access candidate pruning.
+    let missing_route: |cap|::BoundaryCallRouteOutcome = |cap|::classify_boundary_call_supply(false, false, |cap|::SUPPLY_NONE, false, true);
+    require_true(missing_route.route_kind == |cap|::BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER && missing_route.record_access_candidate);
+
+    let import_route: |cap|::BoundaryCallRouteOutcome = |cap|::classify_boundary_call_supply(false, false, |cap|::SUPPLY_HOST_IMPORT, true, true);
+    require_true(import_route.route_kind == |cap|::BOUNDARY_ROUTE_RECORD_IMPORT && !import_route.record_access_candidate);
+
+    let internally_bound: [u64; 3] = [2u64, 5u64, 9u64];
+    let unresolved: [u64; 1] = [5u64];
+    require_true(|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 2u64));
+    require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 5u64));
+    require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 7u64));
+}

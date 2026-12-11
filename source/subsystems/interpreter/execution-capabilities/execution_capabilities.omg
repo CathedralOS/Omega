@@ -1,0 +1,546 @@
+// Omega port of `source-rust/subsystems/interpreter/instructions/execution/capabilities.rs`.
+// Mirrors import call-path reconstruction, native address-borrow classification,
+// private entry RAM recipe validation, assembly return checks, operation capability
+// admission, boundary-call supply routing, and internally-bound access pruning.
+
+public const CAP_OK: u32 = 0u32;
+public const CAP_ERR_MALFORMED: u32 = 1u32;
+public const CAP_ERR_TARGET_LAYOUT_MISMATCH: u32 = 2u32;
+public const CAP_ERR_UNSUPPORTED_VARIANT: u32 = 3u32;
+public const CAP_ERR_UNSUPPORTED_CAPABILITY: u32 = 4u32;
+public const CAP_ERR_EXTERNAL_COMPLETION_INVOCATION: u32 = 5u32;
+
+public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public const BORROW_OP_NONE: u32 = 0u32;
+public const BORROW_OP_SHARED: u32 = 1u32;
+public const BORROW_OP_MUTABLE: u32 = 2u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const OP_KIND_OTHER: u32 = 0u32;
+public const OP_KIND_BORROW_AT: u32 = 1u32;
+public const OP_KIND_NATIVE_CODE_LAYOUT: u32 = 2u32;
+public const OP_KIND_PORT_WRITE_WITH_SERVICE: u32 = 3u32;
+public const OP_KIND_RFLAGS_ACCESS: u32 = 4u32;
+public const OP_KIND_CPU_PAUSE_OR_PREFETCH: u32 = 5u32;
+public const OP_KIND_MEMORY_FENCE: u32 = 6u32;
+public const OP_KIND_SYSTEM_REG_READ: u32 = 7u32;
+public const OP_KIND_SYSTEM_REG_WRITE: u32 = 8u32;
+public const OP_KIND_INTERRUPT_CONTROL: u32 = 9u32;
+public const OP_KIND_MSR_ACCESS: u32 = 10u32;
+public const OP_KIND_PORT_READ: u32 = 11u32;
+public const OP_KIND_ACTIVATE_TASK_REG: u32 = 12u32;
+public const OP_KIND_READ_TASK_REG: u32 = 13u32;
+public const OP_KIND_RELOAD_SEGMENT_CODE: u32 = 14u32;
+public const OP_KIND_RELOAD_SEGMENT_NON_CODE: u32 = 15u32;
+public const OP_KIND_READ_SEGMENT_SELECTOR: u32 = 16u32;
+public const OP_KIND_GLOBAL_DESCRIPTOR_TABLE: u32 = 17u32;
+public const OP_KIND_FX_STATE: u32 = 18u32;
+public const OP_KIND_PRIVILEGE_EXIT: u32 = 19u32;
+
+public const SUPPLY_NONE: u32 = 0u32;
+public const SUPPLY_EXTERNAL_COMPLETION: u32 = 1u32;
+public const SUPPLY_CHECKED_PROVIDER: u32 = 2u32;
+public const SUPPLY_HOST_IMPORT: u32 = 3u32;
+public const SUPPLY_DEFERRED_COMPONENT: u32 = 4u32;
+public const SUPPLY_COMPONENT_PROVIDER: u32 = 5u32;
+
+public const BOUNDARY_ROUTE_SKIP: u32 = 0u32;
+public const BOUNDARY_ROUTE_RECORD_EXTERNAL_COMPLETION: u32 = 1u32;
+public const BOUNDARY_ROUTE_PUSH_CALLEE: u32 = 2u32;
+public const BOUNDARY_ROUTE_RECORD_IMPORT: u32 = 3u32;
+public const BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER: u32 = 4u32;
+public const BOUNDARY_ROUTE_MALFORMED: u32 = 5u32;
+
+public data ImportPathMachineNode [copy] {
+    machine_id: u64;
+    has_parent: bool;
+    parent_ordinal: u64;
+}
+
+public data ImportPathEntry [copy] {
+    boundary_id: u64;
+    machine_ordinal: u64;
+}
+
+public data ImportPathReconstructResult [copy] {
+    found: bool;
+    path_length: u64;
+}
+
+public data NativeAddressBorrowClassification [copy] {
+    status: u32;
+    borrow_operation_kind: u32;
+}
+
+public data PrivateEntryRamRecipeCheck [copy] {
+    installation_layouts_match: bool;
+    program_layouts_match: bool;
+    terminal_identity_matches: bool;
+    entry_machine_matches: bool;
+    in_access_view_inputs: bool;
+}
+
+public data AssemblyReturnCheck [copy] {
+    has_structural_parameters: bool;
+    has_entry_claims: bool;
+    is_provider_candidate: bool;
+    has_concrete_native_target: bool;
+    result_is_non_address_i32_or_u32: bool;
+    view_parent_matches_first_int_return_reg: bool;
+}
+
+public data InstalledCapabilityFlags [copy] {
+    has_native_code_layout_for_machine: bool;
+    has_x86_flags: bool;
+    memory_ordering_supports_fence: bool;
+    processor_supports_system_read: bool;
+    processor_supports_system_write: bool;
+    processor_supports_interrupt_control: bool;
+    processor_supports_msrs: bool;
+    processor_supports_port_read: bool;
+    processor_supports_descriptor_tables: bool;
+    processor_supports_cr4_read: bool;
+}
+
+public data BoundaryCallRouteOutcome [copy] {
+    route_kind: u32;
+    record_access_candidate: bool;
+}
+
+machine find_import_entry_lower_bound(
+    imports: @[ImportPathEntry],
+    low_index: u64,
+    remaining_span: u64,
+    target_boundary_id: u64
+) -> u64
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= U64_MAXIMUM - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < imports.length {
+                        false -> low_index,
+                        true ->
+                            match imports[middle_index].boundary_id < target_boundary_id {
+                                true -> {
+                                    let right_span: u64 = remaining_span - half_span;
+                                    match right_span >= 1u64 && middle_index < U64_MAXIMUM {
+                                        true -> find_import_entry_lower_bound(imports, middle_index + 1u64, right_span - 1u64, target_boundary_id),
+                                        false -> low_index
+                                    }
+                                },
+                                false -> find_import_entry_lower_bound(imports, low_index, half_span, target_boundary_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_reversed_call_path(
+    machines: @[ImportPathMachineNode],
+    current_ordinal: u64,
+    out_path: @mutable [u64],
+    written_count: u64,
+    remaining_steps: u64
+) -> u64
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || current_ordinal >= machines.length || written_count >= out_path.length {
+        true -> written_count,
+        false -> {
+            let node: ImportPathMachineNode = machines[current_ordinal];
+            out_path[written_count] = node.machine_id;
+            let next_count: u64 = written_count + 1u64;
+            match node.has_parent {
+                false -> next_count,
+                true -> collect_reversed_call_path(machines, node.parent_ordinal, out_path, next_count, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine reverse_u64_prefix(
+    buffer: @mutable [u64],
+    left_index: u64,
+    right_index: u64
+) -> bool
+    terminates by right_index
+{
+    match left_index >= right_index || right_index >= buffer.length {
+        true -> true,
+        false -> {
+            let saved: u64 = buffer[left_index];
+            buffer[left_index] = buffer[right_index];
+            buffer[right_index] = saved;
+            reverse_u64_prefix(buffer, left_index + 1u64, right_index - 1u64)
+        }
+    }
+}
+
+public machine reconstruct_import_call_path(
+    machines: @[ImportPathMachineNode],
+    imports: @[ImportPathEntry],
+    import_count: u64,
+    target_boundary_id: u64,
+    out_path: @mutable [u64]
+) -> ImportPathReconstructResult {
+    match import_count > imports.length {
+        true -> ImportPathReconstructResult { found: false, path_length: 0u64 },
+        false -> {
+            let position: u64 = find_import_entry_lower_bound(imports, 0u64, import_count, target_boundary_id);
+            match position < import_count && position < imports.length && imports[position].boundary_id == target_boundary_id {
+                false -> ImportPathReconstructResult { found: false, path_length: 0u64 },
+                true -> {
+                    let count: u64 = collect_reversed_call_path(machines, imports[position].machine_ordinal, out_path, 0u64, machines.length);
+                    match count > 1u64 {
+                        true -> {
+                            _ = reverse_u64_prefix(out_path, 0u64, count - 1u64);
+                            ImportPathReconstructResult { found: true, path_length: count }
+                        },
+                        false -> ImportPathReconstructResult { found: true, path_length: count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_native_address_borrow(
+    result_is_structural: bool,
+    declaration_exists: bool,
+    shape_is_reference: bool,
+    reference_access: u32
+) -> NativeAddressBorrowClassification {
+    match !result_is_structural || !declaration_exists || !shape_is_reference {
+        true -> NativeAddressBorrowClassification {
+                status: CAP_ERR_MALFORMED,
+                borrow_operation_kind: BORROW_OP_NONE
+            },
+        false ->
+            match reference_access == ACCESS_SHARED_BORROW {
+                true -> NativeAddressBorrowClassification {
+                        status: CAP_ERR_UNSUPPORTED_CAPABILITY,
+                        borrow_operation_kind: BORROW_OP_SHARED
+                    },
+                false ->
+                    match reference_access == ACCESS_MUTABLE_BORROW {
+                        true -> NativeAddressBorrowClassification {
+                                status: CAP_ERR_UNSUPPORTED_CAPABILITY,
+                                borrow_operation_kind: BORROW_OP_MUTABLE
+                            },
+                        false -> NativeAddressBorrowClassification {
+                                status: CAP_ERR_MALFORMED,
+                                borrow_operation_kind: BORROW_OP_NONE
+                            }
+                    }
+            }
+    }
+}
+
+machine check_recipes_layouts(
+    recipes: @[PrivateEntryRamRecipeCheck],
+    recipe_index: u64,
+    recipe_count: u64
+) -> bool
+    requires recipe_index <= recipe_count
+    terminates by recipe_count - recipe_index
+{
+    match recipe_index == recipe_count {
+        true -> true,
+        false ->
+            match recipe_index >= recipes.length {
+                true -> false,
+                false -> {
+                    let recipe: PrivateEntryRamRecipeCheck = recipes[recipe_index];
+                    match !recipe.installation_layouts_match || !recipe.program_layouts_match {
+                        true -> false,
+                        false -> check_recipes_layouts(recipes, recipe_index + 1u64, recipe_count)
+                    }
+                }
+            }
+    }
+}
+
+machine check_recipes_identity_and_entry(
+    recipes: @[PrivateEntryRamRecipeCheck],
+    recipe_index: u64,
+    recipe_count: u64
+) -> bool
+    requires recipe_index <= recipe_count
+    terminates by recipe_count - recipe_index
+{
+    match recipe_index == recipe_count {
+        true -> true,
+        false ->
+            match recipe_index >= recipes.length {
+                true -> false,
+                false -> {
+                    let recipe: PrivateEntryRamRecipeCheck = recipes[recipe_index];
+                    match !recipe.terminal_identity_matches || !recipe.entry_machine_matches || !recipe.in_access_view_inputs {
+                        true -> false,
+                        false -> check_recipes_identity_and_entry(recipes, recipe_index + 1u64, recipe_count)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_private_entry_ram_recipes(
+    recipes: @[PrivateEntryRamRecipeCheck],
+    recipe_count: u64
+) -> u32 {
+    match recipe_count > recipes.length {
+        true -> CAP_ERR_MALFORMED,
+        false ->
+            match !check_recipes_layouts(recipes, 0u64, recipe_count) {
+                true -> CAP_ERR_TARGET_LAYOUT_MISMATCH,
+                false ->
+                    match !check_recipes_identity_and_entry(recipes, 0u64, recipe_count) {
+                        true -> CAP_ERR_MALFORMED,
+                        false -> CAP_OK
+                    }
+            }
+    }
+}
+
+public machine validate_assembly_return(
+    check: AssemblyReturnCheck
+) -> u32 {
+    match check.has_structural_parameters || check.has_entry_claims || check.is_provider_candidate || !check.has_concrete_native_target || !check.result_is_non_address_i32_or_u32
+            || !check.view_parent_matches_first_int_return_reg {
+        true -> CAP_ERR_UNSUPPORTED_VARIANT,
+        false -> CAP_OK
+    }
+}
+
+public machine validate_operation_capability(
+    operation_kind: u32,
+    flags: InstalledCapabilityFlags
+) -> u32 {
+    match operation_kind == OP_KIND_OTHER || operation_kind == OP_KIND_PORT_WRITE_WITH_SERVICE || operation_kind == OP_KIND_CPU_PAUSE_OR_PREFETCH {
+        true -> CAP_OK,
+        false ->
+            match operation_kind == OP_KIND_BORROW_AT || operation_kind == OP_KIND_FX_STATE || operation_kind == OP_KIND_PRIVILEGE_EXIT {
+                true -> CAP_ERR_UNSUPPORTED_CAPABILITY,
+                false ->
+                    match operation_kind == OP_KIND_NATIVE_CODE_LAYOUT {
+                        true ->
+                            match flags.has_native_code_layout_for_machine {
+                                true -> CAP_OK,
+                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                            },
+                        false ->
+                            match operation_kind == OP_KIND_RFLAGS_ACCESS {
+                                true ->
+                                    match flags.has_x86_flags {
+                                        true -> CAP_OK,
+                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                    },
+                                false ->
+                                    match operation_kind == OP_KIND_MEMORY_FENCE {
+                                        true ->
+                                            match flags.memory_ordering_supports_fence {
+                                                true -> CAP_OK,
+                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                            },
+                                        false ->
+                                            match operation_kind == OP_KIND_SYSTEM_REG_READ {
+                                                true ->
+                                                    match flags.processor_supports_system_read {
+                                                        true -> CAP_OK,
+                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                    },
+                                                false ->
+                                                    match operation_kind == OP_KIND_SYSTEM_REG_WRITE {
+                                                        true ->
+                                                            match flags.processor_supports_system_write {
+                                                                true -> CAP_OK,
+                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                            },
+                                                        false ->
+                                                            match operation_kind == OP_KIND_INTERRUPT_CONTROL {
+                                                                true ->
+                                                                    match flags.has_x86_flags && flags.processor_supports_interrupt_control {
+                                                                        true -> CAP_OK,
+                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                    },
+                                                                false ->
+                                                                    match operation_kind == OP_KIND_MSR_ACCESS {
+                                                                        true ->
+                                                                            match flags.processor_supports_msrs {
+                                                                                true -> CAP_OK,
+                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                            },
+                                                                        false ->
+                                                                            match operation_kind == OP_KIND_PORT_READ {
+                                                                                true ->
+                                                                                    match flags.processor_supports_port_read {
+                                                                                        true -> CAP_OK,
+                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                                    },
+                                                                                false ->
+                                                                                    match operation_kind == OP_KIND_ACTIVATE_TASK_REG || operation_kind == OP_KIND_RELOAD_SEGMENT_NON_CODE {
+                                                                                        true ->
+                                                                                            match flags.has_x86_flags && flags.processor_supports_descriptor_tables {
+                                                                                                true -> CAP_OK,
+                                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                                            },
+                                                                                        false ->
+                                                                                            match operation_kind == OP_KIND_RELOAD_SEGMENT_CODE {
+                                                                                                true ->
+                                                                                                    match flags.has_x86_flags && flags.processor_supports_descriptor_tables
+                                                                                                            && flags.processor_supports_cr4_read {
+                                                                                                        true -> CAP_OK,
+                                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match operation_kind == OP_KIND_READ_TASK_REG
+                                                                                                            || operation_kind == OP_KIND_READ_SEGMENT_SELECTOR
+                                                                                                            || operation_kind == OP_KIND_GLOBAL_DESCRIPTOR_TABLE {
+                                                                                                        true ->
+                                                                                                            match flags.processor_supports_descriptor_tables {
+                                                                                                                true -> CAP_OK,
+                                                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                                                            },
+                                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_boundary_call_supply(
+    interpreter_owns_execution: bool,
+    completion_is_external: bool,
+    supply_kind: u32,
+    service_reach_is_installation_bound: bool,
+    program_has_provider: bool
+) -> BoundaryCallRouteOutcome {
+    match interpreter_owns_execution {
+        true -> BoundaryCallRouteOutcome {
+                route_kind: BOUNDARY_ROUTE_SKIP,
+                record_access_candidate: false
+            },
+        false ->
+            match completion_is_external {
+                true -> BoundaryCallRouteOutcome {
+                        route_kind: BOUNDARY_ROUTE_RECORD_EXTERNAL_COMPLETION,
+                        record_access_candidate: false
+                    },
+                false ->
+                    match supply_kind == SUPPLY_EXTERNAL_COMPLETION {
+                        true -> BoundaryCallRouteOutcome {
+                                route_kind: BOUNDARY_ROUTE_MALFORMED,
+                                record_access_candidate: false
+                            },
+                        false ->
+                            match supply_kind == SUPPLY_CHECKED_PROVIDER {
+                                true -> BoundaryCallRouteOutcome {
+                                        route_kind: BOUNDARY_ROUTE_PUSH_CALLEE,
+                                        record_access_candidate: false
+                                    },
+                                false ->
+                                    match supply_kind == SUPPLY_HOST_IMPORT || supply_kind == SUPPLY_DEFERRED_COMPONENT || supply_kind == SUPPLY_COMPONENT_PROVIDER {
+                                        true -> BoundaryCallRouteOutcome {
+                                                route_kind: BOUNDARY_ROUTE_RECORD_IMPORT,
+                                                record_access_candidate: false
+                                            },
+                                        false ->
+                                            match service_reach_is_installation_bound || program_has_provider {
+                                                true ->
+                                                    BoundaryCallRouteOutcome {
+                                                        route_kind: BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER,
+                                                        record_access_candidate: true
+                                                    },
+                                                false -> BoundaryCallRouteOutcome {
+                                                        route_kind: BOUNDARY_ROUTE_RECORD_IMPORT,
+                                                        record_access_candidate: true
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine sorted_u64_contains(
+    values: @[u64],
+    low_index: u64,
+    remaining_span: u64,
+    target_value: u64
+) -> bool
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> false,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= U64_MAXIMUM - low_index {
+                false -> false,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match middle_index < values.length {
+                        false -> false,
+                        true -> {
+                            let current: u64 = values[middle_index];
+                            match current == target_value {
+                                true -> true,
+                                false ->
+                                    match current < target_value {
+                                        true -> {
+                                            let right_span: u64 = remaining_span - half_span;
+                                            match right_span >= 1u64 && middle_index < U64_MAXIMUM {
+                                                true -> sorted_u64_contains(values, middle_index + 1u64, right_span - 1u64, target_value),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> sorted_u64_contains(values, low_index, half_span, target_value)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine boundary_is_internally_bound_only(
+    internally_bound: @[u64],
+    internally_bound_count: u64,
+    unresolved: @[u64],
+    unresolved_count: u64,
+    boundary_id: u64
+) -> bool {
+    match internally_bound_count > internally_bound.length || unresolved_count > unresolved.length {
+        true -> false,
+        false ->
+            sorted_u64_contains(internally_bound, 0u64, internally_bound_count, boundary_id) && !sorted_u64_contains(
+                unresolved,
+                0u64,
+                unresolved_count,
+                boundary_id
+            )
+    }
+}

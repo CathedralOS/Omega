@@ -430,11 +430,14 @@ fn check_reach(
     let mut external_completion = None;
     let mut external_demands: Vec<TerminalExternalCompletionDemand> = Vec::new();
     let mut scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId> = Vec::new();
-    let declarations = program
-        .structural_types()
-        .values()
-        .map(|declaration| (declaration.id, declaration))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut declarations = None;
+    let build_declarations = || {
+        program
+            .structural_types()
+            .values()
+            .map(|declaration| (declaration.id, declaration))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
     let mut storage_roots = BTreeSet::new();
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
@@ -454,6 +457,9 @@ fn check_reach(
     // the ordinal of the machine that scheduled it.
     let mut pending_parents = Vec::new();
     let mut visited = BTreeSet::new();
+    let mut block_positions: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
+    let mut blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
+    let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
         let parent = pending_parents.pop();
         if !visited.insert(machine_id) {
@@ -500,15 +506,21 @@ fn check_reach(
         }
         // `TerminalMachine::block` scans the machine's blocks, so this walk
         // over every reachable block finds each one through a sorted index.
-        let mut block_positions = machine
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(position, block)| (block.id, position))
-            .collect::<Vec<_>>();
-        block_positions.sort_unstable();
-        let mut blocks = vec![machine.entry];
-        let mut visited_blocks = vec![false; machine.blocks.len()];
+        block_positions.clear();
+        block_positions.extend(
+            machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(position, block)| (block.id, position)),
+        );
+        if !block_positions.is_sorted() {
+            block_positions.sort_unstable();
+        }
+        blocks.clear();
+        blocks.push(machine.entry);
+        visited_blocks.clear();
+        visited_blocks.resize(machine.blocks.len(), false);
         while let Some(block_id) = blocks.pop() {
             // The first block with this id, as `TerminalMachine::block` finds it.
             let first = block_positions.partition_point(|(id, _)| *id < block_id);
@@ -540,9 +552,10 @@ fn check_reach(
                         .map(|result| result.structural_type),
                 );
                 for (storage, _) in operation.kind.storage_uses() {
+                    let declarations = declarations.get_or_insert_with(build_declarations);
                     terminal_semantics::storage_operand_dependencies(
                         machine,
-                        &declarations,
+                        declarations,
                         storage,
                         &mut storage_roots,
                         |_| true,
@@ -800,9 +813,9 @@ fn check_reach(
                             }
                             continue;
                         }
-                        if installation
-                            .and_then(|installation| installation.supplies.get(boundary))
-                            .is_none()
+                        let supply =
+                            installation.and_then(|installation| installation.supplies.get(boundary));
+                        if supply.is_none()
                             && let OperationKind::BoundaryCall {
                                 structural_arguments,
                                 ..
@@ -816,12 +829,10 @@ fn check_reach(
                                         .map_err(|_| crate::boundary::errors::malformed())?,
                                 ),
                                 *boundary,
-                                structural_arguments.clone(),
+                                structural_arguments.as_slice(),
                             ));
                         }
-                        match installation
-                            .and_then(|installation| installation.supplies.get(boundary))
-                        {
+                        match supply {
                             Some(AdmittedBoundarySupply::ExternalCompletion) => {
                                 return Err(malformed());
                             }
@@ -855,9 +866,10 @@ fn check_reach(
                 }
             }
             for storage in block.terminator.storage_uses() {
+                let declarations = declarations.get_or_insert_with(build_declarations);
                 terminal_semantics::storage_operand_dependencies(
                     machine,
-                    &declarations,
+                    declarations,
                     storage.into(),
                     &mut storage_roots,
                     |_| true,
@@ -946,7 +958,7 @@ fn check_reach(
             let mut unresolved = Vec::new();
             for (machine, position, boundary, arguments) in access_candidates {
                 let formations =
-                    origins.boundary_formations(machine, position, boundary, &arguments);
+                    origins.boundary_formations(machine, position, boundary, arguments);
                 if formations.is_some() {
                     internally_bound.push(boundary);
                 } else {
@@ -975,34 +987,39 @@ fn check_reach(
             TerminalUnsupportedCapability::ExternalCompletionInvocation { boundary, kind },
         ));
     }
-    scalar_applications.extend(
-        terminal_semantics::inline_storage_extent_dependencies(storage_roots, &declarations)
-            .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
-    );
+    if !storage_roots.is_empty() {
+        let declarations = declarations.get_or_insert_with(build_declarations);
+        scalar_applications.extend(
+            terminal_semantics::inline_storage_extent_dependencies(storage_roots, declarations)
+                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
+        );
+    }
     scalar_applications.sort_unstable();
     scalar_applications.dedup();
     external_demands.sort();
     external_demands.dedup();
     let catalog = &program.catalogs.scalars.scalar_applications;
     let mut scalar_entry_conditions = Vec::new();
-    for (position, declaration) in catalog.declarations().iter().enumerate() {
-        let terminal_psi::ScalarApplication::Evaluate { entry, .. } = declaration else {
-            continue;
-        };
-        let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
-            continue;
-        };
-        if !visited.contains(machine) {
-            continue;
-        }
-        let application = u64::try_from(position)
-            .ok()
-            .and_then(|position| position.checked_add(1))
-            .and_then(semantic_vocabulary::ScalarApplicationId::new)
-            .ok_or(malformed())?;
-        let subject = terminal_psi::ScalarConditionSubject::Application(application);
-        if catalog.conditions.contains_subject(subject) {
-            scalar_entry_conditions.push(application);
+    if !catalog.conditions.is_empty() {
+        for (position, declaration) in catalog.declarations().iter().enumerate() {
+            let terminal_psi::ScalarApplication::Evaluate { entry, .. } = declaration else {
+                continue;
+            };
+            let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
+                continue;
+            };
+            if !visited.contains(machine) {
+                continue;
+            }
+            let application = u64::try_from(position)
+                .ok()
+                .and_then(|position| position.checked_add(1))
+                .and_then(semantic_vocabulary::ScalarApplicationId::new)
+                .ok_or(malformed())?;
+            let subject = terminal_psi::ScalarConditionSubject::Application(application);
+            if catalog.conditions.contains_subject(subject) {
+                scalar_entry_conditions.push(application);
+            }
         }
     }
     if installation_bound_call && missing_providers.is_empty() {
