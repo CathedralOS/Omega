@@ -1,9 +1,59 @@
 use super::*;
-use std::collections::BTreeMap;
 
 type VarKey = (IntegerType, ValueId);
 type Monomial = Vec<VarKey>;
 type Poly = Vec<(Monomial, BigInt)>;
+
+/// Flat key/value table for variables known divisible by the current divisor.
+/// Replaces `BTreeMap<VarKey, (TermHandle, TermHandle)>` with contiguous
+/// zero-node-allocation storage over the small active variable set.
+struct KnownDivisible {
+    entries: Vec<(VarKey, TermHandle, TermHandle)>,
+}
+
+impl KnownDivisible {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(cap),
+        }
+    }
+
+    fn insert_if_absent(&mut self, key: VarKey, ty: TermHandle, ev: TermHandle) {
+        if !self.entries.iter().any(|(k, _, _)| *k == key) {
+            self.entries.push((key, ty, ev));
+        }
+    }
+
+    fn insert_or_replace(&mut self, key: VarKey, ty: TermHandle, ev: TermHandle) {
+        if let Some(slot) = self.entries.iter_mut().find(|(k, _, _)| *k == key) {
+            slot.1 = ty;
+            slot.2 = ev;
+        } else {
+            self.entries.push((key, ty, ev));
+        }
+    }
+
+    fn get_entry(&self, key: VarKey) -> Option<(VarKey, (TermHandle, TermHandle))> {
+        self.entries
+            .iter()
+            .find(|(k, _, _)| *k == key)
+            .map(|&(k, ty, ev)| (k, (ty, ev)))
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, (VarKey, TermHandle, TermHandle)> {
+        self.entries.iter()
+    }
+}
 
 struct MultipleContext<'a> {
     defs: &'a [(Proposition, TermHandle)],
@@ -170,7 +220,7 @@ impl Denotation {
         let zero = self.math_literal(BigInt::zero())?;
         let one = self.math_literal(BigInt::from_u64(1))?;
 
-        let mut known_divisible: BTreeMap<VarKey, (TermHandle, TermHandle)> = BTreeMap::new();
+        let mut known_divisible = KnownDivisible::new();
         let mut disjs: Vec<(Vec<VarKey>, Vec<TermHandle>, TermHandle)> = Vec::new();
         let mut math_eqs: Vec<(&Proposition, TermHandle)> = Vec::new();
         self.collect_multiple_premises(
@@ -247,7 +297,7 @@ impl Denotation {
         root_ev: TermHandle,
         scalar_type: IntegerType,
         divisor_val: IntegerValue,
-        known: &mut BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        known: &mut KnownDivisible,
         disjs: &mut Vec<(Vec<VarKey>, Vec<TermHandle>, TermHandle)>,
         math_eqs: &mut Vec<(&'a Proposition, TermHandle)>,
     ) -> Result<(), BoundedDenotationError> {
@@ -272,7 +322,7 @@ impl Denotation {
                 math_eqs.push((prop, ev));
             } else if let Some(key) = match_factor_divisible_prop(prop, scalar_type, divisor_val) {
                 let ty = self.denote(prop)?;
-                known.entry(key).or_insert((ty, ev));
+                known.insert_if_absent(key, ty, ev);
             } else if let Proposition::Disjunction(alts) = prop
                 && alts.len() >= 2
             {
@@ -309,7 +359,7 @@ impl Denotation {
         eq_poly: TermHandle,
         divisor_eq: Option<TermHandle>,
         result_def_eq: Option<TermHandle>,
-        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        known: &KnownDivisible,
         disjs: &[(Vec<VarKey>, Vec<TermHandle>, TermHandle)],
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         if let Some(((keys, tys, scrutinee), rest_disjs)) = disjs.split_first() {
@@ -429,7 +479,7 @@ impl Denotation {
         eq_poly: TermHandle,
         divisor_eq: Option<TermHandle>,
         result_def_eq: Option<TermHandle>,
-        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        known: &KnownDivisible,
         keys: &[VarKey],
         tys: &[TermHandle],
         scrutinee: TermHandle,
@@ -445,11 +495,11 @@ impl Denotation {
             self.disjunction_terms(tys[1..].to_vec())
         };
 
-        let mut known_0 = BTreeMap::new();
-        for (&k, &(ty, v)) in known {
-            known_0.insert(k, (ty, shift1(self, v)));
+        let mut known_0 = KnownDivisible::with_capacity(known.len() + 1);
+        for &(k, ty, v) in known.iter() {
+            known_0.insert_or_replace(k, ty, shift1(self, v));
         }
-        known_0.insert(keys[0], (tys[0], self.var(0)));
+        known_0.insert_or_replace(keys[0], tys[0], self.var(0));
         let rest_disjs_0: Vec<_> = rest_disjs
             .iter()
             .map(|(ks, ts, s)| (ks.clone(), ts.clone(), shift1(self, *s)))
@@ -476,9 +526,9 @@ impl Denotation {
         };
         let zero_branch = self.lam(first_ty, body_0);
 
-        let mut known_1 = BTreeMap::new();
-        for (&k, &(ty, v)) in known {
-            known_1.insert(k, (ty, shift1(self, v)));
+        let mut known_1 = KnownDivisible::with_capacity(known.len() + 1);
+        for &(k, ty, v) in known.iter() {
+            known_1.insert_or_replace(k, ty, shift1(self, v));
         }
         let rest_disjs_1: Vec<_> = rest_disjs
             .iter()
@@ -488,7 +538,7 @@ impl Denotation {
         let divisor_eq_1 = divisor_eq.map(|e| shift1(self, e));
         let result_def_eq_1 = result_def_eq.map(|e| shift1(self, e));
         let body_1 = if keys.len() == 2 {
-            known_1.insert(keys[1], (tys[1], self.var(0)));
+            known_1.insert_or_replace(keys[1], tys[1], self.var(0));
             let Some(b) = self.discharge_multiple_disjs(
                 ctx,
                 poly,
@@ -1669,7 +1719,7 @@ impl Denotation {
         &mut self,
         m: &[VarKey],
         c: &BigInt,
-        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        known: &KnownDivisible,
         ctx: &MultipleContext<'_>,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let (_, order, mul, div_ops, div_laws) = self.integer_div_laws()?;
@@ -1711,10 +1761,10 @@ impl Denotation {
             )));
         }
 
-        let Some((idx, (&v_key, &(rem_ty, rem_ev)))) = m
+        let Some((idx, (v_key, (rem_ty, rem_ev)))) = m
             .iter()
             .enumerate()
-            .find_map(|(i, k)| known.get_key_value(k).map(|kv| (i, kv)))
+            .find_map(|(i, &k)| known.get_entry(k).map(|kv| (i, kv)))
         else {
             return Ok(None);
         };
@@ -1772,7 +1822,7 @@ impl Denotation {
     fn factor_poly_multiple(
         &mut self,
         poly: &[(Monomial, BigInt)],
-        known: &BTreeMap<VarKey, (TermHandle, TermHandle)>,
+        known: &KnownDivisible,
         ctx: &MultipleContext<'_>,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let (_, _, mul) = self.ensure_integer_mul_laws()?;
@@ -1974,5 +2024,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn known_divisible_preserves_first_or_replaces_on_branch() {
+        use super::{KnownDivisible, Term, TermArena};
+        let mut arena = TermArena::new();
+        let h0 = arena.insert(Term::Two);
+        let h1 = arena.insert(Term::TwoZero);
+        let h2 = arena.insert(Term::TwoOne);
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let k1 = (u32_ty, ValueId::new(1).unwrap());
+        let k2 = (u32_ty, ValueId::new(2).unwrap());
+
+        let mut known = KnownDivisible::new();
+        assert_eq!(known.len(), 0);
+        assert!(known.get_entry(k1).is_none());
+
+        known.insert_if_absent(k1, h0, h1);
+        known.insert_if_absent(k1, h2, h2);
+        assert_eq!(known.len(), 1);
+        assert_eq!(known.get_entry(k1), Some((k1, (h0, h1))));
+
+        known.insert_or_replace(k1, h1, h2);
+        assert_eq!(known.len(), 1);
+        assert_eq!(known.get_entry(k1), Some((k1, (h1, h2))));
+
+        known.insert_or_replace(k2, h0, h2);
+        assert_eq!(known.len(), 2);
+        assert_eq!(known.get_entry(k2), Some((k2, (h0, h2))));
     }
 }

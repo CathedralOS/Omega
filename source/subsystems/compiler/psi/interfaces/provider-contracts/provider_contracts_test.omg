@@ -2,6 +2,8 @@ use applications.omg as app;
 use application_demands.omg as demands;
 use conformances.omg as conf;
 use external_providers.omg as ext;
+use numeric_intrinsics.omg as ni;
+use providers.omg as prov;
 
 public trait PsiInterfacesProviderContractsTests {
     machine run()
@@ -208,4 +210,150 @@ machine external_provider_and_numeric_intrinsic_test()
     let bad_num: bool = !|ext|::validate_numeric_intrinsic(num);
 
     require_true(ok_p && bad_empty_field && bad_no_schema && ok_num && bad_num);
+}
+
+// Mirrors `numeric_intrinsics.rs::validate_numeric_intrinsic_signature` across
+// Primitive, Boolean, and FloatClass results plus negative parameter/result twins.
+machine numeric_intrinsic_signature_validation_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let f64_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
+        kind: |ni|::ScalarTypeKind::IeeeFloat,
+        signed: true,
+        bits: 64u16
+    };
+    let f32_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
+        kind: |ni|::ScalarTypeKind::IeeeFloat,
+        signed: true,
+        bits: 32u16
+    };
+    let bool_ty: |ni|::ScalarTypeTag = |ni|::ScalarTypeTag {
+        kind: |ni|::ScalarTypeKind::Boolean,
+        signed: false,
+        bits: 1u16
+    };
+    let params_two_f64: [|ni|::ScalarTypeTag; 2] = [f64_ty, f64_ty];
+    let params_mixed: [|ni|::ScalarTypeTag; 2] = [f64_ty, f32_ty];
+    let params_one_f64: [|ni|::ScalarTypeTag; 1] = [f64_ty];
+    let structs: [|ni|::StructuralTypeShape; 2] = [
+        |ni|::StructuralTypeShape { id: 10u32, is_float_class_shape: true },
+        |ni|::StructuralTypeShape { id: 11u32, is_float_class_shape: false }
+    ];
+
+    // 1. Primitive result positive + wrong operand twin + wrong result twin.
+    let sig_prim: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
+        supported: true,
+        operand: f64_ty,
+        operand_count: 2u64,
+        result_kind: |ni|::NumericResultKind::Primitive,
+        result_primitive: f64_ty
+    };
+    mutable b: |ni|::BoundaryMachineSummary = |ni|::BoundaryMachineSummary {
+        has_numeric_intrinsic: true,
+        role: |ni|::BoundaryDeclarationRole::Callable,
+        completion: |ni|::BoundaryCompletion::NormalReturn,
+        has_attachment: false,
+        structural_param_count: 0u64,
+        result_kind: |ni|::BoundaryResultKind::Scalar,
+        result_scalar: f64_ty,
+        result_structural_type: 0u32
+    };
+    let ok_prim: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    let bad_param_ty: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_mixed[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
+    b.result_scalar = f32_ty;
+    let bad_res_ty: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_two_f64[..], sig_prim, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
+
+    // 2. Boolean result positive + non-callable negative twin.
+    let sig_bool: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
+        supported: true,
+        operand: f64_ty,
+        operand_count: 1u64,
+        result_kind: |ni|::NumericResultKind::Boolean,
+        result_primitive: bool_ty
+    };
+    b.result_scalar = bool_ty;
+    let ok_bool: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    b.has_attachment = true;
+    let bad_attach: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
+    b.has_attachment = false;
+
+    // 3. FloatClass structural result positive + wrong shape negative twin + unsupported twin.
+    let sig_class: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
+        supported: true,
+        operand: f64_ty,
+        operand_count: 1u64,
+        result_kind: |ni|::NumericResultKind::FloatClass,
+        result_primitive: f64_ty
+    };
+    b.result_kind = |ni|::BoundaryResultKind::Structural;
+    b.result_structural_type = 10u32;
+    let ok_class: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    b.result_structural_type = 11u32;
+    let bad_class: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
+
+    let sig_unsup: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
+        supported: false,
+        operand: f64_ty,
+        operand_count: 1u64,
+        result_kind: |ni|::NumericResultKind::Boolean,
+        result_primitive: bool_ty
+    };
+    let bad_unsup: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_ERR_UNSUPPORTED;
+
+    // 4. Non-intrinsic boundary always succeeds even if signature is unsupported.
+    b.has_numeric_intrinsic = false;
+    let ok_non_intrinsic: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_mixed[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+
+    require_true(ok_prim && bad_param_ty && bad_res_ty && ok_bool && bad_attach && ok_class && bad_class && bad_unsup && ok_non_intrinsic);
+}
+
+// Mirrors `providers.rs` empty constructors and `Ord` comparison on
+// `RequiredProviderInstance` and `ProviderParameterRefinement`.
+machine provider_records_and_ordering_test()
+    satisfies PsiInterfacesProviderContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_sig: |prov|::ProviderSignature = |prov|::provider_signature_empty();
+    let empty_ref: |prov|::ProviderRefinement = |prov|::provider_refinement_empty();
+    let nonempty_sig: |prov|::ProviderSignature = |prov|::ProviderSignature { params_start: 0u64, params_len: 1u64 };
+
+    let pool: [u32; 4] = [3u32, 7u32, 3u32, 9u32];
+    let r0: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
+        requirement_identity: 1u32,
+        candidate_identity: 2u32,
+        declaration_application: 3u32,
+        receiving_application: 4u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 2u64
+    };
+    let r1: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
+        requirement_identity: 1u32,
+        candidate_identity: 2u32,
+        declaration_application: 3u32,
+        receiving_application: 4u32,
+        receiving_region_args_start: 2u64,
+        receiving_region_args_len: 2u64
+    };
+    let r_short: |prov|::RequiredProviderInstance = |prov|::RequiredProviderInstance {
+        requirement_identity: 1u32,
+        candidate_identity: 2u32,
+        declaration_application: 3u32,
+        receiving_application: 4u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 1u64
+    };
+
+    let p0: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 2u32 };
+    let p1: |prov|::ProviderParameterRefinement = |prov|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 5u32 };
+
+    require_true(|prov|::provider_signature_is_empty(empty_sig) && !|prov|::provider_signature_is_empty(nonempty_sig) && |prov|::provider_refinement_is_empty(empty_ref)
+        && |prov|::required_provider_instance_cmp(r0, r1, @pool[..]) == -1i8 && |prov|::required_provider_instance_cmp(r1, r0, @pool[..]) == 1i8
+        && |prov|::required_provider_instance_cmp(r0, r0, @pool[..]) == 0i8 && |prov|::required_provider_instance_cmp(r_short, r0, @pool[..]) == -1i8
+        && |prov|::provider_param_refinement_cmp(p0, p1) == -1i8 && |prov|::provider_param_refinement_cmp(p1, p0) == 1i8 && |prov|::provider_param_refinement_cmp(
+        p0,
+        p0
+    ) == 0i8);
 }
