@@ -1,0 +1,329 @@
+// Pure Omega port of PSI wire structural-fields storage foundation validators:
+// case membership, write-only primitive store, structural scalar field store,
+// structural field move/store (with single-projection window & empty-membership
+// fast path), and scalar/boolean structural field observation.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/structural_fields.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_CASE_MEMBERSHIP_RESULT: u32 = 1u32;
+public const ERR_WO_STORE_UNIT: u32 = 2u32;
+public const ERR_WO_STORE_PARAM_CUSTODY: u32 = 3u32;
+public const ERR_WO_STORE_LOCAL_MISSING: u32 = 4u32;
+public const ERR_WO_STORE_LOCAL_CLAIMS: u32 = 5u32;
+public const ERR_WO_STORE_ROOT: u32 = 6u32;
+public const ERR_WO_STORE_RESTRICTION: u32 = 7u32;
+public const ERR_WO_STORE_OBLIGATION: u32 = 8u32;
+public const ERR_WO_STORE_SOURCE_MISSING: u32 = 9u32;
+public const ERR_WO_STORE_PROVENANCE: u32 = 10u32;
+public const ERR_WO_STORE_TYPE_MISMATCH: u32 = 11u32;
+public const ERR_SCALAR_STORE_UNIT: u32 = 12u32;
+public const ERR_SCALAR_STORE_FIELD: u32 = 13u32;
+public const ERR_SCALAR_STORE_VALUE: u32 = 14u32;
+public const ERR_MOVE_FIELD_RESULT: u32 = 15u32;
+public const ERR_MOVE_FIELD_WINDOW: u32 = 16u32;
+public const ERR_MOVE_FIELD_TYPE: u32 = 17u32;
+public const ERR_STORE_FIELD_UNIT: u32 = 18u32;
+public const ERR_STORE_FIELD_VALUE_OWNED: u32 = 19u32;
+public const ERR_STORE_FIELD_DISCARD_OWNED: u32 = 20u32;
+public const ERR_STORE_FIELD_WINDOW: u32 = 21u32;
+public const ERR_STORE_FIELD_TYPE: u32 = 22u32;
+public const ERR_STORE_FIELD_MEMB_DECL: u32 = 23u32;
+public const ERR_STORE_FIELD_MEMB_RESTORE: u32 = 24u32;
+public const ERR_OBS_NO_SCALAR: u32 = 25u32;
+public const ERR_OBS_INVALID_TYPE: u32 = 26u32;
+public const ERR_OBS_LOCAL_CUSTODY: u32 = 27u32;
+public const ERR_OBS_PARAM_CUSTODY: u32 = 28u32;
+public const ERR_OBS_NO_SOURCE: u32 = 29u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const FIELD_SCALAR: u32 = 0u32;
+public const FIELD_EVIDENCE_SCALAR: u32 = 1u32;
+public const FIELD_IEEE_FLOAT: u32 = 2u32;
+public const FIELD_OTHER: u32 = 3u32;
+
+public const DISP_INIT_UNINIT: u32 = 0u32;
+public const DISP_REPLACE_DISCARDABLE: u32 = 1u32;
+
+public data WriteOnlyPrimitiveSpec [copy] {
+    is_unit_result: bool;
+    projected: bool;
+    is_param: bool;
+    param_access: u32;
+    param_multiplicity: u32;
+    param_decl_matches: bool;
+    has_entry_claims: bool;
+    has_valid_local: bool;
+    has_primitive_root: bool;
+    expected_scalar_type: u64;
+    restriction_ok: bool;
+    has_restriction: bool;
+    has_range_obligation: bool;
+    has_source_ssa: bool;
+    source_scalar_type: u64;
+    preserves_memberships: bool;
+}
+
+public data StoreStructuralFieldSpec [copy] {
+    is_unit_result: bool;
+    disposition: u32;
+    value_is_whole_owned_admitted: bool;
+    has_owned_root: bool;
+    owned_root_discardable: bool;
+    has_window_root: bool;
+    declared_field_type: u64;
+    has_override_type: bool;
+    override_field_type: u64;
+    value_type: u64;
+    dest_has_memberships_decl: bool;
+    dest_memberships_empty: bool;
+    dest_restorable_ok: bool;
+    value_has_memberships_decl: bool;
+    value_restores_all: bool;
+}
+
+public machine validate_structural_case_membership(
+    has_scalar_result: bool,
+    is_boolean: bool,
+    quals_empty: bool
+) -> u32 {
+    match has_scalar_result && is_boolean && quals_empty {
+        true -> ERR_OK,
+        false -> ERR_CASE_MEMBERSHIP_RESULT
+    }
+}
+
+public machine validate_write_only_primitive_store(
+    spec: WriteOnlyPrimitiveSpec
+) -> u32 {
+    match !spec.is_unit_result {
+        true -> ERR_WO_STORE_UNIT,
+        false -> {
+            let custody_res: u32 = match spec.is_param {
+                true -> {
+                    let writable: bool = spec.param_access == ACCESS_MUTABLE_BORROW || spec.param_access == ACCESS_WRITE_ONLY_BORROW || (spec.projected
+                        && spec.param_access == ACCESS_OWNED);
+                    let mult_ok: bool = spec.param_multiplicity == MULT_UNRESTRICTED || (spec.projected && spec.param_multiplicity == MULT_AFFINE);
+                    match !writable || !mult_ok || !spec.param_decl_matches || spec.has_entry_claims {
+                        true -> ERR_WO_STORE_PARAM_CUSTODY,
+                        false -> ERR_OK
+                    }
+                },
+                false ->
+                    match !spec.has_valid_local {
+                        true -> ERR_WO_STORE_LOCAL_MISSING,
+                        false ->
+                            match spec.has_entry_claims {
+                                true -> ERR_WO_STORE_LOCAL_CLAIMS,
+                                false -> ERR_OK
+                            }
+                    }
+            };
+            match custody_res != ERR_OK {
+                true -> custody_res,
+                false ->
+                    match !spec.has_primitive_root {
+                        true -> ERR_WO_STORE_ROOT,
+                        false ->
+                            match !spec.restriction_ok {
+                                true -> ERR_WO_STORE_RESTRICTION,
+                                false ->
+                                    match spec.has_restriction != spec.has_range_obligation {
+                                        true -> ERR_WO_STORE_OBLIGATION,
+                                        false ->
+                                            match !spec.has_source_ssa {
+                                                true -> ERR_WO_STORE_SOURCE_MISSING,
+                                                false ->
+                                                    match !spec.preserves_memberships {
+                                                        true -> ERR_WO_STORE_PROVENANCE,
+                                                        false ->
+                                                            match spec.source_scalar_type != spec.expected_scalar_type {
+                                                                true -> ERR_WO_STORE_TYPE_MISMATCH,
+                                                                false -> ERR_OK
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_structural_scalar_field_store(
+    is_unit_result: bool,
+    has_field_decl: bool,
+    field_kind: u32,
+    has_range_obligation: bool,
+    field_scalar_type: u64,
+    has_override_type: bool,
+    override_scalar_type: u64,
+    has_value_type: bool,
+    value_scalar_type: u64
+) -> u32 {
+    match !is_unit_result {
+        true -> ERR_SCALAR_STORE_UNIT,
+        false ->
+            match !has_field_decl {
+                true -> ERR_SCALAR_STORE_FIELD,
+                false -> {
+                    let kind_ok: bool = (field_kind == FIELD_SCALAR && !has_range_obligation) || (field_kind == FIELD_EVIDENCE_SCALAR && has_range_obligation)
+                        || (field_kind == FIELD_IEEE_FLOAT && !has_range_obligation);
+                    match !kind_ok {
+                        true -> ERR_SCALAR_STORE_FIELD,
+                        false -> {
+                            let expected: u64 = match has_override_type {
+                                true -> override_scalar_type,
+                                false -> field_scalar_type
+                            };
+                            match has_value_type && value_scalar_type == expected {
+                                true -> ERR_OK,
+                                false -> ERR_SCALAR_STORE_VALUE
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_move_structural_field(
+    has_structural_result: bool,
+    has_window_root: bool,
+    result_type: u64,
+    field_type: u64,
+    has_projected_override: bool,
+    projected_override_type: u64
+) -> u32 {
+    match !has_structural_result {
+        true -> ERR_MOVE_FIELD_RESULT,
+        false ->
+            match !has_window_root {
+                true -> ERR_MOVE_FIELD_WINDOW,
+                false ->
+                    match result_type == field_type || (has_projected_override && result_type == projected_override_type) {
+                        true -> ERR_OK,
+                        false -> ERR_MOVE_FIELD_TYPE
+                    }
+            }
+    }
+}
+
+public machine validate_store_structural_field(
+    spec: StoreStructuralFieldSpec
+) -> u32 {
+    match !spec.is_unit_result {
+        true -> ERR_STORE_FIELD_UNIT,
+        false ->
+            match !spec.value_is_whole_owned_admitted {
+                true -> ERR_STORE_FIELD_VALUE_OWNED,
+                false ->
+                    match spec.has_owned_root && spec.disposition == DISP_REPLACE_DISCARDABLE && !spec.owned_root_discardable {
+                        true -> ERR_STORE_FIELD_DISCARD_OWNED,
+                        false ->
+                            match !spec.has_owned_root && !spec.has_window_root {
+                                true -> ERR_STORE_FIELD_WINDOW,
+                                false -> {
+                                    let expected: u64 = match spec.has_override_type {
+                                        true -> spec.override_field_type,
+                                        false -> spec.declared_field_type
+                                    };
+                                    match spec.value_type != expected {
+                                        true -> ERR_STORE_FIELD_TYPE,
+                                        false ->
+                                            match !spec.dest_has_memberships_decl {
+                                                true -> ERR_STORE_FIELD_MEMB_DECL,
+                                                false ->
+                                                    match !spec.dest_memberships_empty && !spec.dest_restorable_ok {
+                                                        true -> ERR_STORE_FIELD_MEMB_RESTORE,
+                                                        false ->
+                                                            match !spec.value_has_memberships_decl {
+                                                                true -> ERR_STORE_FIELD_MEMB_DECL,
+                                                                false ->
+                                                                    match spec.dest_memberships_empty || spec.value_restores_all {
+                                                                        true -> ERR_OK,
+                                                                        false -> ERR_STORE_FIELD_MEMB_RESTORE
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine scalar_observation_authorized(
+    has_backing_access: bool,
+    backing_access: u32,
+    is_atomic_field: bool
+) -> bool {
+    match !has_backing_access || backing_access == ACCESS_WRITE_ONLY_BORROW {
+        true -> false,
+        false ->
+            match is_atomic_field {
+                false -> true,
+                true -> backing_access == ACCESS_OWNED || backing_access == ACCESS_MUTABLE_BORROW
+            }
+    }
+}
+
+public machine validate_scalar_structural_field(
+    has_scalar_result: bool,
+    result_type_matches_op_kind: bool,
+    is_local: bool,
+    is_param: bool,
+    owns_composite_storage: bool,
+    multiplicity: u32,
+    claims_empty: bool,
+    access: u32,
+    has_entry_claims: bool,
+    field_scalar_matches: bool,
+    has_backing_access: bool,
+    backing_access: u32,
+    is_atomic_field: bool
+) -> u32 {
+    match !has_scalar_result {
+        true -> ERR_OBS_NO_SCALAR,
+        false ->
+            match !result_type_matches_op_kind {
+                true -> ERR_OBS_INVALID_TYPE,
+                false -> {
+                    let authorized: bool = field_scalar_matches && scalar_observation_authorized(has_backing_access, backing_access, is_atomic_field);
+                    match is_local {
+                        true -> {
+                            let custody_ok: bool = owns_composite_storage || (multiplicity != MULT_LINEAR && claims_empty);
+                            match custody_ok && authorized {
+                                true -> ERR_OK,
+                                false -> ERR_OBS_LOCAL_CUSTODY
+                            }
+                        },
+                        false ->
+                            match is_param {
+                                true -> {
+                                    let readable: bool = access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW;
+                                    let custody_ok: bool = (owns_composite_storage || multiplicity != MULT_LINEAR) && readable && (owns_composite_storage
+                                        || !has_entry_claims);
+                                    match custody_ok && authorized {
+                                        true -> ERR_OK,
+                                        false -> ERR_OBS_PARAM_CUSTODY
+                                    }
+                                },
+                                false -> ERR_OBS_NO_SOURCE
+                            }
+                    }
+                }
+            }
+    }
+}

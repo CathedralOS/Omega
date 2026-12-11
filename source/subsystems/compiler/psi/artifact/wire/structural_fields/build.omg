@@ -1,0 +1,8 @@
+use structural_fields_test.omg as sfieldtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_structural_fields" };
+    _ = builder.tests.group::<|sfieldtest|::StructuralFieldsTests::run>();
+}
