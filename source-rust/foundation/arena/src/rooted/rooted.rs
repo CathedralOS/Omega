@@ -449,13 +449,96 @@ impl<T> RootedArena<T> {
     }
 
     pub fn insert_many(&mut self, values: impl IntoIterator<Item = T>) -> HandleSpan<T> {
-        let values = values.into_iter();
-        self.reserve(values.size_hint().0);
-        let mut span = HandleSpan::empty();
-        for value in values {
-            span.push_contiguous(self.append(value));
+        let mut values = values.into_iter();
+        let Some(first) = values.next() else {
+            return HandleSpan::empty();
+        };
+        self.reserve(values.size_hint().0.saturating_add(1));
+        let start_length = self.length;
+        if self
+            .batches
+            .last()
+            .is_none_or(|batch| Arc::strong_count(batch) != 1)
+        {
+            self.batches.push(Arc::new(Vec::new()));
         }
-        span
+        let batch_index = self.batches.len();
+        let batch_id = u32::try_from(batch_index).expect("declaration batch count overflow");
+        let rows =
+            Arc::get_mut(&mut self.batches[batch_index - 1]).expect("private declaration output");
+        let start_row = rows.len();
+        rows.push(first);
+        rows.extend(values);
+        let added = rows.len() - start_row;
+        let _ = u32::try_from(rows.len() - 1).expect("declaration batch row overflow");
+
+        let end = self
+            .length
+            .checked_add(added)
+            .filter(|end| *end <= u32::MAX as usize)
+            .expect("declaration slot overflow");
+        let target_pages = end.div_ceil(ASSOCIATIONS_PER_PAGE);
+        if target_pages > self.associations.len() {
+            self.associations
+                .reserve(target_pages - self.associations.len());
+        }
+
+        let mut next_row = start_row;
+        let mut remaining = added;
+        let rem_in_last = self.length % ASSOCIATIONS_PER_PAGE;
+        if rem_in_last != 0 {
+            let fill = (ASSOCIATIONS_PER_PAGE - rem_in_last).min(remaining);
+            let page = Arc::make_mut(
+                self.associations
+                    .last_mut()
+                    .expect("partial association page"),
+            );
+            for offset in 0..fill {
+                page.append(RecordAddress {
+                    batch: batch_id,
+                    row: (next_row + offset) as u32,
+                    exclusive: true,
+                    marker: std::marker::PhantomData,
+                });
+            }
+            next_row += fill;
+            remaining -= fill;
+        }
+        while remaining > 0 {
+            let chunk = remaining.min(ASSOCIATIONS_PER_PAGE);
+            let mut addresses = Vec::with_capacity(ASSOCIATIONS_PER_PAGE);
+            addresses.extend((next_row..next_row + chunk).map(|row| RecordAddress {
+                batch: batch_id,
+                row: row as u32,
+                exclusive: true,
+                marker: std::marker::PhantomData,
+            }));
+            self.associations.push(Arc::new(
+                Arena::from_storage(
+                    RecordAddress::default(),
+                    addresses,
+                    None,
+                    self.fresh_generation,
+                    true,
+                )
+                .expect("valid association page"),
+            ));
+            next_row += chunk;
+            remaining -= chunk;
+        }
+
+        self.length = end;
+        self.active_count += added;
+        self.revision.invalidate();
+        HandleSpan::from_parts(
+            Handle::from_parts(
+                (start_length as u32)
+                    .checked_add(1)
+                    .expect("declaration slot overflow"),
+                self.fresh_generation,
+            ),
+            u32::try_from(added).expect("declaration span count overflow"),
+        )
     }
 
     /// Append `count` logical rows that share one retained copy of `value`
@@ -537,12 +620,18 @@ impl<T> RootedArena<T> {
         }
 
         if count > 0 {
-            let mut tail =
-                Arena::with_capacity_and_generation(ASSOCIATIONS_PER_PAGE, self.fresh_generation);
-            for _ in 0..count {
-                tail.append(shared);
-            }
-            self.associations.push(Arc::new(tail));
+            let mut addresses = Vec::with_capacity(ASSOCIATIONS_PER_PAGE);
+            addresses.resize(count, shared);
+            self.associations.push(Arc::new(
+                Arena::from_storage(
+                    RecordAddress::default(),
+                    addresses,
+                    None,
+                    self.fresh_generation,
+                    true,
+                )
+                .expect("valid shared association tail page"),
+            ));
             self.length += count;
             self.active_count += count;
         }
@@ -667,7 +756,11 @@ impl<T> RootedArena<T> {
     where
         T: Eq,
     {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         if self.length != other.length
+            || self.active_count != other.active_count
             || self.fresh_generation != other.fresh_generation
             || self.free_slots != other.free_slots
             || !self.shares_dummy_or_eq(other)
@@ -698,6 +791,23 @@ impl<T> RootedArena<T> {
                                 }
                         },
                     );
+                }
+                if left_storage.slots.is_none() && right_storage.slots.is_none() {
+                    if !left_storage.items.is_empty()
+                        && left_storage.fresh_generation != right_storage.fresh_generation
+                    {
+                        return false;
+                    }
+                    for (&left_addr, &right_addr) in
+                        left_storage.items.iter().zip(right_storage.items)
+                    {
+                        let left_row = self.record(left_addr);
+                        let right_row = other.record(right_addr);
+                        if !std::ptr::eq(left_row, right_row) && left_row != right_row {
+                            return false;
+                        }
+                    }
+                    continue;
                 }
                 for slot in 0..left_storage.items.len() {
                     let left_generation = left_storage
@@ -797,10 +907,11 @@ impl<T: fmt::Debug> fmt::Debug for RootedArena<T> {
 }
 impl<T: PartialEq> PartialEq for RootedArena<T> {
     fn eq(&self, other: &Self) -> bool {
-        *self.dummy == *other.dummy
-            && self.length == other.length
+        self.length == other.length
+            && self.active_count == other.active_count
             && self.fresh_generation == other.fresh_generation
             && self.free_slots == other.free_slots
+            && *self.dummy == *other.dummy
             && self.stored_rows().zip(other.stored_rows()).all(
                 |(
                     (left_record_ref, left_generation, left_occupied),

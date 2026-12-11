@@ -35,6 +35,12 @@ public data SplitLastResult [copy] {
     prefix: RootRowsRange;
 }
 
+public data IterStepResult [copy] {
+    some: bool;
+    slot: u64;
+    rest: RootRowsRange;
+}
+
 public machine record_address_default(
 ) -> RecordAddress {
     RecordAddress { batch: 0u32, row: 0u32, exclusive: false }
@@ -372,6 +378,103 @@ machine starts_with_shared_pages_loop(
                     }
             }
         }
+    }
+}
+
+// Mirrors `RootRowsIter::nth`: O(1) skip of `n` rows from the front.
+public machine rows_iter_nth(
+    rows: RootRowsRange,
+    skip_count: u64
+) -> IterStepResult {
+    match skip_count < rows.len {
+        false -> IterStepResult {
+                some: false,
+                slot: 0u64,
+                rest: RootRowsRange { start_slot: 0u64, len: 0u64 }
+            },
+        true ->
+            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - skip_count {
+                false -> IterStepResult {
+                        some: false,
+                        slot: 0u64,
+                        rest: RootRowsRange { start_slot: 0u64, len: 0u64 }
+                    },
+                true -> {
+                    let chosen: u64 = rows.start_slot + skip_count;
+                    let remaining: u64 = (rows.len - 1u64) - skip_count;
+                    let next_start: u64 = match remaining > 0u64 && chosen < 0xFFFF_FFFF_FFFF_FFFFu64 {
+                        true -> chosen + 1u64,
+                        false -> 0u64
+                    };
+                    IterStepResult {
+                        some: true,
+                        slot: chosen,
+                        rest: RootRowsRange { start_slot: next_start, len: remaining }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `RootRowsIter::nth_back`: O(1) skip of `n` rows from the back.
+public machine rows_iter_nth_back(
+    rows: RootRowsRange,
+    skip_count: u64
+) -> IterStepResult {
+    match skip_count < rows.len {
+        false -> IterStepResult {
+                some: false,
+                slot: 0u64,
+                rest: RootRowsRange { start_slot: 0u64, len: 0u64 }
+            },
+        true -> {
+            let remaining: u64 = (rows.len - 1u64) - skip_count;
+            match rows.start_slot <= 0xFFFF_FFFF_FFFF_FFFFu64 - remaining {
+                false -> IterStepResult {
+                        some: false,
+                        slot: 0u64,
+                        rest: RootRowsRange { start_slot: 0u64, len: 0u64 }
+                    },
+                true -> IterStepResult {
+                        some: true,
+                        slot: rows.start_slot + remaining,
+                        rest: RootRowsRange { start_slot: rows.start_slot, len: remaining }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `RootRows::eq_shared`.
+public machine rows_eq_shared(
+    left_range: RootRowsRange,
+    left_batch_ids: @[u64],
+    left_batch_count: u64,
+    left_page_ids: @[u64],
+    left_values: @[u64],
+    right_range: RootRowsRange,
+    right_batch_ids: @[u64],
+    right_batch_count: u64,
+    right_page_ids: @[u64],
+    right_values: @[u64],
+    comparisons: @mutable u64
+) -> bool {
+    match left_range.len == right_range.len {
+        false -> false,
+        true ->
+            rows_starts_with_shared(
+                left_range,
+                left_batch_ids,
+                left_batch_count,
+                left_page_ids,
+                left_values,
+                right_range,
+                right_batch_ids,
+                right_batch_count,
+                right_page_ids,
+                right_values,
+                comparisons
+            )
     }
 }
 

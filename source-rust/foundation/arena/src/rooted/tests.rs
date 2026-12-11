@@ -713,3 +713,48 @@ fn shared_projection_keeps_association_pages_shared_and_prefix_skip_is_symmetric
     );
     assert_eq!(comparisons.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn batched_insert_many_fresh_eq_shared_and_root_rows_nth_fast_paths() {
+    let mut rows = RootedArena::new();
+    assert!(rows.insert_many(std::iter::empty::<u32>()).is_empty());
+    assert!(rows.batches.is_empty());
+
+    // Partial page + multiple full pages + tail page in one batched insert_many.
+    let first = rows.insert_many(0u32..10);
+    let second = rows.insert_many(10u32..300);
+    assert_eq!(rows.len(), 300);
+    assert_eq!(first.len(), 10);
+    assert_eq!(second.len(), 290);
+    assert_eq!(
+        rows.span_or_empty(first).to_vec(),
+        (0..10).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rows.span_or_empty(second).to_vec(),
+        (10..300).collect::<Vec<_>>()
+    );
+
+    // Same-instance and unshared-fresh eq_shared agreement.
+    assert!(rows.eq_shared(&rows));
+    let mut rebuilt = RootedArena::new();
+    rebuilt.insert_many(0u32..300);
+    assert!(rows.eq_shared(&rebuilt));
+    assert_eq!(rows, rebuilt);
+
+    // RootRowsIter O(1) nth / nth_back and slice starts_with_shared fast paths.
+    let view = rows.span_or_empty(second);
+    let mut iter = view.iter();
+    assert_eq!(iter.nth(100), Some(&110));
+    assert_eq!(iter.nth_back(50), Some(&249));
+    assert_eq!(iter.len(), 138);
+    assert_eq!(iter.nth(200), None);
+    assert_eq!(iter.next(), None);
+
+    let slice = [10u32, 20, 30, 40];
+    let slice_view = RootRows::from_slice(&slice);
+    let prefix_view = RootRows::from_slice(&slice[..2]);
+    assert!(slice_view.starts_with(prefix_view));
+    assert!(slice_view.starts_with_shared(prefix_view));
+    assert_eq!(slice_view.slice(0..2), prefix_view);
+}

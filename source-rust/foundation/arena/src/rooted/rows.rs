@@ -26,6 +26,9 @@ impl<T> Clone for RootRows<'_, T> {
 }
 impl<T: PartialEq> PartialEq for RootRows<'_, T> {
     fn eq(&self, other: &Self) -> bool {
+        if let (RowSource::Slice(left), RowSource::Slice(right)) = (self.source, other.source) {
+            return left == right;
+        }
         self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
@@ -122,6 +125,9 @@ impl<'arena, T> RootRows<'arena, T> {
     where
         T: PartialEq,
     {
+        if let (RowSource::Slice(left), RowSource::Slice(right)) = (self.source, prefix.source) {
+            return left.starts_with(right);
+        }
         prefix.len() <= self.len()
             && self
                 .iter()
@@ -150,6 +156,9 @@ impl<'arena, T> RootRows<'arena, T> {
         }
         if prefix_row_count == 0 {
             return true;
+        }
+        if let (RowSource::Slice(left), RowSource::Slice(right)) = (self.source, prefix.source) {
+            return std::ptr::eq(left.as_ptr(), right.as_ptr()) || left.starts_with(right);
         }
         if let (
             RowSource::Retained(left_arena, left_span),
@@ -236,19 +245,31 @@ pub struct RootRowsIter<'arena, T> {
 }
 impl<'arena, T> Iterator for RootRowsIter<'arena, T> {
     type Item = &'arena T;
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.rows.get(self.row_indexes.next()?)
     }
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.row_indexes.size_hint()
     }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.rows.get(self.row_indexes.nth(n)?)
+    }
 }
 impl<T> DoubleEndedIterator for RootRowsIter<'_, T> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.rows.get(self.row_indexes.next_back()?)
     }
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.rows.get(self.row_indexes.nth_back(n)?)
+    }
 }
 impl<T> ExactSizeIterator for RootRowsIter<'_, T> {}
+impl<T> std::iter::FusedIterator for RootRowsIter<'_, T> {}
 impl<'arena, T> IntoIterator for RootRows<'arena, T> {
     type Item = &'arena T;
     type IntoIter = RootRowsIter<'arena, T>;
