@@ -49,22 +49,37 @@ machine binary_search_u64_loop(
     values: @[u64],
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> bool
-    requires lo <= hi
-    requires hi <= values.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let v: u64 = values[mid];
-            transition v == target {
-                true -> true,
-                false -> {
-                    transition v < target {
-                        true -> binary_search_u64_loop(values, target, mid + 1u64, hi),
-                        false -> binary_search_u64_loop(values, target, lo, mid)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition mid < values.length {
+                        false -> false,
+                        true -> {
+                            let v: u64 = values[mid];
+                            transition v == target {
+                                true -> true,
+                                false -> {
+                                    transition v < target {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> binary_search_u64_loop(values, target, mid + 1u64, rem - 1u64),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> binary_search_u64_loop(values, target, lo, half)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -80,7 +95,7 @@ machine machine_has_opening_witness_loop(
     witness: u64
 ) -> bool
     requires idx <= openings.length
-    terminates?
+    terminates by openings.length - idx
 {
     transition idx < openings.length {
         true -> {
@@ -106,7 +121,7 @@ machine check_witnesses_loop(
     requires witnesses.length == witness_resolved.length
     requires idx <= witnesses.length
     requires repacked_count <= idx
-    terminates?
+    terminates by witnesses.length - idx
 {
     transition idx < witnesses.length {
         true -> {
@@ -145,7 +160,6 @@ public machine validate_witness_tuple(
     machine_id: u64
 ) -> WitnessCheckResult
     requires witnesses.length == witness_resolved.length
-    terminates?
 {
     transition witnesses.length != schema_witness_count {
         true -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
@@ -159,7 +173,7 @@ machine next_non_erased_decl_loop(
 ) -> u64
     requires idx <= decls.length
     ensures result <= decls.length
-    terminates?
+    terminates by decls.length - idx
 {
     transition idx < decls.length {
         true -> {
@@ -175,9 +189,7 @@ machine next_non_erased_decl_loop(
 machine check_repacked_field(
     decl: DeclaredFieldRow,
     init: SuppliedInitRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition init.kind == INIT_SCALAR {
         true -> {
             init.has_opening_origin && init.contributor_has_witness && init.same_storage_version
@@ -211,7 +223,7 @@ machine check_construction_fields_loop(
 ) -> u8
     requires decl_idx <= decls.length
     requires sup_idx <= supplied.length
-    terminates?
+    terminates by supplied.length - sup_idx
 {
     let next_decl: u64 = next_non_erased_decl_loop(decls, decl_idx);
     transition sup_idx < supplied.length {
@@ -259,8 +271,6 @@ public machine validate_construction_fields(
     decls: @[DeclaredFieldRow],
     supplied: @[SuppliedInitRow],
     has_repacked: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     check_construction_fields_loop(decls, 0u64, supplied, 0u64, has_repacked)
 }

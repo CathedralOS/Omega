@@ -27,7 +27,7 @@ machine has_fixed_index_qual_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx == rows.length) {
         true -> false,
@@ -47,7 +47,7 @@ machine qual_exists_at_index_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx == rows.length) {
         true -> false,
@@ -71,7 +71,7 @@ machine collect_for_index_loop(
     requires idx <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx == rows.length) {
         true -> count,
@@ -100,7 +100,7 @@ machine retain_common_for_index_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= out.length
-    terminates?
+    terminates by count - read_idx
 {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
@@ -127,7 +127,7 @@ machine intersect_indices_loop(
     requires index <= length
     requires count <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by length - index
 {
     transition (index == length || count == 0u64) {
         true -> count,
@@ -147,7 +147,7 @@ machine collect_all_elements_loop(
     requires idx <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by rows.length - idx
 {
     transition (idx == rows.length) {
         true -> count,
@@ -173,7 +173,6 @@ public machine select_element_memberships(
     out: @mutable [u64]
 ) -> IncomingSelectResult
     ensures result.qual_count <= out.length
-    terminates?
 {
     transition (actual_element != requested_element) {
         true -> IncomingSelectResult {

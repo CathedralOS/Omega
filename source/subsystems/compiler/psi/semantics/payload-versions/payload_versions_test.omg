@@ -3,15 +3,13 @@ use scalar_captures.omg as cap;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine scalar_capture_dataflow_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: 0 (source) -> 1 (no def) -> 2 (obs); also edge 0 -> 2 directly
     let steps: [|ver|::CaptureStepRow; 3] = [
@@ -133,7 +130,6 @@ machine scalar_capture_dataflow_test()
 machine version_flow_modes_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap
-    terminates?
 {
     // Steps: 0 (modifies_home = true) -> 1 (clean) -> 2 (obs)
     let steps: [|ver|::VersionStepRow; 3] = [
@@ -193,7 +189,6 @@ machine version_flow_modes_test()
 machine scalar_captures_arrivals_and_transfers_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|cap|::ValueTypeEntry; 2] = [
         |cap|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 },

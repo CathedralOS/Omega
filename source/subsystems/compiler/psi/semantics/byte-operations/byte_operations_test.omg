@@ -6,15 +6,13 @@ use operation_bounds.omg as ob;
 
 public trait PsiSemanticsByteOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine byte_carrier_layout_and_fit_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|bc|::layout_fits_at(8u64, 4u64, 12u64));
     assert_true(!|bc|::layout_fits_at(9u64, 4u64, 12u64));
@@ -69,7 +66,6 @@ machine byte_carrier_layout_and_fit_test()
 machine fixed_array_consequences_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
-    terminates?
 {
     let eb: |fa|::CellBoundRow = |fa|::empty_bound();
     mutable scratch: [|fa|::CellBoundRow; 8] = [eb, eb, eb, eb, eb, eb, eb, eb];
@@ -105,7 +101,6 @@ machine fixed_array_consequences_test()
 machine operation_bounds_width_and_goals_test()
     satisfies PsiSemanticsByteOperationsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 8u16) == 1u64);
     assert_true(|ob|::byte_sequence_access_width(|ob|::OP_BYTE_READ, false, true, true, false, 32u16) == 4u64);

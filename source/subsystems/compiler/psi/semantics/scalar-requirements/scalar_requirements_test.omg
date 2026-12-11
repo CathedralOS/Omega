@@ -4,8 +4,7 @@ use arrival_storage.omg as arr;
 
 public trait PsiSemanticsScalarRequirementsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine scalar_field_requirements_zero_and_entailment_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     let plain_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
         kind: |sfr|::SF_SCALAR,
@@ -88,7 +86,6 @@ machine scalar_field_requirements_zero_and_entailment_test()
 machine scalar_conditions_provider_edges_and_apps_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     mutable bindings: [|sc|::CallableDeclBinding; 2];
     bindings[0u64] = |sc|::CallableDeclBinding { is_boundary: true, callable_id: 10u32, proof_decl_id: 100u32 };
@@ -129,7 +126,6 @@ machine scalar_conditions_provider_edges_and_apps_test()
 machine arrival_storage_view_and_descriptor_access_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     // T1: canonical ElementView (owned value access = Mutable)
     // T2: stored reference cell (non-canonical view, stored_ref_access = Mutable, has_declared_access = true)

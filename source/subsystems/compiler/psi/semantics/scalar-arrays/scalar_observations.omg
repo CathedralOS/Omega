@@ -63,9 +63,7 @@ public data EndpointResult [copy] {
 machine min_u64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition a < b {
         true -> a,
         false -> b
@@ -78,9 +76,7 @@ public machine storage_alignment_bounds(
     guarantee: u64,
     has_cap: bool,
     cap: u64
-) -> AlignmentBounds
-    terminates?
-{
+) -> AlignmentBounds {
     transition is_fresh_inline && has_cap {
         true -> {
             let floor: u64 = min_u64(guarantee, cap);
@@ -95,9 +91,7 @@ public machine known_storage_alignment(
     guarantee: u64,
     has_cap: bool,
     cap: u64
-) -> KnownAlignment
-    terminates?
-{
+) -> KnownAlignment {
     transition !is_fresh_inline || !has_cap {
         true -> KnownAlignment { known: false, alignment: 0u64 },
         false -> {
@@ -116,7 +110,7 @@ machine find_obs_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -142,7 +136,7 @@ machine read_endpoint_step(
 ) -> EndpointResult
     requires pos <= len
     requires len <= steps.length
-    terminates?
+    terminates by len - pos
 {
     transition pos == len {
         true -> {
@@ -379,7 +373,6 @@ public machine scalar_read_endpoint(
     len: u64
 ) -> EndpointResult
     requires len <= steps.length
-    terminates?
 {
     read_endpoint_step(types, false, OBS_SCALAR_NONE, root, steps, 0u64, len, 0u64)
 }

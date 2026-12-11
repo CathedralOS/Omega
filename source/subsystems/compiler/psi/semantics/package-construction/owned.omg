@@ -53,9 +53,7 @@ public data OriginTraceResult [copy] {
 // 1:1 with `owned::writes` (checking Owned + empty path before type equality).
 public machine classify_owner_write_op(
     op: OwnerWriteOp
-) -> OwnerWriteResult
-    terminates?
-{
+) -> OwnerWriteResult {
     transition op.is_opening_producer {
         true ->
             OwnerWriteResult {
@@ -122,7 +120,7 @@ machine seen_contains_loop(
     requires count <= seen_places.length
     requires count <= seen_cuts.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -143,7 +141,7 @@ machine find_edge_loop(
 ) -> u64
     requires idx <= edges.length
     ensures result <= edges.length
-    terminates?
+    terminates by edges.length - idx
 {
     transition idx < edges.length {
         true -> {
@@ -168,7 +166,7 @@ machine trace_origin_loop(
 ) -> OriginTraceResult
     requires seen_len <= seen_places.length
     requires seen_len <= seen_cuts.length
-    terminates?
+    terminates by budget
 {
     transition budget == 0u64 {
         true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
@@ -237,8 +235,6 @@ public machine trace_owner_origin(
     seen_places: @mutable [u64],
     seen_cuts: @mutable [u64],
     budget: u64
-) -> OriginTraceResult
-    terminates?
-{
+) -> OriginTraceResult {
     trace_origin_loop(edges, start_place, start_cut, seen_places, seen_cuts, 0u64, budget)
 }

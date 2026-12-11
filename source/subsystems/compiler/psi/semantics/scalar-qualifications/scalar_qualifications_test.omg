@@ -4,15 +4,13 @@ use scalar_observations.omg as so;
 
 public trait PsiSemanticsScalarQualificationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -26,7 +24,6 @@ machine assert_true(
 machine test_scalar_qualifications_and_coercions()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let u64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: false };
     let bool_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_BOOL, bits: 1u8, is_signed: false };
@@ -138,7 +135,6 @@ machine test_scalar_qualifications_and_coercions()
 machine test_scalar_field_requirements()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let i64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: true };
     let narrow: |sfr|::BoundedFieldSpec = |sfr|::BoundedFieldSpec {
@@ -183,7 +179,6 @@ machine test_scalar_field_requirements()
 machine test_scalar_observations()
     satisfies PsiSemanticsScalarQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let b1: |so|::AlignmentBounds = |so|::storage_alignment_bounds(true, 8u64, 8u64, true, 16u64);
     assert_true(b1.minimum == 8u64 && b1.has_maximum && b1.maximum == 8u64);

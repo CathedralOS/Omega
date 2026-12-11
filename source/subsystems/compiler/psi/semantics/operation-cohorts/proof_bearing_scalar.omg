@@ -83,9 +83,7 @@ public data ProofBearingRowLookup [copy] {
 
 public machine proof_bearing_integer_policy_binding(
     tag: u16
-) -> ProofBearingIntegerPolicyBinding
-    terminates?
-{
+) -> ProofBearingIntegerPolicyBinding {
     transition tag {
         3u16 -> ProofBearingIntegerPolicyBinding { has_binding: true, primitive: PRIM_ADD, policy: POLICY_EXACT },
         4u16 -> ProofBearingIntegerPolicyBinding {
@@ -148,9 +146,7 @@ public machine proof_bearing_integer_policy_binding(
 
 public machine catalog_goal_shape(
     binding: ProofBearingIntegerPolicyBinding
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition binding.has_binding {
         false -> GOAL_NONE,
         true -> {
@@ -181,9 +177,7 @@ public machine catalog_goal_shape(
 // Mirrors O(1) `ProofBearingScalarSemanticRow::for_tag(tag)`.
 public machine proof_bearing_scalar_row_for_tag(
     tag: u16
-) -> ProofBearingRowLookup
-    terminates?
-{
+) -> ProofBearingRowLookup {
     transition tag {
         0u16 ->
             ProofBearingRowLookup {
@@ -297,9 +291,7 @@ public machine proof_bearing_scalar_row_for_tag(
 
 public machine trapping_exact_tag(
     trapping_op: u8
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition trapping_op {
         0u8 -> PB_TAG_EXACT_ADD,
         1u8 -> PB_TAG_EXACT_SUBTRACT,
@@ -320,7 +312,7 @@ machine reject_unexpected_pb_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> COHORT_OK,
@@ -344,7 +336,7 @@ machine find_exact_pb_row_step(
 ) -> u8
     requires idx <= len
     requires len <= rows.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> {
@@ -392,7 +384,7 @@ machine validate_all_pb_tags_step(
 ) -> u8
     requires len <= rows.length
     requires tag_idx <= PB_COHORT_COUNT
-    terminates?
+    terminates by PB_COHORT_COUNT - tag_idx
 {
     transition tag_idx == PB_COHORT_COUNT {
         true -> COHORT_OK,
@@ -411,7 +403,6 @@ public machine validate_proof_bearing_scalar_semantic_rows(
     len: u64
 ) -> u8
     requires len <= rows.length
-    terminates?
 {
     let unexpected: u8 = reject_unexpected_pb_step(rows, 0u64, len);
     transition unexpected != COHORT_OK {

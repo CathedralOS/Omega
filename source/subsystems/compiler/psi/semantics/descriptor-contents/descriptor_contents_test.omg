@@ -3,15 +3,13 @@ use incoming_memberships.omg as im;
 
 public trait PsiSemanticsDescriptorContentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine contents_query_and_symbolic_selection_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
-    terminates?
 {
     let sym_steps: [|ct|::ContentsStep; 2] = [
         |ct|::ContentsStep {
@@ -70,7 +67,6 @@ machine contents_query_and_symbolic_selection_test()
 machine contents_unknown_transfer_plan_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
-    terminates?
 {
     // Indexed copy of opaque value packet succeeds and adds unknown_count to transfer_count
     let copy_ok: |ct|::TransferPlanResult = |ct|::plan_descriptor_contents_transfers(|ct|::TransferCheckInput {
@@ -106,7 +102,6 @@ machine contents_unknown_transfer_plan_test()
 machine incoming_memberships_select_test()
     satisfies PsiSemanticsDescriptorContentsTests::run
     crashes? Trap
-    terminates?
 {
     // Large fixed array (10000 > 4096) with uniform AllElements qualification succeeds via fast path!
     let uniform_rows: [|im|::ProjectedQualRow; 1] = [|im|::ProjectedQualRow { kind: |im|::QUAL_ALL_ELEMENTS, index: 0u64, domain_id: 77u64 }];

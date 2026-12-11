@@ -24,9 +24,7 @@ public machine layout_fits_at(
     size: u64,
     offset: u64,
     byte_extent: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     offset <= byte_extent && size <= byte_extent - offset
 }
 
@@ -35,9 +33,7 @@ public machine leaf_scalar_carrier_bytes(
     field_kind: u8,
     has_bits: bool,
     bits: u16
-) -> CarrierLeafResult
-    terminates?
-{
+) -> CarrierLeafResult {
     transition field_kind {
         0u8 -> {
             transition has_bits && bits % 8u16 == 0u16 {
@@ -61,7 +57,7 @@ machine check_carrier_fields_loop(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates?
+    terminates by fields.length - idx
 {
     transition idx < fields.length {
         true -> {
@@ -86,8 +82,6 @@ public machine validate_byte_carrier_layout(
     is_record: bool,
     has_storage_size: bool,
     fields: @[CarrierFieldRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     is_record && has_storage_size && check_carrier_fields_loop(fields, 0u64)
 }

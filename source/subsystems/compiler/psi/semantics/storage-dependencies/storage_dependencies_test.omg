@@ -3,8 +3,7 @@ use structural_locals.omg as sl;
 
 public trait PsiSemanticsStorageDependenciesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -24,7 +23,6 @@ machine expect(
 machine inline_storage_extent_dependencies_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
-    terminates?
 {
     // Type 1 (Record) -> live structural field type 2 (FixedArray, app 50) + erased field type 4 (FixedArray, app 99)
     // Type 2 (FixedArray, app 50) -> element type 3 (FixedArray, app 20) -> element type 1 (cycle back to 1!)
@@ -85,7 +83,6 @@ machine inline_storage_extent_dependencies_test()
 machine vacant_structural_local_validation_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|sd|::StructuralTypeNode; 6] = [
         |sd|::StructuralTypeNode {
@@ -243,7 +240,6 @@ machine vacant_structural_local_validation_test()
 machine storage_operand_and_zero_valid_test()
     satisfies PsiSemanticsStorageDependenciesTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|sd|::StructuralTypeNode; 3] = [
         |sd|::StructuralTypeNode {

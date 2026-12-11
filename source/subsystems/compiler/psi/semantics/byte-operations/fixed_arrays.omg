@@ -13,9 +13,7 @@ public data CellBoundRow [copy] {
 }
 
 public machine empty_bound(
-) -> CellBoundRow
-    terminates?
-{
+) -> CellBoundRow {
     CellBoundRow { index: 0u64, low: 0u8, high: 255u8 }
 }
 
@@ -29,7 +27,7 @@ machine copy_valid_bounds_loop(
     requires idx <= src.length
     requires written <= dst.length
     ensures result <= dst.length
-    terminates?
+    terminates by src.length - idx
 {
     transition idx < src.length {
         true -> {
@@ -57,7 +55,7 @@ machine insert_bound_loop(
     key: CellBoundRow
 )
     requires pos < bounds.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -86,7 +84,7 @@ machine sort_bounds_loop(
 )
     requires count <= bounds.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -104,7 +102,6 @@ machine sort_bounds_if_many(
     count: u64
 )
     requires count <= bounds.length
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -118,9 +115,7 @@ machine sort_bounds_if_many(
 machine max_u8(
     a: u8,
     b: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition a >= b {
         true -> a,
         false -> b
@@ -130,9 +125,7 @@ machine max_u8(
 machine min_u8(
     a: u8,
     b: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition a <= b {
         true -> a,
         false -> b
@@ -149,7 +142,7 @@ machine merge_sorted_bounds_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates?
+    terminates by count - read_idx
 {
     transition read_idx < count {
         true -> {
@@ -198,7 +191,7 @@ machine summarize_merged_loop(
 ) -> CompleteSummary
     requires count <= merged.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -216,9 +209,7 @@ machine add_flag(
     mask: u8,
     cond: bool,
     flag: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition cond {
         true -> {
             mask | flag
@@ -233,9 +224,7 @@ public machine fixed_array_consequences(
     raw_bounds: @[CellBoundRow],
     asserted_mask: u8,
     scratch: @mutable [CellBoundRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let m0: u8 = add_flag(asserted_mask, length > 0u64, PRED_NON_EMPTY);
     let copied: u64 = copy_valid_bounds_loop(raw_bounds, 0u64, length, scratch, 0u64);
     transition copied == 0u64 {

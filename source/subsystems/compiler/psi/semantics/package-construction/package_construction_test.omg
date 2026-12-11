@@ -6,15 +6,13 @@ use store.omg as st;
 
 public trait PsiSemanticsPackageConstructionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine package_construction_and_repacking_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
-    terminates?
 {
     let witnesses: [u64; 2] = [10u64, 20u64];
     let resolved: [bool; 2] = [true, true];
@@ -114,7 +111,6 @@ machine package_construction_and_repacking_test()
 machine package_checked_store_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
-    terminates?
 {
     let ok_ref: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
         op_kind: |st|::STORE_OP_STRUCTURAL,
@@ -182,7 +178,6 @@ machine package_checked_store_test()
 machine package_owned_origin_tracing_test()
     satisfies PsiSemanticsPackageConstructionTests::run
     crashes? Trap
-    terminates?
 {
     let mv_ok: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
         is_opening_producer: false,

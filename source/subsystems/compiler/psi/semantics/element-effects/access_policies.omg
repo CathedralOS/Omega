@@ -50,9 +50,7 @@ public machine classify_scalar_type_atom(
     is_address: bool,
     is_signed: bool,
     has_fixed_bits: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition carrier_kind {
         0u8 -> ATOM_BOOL,
         1u8 -> {
@@ -81,29 +79,37 @@ public machine classify_scalar_type_atom(
 machine bsearch_policy_field_step(
     fields: @[PolicyFieldRow],
     lo: u64,
-    hi: u64,
+    span: u64,
     member_id: u32
 ) -> u64
-    requires lo <= hi
-    requires hi <= fields.length
-    terminates?
+    terminates by span
 {
-    transition lo == hi {
+    transition span == 0u64 {
         true -> fields.length,
         false -> {
-            let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition half < span {
+            transition half < span && half <= 18446744073709551615u64 - lo {
                 false -> fields.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let mid_id: u32 = fields[mid].member_id;
-                    transition mid_id == member_id {
-                        true -> mid,
-                        false -> {
-                            transition mid_id < member_id {
-                                true -> bsearch_policy_field_step(fields, mid + 1u64, hi, member_id),
-                                false -> bsearch_policy_field_step(fields, lo, mid, member_id)
+                    let rem: u64 = span - half;
+                    transition mid < fields.length {
+                        false -> fields.length,
+                        true -> {
+                            let mid_id: u32 = fields[mid].member_id;
+                            transition mid_id == member_id {
+                                true -> mid,
+                                false -> {
+                                    transition mid_id < member_id {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> bsearch_policy_field_step(fields, mid + 1u64, rem - 1u64, member_id),
+                                                false -> fields.length
+                                            }
+                                        },
+                                        false -> bsearch_policy_field_step(fields, lo, half, member_id)
+                                    }
+                                }
                             }
                         }
                     }
@@ -124,7 +130,7 @@ machine check_governed_fields_step(
     requires carrier_len <= carrier_fields.length
     requires idx <= gov_len
     requires gov_len <= governed.length
-    terminates?
+    terminates by gov_len - idx
 {
     transition idx == gov_len {
         true -> POLICY_OK,
@@ -160,7 +166,7 @@ machine check_region_coords_step(
     requires carrier_len <= carrier_fields.length
     requires idx <= coord_len
     requires coord_len <= coords.length
-    terminates?
+    terminates by coord_len - idx
 {
     transition idx == coord_len {
         true -> POLICY_OK,
@@ -215,7 +221,6 @@ public machine validate_access_policy_members(
     requires carrier_len <= carrier_fields.length
     requires gov_len <= governed.length
     requires coord_len <= coords.length
-    terminates?
 {
     transition gov_len != carrier_len {
         true -> POLICY_FIELD_ROSTER_MISMATCH,
@@ -236,7 +241,7 @@ machine check_caller_routes_step(
 ) -> u8
     requires idx <= len
     requires len <= routes.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> POLICY_OK,
@@ -256,7 +261,6 @@ public machine validate_access_caller_routes(
     len: u64
 ) -> u8
     requires len <= routes.length
-    terminates?
 {
     check_caller_routes_step(routes, 0u64, len)
 }

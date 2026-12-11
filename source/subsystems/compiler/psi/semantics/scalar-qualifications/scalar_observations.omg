@@ -85,7 +85,8 @@ public machine find_obs_type_loop(
     id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition (idx >= count || idx >= types.length) {
         true -> count,
@@ -117,7 +118,8 @@ public machine scalar_read_endpoint_loop(
     scalar_bits: u8,
     current_type: u64
 ) -> ReadEndpointResult
-    terminates?
+    requires idx <= step_count
+    terminates by step_count - idx
 {
     transition (idx >= step_count || idx >= steps.length) {
         true -> {
@@ -380,8 +382,6 @@ public machine scalar_read_endpoint(
     root_type: u64,
     steps: @[ReadStepRow],
     step_count: u64
-) -> ReadEndpointResult
-    terminates?
-{
+) -> ReadEndpointResult {
     scalar_read_endpoint_loop(types, type_count, steps, step_count, 0u64, false, 0u8, 0u8, root_type)
 }
