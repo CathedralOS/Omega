@@ -1,0 +1,109 @@
+// Pre-sized flat slot-head singly-linked-chain expression dedup census with dirty-only clear.
+// Mirrors source-rust/.../typed-trees/definitions/product_operand/occurrences.rs.
+
+public data VisitedLink [copy] {
+    arena_index: u64;
+    generation: u64;
+    previous: u64;
+}
+
+public data MarkResult [copy] {
+    inserted: bool;
+    visited_len: u64;
+}
+
+machine walk_chain_contains_loop(
+    visited: @[VisitedLink],
+    visited_len: u64,
+    link: u64,
+    arena_index: u64,
+    generation: u64,
+    fuel: u64
+) -> bool
+    requires visited_len <= visited.length
+    terminates by fuel
+{
+    match fuel == 0u64 || link == 0u64 {
+        true -> false,
+        false ->
+            match link <= visited_len {
+                false -> false,
+                true -> {
+                    let row: VisitedLink = visited[link - 1u64];
+                    match row.arena_index == arena_index && row.generation == generation {
+                        true -> true,
+                        false -> walk_chain_contains_loop(visited, visited_len, row.previous, arena_index, generation, fuel - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine census_mark_expression(
+    heads: @mutable [u64],
+    visited: @mutable [VisitedLink],
+    visited_len: u64,
+    arena_index: u64,
+    generation: u64
+) -> MarkResult
+    requires arena_index < heads.length
+    requires visited_len <= visited.length
+    requires visited_len < 1000000u64
+{
+    let head: u64 = heads[arena_index];
+    let already_seen: bool = walk_chain_contains_loop(visited, visited_len, head, arena_index, generation, visited_len);
+    match already_seen {
+        true -> MarkResult { inserted: false, visited_len: visited_len },
+        false ->
+            match visited_len < visited.length {
+                false -> MarkResult { inserted: false, visited_len: visited_len },
+                true -> {
+                    visited[visited_len] = VisitedLink {
+                        arena_index: arena_index,
+                        generation: generation,
+                        previous: head
+                    };
+                    let next_len: u64 = visited_len + 1u64;
+                    heads[arena_index] = next_len;
+                    MarkResult { inserted: true, visited_len: next_len }
+                }
+            }
+    }
+}
+
+machine clear_dirty_heads_loop(
+    heads: @mutable [u64],
+    visited: @[VisitedLink],
+    idx: u64,
+    visited_len: u64
+)
+    requires idx <= visited_len
+    requires visited_len <= visited.length
+    terminates by visited_len - idx
+{
+    match idx < visited_len {
+        false -> {
+        },
+        true -> {
+            let slot: u64 = visited[idx].arena_index;
+            match slot < heads.length {
+                true -> {
+                    heads[slot] = 0u64;
+                },
+                false -> {
+                }
+            };
+            clear_dirty_heads_loop(heads, visited, idx + 1u64, visited_len)
+        }
+    }
+}
+
+public machine census_clear_dirty(
+    heads: @mutable [u64],
+    visited: @[VisitedLink],
+    visited_len: u64
+)
+    requires visited_len <= visited.length
+{
+    clear_dirty_heads_loop(heads, visited, 0u64, visited_len)
+}
