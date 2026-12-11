@@ -10,6 +10,7 @@ use crate::source_state::remapped;
 pub(crate) mod copies;
 
 use crate::source_state::expression::ExpressionHandle;
+use crate::storage::declaration_tables_and_index::flat_handle_index::FlatKeyMap;
 pub use copies::TypeExpressionCopy;
 #[cfg(test)]
 pub(crate) mod alias_tests;
@@ -57,31 +58,52 @@ pub struct IntegerFamilyOrigin {
 /// Copy-on-write sparse side-table keyed by `TypeReferenceHandle`.
 /// Most type references carry default metadata (empty constant origins, no array
 /// extent argument, no integer family origin, no operand lifetime overrides, and
-/// lexical origin), so storing only non-default entries avoids 6 parallel dense
-/// `RetainedArena`s per type reference.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SparseHandleMap<V>(std::sync::Arc<arena::HandleKeyMap<TypeReferenceHandle, V>>);
+/// lexical origin), so storing only non-default entries in an `Option<Arc<FlatKeyMap>>`
+/// performs zero heap allocations when empty and avoids 6 parallel dense arenas.
+#[derive(Debug, Clone)]
+struct SparseHandleMap<V>(Option<std::sync::Arc<FlatKeyMap<TypeReferenceHandle, V>>>);
 
 impl<V> Default for SparseHandleMap<V> {
     fn default() -> Self {
-        Self(std::sync::Arc::new(arena::HandleKeyMap::default()))
+        Self(None)
     }
 }
 
+impl<V: PartialEq> PartialEq for SparseHandleMap<V> {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (None, Some(map)) | (Some(map), None) => map.is_empty(),
+            (Some(left), Some(right)) => left == right,
+        }
+    }
+}
+
+impl<V: Eq> Eq for SparseHandleMap<V> {}
+
 impl<V> SparseHandleMap<V> {
     fn get(&self, key: TypeReferenceHandle) -> Option<&V> {
-        self.0.get(&key)
+        self.0.as_ref()?.get(&key)
     }
 }
 
 impl<V: Clone> SparseHandleMap<V> {
     fn insert(&mut self, key: TypeReferenceHandle, value: V) {
-        std::sync::Arc::make_mut(&mut self.0).insert(key, value);
+        let arc = self
+            .0
+            .get_or_insert_with(|| std::sync::Arc::new(FlatKeyMap::new()));
+        std::sync::Arc::make_mut(arc).insert(key, value);
     }
 
     fn remove(&mut self, key: TypeReferenceHandle) {
-        if self.0.contains_key(&key) {
-            std::sync::Arc::make_mut(&mut self.0).remove(&key);
+        if let Some(arc) = self.0.as_mut()
+            && arc.get(&key).is_some()
+        {
+            let map = std::sync::Arc::make_mut(arc);
+            map.remove(&key);
+            if map.is_empty() {
+                self.0 = None;
+            }
         }
     }
 }
@@ -91,8 +113,11 @@ impl<V: record_storage::Record + Clone> record_storage::Record for SparseHandleM
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
+        let Some(map) = self.0.as_ref() else {
+            return output.record(|output| 0usize.write(output));
+        };
         let mut entries: Vec<(TypeReferenceHandle, &V)> =
-            self.0.iter().map(|(&k, v)| (k, v)).collect();
+            map.iter().map(|(&k, v)| (k, v)).collect();
         entries.sort_unstable_by_key(|(k, _)| (k.arena_index(), k.generation()));
         output.record(|output| {
             entries.len().write(output)?;
@@ -109,14 +134,17 @@ impl<V: record_storage::Record + Clone> record_storage::Record for SparseHandleM
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let len = usize::read(input)?;
-            let mut map = arena::HandleKeyMap::default();
+            if len == 0 {
+                return Ok(Self(None));
+            }
+            let mut map = FlatKeyMap::new();
             map.reserve(len);
             for _ in 0..len {
                 let k = TypeReferenceHandle::read(input)?;
                 let v = V::read(input)?;
                 map.insert(k, v);
             }
-            Ok(Self(std::sync::Arc::new(map)))
+            Ok(Self(Some(std::sync::Arc::new(map))))
         })
     }
 }
@@ -167,7 +195,7 @@ impl std::fmt::Debug for TypeReferenceTable {
 }
 
 #[derive(Clone, Default)]
-struct NamedRowIndex(std::sync::OnceLock<arena::HandleKeyMap<SymbolHandle, TypeReferenceHandle>>);
+struct NamedRowIndex(std::sync::OnceLock<FlatKeyMap<SymbolHandle, TypeReferenceHandle>>);
 
 impl PartialEq for NamedRowIndex {
     fn eq(&self, _: &Self) -> bool {
@@ -177,15 +205,46 @@ impl PartialEq for NamedRowIndex {
 
 impl Eq for NamedRowIndex {}
 
+#[derive(Clone)]
+enum ArithmeticPolicyBucket {
+    Single((numerics::arithmetic::ArithmeticDomain, TypeReferenceHandle)),
+    // Boxed so the dominant single-policy-per-carrier case avoids a heap Vec.
+    #[allow(clippy::box_collection)]
+    Multiple(Box<Vec<(numerics::arithmetic::ArithmeticDomain, TypeReferenceHandle)>>),
+}
+
+impl ArithmeticPolicyBucket {
+    fn find(&self, domain: numerics::arithmetic::ArithmeticDomain) -> Option<TypeReferenceHandle> {
+        match self {
+            Self::Single((policy, handle)) => (*policy == domain).then_some(*handle),
+            Self::Multiple(policies) => policies
+                .iter()
+                .find_map(|(policy, handle)| (*policy == domain).then_some(*handle)),
+        }
+    }
+
+    fn insert_if_absent(
+        &mut self,
+        domain: numerics::arithmetic::ArithmeticDomain,
+        handle: TypeReferenceHandle,
+    ) {
+        match self {
+            Self::Single(existing) => {
+                if existing.0 != domain {
+                    *self = Self::Multiple(Box::new(vec![*existing, (domain, handle)]));
+                }
+            }
+            Self::Multiple(policies) => {
+                if !policies.iter().any(|(policy, _)| *policy == domain) {
+                    policies.push((domain, handle));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
-struct ArithmeticRowIndex(
-    std::sync::OnceLock<
-        arena::HandleKeyMap<
-            SymbolHandle,
-            Vec<(numerics::arithmetic::ArithmeticDomain, TypeReferenceHandle)>,
-        >,
-    >,
-);
+struct ArithmeticRowIndex(std::sync::OnceLock<FlatKeyMap<SymbolHandle, ArithmeticPolicyBucket>>);
 
 impl PartialEq for ArithmeticRowIndex {
     fn eq(&self, _: &Self) -> bool {
@@ -667,13 +726,13 @@ impl TypeReferenceTable {
 
     fn note_named_row(&mut self, symbol: SymbolHandle, handle: TypeReferenceHandle) {
         if let Some(rows) = self.named_rows.0.get_mut() {
-            rows.entry(symbol)
-                .and_modify(|first| {
-                    if handle.arena_index() < first.arena_index() {
-                        *first = handle;
-                    }
-                })
-                .or_insert(handle);
+            if let Some(first) = rows.get_mut(&symbol) {
+                if handle.arena_index() < first.arena_index() {
+                    *first = handle;
+                }
+            } else {
+                rows.insert(symbol, handle);
+            }
         }
     }
 
@@ -1123,10 +1182,10 @@ impl TypeReferenceTable {
         self.named_rows
             .0
             .get_or_init(|| {
-                let mut rows = arena::HandleKeyMap::default();
+                let mut rows = FlatKeyMap::new();
                 for (handle, node) in self.type_references.iter() {
                     if let Some(symbol) = node.as_named_symbol() {
-                        rows.entry(symbol).or_insert(handle);
+                        rows.get_or_insert_with(symbol, || handle);
                     }
                 }
                 rows
@@ -1150,10 +1209,7 @@ impl TypeReferenceTable {
         self.arithmetic_rows
             .0
             .get_or_init(|| {
-                let mut rows = arena::HandleKeyMap::<
-                    SymbolHandle,
-                    Vec<(ArithmeticDomain, TypeReferenceHandle)>,
-                >::default();
+                let mut rows = FlatKeyMap::<SymbolHandle, ArithmeticPolicyBucket>::new();
                 for (handle, node) in self.type_references.iter() {
                     let TypeReferenceNode::Constrained {
                         base_type,
@@ -1173,16 +1229,16 @@ impl TypeReferenceTable {
                     else {
                         continue;
                     };
-                    let policies = rows.entry(symbol).or_default();
-                    if !policies.iter().any(|(policy, _)| policy == retained) {
-                        policies.push((*retained, handle));
+                    if let Some(policies) = rows.get_mut(&symbol) {
+                        policies.insert_if_absent(*retained, handle);
+                    } else {
+                        rows.insert(symbol, ArithmeticPolicyBucket::Single((*retained, handle)));
                     }
                 }
                 rows
             })
             .get(&carrier)?
-            .iter()
-            .find_map(|(policy, handle)| (*policy == domain).then_some(*handle))
+            .find(domain)
     }
 
     pub fn constraint_count(&self) -> usize {
