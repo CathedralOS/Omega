@@ -1,0 +1,8 @@
+use byte_predicates_and_boundary_completions_test.omg as bpbc;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_byte_predicates_and_boundary_completions" };
+    _ = builder.tests.group::<|bpbc|::BytePredicatesAndBoundaryCompletionsTests::run>();
+}

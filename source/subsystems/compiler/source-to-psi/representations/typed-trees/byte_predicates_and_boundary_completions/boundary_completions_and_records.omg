@@ -1,0 +1,211 @@
+/*
+    Boundary completion classification, pending computed operation-record
+    constant chains, and boundary-slot view admissibility checks
+    (`declarations/boundary_completions.rs`, `trait_definition/record_values.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const COMPL_NORMAL_RETURN: u8 = 0u8;
+public const COMPL_PROCESS_EXIT: u8 = 1u8;
+
+public const INIT_INVALID: u8 = 0u8;
+public const INIT_NAME: u8 = 1u8;
+public const INIT_COMPUTED: u8 = 2u8;
+
+public const SLOT_VIEW_NOT_BOUNDARY: u8 = 0u8;
+public const SLOT_VIEW_OK: u8 = 1u8;
+public const SLOT_VIEW_ERR_TARGET_BOUNDARY: u8 = 2u8;
+public const SLOT_VIEW_ERR_OPEN_SLOT: u8 = 3u8;
+public const SLOT_VIEW_ERR_NOT_INHERITED: u8 = 4u8;
+public const SLOT_VIEW_ERR_AMBIGUOUS: u8 = 5u8;
+public const SLOT_VIEW_ERR_WITNESS_FIELDS: u8 = 6u8;
+public const SLOT_VIEW_ERR_OPEN_CONTRACT: u8 = 7u8;
+
+public data ProcessExitReqCandidate [copy] {
+    is_boundary: bool;
+    is_public: bool;
+    trait_lifetime_count: u32;
+    trait_type_param_count: u32;
+    trait_sig_count: u32;
+    sig_symbol_matches: bool;
+    sig_name_is_exit_process: bool;
+    sig_lifetime_count: u32;
+    sig_type_param_count: u32;
+    sig_native_cb_count: u32;
+    suspends: bool;
+    blocks: bool;
+    no_crash_route: bool;
+    unconditional_terminates: bool;
+    has_single_live_i32_param: bool;
+    return_is_never_data: bool;
+    is_sealed_process_exit: bool;
+}
+
+public data RecordConstRow [copy] {
+    has_evaluated_conformance: bool;
+    has_record_schema: bool;
+    init_kind: u8;
+    alias_target: u32;
+}
+
+public data BoundarySlotViewCandidate [copy] {
+    slot_is_boundary: bool;
+    required_is_boundary: bool;
+    slot_is_generic_or_lifetime: bool;
+    matching_parent_count: u32;
+    parent_has_witness_fields: bool;
+    parent_has_closed_reaches: bool;
+    parent_has_closed_crashes: bool;
+}
+
+public machine exact_process_exit_requirement(
+    c: ProcessExitReqCandidate
+) -> bool {
+    c.is_boundary && c.is_public && c.trait_lifetime_count == 0u32 && c.trait_type_param_count == 0u32 && c.trait_sig_count == 1u32 && c.sig_symbol_matches
+        && c.sig_name_is_exit_process && c.sig_lifetime_count == 0u32 && c.sig_type_param_count == 0u32 && c.sig_native_cb_count == 0u32 && !c.suspends
+        && !c.blocks && c.no_crash_route && c.unconditional_terminates && c.has_single_live_i32_param && c.return_is_never_data && c.is_sealed_process_exit
+}
+
+machine consistent_external_loop(
+    edge_completions: @[u8],
+    idx: u64,
+    found: u8
+) -> u8
+    requires idx <= edge_completions.length
+    terminates by edge_completions.length - idx
+{
+    match idx == edge_completions.length {
+        true -> found,
+        false -> {
+            let c: u8 = edge_completions[idx];
+            match c == COMPL_NORMAL_RETURN {
+                true -> consistent_external_loop(edge_completions, idx + 1u64, found),
+                false ->
+                    match found == COMPL_NORMAL_RETURN {
+                        true -> consistent_external_loop(edge_completions, idx + 1u64, c),
+                        false ->
+                            match found == c {
+                                true -> consistent_external_loop(edge_completions, idx + 1u64, found),
+                                false -> COMPL_NORMAL_RETURN
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_machine_boundary_completion(
+    has_body: bool,
+    edge_completions: @[u8],
+    declared_self_completion: u8
+) -> u8 {
+    match has_body {
+        true -> declared_self_completion,
+        false -> {
+            let ext: u8 = consistent_external_loop(edge_completions, 0u64, COMPL_NORMAL_RETURN);
+            match ext != COMPL_NORMAL_RETURN {
+                true -> ext,
+                false -> declared_self_completion
+            }
+        }
+    }
+}
+
+machine visited_contains_loop(
+    visited: @[u32],
+    len: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires len <= visited.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match visited[idx] == target {
+                true -> true,
+                false -> visited_contains_loop(visited, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine pending_computed_loop(
+    consts: @[RecordConstRow],
+    current: u32,
+    visited: @mutable [u32],
+    v_len: u64,
+    budget: u64
+) -> u32
+    requires v_len <= visited.length
+    terminates by budget
+{
+    let idx: u64 = current as u64;
+    match current == INVALID_ID || idx >= consts.length || budget == 0u64 || visited_contains_loop(@visited[..], v_len, current, 0u64) {
+        true -> INVALID_ID,
+        false -> {
+            let row: RecordConstRow = consts[idx];
+            // Check cheap evaluated/initializer guards before record schema check.
+            match row.has_evaluated_conformance || row.init_kind == INIT_INVALID || !row.has_record_schema {
+                true -> INVALID_ID,
+                false ->
+                    match row.init_kind == INIT_COMPUTED {
+                        true -> current,
+                        false -> {
+                            let next_v_len: u64 = match v_len < visited.length {
+                                true -> {
+                                    visited[v_len] = current;
+                                    v_len + 1u64
+                                },
+                                false -> v_len
+                            };
+                            pending_computed_loop(consts, row.alias_target, visited, next_v_len, budget - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine pending_computed_record_constant(
+    consts: @[RecordConstRow],
+    start: u32,
+    visited: @mutable [u32]
+) -> u32 {
+    pending_computed_loop(consts, start, visited, 0u64, 32u64)
+}
+
+public machine judge_boundary_slot_view(
+    c: BoundarySlotViewCandidate
+) -> u8 {
+    match !c.slot_is_boundary {
+        true -> SLOT_VIEW_NOT_BOUNDARY,
+        false ->
+            match c.required_is_boundary {
+                true -> SLOT_VIEW_ERR_TARGET_BOUNDARY,
+                false ->
+                    match c.slot_is_generic_or_lifetime {
+                        true -> SLOT_VIEW_ERR_OPEN_SLOT,
+                        false ->
+                            match c.matching_parent_count == 0u32 {
+                                true -> SLOT_VIEW_ERR_NOT_INHERITED,
+                                false ->
+                                    match c.matching_parent_count > 1u32 {
+                                        true -> SLOT_VIEW_ERR_AMBIGUOUS,
+                                        false ->
+                                            match c.parent_has_witness_fields {
+                                                true -> SLOT_VIEW_ERR_WITNESS_FIELDS,
+                                                false ->
+                                                    match c.parent_has_closed_reaches && c.parent_has_closed_crashes {
+                                                        false -> SLOT_VIEW_ERR_OPEN_CONTRACT,
+                                                        true -> SLOT_VIEW_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

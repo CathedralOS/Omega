@@ -14,6 +14,12 @@ pub fn byte_predicate_call(
         return None;
     }
     let call = program.expression_table.call_node(expression)?;
+    let [argument] = program.expression_table.expression_handles(call.arguments) else {
+        return None;
+    };
+    if !program.expression_table.expression_is_valid(*argument) {
+        return None;
+    }
     // Optional handles have one exact absent sentinel. A partial or
     // stale handle is present malformed custody, not an omitted input.
     if !program
@@ -26,8 +32,7 @@ pub fn byte_predicate_call(
     {
         return None;
     }
-    if !program.call_has_no_runtime_receiver_for_target(call)
-        || call.runtime_call.is_some()
+    if call.runtime_call.is_some()
         || !call.machine_arguments.is_empty()
         || !call.evidence_arguments.is_empty()
         || call.requirement_application != Default::default()
@@ -41,6 +46,7 @@ pub fn byte_predicate_call(
         || call.layout_query.is_some()
         || call.native_code_layout.is_some()
         || call.operational_acknowledgement != Default::default()
+        || !program.call_has_no_runtime_receiver_for_target(call)
     {
         return None;
     }
@@ -86,13 +92,6 @@ pub fn byte_predicate_call(
         {
             return None;
         }
-    }
-    let arguments = program.expression_table.expression_handles(call.arguments);
-    let [argument] = arguments else {
-        return None;
-    };
-    if !program.expression_table.expression_is_valid(*argument) {
-        return None;
     }
     Some((predicate, *argument))
 }
@@ -268,7 +267,7 @@ pub fn primitive_byte_slice_domain(
     {
         return None;
     }
-    domain_byte_predicate(program, domain_symbol)
+    domain_byte_predicate_fact(program, domain).map(|(_, predicate)| predicate)
 }
 
 pub fn literal_bytes(
@@ -280,19 +279,16 @@ pub fn literal_bytes(
             Some(std::borrow::Cow::Borrowed(bytes))
         }
         crate::source_state::expression::ExpressionNode::ArrayLiteral(elements) => {
-            let bytes = program
-                .expression_table
-                .expression_handles(*elements)
-                .iter()
-                .map(|element| {
-                    let crate::source_state::expression::ExpressionNode::Integer(integer) =
-                        program.expression_table.expression(*element)
-                    else {
-                        return None;
-                    };
-                    u8::try_from(integer.value_u64()?).ok()
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let handles = program.expression_table.expression_handles(*elements);
+            let mut bytes = Vec::with_capacity(handles.len());
+            for element in handles {
+                let crate::source_state::expression::ExpressionNode::Integer(integer) =
+                    program.expression_table.expression(*element)
+                else {
+                    return None;
+                };
+                bytes.push(u8::try_from(integer.value_u64()?).ok()?);
+            }
             Some(std::borrow::Cow::Owned(bytes))
         }
         _ => None,
