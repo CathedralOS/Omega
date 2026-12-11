@@ -7,8 +7,9 @@
 // product owner. Non-Unix hosts reject executable file modes and symlink
 // entries cleanly rather than silently dropping mode bits or link semantics.
 
-use crate::build_output::portable_paths::canonical_symlink_target;
-use crate::build_output::portable_paths::{canonical_relative_path, validate_portable_component};
+use crate::build_output::portable_paths::{
+    canonical_relative_path, validate_canonical_symlink_target, validate_portable_component,
+};
 use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_PATH_BYTES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES,
     commitment_for_retained_entries,
@@ -122,18 +123,12 @@ pub(crate) fn checked_retained_commitment(
                 }
             }
             RetainedStagedOutputEntryKind::Symlink { target } => {
-                let target_path = retained_symlink_target(target)?;
-                let canonical = canonical_symlink_target(
-                    &target_path,
+                validate_canonical_symlink_target(
+                    target,
                     &entry.relative_path,
                     Path::new(spelling),
                 )
                 .map_err(materialization_diagnostics)?;
-                if canonical != *target {
-                    return Err(materialization_error(
-                        "retained staged-output symlink target is not canonical",
-                    ));
-                }
                 total_path_bytes =
                     reserve_materialization_path_bytes(total_path_bytes, target.len())?;
             }

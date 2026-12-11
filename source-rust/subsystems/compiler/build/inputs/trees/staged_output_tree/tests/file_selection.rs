@@ -113,4 +113,25 @@ fn public_names_can_share_sealed_bytes_and_have_their_own_directory_tree() {
         tree.select_files(&[(b"leaf", b"report.txt"), (b"leaf/child", b"report.txt")])
             .is_err()
     );
+    assert!(
+        tree.select_files(&[(b"leaf/child", b"report.txt"), (b"leaf", b"report.txt")])
+            .is_err()
+    );
+    let shared_ancestors = tree
+        .select_files(&[
+            (b"a/b/c/z.txt", b"report.txt"),
+            (b"a/b/c/a.txt", b"report.txt"),
+            (b"a/b/mid.txt", b"report.txt"),
+        ])
+        .unwrap();
+    let expected_shared = from_entries(&[
+        OutputTreeEntry::directory(b"a"),
+        OutputTreeEntry::directory(b"a/b"),
+        OutputTreeEntry::directory(b"a/b/c"),
+        OutputTreeEntry::regular_file(b"a/b/c/a.txt", b"report-body", false),
+        OutputTreeEntry::regular_file(b"a/b/c/z.txt", b"report-body", false),
+        OutputTreeEntry::regular_file(b"a/b/mid.txt", b"report-body", false),
+    ])
+    .unwrap();
+    assert_eq!(shared_ancestors, expected_shared);
 }

@@ -8,8 +8,7 @@ use namespace_and_memory_tree.omg as nmt;
 
 public trait BuildInputTreesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -33,23 +32,21 @@ machine require_true(
 machine digests_equal(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32
-        terminates?
+        requires byte_index <= 32
+        terminates by 32u64 - byte_index
     {
-        transition i < 32 {
+        transition byte_index < 32 {
             true ->
-                match x[i] == y[i] {
-                    true -> scan(x, y, i + 1),
+                match x[byte_index] == y[byte_index] {
+                    true -> scan(x, y, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -60,7 +57,6 @@ machine digests_equal(
 public machine test_portable_paths_and_symlinks()
     satisfies BuildInputTreesTests::run
     crashes? Trap
-    terminates?
 {
     // Reserved DOS device names (case-insensitive, with or without extension)
     let nul_txt: [u8; 7] = "NUL.txt";
@@ -122,7 +118,6 @@ public machine test_portable_paths_and_symlinks()
 public machine test_tree_commitment_and_lookup()
     satisfies BuildInputTreesTests::run
     crashes? Trap
-    terminates?
 {
     mutable s_digests: [[u8; 32]; 8];
     mutable s_lens: [u64; 8];
@@ -233,7 +228,6 @@ public machine test_tree_commitment_and_lookup()
 public machine test_captured_source_snapshot_and_subset()
     satisfies BuildInputTreesTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted canonical entries including sibling prefixes around '/' (47):
     //   0: "dir"         (dir)
@@ -353,7 +347,6 @@ public machine test_captured_source_snapshot_and_subset()
 public machine test_namespace_digest_and_memory_tree()
     satisfies BuildInputTreesTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "gen"(0..3) + "gen/a.bin"(3..12) + "tool"(12..16) + "tool/sub"(16..24) + "gen/sub/x"(24..33)
     let pool: [u8; 33] = "gengen/a.bintooltool/subgen/sub/x";

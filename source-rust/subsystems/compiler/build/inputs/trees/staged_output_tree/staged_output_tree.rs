@@ -352,7 +352,7 @@ impl BuildStagedOutputTree {
 
     /// Each `(output_name, staged_file)` pair publishes immutable bytes under the reserved name.
     pub fn select_files(&self, files: &[(&[u8], &[u8])]) -> Result<Self, Vec<Diagnostic>> {
-        let mut selected: Vec<(&[u8], RetainedStagedOutputEntryKind)> =
+        let mut staged: Vec<(&[u8], Option<RetainedStagedOutputEntryKind>)> =
             Vec::with_capacity(files.len());
         for &(name, staged_file) in files {
             let index = self
@@ -376,50 +376,46 @@ impl BuildStagedOutputTree {
                     "selected build output must be a non-executable regular file",
                 ));
             }
-            match selected.binary_search_by_key(&name, |(existing, _)| *existing) {
-                Ok(_) => return Err(diagnostics("completed build output names collide")),
-                Err(insert_at) => selected.insert(insert_at, (name, kind.clone())),
-            }
+            staged.push((name, Some(kind.clone())));
             for (separator, _) in name.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
-                let prefix = &name[..separator];
-                match selected.binary_search_by_key(&prefix, |(existing, _)| *existing) {
-                    Ok(existing_index) => {
-                        if !matches!(
-                            selected[existing_index].1,
-                            RetainedStagedOutputEntryKind::Directory
-                        ) {
-                            return Err(diagnostics(
-                                "completed build output has a non-directory ancestor",
-                            ));
-                        }
-                    }
-                    Err(insert_at) => {
-                        selected.insert(
-                            insert_at,
-                            (prefix, RetainedStagedOutputEntryKind::Directory),
-                        );
-                    }
+                staged.push((&name[..separator], None));
+            }
+        }
+        if !staged.is_sorted_by(|left, right| left.0 <= right.0) {
+            staged.sort_by(|left, right| left.0.cmp(right.0));
+        }
+        let mut path_bytes = 0usize;
+        let mut entries = Vec::with_capacity(staged.len().min(MAX_STAGED_OUTPUT_ENTRIES));
+        let mut staged_iter = staged.into_iter().peekable();
+        while let Some((name, kind)) = staged_iter.next() {
+            let resolved_kind = kind;
+            while let Some((next_name, _)) = staged_iter.peek() {
+                if *next_name != name {
+                    break;
                 }
-                if selected.len() > MAX_STAGED_OUTPUT_ENTRIES {
-                    return Err(diagnostics(
-                        "completed build outputs exceed the retained entry limit",
-                    ));
+                let (_, next_kind) = staged_iter.next().expect("peeked duplicate entry");
+                match (&resolved_kind, next_kind) {
+                    (Some(_), Some(_)) => {
+                        return Err(diagnostics("completed build output names collide"));
+                    }
+                    (Some(_), None) | (None, Some(_)) => {
+                        return Err(diagnostics(
+                            "completed build output has a non-directory ancestor",
+                        ));
+                    }
+                    (None, None) => {}
                 }
             }
-            if selected.len() > MAX_STAGED_OUTPUT_ENTRIES {
+            if entries.len() == MAX_STAGED_OUTPUT_ENTRIES {
                 return Err(diagnostics(
                     "completed build outputs exceed the retained entry limit",
                 ));
             }
-        }
-        let mut path_bytes = 0;
-        let mut entries = Vec::with_capacity(selected.len());
-        for (name, kind) in selected {
             path_bytes =
                 crate::build_output::portable_paths::reserve_path_bytes(path_bytes, name.len())?;
             entries.push(RetainedStagedOutputEntry {
                 relative_path: name.to_vec(),
-                kind,
+                kind: resolved_kind.unwrap_or(RetainedStagedOutputEntryKind::Directory),
             });
         }
         Self::from_selection(entries)
@@ -562,7 +558,9 @@ pub(crate) fn commitment_for_retained_entries(
         [] => 0u64,
         [(_, length)] => (*length <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES).then_some(*length)?,
         _ => {
-            distinct_content.sort_unstable();
+            if !distinct_content.is_sorted() {
+                distinct_content.sort_unstable();
+            }
             distinct_content.dedup();
             let mut total = 0u64;
             for (_, length) in distinct_content {
