@@ -72,9 +72,19 @@ impl TerminalMachineProvenance {
                         .map(|position| &behaviors[behavior_index[position].1])
                 }
             };
-        let mut pending = std::collections::VecDeque::from([entry]);
+        let candidates = &module.interfaces.provider_candidates;
+        let candidates_sorted = candidates
+            .windows(2)
+            .all(|pair| pair[0].boundary <= pair[1].boundary);
+        let mut sorted_candidates_index: Option<
+            Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
+        > = None;
+        let mut pending = vec![entry];
+        let mut pending_head = 0usize;
         let mut visited = VisitedMachines::with_entry(entry, behaviors.len());
-        while let Some(current) = pending.pop_front() {
+        while pending_head < pending.len() {
+            let current = pending[pending_head];
+            pending_head += 1;
             let Some(body) = lookup_body(current) else {
                 continue;
             };
@@ -82,7 +92,7 @@ impl TerminalMachineProvenance {
                 let mut visit = |callee| {
                     if visited.insert(callee) {
                         provenance.callers.push((callee, current));
-                        pending.push_back(callee);
+                        pending.push(callee);
                     }
                 };
                 match operation {
@@ -94,20 +104,45 @@ impl TerminalMachineProvenance {
                         boundary,
                         ..
                     } => {
-                        for candidate in module
-                            .interfaces
-                            .provider_candidates
-                            .iter()
-                            .filter(|candidate| candidate.boundary == *boundary)
-                        {
-                            visit(candidate.candidate);
+                        if candidates_sorted {
+                            let start = candidates
+                                .partition_point(|candidate| candidate.boundary < *boundary);
+                            for candidate in &candidates[start..] {
+                                if candidate.boundary != *boundary {
+                                    break;
+                                }
+                                visit(candidate.candidate);
+                            }
+                        } else if candidates.len() <= 16 {
+                            for candidate in candidates {
+                                if candidate.boundary == *boundary {
+                                    visit(candidate.candidate);
+                                }
+                            }
+                        } else {
+                            let indexed = sorted_candidates_index.get_or_insert_with(|| {
+                                let mut pairs: Vec<_> = candidates
+                                    .iter()
+                                    .map(|candidate| (candidate.boundary, candidate.candidate))
+                                    .collect();
+                                pairs.sort_unstable_by_key(|&(boundary_id, _)| boundary_id);
+                                pairs
+                            });
+                            let start = indexed
+                                .partition_point(|&(boundary_id, _)| boundary_id < *boundary);
+                            for &(boundary_id, candidate_machine) in &indexed[start..] {
+                                if boundary_id != *boundary {
+                                    break;
+                                }
+                                visit(candidate_machine);
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         }
-        if provenance.callers.len() > 1 {
+        if provenance.callers.len() > 1 && !provenance.callers.is_sorted_by_key(|&(id, _)| id) {
             provenance.callers.sort_unstable_by_key(|&(id, _)| id);
         }
         provenance
@@ -170,7 +205,8 @@ impl VisitedMachines {
     const DENSE_LIMIT: u64 = 65_536;
 
     fn with_entry(entry: MachineId, hint: usize) -> Self {
-        let initial_words = (hint.saturating_add(64) / 64).max(1);
+        let max_dense_words = (Self::DENSE_LIMIT as usize / 64) + 1;
+        let initial_words = (hint.saturating_add(64) / 64).clamp(1, max_dense_words);
         let mut set = Self {
             bits: vec![0u64; initial_words],
             overflow: Vec::new(),
@@ -206,8 +242,12 @@ impl VisitedMachines {
 #[cfg(test)]
 mod tests {
     use super::TerminalMachineProvenance;
-    use semantic_vocabulary::{BlockId, InvocationSite, MachineId, OperationId};
-    use terminal_psi::{TerminalModule, UnoptimizedBehaviorOperation, UnoptimizedMachineBehavior};
+    use semantic_vocabulary::{BlockId, BoundaryMachineId, InvocationSite, MachineId, OperationId};
+    use terminal_psi::{
+        NominalDeclarationIdentity, ProviderCandidateConformance, ProviderRefinement,
+        ProviderSignature, TerminalIdentityIndex, TerminalModule, UnoptimizedBehaviorOperation,
+        UnoptimizedMachineBehavior,
+    };
 
     #[test]
     fn root_attribution_uses_retained_edges_without_source_or_live_bodies() {
@@ -257,6 +297,83 @@ mod tests {
         assert!(
             names.label(entry).contains("generic declaration label"),
             "rooting mutated shared names"
+        );
+    }
+
+    #[test]
+    fn boundary_invocation_reaches_provider_candidates_across_sorted_and_unsorted_tables() {
+        let entry = MachineId::new(1).unwrap();
+        let target_boundary = BoundaryMachineId::new(10).unwrap();
+        let selected_candidate = MachineId::new(200).unwrap();
+        let unrelated_candidate = MachineId::new(201).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let site = InvocationSite::Operation(OperationId::new(1).unwrap());
+        let mut module = TerminalModule::declarations();
+        module.execution.unoptimized_behavior = vec![UnoptimizedMachineBehavior {
+            machine: entry,
+            operations: vec![UnoptimizedBehaviorOperation::BoundaryInvocation {
+                block,
+                site,
+                boundary: target_boundary,
+            }],
+        }];
+        let make_candidate = |boundary: u64, candidate: u64| ProviderCandidateConformance {
+            boundary: BoundaryMachineId::new(boundary).unwrap(),
+            requirement_identity: TerminalIdentityIndex(1),
+            source_requirement_identity: TerminalIdentityIndex(1),
+            declaration_application: TerminalIdentityIndex(1),
+            receiving_application: TerminalIdentityIndex(1),
+            receiving_region_arguments: Vec::new(),
+            provider_identity: TerminalIdentityIndex(1),
+            provider_declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
+            candidate_identity: TerminalIdentityIndex(1),
+            source_candidate_identity: TerminalIdentityIndex(1),
+            source_candidate_package_identity: None,
+            candidate: MachineId::new(candidate).unwrap(),
+            signature: ProviderSignature::empty(),
+            refinement: ProviderRefinement::empty(),
+        };
+        let mut candidates: Vec<_> = (20u64..40)
+            .map(|boundary_raw| make_candidate(boundary_raw, 300 + boundary_raw))
+            .collect();
+        candidates.push(make_candidate(
+            target_boundary.get(),
+            selected_candidate.get(),
+        ));
+        candidates.push(make_candidate(99, unrelated_candidate.get()));
+        module.interfaces.provider_candidates = candidates.clone();
+        let unsorted_rooted = TerminalMachineProvenance::default().for_root(
+            &module,
+            entry,
+            Some(("boundary entry", None)),
+        );
+        assert!(
+            unsorted_rooted
+                .label(selected_candidate)
+                .contains("boundary entry")
+        );
+        assert!(
+            !unsorted_rooted
+                .label(unrelated_candidate)
+                .contains("boundary entry")
+        );
+
+        candidates.sort_by_key(|candidate| candidate.boundary);
+        module.interfaces.provider_candidates = candidates;
+        let sorted_rooted = TerminalMachineProvenance::default().for_root(
+            &module,
+            entry,
+            Some(("boundary entry", None)),
+        );
+        assert!(
+            sorted_rooted
+                .label(selected_candidate)
+                .contains("boundary entry")
+        );
+        assert!(
+            !sorted_rooted
+                .label(unrelated_candidate)
+                .contains("boundary entry")
         );
     }
 }

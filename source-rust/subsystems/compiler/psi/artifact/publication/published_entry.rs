@@ -113,17 +113,25 @@ impl PublishedEntryMetadata {
         mut calling_custody: Result<Vec<DeclarationOwner>, String>,
         mut calling_locations: Vec<CallingLocationRow>,
     ) -> Self {
-        if entry_custody.len() > 1 {
+        if entry_custody.len() > 1 && !entry_custody.is_sorted_by_key(|row| row.0) {
             entry_custody.sort_unstable_by_key(|row| row.0);
         }
         if let Ok(rows) = &mut calling_custody
             && rows.len() > 1
+            && !rows.is_sorted_by_key(|row| row.0)
         {
             rows.sort_unstable_by_key(|row| row.0);
         }
         if calling_locations.len() > 1 {
-            calling_locations.sort_unstable_by_key(|row| row.0);
-            calling_locations.dedup_by_key(|row| row.0);
+            if !calling_locations.is_sorted_by_key(|row| row.0) {
+                calling_locations.sort_unstable_by_key(|row| row.0);
+            }
+            if calling_locations
+                .windows(2)
+                .any(|pair| pair[0].0 == pair[1].0)
+            {
+                calling_locations.dedup_by_key(|row| row.0);
+            }
         }
         Self {
             provenance,
@@ -137,11 +145,15 @@ impl PublishedEntryMetadata {
 
     pub fn with_exported_data(mut self, mut exported_data: Vec<ExportedDataObject>) -> Self {
         for object in &mut exported_data {
-            if object.relocations.len() > 1 {
+            if object.relocations.len() > 1 && !object.relocations.is_sorted() {
                 object.relocations.sort_unstable();
             }
         }
-        if exported_data.len() > 1 {
+        if exported_data.len() > 1
+            && !exported_data.is_sorted_by(|left, right| {
+                (&left.target, &left.declaration_path) <= (&right.target, &right.declaration_path)
+            })
+        {
             exported_data.sort_by(|left, right| {
                 left.target
                     .cmp(&right.target)
@@ -157,25 +169,13 @@ impl PublishedEntryMetadata {
     }
 
     pub fn validate_declarations(&self, module: &terminal_psi::TerminalModule) -> bool {
-        let mut calling_declarations =
-            Vec::with_capacity(module.interfaces.calling_policy_requests.len());
-        for request in &module.interfaces.calling_policy_requests {
-            if let Ok(declaration) = request.declaration {
-                calling_declarations.push(declaration);
-            }
-        }
-        if calling_declarations.len() > 1 {
-            calling_declarations.sort_unstable();
-            calling_declarations.dedup();
-        }
-        let locations_valid = self
+        if !self
             .calling_locations
             .windows(2)
             .all(|pair| pair[0].0 < pair[1].0)
-            && self
-                .calling_locations
-                .iter()
-                .all(|row| calling_declarations.binary_search(&row.0).is_ok());
+        {
+            return false;
+        }
         let exported_data_valid = self.exported_data.windows(2).all(|pair| {
             (&pair[0].target, &pair[0].declaration_path)
                 < (&pair[1].target, &pair[1].declaration_path)
@@ -209,31 +209,108 @@ impl PublishedEntryMetadata {
             }
             true
         });
+        if !exported_data_valid {
+            return false;
+        }
+
         let entry_contracts = &module.interfaces.program_entry_contracts;
         let entry_valid = if entry_contracts.is_empty() {
             self.entry_custody.is_empty()
+        } else if entry_contracts
+            .windows(2)
+            .all(|pair| pair[0].schema_declaration < pair[1].schema_declaration)
+        {
+            self.entry_custody.len() == entry_contracts.len()
+                && self
+                    .entry_custody
+                    .iter()
+                    .zip(entry_contracts)
+                    .all(|(row, entry)| row.0 == entry.schema_declaration)
         } else {
             let mut expected = Vec::with_capacity(entry_contracts.len());
             for entry in entry_contracts {
                 expected.push(entry.schema_declaration);
             }
-            if expected.len() > 1 {
-                expected.sort_unstable();
-                expected.dedup();
-            }
+            expected.sort_unstable();
+            expected.dedup();
             self.entry_custody
                 .iter()
                 .map(|row| row.0)
                 .eq(expected.iter().copied())
         };
-        entry_valid
-            && self.calling_custody.as_ref().map_or(true, |rows| {
-                rows.iter()
-                    .map(|row| row.0)
-                    .eq(calling_declarations.iter().copied())
-            })
-            && locations_valid
-            && exported_data_valid
+        if !entry_valid {
+            return false;
+        }
+
+        let calling_requests = &module.interfaces.calling_policy_requests;
+        let mut previous_declaration = None;
+        let mut requests_strictly_ascending = true;
+        for request in calling_requests {
+            if let Ok(declaration) = request.declaration {
+                if previous_declaration.is_some_and(|prior| prior >= declaration) {
+                    requests_strictly_ascending = false;
+                    break;
+                }
+                previous_declaration = Some(declaration);
+            }
+        }
+        if requests_strictly_ascending {
+            let calling_custody_valid = self.calling_custody.as_ref().map_or(true, |rows| {
+                rows.iter().map(|row| row.0).eq(calling_requests
+                    .iter()
+                    .filter_map(|request| request.declaration.as_ref().ok().copied()))
+            });
+            if !calling_custody_valid {
+                return false;
+            }
+            // Both `self.calling_locations` and the `Ok` request declarations are strictly ascending.
+            let mut location_index = 0usize;
+            for request in calling_requests {
+                let Ok(declaration) = request.declaration else {
+                    continue;
+                };
+                if location_index == self.calling_locations.len() {
+                    break;
+                }
+                let expected = self.calling_locations[location_index].0;
+                if declaration == expected {
+                    location_index += 1;
+                } else if declaration > expected {
+                    return false;
+                }
+            }
+            return location_index == self.calling_locations.len();
+        }
+
+        let mut calling_declarations = Vec::with_capacity(calling_requests.len());
+        for request in calling_requests {
+            if let Ok(declaration) = request.declaration {
+                calling_declarations.push(declaration);
+            }
+        }
+        calling_declarations.sort_unstable();
+        calling_declarations.dedup();
+        let calling_custody_valid = self.calling_custody.as_ref().map_or(true, |rows| {
+            rows.iter()
+                .map(|row| row.0)
+                .eq(calling_declarations.iter().copied())
+        });
+        if !calling_custody_valid {
+            return false;
+        }
+        let mut location_index = 0usize;
+        for &declaration in &calling_declarations {
+            if location_index == self.calling_locations.len() {
+                break;
+            }
+            let expected = self.calling_locations[location_index].0;
+            if declaration == expected {
+                location_index += 1;
+            } else if declaration > expected {
+                return false;
+            }
+        }
+        location_index == self.calling_locations.len()
     }
 
     pub fn calling_relationship_location(
@@ -339,5 +416,98 @@ mod tests {
             record_storage::decode(&populated_bytes, Default::default()).unwrap();
         assert_eq!(decoded_populated, with_data);
         assert_eq!(decoded_populated.exported_data().len(), 1);
+    }
+
+    #[test]
+    fn validate_declarations_checks_sorted_and_unsorted_calling_and_entry_sets() {
+        use terminal_psi::{
+            CallingPolicyRequest, TerminalIdentityIndex, TerminalProgramEntryContract,
+        };
+
+        let decl_a = TerminalIdentityIndex(1);
+        let decl_b = TerminalIdentityIndex(3);
+        let decl_c = TerminalIdentityIndex(5);
+        let decl_unknown = TerminalIdentityIndex(9);
+        let mut module = terminal_psi::TerminalModule::declarations();
+        module.interfaces.program_entry_contracts = vec![
+            TerminalProgramEntryContract {
+                target: "linux_x86_64".into(),
+                entry: MachineId::new(1).unwrap(),
+                schema_declaration: decl_a,
+                schema_application: decl_a,
+                physical_source_digest: [0u8; 32],
+            },
+            TerminalProgramEntryContract {
+                target: "linux_x86_64".into(),
+                entry: MachineId::new(2).unwrap(),
+                schema_declaration: decl_b,
+                schema_application: decl_b,
+                physical_source_digest: [0u8; 32],
+            },
+        ];
+        let make_calling = |declaration| CallingPolicyRequest {
+            declaration: Ok(declaration),
+            display_name: "calling".into(),
+            instances: Ok(Vec::new()),
+        };
+        module.interfaces.calling_policy_requests =
+            vec![make_calling(decl_a), make_calling(decl_c)];
+
+        let metadata = PublishedEntryMetadata::new(
+            crate::TerminalMachineProvenance::default(),
+            false,
+            vec![
+                (decl_a, Ok(DeclarationCustody::Toolchain)),
+                (decl_b, Ok(DeclarationCustody::Toolchain)),
+            ],
+            Ok(vec![
+                (decl_a, Ok(DeclarationCustody::Toolchain)),
+                (decl_c, Ok(DeclarationCustody::Toolchain)),
+            ]),
+            vec![(
+                decl_c,
+                CallingRelationshipLocation {
+                    path: "app.omg".into(),
+                    line: 10,
+                    column: 4,
+                },
+            )],
+        );
+        assert!(metadata.validate_declarations(&module));
+
+        // Unsorted + duplicated requests and entry contracts take the fallback path.
+        module.interfaces.program_entry_contracts.reverse();
+        module.interfaces.calling_policy_requests = vec![
+            make_calling(decl_c),
+            make_calling(decl_a),
+            make_calling(decl_c),
+        ];
+        assert!(metadata.validate_declarations(&module));
+
+        // Location naming an unknown calling declaration is rejected on both paths.
+        let bad_location = PublishedEntryMetadata::new(
+            crate::TerminalMachineProvenance::default(),
+            false,
+            vec![
+                (decl_a, Ok(DeclarationCustody::Toolchain)),
+                (decl_b, Ok(DeclarationCustody::Toolchain)),
+            ],
+            Ok(vec![
+                (decl_a, Ok(DeclarationCustody::Toolchain)),
+                (decl_c, Ok(DeclarationCustody::Toolchain)),
+            ]),
+            vec![(
+                decl_unknown,
+                CallingRelationshipLocation {
+                    path: "app.omg".into(),
+                    line: 1,
+                    column: 1,
+                },
+            )],
+        );
+        assert!(!bad_location.validate_declarations(&module));
+        module.interfaces.calling_policy_requests =
+            vec![make_calling(decl_a), make_calling(decl_c)];
+        assert!(!bad_location.validate_declarations(&module));
     }
 }
