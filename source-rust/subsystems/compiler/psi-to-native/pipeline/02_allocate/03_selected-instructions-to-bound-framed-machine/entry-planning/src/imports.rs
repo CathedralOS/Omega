@@ -73,7 +73,9 @@ pub fn plan_function_body(
         if !has_foreign_calls {
             continue;
         }
-        instruction_ids.sort_unstable();
+        if !instruction_ids.is_sorted() {
+            instruction_ids.sort_unstable();
+        }
         for call in &function.normalized_foreign_calls {
             private_references.extend(
                 call.call
@@ -88,7 +90,9 @@ pub fn plan_function_body(
             }
         }
     }
-    private_references.sort_unstable_by_key(|identity| identity.to_bytes());
+    if !private_references.is_sorted_by_key(|identity| identity.to_bytes()) {
+        private_references.sort_unstable_by_key(|identity| identity.to_bytes());
+    }
     private_references.dedup();
     if private_references
         .iter()
@@ -132,13 +136,28 @@ pub fn plan_import_program(
     target: NativeTarget,
     imports: impl IntoIterator<Item = NormalizedImportLocator>,
 ) -> Result<PhysicalImportProgram, &'static str> {
-    let mut retained = Vec::new();
+    let mut retained = Vec::<NormalizedImportLocator>::new();
+    let mut by_digest = Vec::<(target::ImportLocatorIdentityDigest, usize)>::new();
     for import in imports {
         if import.target().native_target() != target {
             return Err("physical import locator belongs to another target");
         }
-        if !retained.contains(&import) {
+        let digest = import.identity_digest();
+        let start = by_digest.partition_point(|&(existing, _)| existing < digest);
+        let mut duplicate = false;
+        for &(existing, retained_index) in &by_digest[start..] {
+            if existing != digest {
+                break;
+            }
+            if retained[retained_index] == import {
+                duplicate = true;
+                break;
+            }
+        }
+        if !duplicate {
+            let retained_index = retained.len();
             retained.push(import);
+            by_digest.insert(start, (digest, retained_index));
         }
     }
     let recipe = if retained.is_empty() {

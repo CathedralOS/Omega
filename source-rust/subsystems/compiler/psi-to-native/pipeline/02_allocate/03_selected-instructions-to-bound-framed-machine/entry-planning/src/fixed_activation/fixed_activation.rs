@@ -237,7 +237,10 @@ impl FixedActivationLayout {
                         .max(u64::from(call.stack_alignment));
 
                     let shared_frame = frame.frame.shared_plan();
-                    let mut seen_callees = Vec::new();
+                    let mut seen_callees = Vec::<semantic_vocabulary::MachineId>::new();
+                    let mut callee_program: Option<
+                        machine_code::physical_stack::PhysicalStackProgram,
+                    > = None;
                     let mut switches = Vec::new();
                     let mut max_exec: u64 = 0;
                     let mut exec_align: u64 = u64::from(call.stack_alignment);
@@ -282,17 +285,19 @@ impl FixedActivationLayout {
                         seen_callees.clear();
                         for c in calls {
                             let callee = c.target;
-                            if may_suspend.contains(callee) || seen_callees.contains(&callee) {
+                            if may_suspend.contains(callee) {
                                 continue;
                             }
-                            seen_callees.push(callee);
-                            let mut callee_program = program.clone();
-                            callee_program.entry = callee;
+                            match seen_callees.binary_search(&callee) {
+                                Ok(_) => continue,
+                                Err(insert_index) => seen_callees.insert(insert_index, callee),
+                            }
+                            let callee_prog = callee_program.get_or_insert_with(|| program.clone());
+                            callee_prog.entry = callee;
                             let callee_body =
-                                derive_physical_stack_demand(&callee_program, callee, vec![])
-                                    .map_err(
-                                        |_| "split activation cannot bound non-suspending callee",
-                                    )?;
+                                derive_physical_stack_demand(callee_prog, callee, vec![]).map_err(
+                                    |_| "split activation cannot bound non-suspending callee",
+                                )?;
                             let callee_bytes = callee_body
                                 .ceiling_bytes()
                                 .ok_or("split activation callee needs a bounded stack")?
@@ -428,6 +433,7 @@ fn compute_may_suspend(
 ) -> arena::IdSet<semantic_vocabulary::MachineId> {
     use target_vocabulary::FixedActivationAction as Action;
     let mut may_suspend = arena::IdSet::<semantic_vocabulary::MachineId>::default();
+    let mut any_suspend = false;
     for func in &frame.instructions.functions {
         if func.normalized_foreign_calls.iter().any(|call| {
             call.call.binding.fixed_activation().is_some_and(|fixed| {
@@ -435,7 +441,11 @@ fn compute_may_suspend(
             })
         }) {
             may_suspend.insert(func.machine);
+            any_suspend = true;
         }
+    }
+    if !any_suspend {
+        return may_suspend;
     }
     loop {
         let mut changed = false;
