@@ -1436,11 +1436,12 @@ impl<'a> super::super::Storage<'a> {
         }
         // Walk every ancestor chain of this loan: no root lender may be
         // activation-owned storage (other than immutable program-image bytes).
-        let mut visited = std::collections::BTreeSet::new();
+        let mut visited = Vec::new();
         let mut pending = vec![loan];
         while let Some(current) = pending.pop() {
-            if !visited.insert(current.obligation) {
-                continue;
+            match visited.binary_search(&current.obligation) {
+                Ok(_) => continue,
+                Err(pos) => visited.insert(pos, current.obligation),
             }
             let mut has_parent = false;
             for &parent_id in current.immediate_parents() {

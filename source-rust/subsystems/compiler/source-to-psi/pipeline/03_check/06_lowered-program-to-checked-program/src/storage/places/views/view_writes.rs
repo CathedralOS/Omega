@@ -4,7 +4,6 @@
 
 use super::super::{Backing, Lineage, Logged, Shape, Storage, Stored};
 use super::view_payloads::PayloadBacking;
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_check_tables::{Checked, Construct, MachineTables};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 use terminal_semantics::descriptor_lifetimes::{
@@ -110,7 +109,7 @@ impl<'a> Storage<'a> {
                             operation,
                             self.type_index,
                         )
-                    .map_err(|detail| self.foreign(concerns, &detail))?
+                        .map_err(|detail| self.foreign(concerns, &detail))?
                     {
                         if regions.is_empty() {
                             continue;
@@ -228,15 +227,17 @@ impl<'a> Storage<'a> {
                 });
             }
         }
-        let targets = pending
+        let mut targets = pending
             .iter()
             .filter(|write| {
                 !write.inventory.unknown_contents.is_empty() || write.carried_view_referents
             })
             .map(|write| write.at)
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        targets.dedup();
         let possible = if targets.is_empty() {
-            BTreeMap::new()
+            Vec::new()
         } else {
             self.escaping_payload_backings(references, tables, &targets)?
         };
@@ -248,12 +249,16 @@ impl<'a> Storage<'a> {
                 if write.inventory.unknown_contents.is_empty() && !write.carried_view_referents {
                     &[]
                 } else {
-                    possible.get(&write.at).ok_or_else(|| {
-                        self.foreign(
-                            concerns,
-                            "pending payload effect has no prepared backing account",
-                        )
-                    })?
+                    possible
+                        .binary_search_by_key(&write.at, |(at, _)| *at)
+                        .ok()
+                        .map(|pos| possible[pos].1.as_slice())
+                        .ok_or_else(|| {
+                            self.foreign(
+                                concerns,
+                                "pending payload effect has no prepared backing account",
+                            )
+                        })?
                 };
             for pending in write.inventory.unknown_contents {
                 let receiving =
@@ -387,23 +392,30 @@ impl<'a> Storage<'a> {
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
         tables: &MachineTables,
-        targets: &BTreeSet<DescriptorPosition>,
-    ) -> Checked<BTreeMap<DescriptorPosition, Vec<Lineage>>> {
+        targets: &[DescriptorPosition],
+    ) -> Checked<Vec<(DescriptorPosition, Vec<Lineage>)>> {
         let concerns = Construct::Machine;
         let flow = references
             .flow_arc(self.machine)
             .map_err(|error| self.foreign(concerns, &error.in_module(self.module)))?;
-        let mut predecessors = BTreeMap::<_, Vec<_>>::new();
+        let mut predecessors: Vec<(DescriptorPosition, Vec<DescriptorPosition>)> = Vec::new();
         for (position, step) in flow.as_ref() {
             for edge in &step.successors {
-                predecessors.entry(edge.target).or_default().push(*position);
+                match predecessors.binary_search_by_key(&edge.target, |(key, _)| *key) {
+                    Ok(pos) => predecessors[pos].1.push(*position),
+                    Err(pos) => predecessors.insert(pos, (edge.target, vec![*position])),
+                }
             }
         }
-        let mut relevant = BTreeSet::new();
-        let mut pending = targets.iter().copied().collect::<Vec<_>>();
+        let mut relevant: Vec<DescriptorPosition> = Vec::new();
+        let mut pending = targets.to_vec();
         while let Some(position) = pending.pop() {
-            if relevant.insert(position) {
-                pending.extend(predecessors.get(&position).into_iter().flatten().copied());
+            if let Err(pos) = relevant.binary_search(&position) {
+                relevant.insert(pos, position);
+                if let Ok(pred_pos) = predecessors.binary_search_by_key(&position, |(key, _)| *key)
+                {
+                    pending.extend(predecessors[pred_pos].1.iter().copied());
+                }
             }
         }
         let mut incoming = Vec::new();
@@ -471,9 +483,9 @@ impl<'a> Storage<'a> {
             })
             .collect::<Vec<_>>();
         invocations.sort_by_key(|(operation, _, _)| *operation);
-        let mut exposed = BTreeMap::<Lineage, Vec<DescriptorPosition>>::new();
+        let mut exposed: Vec<(Lineage, Vec<DescriptorPosition>)> = Vec::new();
         for (at, step) in flow.as_ref() {
-            if !step.may_escape || !relevant.contains(at) {
+            if !step.may_escape || relevant.binary_search(at).is_err() {
                 continue;
             }
             let mut backings = Vec::new();
@@ -610,7 +622,10 @@ impl<'a> Storage<'a> {
                 // Exposure only adds conservative possible effects. It grants
                 // no equality between independently selected references.
                 for region in backing.possible_regions() {
-                    exposed.entry(region.clone()).or_default().push(*at);
+                    match exposed.binary_search_by(|(key, _)| key.cmp(region)) {
+                        Ok(pos) => exposed[pos].1.push(*at),
+                        Err(pos) => exposed.insert(pos, (region.clone(), vec![*at])),
+                    }
                 }
             }
         }
@@ -618,18 +633,20 @@ impl<'a> Storage<'a> {
         // region once, instead of rescanning predecessors for every call.
         // An empty list separates known storage; the unknown packet's own
         // pending effects and loans remain in descriptor replay.
-        let mut possible = targets
-            .iter()
-            .map(|at| (*at, incoming.clone()))
-            .collect::<BTreeMap<_, _>>();
+        let mut possible: Vec<(DescriptorPosition, Vec<Lineage>)> =
+            targets.iter().map(|at| (*at, incoming.clone())).collect();
         for (backing, mut pending) in exposed {
-            let mut visited = BTreeSet::new();
+            let mut visited: Vec<DescriptorPosition> = Vec::new();
             while let Some(position) = pending.pop() {
-                if !relevant.contains(&position) || !visited.insert(position) {
+                if relevant.binary_search(&position).is_err() {
                     continue;
                 }
-                if let Some(backings) = possible.get_mut(&position) {
-                    backings.push(backing.clone());
+                match visited.binary_search(&position) {
+                    Ok(_) => continue,
+                    Err(pos) => visited.insert(pos, position),
+                }
+                if let Ok(pos) = possible.binary_search_by_key(&position, |(at, _)| *at) {
+                    possible[pos].1.push(backing.clone());
                 }
                 let step = flow.get(&position).ok_or_else(|| {
                     self.foreign(
@@ -640,7 +657,7 @@ impl<'a> Storage<'a> {
                 pending.extend(step.successors.iter().map(|edge| edge.target));
             }
         }
-        for backings in possible.values_mut() {
+        for (_, backings) in &mut possible {
             backings.sort();
             backings.dedup();
         }

@@ -413,9 +413,11 @@ impl<'a> super::super::Storage<'a> {
         }
         cohorts
             .by_action
-            .get(&action)
-            .and_then(|entries| {
-                entries
+            .binary_search_by_key(&action, |(key, _)| *key)
+            .ok()
+            .and_then(|pos| {
+                cohorts.by_action[pos]
+                    .1
                     .iter()
                     .find(|entry| entry.obligation == loan.obligation)
             })
@@ -432,7 +434,7 @@ impl<'a> super::super::Storage<'a> {
     pub(super) fn cleanup_cohorts(
         &self,
         formed: &[Formed],
-        flow: &std::collections::BTreeMap<(semantic_vocabulary::EdgeId, u32), DescriptorFlowStep>,
+        flow: &[((semantic_vocabulary::EdgeId, u32), DescriptorFlowStep)],
         header_ends: &[BorrowedHeaderEnd],
     ) -> Checked<CleanupCohorts> {
         let mut rosters = Vec::new();
@@ -462,8 +464,7 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         let mut by_loan = vec![Vec::new(); formed.len()];
-        let mut by_action: std::collections::BTreeMap<(EdgeId, u32), Vec<CleanupEntry>> =
-            std::collections::BTreeMap::new();
+        let mut by_action: Vec<((EdgeId, u32), Vec<CleanupEntry>)> = Vec::new();
         for (block_idx, edge_pos, edge, at, killed) in &rosters {
             let ended = header_ends
                 .binary_search_by_key(edge, |end| end.edge)
@@ -491,17 +492,20 @@ impl<'a> super::super::Storage<'a> {
                     if !surviving.is_empty() {
                         by_loan[loan_idx].push((*block_idx, *edge_pos, *edge, ordinal, action_idx));
                     }
-                    by_action
-                        .entry((*edge, ordinal))
-                        .or_default()
-                        .push(CleanupEntry {
-                            obligation: loan.obligation,
-                            cohort: CleanupCohort {
-                                surviving: surviving.clone(),
-                                authorized: authorized.clone(),
-                            },
-                        });
-                    if let Some(step) = flow.get(&(*edge, ordinal)) {
+                    let action_key = (*edge, ordinal);
+                    let entry = CleanupEntry {
+                        obligation: loan.obligation,
+                        cohort: CleanupCohort {
+                            surviving: surviving.clone(),
+                            authorized: authorized.clone(),
+                        },
+                    };
+                    match by_action.binary_search_by_key(&action_key, |(key, _)| *key) {
+                        Ok(pos) => by_action[pos].1.push(entry),
+                        Err(pos) => by_action.insert(pos, (action_key, vec![entry])),
+                    }
+                    if let Ok(pos) = flow.binary_search_by_key(&action_key, |(key, _)| *key) {
+                        let step = &flow[pos].1;
                         // A payload formation is not a carrier transfer. Both
                         // rosters follow authority derivations, with MAY union
                         // and MUST requiring every inverse source spelling.
@@ -541,9 +545,13 @@ impl<'a> super::super::Storage<'a> {
                     "cleanup access has no retained descriptor identity",
                 )
             })?;
-        let Some(entries) = cohorts.by_action.get(&(edge, ordinal)) else {
+        let Ok(pos) = cohorts
+            .by_action
+            .binary_search_by_key(&(edge, ordinal), |(key, _)| *key)
+        else {
             return Ok(false);
         };
+        let entries = &cohorts.by_action[pos].1;
         for entry in entries {
             if entry.cohort.surviving.is_empty() || !entry.cohort.authorized.contains(&descriptor) {
                 continue;

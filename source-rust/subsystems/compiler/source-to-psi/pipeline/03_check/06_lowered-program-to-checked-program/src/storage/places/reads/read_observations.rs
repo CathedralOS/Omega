@@ -36,13 +36,11 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         leaf: &Lineage,
     ) -> Option<&[ObservedRead]> {
-        let reads = &self.observations[index(block.get())].reads;
-        if reads.is_empty() {
+        let observations = &self.observations[index(block.get())];
+        if observations.reads.is_empty() {
             return None;
         }
-        reads
-            .get(&self.observation_key(tables, leaf))
-            .map(Vec::as_slice)
+        observations.reads_for(&self.observation_key(tables, leaf))
     }
 
     pub(in crate::storage::places) fn record_reads(
@@ -120,16 +118,15 @@ impl<'a> Storage<'a> {
                     })?
                     .id;
                 let key = self.observation_key(tables, &leaf.place);
-                self.forming().observations[index(block.id.get())]
-                    .reads
-                    .entry(key)
-                    .or_default()
-                    .push(ObservedRead {
+                self.forming().observations[index(block.id.get())].push_read(
+                    key,
+                    ObservedRead {
                         payloads,
                         operation: operation.id,
                         position: before + 1,
                         value,
-                    });
+                    },
+                );
             }
         }
         Ok(())

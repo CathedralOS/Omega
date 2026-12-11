@@ -266,7 +266,7 @@ pub(super) struct PreparedSiteEffects {
     pub(super) release_ops: Vec<PreparedReleaseOp>,
     pub(super) op_effects: Vec<Option<PreparedOperationEffects>>,
     pub(super) term_effects: Vec<Option<PreparedOperationEffects>>,
-    pub(super) cleanup_effects: std::collections::BTreeMap<(EdgeId, u32), PreparedCleanupEffects>,
+    pub(super) cleanup_effects: Vec<((EdgeId, u32), PreparedCleanupEffects)>,
 }
 
 impl PreparedSiteEffects {
@@ -320,7 +320,7 @@ impl PreparedSiteEffects {
             release_ops,
             op_effects: (0..total_ops).map(|_| None).collect(),
             term_effects: (0..storage.lowered.blocks.len()).map(|_| None).collect(),
-            cleanup_effects: std::collections::BTreeMap::new(),
+            cleanup_effects: Vec::new(),
         })
     }
 
@@ -434,9 +434,12 @@ impl PreparedSiteEffects {
         action_idx: usize,
     ) -> Checked<&PreparedCleanupEffects> {
         let key = (edge, ordinal);
-        Ok(match self.cleanup_effects.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
+        let pos = match self
+            .cleanup_effects
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(pos) => pos,
+            Err(pos) => {
                 let concerns = Construct::Edge(edge);
                 let (_, actions) = storage.lowered.blocks[block_idx]
                     .terminator
@@ -460,12 +463,20 @@ impl PreparedSiteEffects {
                     } else {
                         None
                     };
-                entry.insert(PreparedCleanupEffects {
-                    cleaned: cleaned_region,
-                    accesses,
-                })
+                self.cleanup_effects.insert(
+                    pos,
+                    (
+                        key,
+                        PreparedCleanupEffects {
+                            cleaned: cleaned_region,
+                            accesses,
+                        },
+                    ),
+                );
+                pos
             }
-        })
+        };
+        Ok(&self.cleanup_effects[pos].1)
     }
 }
 

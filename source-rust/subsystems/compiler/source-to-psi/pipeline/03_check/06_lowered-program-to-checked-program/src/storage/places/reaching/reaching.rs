@@ -6,7 +6,6 @@ use semantic_vocabulary::{
     BlockId, OperationId, PlaceId, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId,
     ValueId,
 };
-use std::collections::BTreeMap;
 use terminal_check_tables::bindings::Segment;
 use terminal_check_tables::{ExactPlaceId, ProgramPoint};
 use terminal_psi::StructuralCaseDeclaration;
@@ -105,8 +104,40 @@ impl Reached {
 /// ordered by their position so a write can invalidate an earlier read.
 #[derive(Default)]
 pub(super) struct BlockObservations {
-    pub(super) at_entry: BTreeMap<Lineage, ValueId>,
-    pub(super) reads: BTreeMap<reads::read_selectors::ReadCell, Vec<ObservedRead>>,
+    pub(super) at_entry: Vec<(Lineage, ValueId)>,
+    pub(super) reads: Vec<(reads::read_selectors::ReadCell, Vec<ObservedRead>)>,
+}
+
+impl BlockObservations {
+    pub(super) fn entry_value(&self, leaf: &Lineage) -> Option<ValueId> {
+        self.at_entry
+            .binary_search_by(|(key, _)| key.cmp(leaf))
+            .ok()
+            .map(|pos| self.at_entry[pos].1)
+    }
+
+    pub(super) fn record_entry(&mut self, place: Lineage, value: ValueId) {
+        if let Err(pos) = self.at_entry.binary_search_by(|(key, _)| key.cmp(&place)) {
+            self.at_entry.insert(pos, (place, value));
+        }
+    }
+
+    pub(super) fn reads_for(
+        &self,
+        key: &reads::read_selectors::ReadCell,
+    ) -> Option<&[ObservedRead]> {
+        self.reads
+            .binary_search_by(|(cell, _)| cell.cmp(key))
+            .ok()
+            .map(|pos| self.reads[pos].1.as_slice())
+    }
+
+    pub(super) fn push_read(&mut self, key: reads::read_selectors::ReadCell, read: ObservedRead) {
+        match self.reads.binary_search_by(|(cell, _)| cell.cmp(&key)) {
+            Ok(pos) => self.reads[pos].1.push(read),
+            Err(pos) => self.reads.insert(pos, (key, vec![read])),
+        }
+    }
 }
 
 pub(super) struct ObservedRead {
@@ -277,7 +308,7 @@ pub(super) struct ReachingKey {
 }
 
 pub(crate) struct Reaching {
-    pub(super) keys: BTreeMap<ReachingKey, usize>,
+    pub(super) keys: Vec<(ReachingKey, usize)>,
     pub(super) equations: Vec<ReachingEquation>,
     pub(super) fallbacks: Vec<EntryFallback>,
     pub(super) boundary: BoundaryDepth,
