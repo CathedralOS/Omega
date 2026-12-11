@@ -726,15 +726,19 @@ machine lower_contract_plain_leaf(
             true -> ir.val_elem_types[v] as u64,
             _ -> 0
         };
-        let is_bf_arr: bool = bf_di > 0 && bf_di <= ir.inst_count && bf_di < |fir|::MAX_INSTS && ir.insts[bf_di].op == |fir|::OP_BORROW_FIELD
-            && bf_tid > 31 && bf_tid < |arena|::MAX_TYPES && prog.types[bf_tid].kind == |arena|::TYK_ARRAY;
+        let is_bf_arr: bool = bf_di > 0 && bf_di <= ir.inst_count && bf_di < |fir|::MAX_INSTS && (ir.insts[bf_di].op == |fir|::OP_BORROW_FIELD
+            || (ir.insts[bf_di].op == |fir|::OP_REBORROW && ir.insts[bf_di].arg1 != |fir|::FIELD_WHOLE && ir.inst_count < |fir|::MAX_INSTS && |fir|::observed_place_unchanged(
+            ir,
+            bf_di + 1,
+            ir.inst_count + 1
+        ))) && bf_tid > 31 && bf_tid < |arena|::MAX_TYPES && prog.types[bf_tid].kind == |arena|::TYK_ARRAY;
         let pid: u64 = match is_bf_arr {
             true -> 0,
             _ -> find_val_place(ir, v, 0)
         };
         transition {
             is_bf_arr && bf_di < |fir|::MAX_INSTS && bf_tid < |arena|::MAX_TYPES ->
-                try_bf_array_index(src, prog, ts, i, ir.insts[bf_di].arg0, ir.insts[bf_di].imm & 16777215, bf_tid, exp_ty, pos, base, owner, actuals, ir),
+                try_bf_array_index(src, prog, ts, i, ir.insts[bf_di].arg0, ir.insts[bf_di].imm & 4294967295, bf_tid, exp_ty, pos, base, owner, actuals, ir),
             pid > 0 && pid < |fir|::MAX_PLACES -> try_place_index(src, prog, ts, i, pid, exp_ty, pos, base, owner, actuals, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -766,10 +770,10 @@ machine lower_contract_plain_leaf(
                 true -> array.byte_size / array.array_len,
                 _ -> 0
             };
-            let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
+            let raw: |lcor|::ExprResult = contract_array_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
             let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
-            transition base_pid > 0 && base_pid < |fir|::MAX_PLACES && elem != |fir|::TY_NONE && stride > 0 && stride <= 65535 && array.array_len <= 16777215
-                    && idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
+            transition base_pid > 0 && base_pid < |fir|::MAX_PLACES && off <= 16777215 && elem != |fir|::TY_NONE && stride > 0 && stride <= 65535
+                    && array.array_len <= 16777215 && idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, idx.next_tok) == |lex|::TOK_RBRACKET {
                 true -> |llfp|::emit_array_field_read(idx.next_tok + 1, pos, base_pid, idx.val_id, off, stride, array.array_len, elem, exp_ty, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
@@ -810,7 +814,7 @@ machine lower_contract_plain_leaf(
             transition {
                 ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST -> find_val_place(ir, ins.arg0, d + 1),
                 ins.op == |fir|::OP_MAKE_SLICE || ins.op == |fir|::OP_MAKE_SUBSLICE -> ins.arg1,
-                ins.op == |fir|::OP_READ || ins.op == |fir|::OP_DEREF_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_REBORROW ->
+                ins.op == |fir|::OP_READ || ins.op == |fir|::OP_DEREF_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE) || ins.op == |fir|::OP_BORROW || (ins.op == |fir|::OP_REBORROW && ins.arg1 == |fir|::FIELD_WHOLE) ->
                     ins.arg0,
                 _ -> 0
             }
@@ -840,7 +844,7 @@ machine lower_contract_plain_leaf(
             true -> |fir|::OP_SLICE_READ,
             _ -> |fir|::OP_INDEX_READ
         };
-        let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
+        let raw: |lcor|::ExprResult = contract_array_index(src, prog, ts, i + 2, base, owner, actuals, pos, ir);
         let idx: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
         let ok: bool = (is_sl || is_arr) && p.elem_type != |fir|::TY_NONE && idx.val_id > 0 && idx.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(
             ts,
@@ -852,6 +856,76 @@ machine lower_contract_plain_leaf(
         };
         transition vid > 0 && vid < |fir|::MAX_VALS {
             true -> ret_res(prog, idx.next_tok + 1, vid, exp_ty, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+    machine contract_array_index(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        cur: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let name: u64 = |lcor|::ctok_abs_start(ts, cur, base);
+        let len: u64 = |lcor|::ctok_len(ts, cur);
+        let key: u64 = match owner > 0 && actuals > 0 {
+            true -> |lcor|::lookup_callee_param_arg(src, prog, ir, owner, actuals, name, len),
+            _ -> 0
+        };
+        let did: u64 = match owner > 0 {
+            true -> owner,
+            _ -> ir.decl_id
+        };
+        let file: u64 = match did > 0 && did < |arena|::MAX_DECLS {
+            true -> prog.decls[did].file_id,
+            _ -> prog.mods.active_fid
+        };
+        let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let lhs: |lcor|::ExprResult = match {
+            cur < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT && key == 0 && (owner > 0 || |lcor|::lookup_place(src, ir, name, len) == 0) ->
+                try_const(src, prog, cur, name, len, |fir|::TY_NONE, file, did, @empty, ir),
+            _ -> |llfp|::lower_contract_index(src, prog, ts, cur, base, owner, actuals, pos, ir)
+        };
+        let op: u16 = |lcor|::ctok_kind(ts, lhs.next_tok);
+        transition lhs.val_id > 0 && lhs.next_tok < 4093 && (op == |lex|::TOK_PLUS || op == |lex|::TOK_MINUS) && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_INT
+                && lhs.type_id == |fir|::TY_U64 {
+            true -> index_offset(ts, src, lhs, base, op, pos, ir),
+            _ -> lhs
+        }
+    }
+    machine index_offset(
+        ts: @|lex|::SmallTokenStream,
+        src: @[u8],
+        lhs: |lcor|::ExprResult,
+        base: u64,
+        op: u16,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires lhs.next_tok < 4093
+        terminates?
+    {
+        let rhs: |lcor|::ExprResult = |llfp|::lower_leaf_slice(src, @ts.tokens[..], ts.count, lhs.next_tok + 1, base, |fir|::TY_U64, ir);
+        let opcode: u8 = match op == |lex|::TOK_PLUS {
+            true -> |fir|::OP_ADD_TRAP,
+            _ -> |fir|::OP_SUB_TRAP
+        };
+        let value: u64 = match rhs.val_id > 0 && rhs.type_id == |fir|::TY_U64 {
+            true -> |lcor|::emit_val_inst_local(opcode, |fir|::TY_U64, lhs.val_id, rhs.val_id, 0, pos, ir),
+            _ -> 0
+        };
+        transition value > 0 {
+            true -> |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |fir|::TY_U64,
+                    next_tok: rhs.next_tok
+                },
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
@@ -1003,9 +1077,10 @@ machine lower_contract_plain_leaf(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let more: bool = cur_i < 4093 && |fir|::is_data_type(cur_ty) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
+        let carrier: u16 = |fir|::strip_domains(prog, cur_ty);
+        let more: bool = cur_i < 4093 && |fir|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 1) == |lex|::TOK_IDENT;
         transition more {
-            true -> step_chain(src, prog, ts, cur_i, pid, |fir|::data_decl_id(cur_ty), leaf_acc, off_acc, is_br, exp_ty, pos, base, owner, actuals, ir),
+            true -> step_chain(src, prog, ts, cur_i, pid, |fir|::data_decl_id(carrier), leaf_acc, off_acc, is_br, exp_ty, pos, base, owner, actuals, ir),
             _ -> emit_chain(prog, cur_i, pid, cur_ty, leaf_acc, off_acc, is_br, exp_ty, pos, ir)
         }
         machine step_chain(
@@ -1205,15 +1280,92 @@ machine lower_contract_plain_leaf(
                         true -> array.byte_size / array.array_len,
                         false -> 0
                     };
-                    let raw: |lcor|::ExprResult = |llfp|::lower_contract_index(src, prog, ts, cur, base, owner, actuals, pos, ir);
+                    let raw: |lcor|::ExprResult = contract_array_index(src, prog, ts, cur, base, owner, actuals, pos, ir);
                     let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(raw, pos, ir);
                     match array.kind == |arena|::TYK_ARRAY && elem != |fir|::TY_NONE && stride > 0 && stride <= 65535 && array.array_len <= 16777215
                             && index.val_id > 0 && index.next_tok < |lex|::TOK_LAST && |lcor|::ctok_kind(ts, index.next_tok) == |lex|::TOK_RBRACKET {
-                        true -> |llfp|::emit_array_field_read(index.next_tok + 1, pos, pid, index.val_id, offset, stride, array.array_len, elem, expected, ir),
+                        true ->
+                            project_indexed_field(
+                                src,
+                                prog,
+                                ts,
+                                index.next_tok + 1,
+                                pid,
+                                index.val_id,
+                                offset,
+                                stride,
+                                stride,
+                                array.array_len,
+                                elem,
+                                expected,
+                                pos,
+                                base,
+                                ir
+                            ),
                         false -> |lcor|::err_expr_d(ir, 112, pos)
                     }
                 },
                 false -> |lcor|::err_expr_d(ir, 112, pos)
+            }
+        }
+        // Keep the same index and element stride while selecting a field inside
+        // that element. The checked read retains the original array bound.
+        machine project_indexed_field(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::SmallTokenStream,
+            cur: u64,
+            pid: u64,
+            index: u64,
+            offset: u64,
+            stride: u64,
+            remaining: u64,
+            count: u64,
+            ty: u16,
+            expected: u16,
+            pos: u64,
+            base: u64,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
+            requires stride <= 65535, count <= 16777215
+            terminates?
+        {
+            let carrier: u16 = |fir|::strip_domains(prog, ty);
+            let did: u64 = |fir|::data_decl_id(carrier);
+            let has_field: bool = cur < 4093 && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_DOT;
+            transition {
+                !has_field && offset <= 16777215 -> |llfp|::emit_array_field_read(cur, pos, pid, index, offset, stride, count, ty, expected, ir),
+                has_field && cur < 4093 && did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 -> {
+                    let fi: |lcor|::FieldInfo = |llfp|::find_data_field(
+                        src,
+                        prog,
+                        did,
+                        |lcor|::ctok_abs_start(ts, cur + 1, base),
+                        |lcor|::ctok_len(ts, cur + 1)
+                    );
+                    transition {
+                        fi.found && |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_IDENT && offset <= 16777215 && fi.byte_off <= 16777215 - offset && fi.byte_off < remaining ->
+                            project_indexed_field(
+                                src,
+                                prog,
+                                ts,
+                                cur + 2,
+                                pid,
+                                index,
+                                offset + fi.byte_off,
+                                stride,
+                                remaining - fi.byte_off,
+                                count,
+                                fi.type_id,
+                                expected,
+                                pos,
+                                base,
+                                ir
+                            ),
+                        _ -> |lcor|::err_expr_d(ir, 112, pos)
+                    }
+                },
+                _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
         machine emit_chain(
@@ -2081,10 +2233,11 @@ machine lower_contract_plain_leaf(
             terminates?
         {
             let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, fs, fl);
-            let has_more: bool = fi.found && cur_i + 2 < 4093 && |fir|::is_data_type(fi.type_id) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
+            let carrier: u16 = |fir|::strip_domains(prog, fi.type_id);
+            let has_more: bool = fi.found && cur_i + 2 < 4093 && |fir|::is_data_type(carrier) && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT
                 && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT;
             let sub_did: u64 = match has_more {
-                true -> |fir|::data_decl_id(fi.type_id),
+                true -> |fir|::data_decl_id(carrier),
                 _ -> 0
             };
             let sub_is_rec: bool = has_more && sub_did > 0 && sub_did < |arena|::MAX_DECLS && (prog.decls[sub_did].flags & |arena|::FLAG_IS_SUM) == 0;
@@ -2103,7 +2256,7 @@ machine lower_contract_plain_leaf(
             transition {
                 is_sl_len -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, true, exp_ty, pos, base, ir),
                 is_sl_idx -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, false, exp_ty, pos, base, ir),
-                sub_is_rec -> walk_rc(src, prog, ts, cur_i + 2, cur_pid, fi.type_id, nl, noff, exp_ty, pos, base, ir),
+                sub_is_rec -> walk_rc(src, prog, ts, cur_i + 2, cur_pid, carrier, nl, noff, exp_ty, pos, base, ir),
                 fi.found -> emit_rec_f(src, prog, ts, cur_i, cur_pid, fi.type_id, nl, noff, has_more, exp_ty, pos, base, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }

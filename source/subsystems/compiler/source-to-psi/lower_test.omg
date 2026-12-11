@@ -1864,3 +1864,58 @@ machine lower_qualified_domain_membership(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(!lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && !ir.ok);
 }
+
+machine lower_contract_wrapping_arithmetic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 152] = "use {omega}/language/core/numeric/numeric_policy.omg; machine wrapped(x: i8 in |numeric_policy|::Wrapping) requires x == 10i8 ensures x + 1i8 == 11i8 {}";
+    let invalid: [u8; 152] = "use {omega}/language/core/numeric/numeric_policy.omg; machine wrapped(x: i8 in |numeric_policy|::Wrapping) requires x == 10i8 ensures x + 1i8 == 12i8 {}";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(has_wrapping_add(ir, 1));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+    machine has_wrapping_add(
+        ir: @|fir|::FlatIR,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= |fir|::MAX_INSTS || i > ir.inst_count -> false,
+            i < |fir|::MAX_INSTS && ir.insts[i].op == |fir|::OP_ADD_TRAP && ir.insts[i].imm == |fir|::ARITH_WRAP -> true,
+            _ -> has_wrapping_add(ir, i + 1)
+        }
+    }
+}
+
+machine lower_contract_indexed_record_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 214] = "const Count: u64 = 2; data Cell [copy] { first: u64; value: u64; } data Row [copy] { cells: [Cell; 2]; } machine check(row: Row) requires row.cells[Count - 1].value == 60 ensures row.cells[Count - 1].value == 60 {}";
+    let invalid: [u8; 214] = "const Count: u64 = 2; data Cell [copy] { first: u64; value: u64; } data Row [copy] { cells: [Cell; 2]; } machine check(row: Row) requires row.cells[Count - 1].value == 60 ensures row.cells[Count - 2].value == 60 {}";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
