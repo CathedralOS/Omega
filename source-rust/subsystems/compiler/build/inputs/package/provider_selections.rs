@@ -15,19 +15,53 @@ use source_admission::RetainedDeclaration;
 use source_admission::SourceOrigin;
 use source_admission::SourceResolutionStratum;
 use source_symbol_table::source_inputs::SourceMap;
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AdmittedSourceKey {
-    bundle_package: PackageKeyIdentity,
-    origin: SourceOrigin,
-    package_identity: Option<PackageKeyIdentity>,
-    resolution_stratum: u8,
-    path: PathBuf,
-    package_root: PathBuf,
     source_ptr: usize,
     source_len: usize,
+    bundle_package: PackageKeyIdentity,
+    origin: u8,
+    resolution_stratum: u8,
+    package_identity: Option<PackageKeyIdentity>,
+    path: PathBuf,
+    package_root: PathBuf,
+}
+
+impl AdmittedSourceKey {
+    #[allow(clippy::too_many_arguments)]
+    fn cmp_borrowed(
+        &self,
+        source_ptr: usize,
+        source_len: usize,
+        bundle_package: PackageKeyIdentity,
+        origin: u8,
+        resolution_stratum: u8,
+        package_identity: Option<PackageKeyIdentity>,
+        path: &Path,
+        package_root: &Path,
+    ) -> Ordering {
+        self.source_ptr
+            .cmp(&source_ptr)
+            .then_with(|| self.source_len.cmp(&source_len))
+            .then_with(|| self.bundle_package.cmp(&bundle_package))
+            .then_with(|| self.origin.cmp(&origin))
+            .then_with(|| self.resolution_stratum.cmp(&resolution_stratum))
+            .then_with(|| self.package_identity.cmp(&package_identity))
+            .then_with(|| self.path.as_path().cmp(path))
+            .then_with(|| self.package_root.as_path().cmp(package_root))
+    }
+}
+
+const fn source_origin_tag(origin: SourceOrigin) -> u8 {
+    match origin {
+        SourceOrigin::User => 0,
+        SourceOrigin::Toolchain => 1,
+        SourceOrigin::ToolchainContract => 2,
+        SourceOrigin::ToolchainLibrary => 3,
+    }
 }
 
 const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
@@ -40,7 +74,10 @@ const fn resolution_stratum_tag(stratum: SourceResolutionStratum) -> u8 {
 
 #[derive(Default)]
 pub(super) struct VerifiedSourceTable {
-    verified: HashMap<AdmittedSourceKey, (PathBuf, PathBuf, SourceResolutionStratum)>,
+    verified: Vec<(
+        AdmittedSourceKey,
+        (PathBuf, PathBuf, SourceResolutionStratum),
+    )>,
 }
 
 impl PackageCompilationInputs {
@@ -62,20 +99,28 @@ impl PackageCompilationInputs {
             }
             let selected = selected_index.get_or_insert_with(|| {
                 loaded_sources.map(|sources| {
-                    let mut packages = HashSet::new();
-                    let mut selected_paths = HashSet::new();
+                    let mut packages = Vec::new();
+                    let mut selected_paths = Vec::new();
                     for file in sources.selected_files() {
                         if let Some(identity) = file.package_identity {
-                            packages.insert(identity);
+                            packages.push(identity);
                         }
-                        selected_paths.insert(file.path.as_path());
+                        selected_paths.push(file.path.as_path());
                     }
+                    if !packages.is_sorted() {
+                        packages.sort_unstable();
+                    }
+                    packages.dedup();
+                    if !selected_paths.is_sorted() {
+                        selected_paths.sort_unstable();
+                    }
+                    selected_paths.dedup();
                     (packages, selected_paths)
                 })
             });
             let package_sliced = selected
                 .as_ref()
-                .is_some_and(|(packages, _)| packages.contains(&bundle.package()));
+                .is_some_and(|(packages, _)| packages.binary_search(&bundle.package()).is_ok());
             for declaration in bundle.native_declarations() {
                 let source = self.admit_retained_product_source_indexed(
                     bundle,
@@ -86,7 +131,7 @@ impl PackageCompilationInputs {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
                         || selected.as_ref().is_none_or(|(_, selected_paths)| {
-                            selected_paths.contains(source.path.as_path())
+                            selected_paths.binary_search(&source.path.as_path()).is_ok()
                         });
                     if reached {
                         paths.push(source.path);
@@ -95,7 +140,9 @@ impl PackageCompilationInputs {
                             needed
                                 .extend(application.declaration_spans().map(|span| span.source_id));
                             if needed.len() > 1 {
-                                needed.sort_unstable_by_key(|id| id.0);
+                                if !needed.is_sorted_by_key(|id| id.0) {
+                                    needed.sort_unstable_by_key(|id| id.0);
+                                }
                                 needed.dedup();
                             }
                             for &source_id in &needed {
@@ -126,7 +173,9 @@ impl PackageCompilationInputs {
                     )]
                 })?
             {
-                let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
+                let selected_paths = selected
+                    .as_ref()
+                    .map(|(_, selected_paths)| selected_paths.as_slice());
                 defaults.reached_source_seeds_into(
                     self,
                     package_sliced,
@@ -138,7 +187,9 @@ impl PackageCompilationInputs {
             }
         }
         if paths.len() > 1 {
-            paths.sort();
+            if !paths.is_sorted() {
+                paths.sort();
+            }
             paths.dedup();
         }
         Ok(paths)
@@ -267,7 +318,9 @@ impl PackageCompilationInputs {
             return Ok(application.clone());
         }
         if needed.len() > 1 {
-            needed.sort_unstable_by_key(|id| id.0);
+            if !needed.is_sorted_by_key(|id| id.0) {
+                needed.sort_unstable_by_key(|id| id.0);
+            }
             needed.dedup();
         }
         let mut admitted = application.clone();
@@ -295,36 +348,59 @@ impl PackageCompilationInputs {
         original: &source_admission::SourceFile,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
+        let bundle_package = bundle.package();
+        let origin = source_origin_tag(original.origin);
+        let resolution_stratum = resolution_stratum_tag(original.resolution_stratum);
+        let source_ptr = original.source.as_ptr() as usize;
+        let source_len = original.source.len();
+        let insert_index = match verified_sources.verified.binary_search_by(|(existing, _)| {
+            existing.cmp_borrowed(
+                source_ptr,
+                source_len,
+                bundle_package,
+                origin,
+                resolution_stratum,
+                original.package_identity,
+                original.path.as_path(),
+                original.package_root.as_path(),
+            )
+        }) {
+            Ok(existing_index) => {
+                let (path, package_root, admitted_stratum) =
+                    &verified_sources.verified[existing_index].1;
+                return Ok(source_admission::SourceFile {
+                    source_id: original.source_id,
+                    path: path.clone(),
+                    package_root: package_root.clone(),
+                    package_identity: original.package_identity,
+                    dependency_scope: original.dependency_scope,
+                    origin: original.origin,
+                    resolution_stratum: *admitted_stratum,
+                    source: std::sync::Arc::clone(&original.source),
+                });
+            }
+            Err(insert_index) => insert_index,
+        };
+        let admitted = self.admit_retained_product_source(bundle, original)?;
         let key = AdmittedSourceKey {
-            bundle_package: bundle.package(),
-            origin: original.origin,
+            source_ptr,
+            source_len,
+            bundle_package,
+            origin,
+            resolution_stratum,
             package_identity: original.package_identity,
-            resolution_stratum: resolution_stratum_tag(original.resolution_stratum),
             path: original.path.clone(),
             package_root: original.package_root.clone(),
-            source_ptr: original.source.as_ptr() as usize,
-            source_len: original.source.len(),
         };
-        if let Some((path, package_root, resolution_stratum)) = verified_sources.verified.get(&key)
-        {
-            return Ok(source_admission::SourceFile {
-                source_id: original.source_id,
-                path: path.clone(),
-                package_root: package_root.clone(),
-                package_identity: original.package_identity,
-                dependency_scope: original.dependency_scope,
-                origin: original.origin,
-                resolution_stratum: *resolution_stratum,
-                source: std::sync::Arc::clone(&original.source),
-            });
-        }
-        let admitted = self.admit_retained_product_source(bundle, original)?;
         verified_sources.verified.insert(
-            key,
+            insert_index,
             (
-                admitted.path.clone(),
-                admitted.package_root.clone(),
-                admitted.resolution_stratum,
+                key,
+                (
+                    admitted.path.clone(),
+                    admitted.package_root.clone(),
+                    admitted.resolution_stratum,
+                ),
             ),
         );
         Ok(admitted)

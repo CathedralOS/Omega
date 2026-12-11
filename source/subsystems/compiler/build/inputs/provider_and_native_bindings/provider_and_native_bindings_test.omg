@@ -107,6 +107,37 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
     let second: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], first.new_cache_len);
     require_true(second.status == 1u8 && second.admitted_path_id == 42u32 && second.admitted_stratum == 2u8);
 
+    // Out-of-order smaller key inserts at front (slot 0) and larger key appends at tail (slot 2).
+    let key_small: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 1u32,
+        origin: 0u8,
+        package_identity: 1u32,
+        stratum: 0u8,
+        path_id: 11u32,
+        root_id: 10u32,
+        content_digest: 500u64
+    };
+    let key_large: |ps|::SourceAdmitKey = |ps|::SourceAdmitKey {
+        bundle_package: 2u32,
+        origin: 0u8,
+        package_identity: 2u32,
+        stratum: 0u8,
+        path_id: 77u32,
+        root_id: 10u32,
+        content_digest: 20000u64
+    };
+    let ins_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], first.new_cache_len);
+    require_true(ins_small.status == 0u8 && ins_small.admitted_stratum == 0u8 && ins_small.new_cache_len == 2u64);
+    let ins_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], ins_small.new_cache_len);
+    require_true(ins_large.status == 0u8 && ins_large.new_cache_len == 3u64);
+    require_true(cache[0u64].admitted_path_id == 11u32 && cache[1u64].admitted_path_id == 42u32 && cache[2u64].admitted_path_id == 77u32);
+    let hit_small: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_small, 500u64, @mutable cache[..], ins_large.new_cache_len);
+    let hit_mid: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key1, 9999u64, @mutable cache[..], ins_large.new_cache_len);
+    let hit_large: |ps|::AdmitResult = |ps|::admit_retained_source_indexed(key_large, 20000u64, @mutable cache[..], ins_large.new_cache_len);
+    require_true(hit_small.status == 1u8 && hit_small.admitted_path_id == 11u32);
+    require_true(hit_mid.status == 1u8 && hit_mid.admitted_path_id == 42u32);
+    require_true(hit_large.status == 1u8 && hit_large.admitted_path_id == 77u32);
+
     // Reached source seeds with package slicing:
     // entry 0: subject 10 (selected), provider 20 -> both reached
     // entry 1: subject 30 (not selected, no dep alias), provider 40 -> skipped

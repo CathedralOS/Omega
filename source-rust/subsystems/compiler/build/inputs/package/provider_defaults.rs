@@ -12,7 +12,6 @@ use retained_product_selections::{
 use source_admission::RetainedDeclaration;
 use source_admission::SourceFile;
 use source_admission::SourceResolutionStratum;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub(super) struct CompletedProviderDefaults<'a> {
@@ -40,7 +39,7 @@ impl<'a> CompletedProviderDefaults<'a> {
         &self,
         inputs: &PackageCompilationInputs,
         package_sliced: bool,
-        selected_paths: Option<&HashSet<&Path>>,
+        selected_paths: Option<&[&Path]>,
         verified_sources: &mut VerifiedSourceTable,
         needed_sources: &mut Vec<source_text::SourceId>,
         paths: &mut Vec<PathBuf>,
@@ -76,7 +75,9 @@ impl<'a> CompletedProviderDefaults<'a> {
                 needed_sources.clear();
                 needed_sources.extend(application.declaration_spans().map(|span| span.source_id));
                 if needed_sources.len() > 1 {
-                    needed_sources.sort_unstable_by_key(|id| id.0);
+                    if !needed_sources.is_sorted_by_key(|id| id.0) {
+                        needed_sources.sort_unstable_by_key(|id| id.0);
+                    }
                     needed_sources.dedup();
                 }
                 for &source_id in needed_sources.iter() {
@@ -103,7 +104,7 @@ impl<'a> CompletedProviderDefaults<'a> {
                 || selected_paths.is_none_or(|selected| {
                     subject_paths
                         .iter()
-                        .any(|path| selected.contains(path.as_path()))
+                        .any(|path| selected.binary_search(&path.as_path()).is_ok())
                 });
             if reached {
                 paths.append(&mut selection_paths);
