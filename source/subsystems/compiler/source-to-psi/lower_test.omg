@@ -2030,3 +2030,45 @@ machine lower_gated_const_parameter_scope(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
+
+machine lower_projected_borrow_result_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 304] = "data Pair [copy] { left: u64; right: u64; } machine keep<'a>(value: @'a Pair) -> @'a Pair requires value.left == 7 && value.right == 9 ensures result.left == 7 { value } machine forward<'a>(value: @'a Pair) -> @'a Pair requires value.left == 7 && value.right == 9 ensures result.left == 7 { keep(value) }";
+    let invalid: [u8; 305] = "data Pair [copy] { left: u64; right: u64; } machine keep<'a>(value: @'a Pair) -> @'a Pair requires value.left == 7 && value.right == 9 ensures result.left == 7 { value } machine forward<'a>(value: @'a Pair) -> @'a Pair requires value.left == 7 && value.right == 9 ensures result.right == 7 { keep(value) }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}
+
+machine lower_dereferenced_borrow_result_contract(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable cs: |cst|::CheckState;
+    let valid: [u8; 200] = "machine keep<'a>(value: @'a u64) -> @'a u64 requires $value == 7 ensures $result == 7 { value } machine forward<'a>(value: @'a u64) -> @'a u64 requires $value == 7 ensures $result == 7 { keep(value) }";
+    let invalid: [u8; 200] = "machine keep<'a>(value: @'a u64) -> @'a u64 requires $value == 7 ensures $result == 7 { value } machine forward<'a>(value: @'a u64) -> @'a u64 requires $value == 7 ensures $result == 8 { keep(value) }";
+    require_true(|index|::scan_file(@valid[..], ts, prog));
+    let valid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@valid[..], prog, mono, valid_did, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable cs));
+    require_true(|index|::scan_file(@invalid[..], ts, prog));
+    let invalid_did: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
+}

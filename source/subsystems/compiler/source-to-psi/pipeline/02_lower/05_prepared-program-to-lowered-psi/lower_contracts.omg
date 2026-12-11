@@ -1295,8 +1295,7 @@ machine lower_contract_cmp(
         };
         let scope_file: u64 = match {
             qualified_owner > 0 && qualified_owner < |arena|::MAX_DECLS -> prog.decls[qualified_owner].file_id,
-            subst_did > 0 && subst_did < |arena|::MAX_DECLS -> prog.decls[subst_did].file_id,
-            _ -> prog.mods.active_fid
+            _ -> |lidx|::contract_file(prog, subst_did, ir.decl_id)
         };
         let bit: u8 = |fir|::lookup_domain_bit_in_file(src, prog, carrier, name_start, name_len, scope_file);
         let carrier_decl: u64 = |fir|::data_decl_id(carrier);
@@ -1685,14 +1684,7 @@ machine lower_contract_cmp(
         requires i < 4086
         terminates?
     {
-        let scope: u64 = match subst_did > 0 {
-            true -> subst_did,
-            _ -> ir.decl_id
-        };
-        let fid: u64 = match scope > 0 && scope < |arena|::MAX_DECLS {
-            true -> prog.decls[scope].file_id,
-            _ -> prog.mods.active_fid
-        };
+        let fid: u64 = |lidx|::contract_file(prog, subst_did, ir.decl_id);
         let did: u64 = |lcor|::lookup_qualified_decl(
             src,
             prog,
@@ -1760,7 +1752,7 @@ machine lower_contract_cmp(
         let pid: u64 = match {
             res_vid > 0 && |lcor|::span_eq(src, pos, len, @kw_result[..]) -> case_value_place(prog, did, res_vid, pos, ir),
             is_data && |lcor|::span_eq(src, pos, len, @kw_self[..]) -> subst_ca,
-            subst_did > 0 && !is_data -> {
+            subst_did > 0 && subst_ca > 0 && !is_data -> {
                 let actual: u64 = |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len);
                 case_value_place(prog, did, actual, pos, ir)
             },
