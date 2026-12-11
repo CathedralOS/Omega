@@ -387,22 +387,57 @@ fn prepare_open_relative(
     {
         return Err(invalid());
     }
-    let mut by_path: Vec<(&[Path], TerminalScalarValue)> = buffer_req
-        .values()
-        .iter()
-        .map(|entry| (entry.path(), entry.value()))
-        .collect();
-    by_path.sort_unstable_by(|left, right| left.0.cmp(right.0));
     let mut child_utf16 = Vec::with_capacity(unit_count);
     let buffer_loan = buffer_req.loan();
-    for index in 0..unit_count {
-        let target = buffer_loan
-            .scalar_path(&[Path::FixedIndex(index as u64)])
-            .ok_or_else(invalid)?;
-        let slot = by_path
-            .binary_search_by(|(path, _)| (*path).cmp(target.as_slice()))
-            .map_err(|_| invalid())?;
-        child_utf16.push(scalar_u16(&by_path[slot].1)?);
+    let buffer_values = buffer_req.values();
+    if buffer_values.is_sorted_by(|left, right| left.path() <= right.path()) {
+        let mut remaining_values = buffer_values;
+        for index in 0..unit_count {
+            let target = buffer_loan
+                .scalar_path(&[Path::FixedIndex(index as u64)])
+                .ok_or_else(invalid)?;
+            let matched = if let Some((first, tail)) = remaining_values.split_first() {
+                match first.path().cmp(target.as_slice()) {
+                    std::cmp::Ordering::Equal => {
+                        remaining_values = tail;
+                        Some(first)
+                    }
+                    std::cmp::Ordering::Greater => None,
+                    std::cmp::Ordering::Less => {
+                        let skip_count = remaining_values
+                            .partition_point(|entry| entry.path() < target.as_slice());
+                        remaining_values = &remaining_values[skip_count..];
+                        if let Some((entry, after)) = remaining_values.split_first()
+                            && entry.path() == target.as_slice()
+                        {
+                            remaining_values = after;
+                            Some(entry)
+                        } else {
+                            None
+                        }
+                    }
+                }
+            } else {
+                None
+            };
+            let entry = matched.ok_or_else(invalid)?;
+            child_utf16.push(scalar_u16(&entry.value())?);
+        }
+    } else {
+        let mut by_path: Vec<(&[Path], TerminalScalarValue)> = buffer_values
+            .iter()
+            .map(|entry| (entry.path(), entry.value()))
+            .collect();
+        by_path.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        for index in 0..unit_count {
+            let target = buffer_loan
+                .scalar_path(&[Path::FixedIndex(index as u64)])
+                .ok_or_else(invalid)?;
+            let slot = by_path
+                .binary_search_by(|(path, _)| (*path).cmp(target.as_slice()))
+                .map_err(|_| invalid())?;
+            child_utf16.push(scalar_u16(&by_path[slot].1)?);
+        }
     }
 
     let (iosb_req_idx, iosb_req) = find_unique_request(requests, |request| {

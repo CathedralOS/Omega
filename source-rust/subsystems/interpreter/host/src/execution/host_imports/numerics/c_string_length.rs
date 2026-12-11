@@ -217,7 +217,7 @@ impl CStringLengthImport {
 /// reaching the end of the array first means the string has no terminator.
 fn terminated_length<'cell>(
     start: &[CanonicalStructuralPathSegment],
-    cells: impl Iterator<Item = &'cell terminal_interpreter::TerminalOriginalScalarValue>,
+    cells: impl Iterator<Item = &'cell terminal_interpreter::TerminalOriginalScalarValue> + Clone,
 ) -> Result<u128, TerminalEffectRejection> {
     let Some((CanonicalStructuralPathSegment::FixedIndex(first), array)) = start.split_last()
     else {
@@ -225,6 +225,60 @@ fn terminated_length<'cell>(
             "strlen byte loan is not an element of a byte array",
         ));
     };
+    // Zero-allocation fast path: scan directly when matching array indices arrive
+    // strictly ascending and contiguous starting at `first`.
+    let mut previous_index: Option<u64> = None;
+    let mut contiguous_offset: u64 = 0;
+    let mut nul_offset: Option<u64> = None;
+    let mut strictly_ordered_and_contiguous = true;
+    for cell in cells.clone() {
+        let Some((CanonicalStructuralPathSegment::FixedIndex(index), prefix)) =
+            cell.path().split_last()
+        else {
+            continue;
+        };
+        if prefix != array || index < first {
+            continue;
+        }
+        if previous_index.is_some_and(|previous| *index <= previous) {
+            strictly_ordered_and_contiguous = false;
+            break;
+        }
+        previous_index = Some(*index);
+        if nul_offset.is_some() {
+            continue;
+        }
+        if first.checked_add(contiguous_offset) != Some(*index) {
+            strictly_ordered_and_contiguous = false;
+            break;
+        }
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(byte),
+        } = cell.value()
+        else {
+            return Err(TerminalEffectRejection::new(
+                "strlen text crosses a byte the interpreter cannot read",
+            ));
+        };
+        if scalar_type.bits() != Some(8) || scalar_type.sign() != IntegerSign::Unsigned {
+            return Err(TerminalEffectRejection::new(
+                "strlen text crosses a byte the interpreter cannot read",
+            ));
+        }
+        if byte == 0 {
+            nul_offset = Some(contiguous_offset);
+        } else {
+            contiguous_offset += 1;
+        }
+    }
+    if strictly_ordered_and_contiguous {
+        return nul_offset.map(u128::from).ok_or_else(|| {
+            TerminalEffectRejection::new(
+                "native text input has no NUL terminator inside its allocation",
+            )
+        });
+    }
     let mut bytes: Vec<(u64, &terminal_interpreter::TerminalOriginalScalarValue)> = cells
         .filter_map(|cell| match cell.path().split_last() {
             Some((CanonicalStructuralPathSegment::FixedIndex(index), prefix))
@@ -235,7 +289,9 @@ fn terminated_length<'cell>(
             _ => None,
         })
         .collect();
-    bytes.sort_unstable_by_key(|(index, _)| *index);
+    if !bytes.is_sorted_by_key(|(index, _)| *index) {
+        bytes.sort_unstable_by_key(|(index, _)| *index);
+    }
     for (offset, (index, cell)) in bytes.into_iter().enumerate() {
         let TerminalScalarValue::Integer {
             scalar_type,
