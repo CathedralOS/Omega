@@ -1,0 +1,195 @@
+// 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression/`
+// (`table_copies.rs` and `name_path_insertion.rs`).
+// Covers O(N) contiguous span insertion for name-path members/symbols, leaf-node fast-skip
+// during symbol remapping, correspondence-table reverse remapping for domain casts,
+// pattern-component merging on replacement, and capture-owner relocation.
+// Pattern component tags matching `language_core::PatternComponent`.
+public const PATTERN_FIELDS: u8 = 0u8;
+public const PATTERN_CASE: u8 = 1u8;
+
+// Capture owner tags matching `ValueCaptureOwner`.
+public const CAPTURE_MATCH: u8 = 0u8;
+public const CAPTURE_EXPR_ARG: u8 = 1u8;
+public const CAPTURE_STMT_ARG: u8 = 2u8;
+
+// Expression kind tags for `remap_symbols_in_inner` leaf classification.
+public const NODE_LEAF_LITERAL: u8 = 0u8;
+public const NODE_SAVED_SUBJECT: u8 = 1u8;
+public const NODE_TYPE_EXPRESSION: u8 = 2u8;
+public const NODE_NAME: u8 = 3u8;
+public const NODE_BINARY: u8 = 4u8;
+public const NODE_CALL: u8 = 5u8;
+public const NODE_MATCH: u8 = 6u8;
+
+public data HandleSpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data CorrespondenceEntry [copy] {
+    original: u32;
+    copied: u32;
+}
+
+public data CaptureRecord [copy] {
+    owner_kind: u8;
+    owner_handle: u32;
+    position: u32;
+}
+
+public data SpanAppendResult [copy] {
+    span: HandleSpanSlice;
+    new_pool_len: u64;
+    ok: bool;
+}
+
+// 1:1 port of `replace_with_existing` component merge rule: Case dominates Fields.
+public machine merged_pattern_component(
+    destination_component: u8,
+    source_component: u8
+) -> u8
+    reaches none
+{
+    match destination_component == PATTERN_CASE || source_component == PATTERN_CASE {
+        true -> PATTERN_CASE,
+        false -> PATTERN_FIELDS
+    }
+}
+
+// 1:1 port of `remap_symbols_in_inner` leaf fast-return check (skips cloning leaf/saved/type nodes).
+public machine node_skips_symbol_remap(
+    node_kind: u8
+) -> bool
+    reaches none
+{
+    node_kind <= NODE_TYPE_EXPRESSION
+}
+
+// 1:1 port of O(N) contiguous `insert_many` for `insert_name_path`, `copy_name_path_members`,
+// and `copy_name_path_member_symbols` (replacing O(N^2) `append_to_span` loops).
+public machine insert_contiguous_u32_span(
+    src: @[u32],
+    pool: @mutable [u32],
+    pool_len: u64
+) -> SpanAppendResult
+    reaches none
+{
+    match src.length == 0u64 {
+        true -> SpanAppendResult {
+                span: HandleSpanSlice { start: 0u64, len: 0u64 },
+                new_pool_len: pool_len,
+                ok: true
+            },
+        false ->
+            match pool_len <= pool.length && src.length <= pool.length - pool_len {
+                false -> SpanAppendResult {
+                        span: HandleSpanSlice { start: 0u64, len: 0u64 },
+                        new_pool_len: pool_len,
+                        ok: false
+                    },
+                true -> {
+                    copy_step(src, pool, pool_len, 0u64);
+                    SpanAppendResult {
+                        span: HandleSpanSlice { start: pool_len, len: src.length },
+                        new_pool_len: pool_len + src.length,
+                        ok: true
+                    }
+                }
+            }
+    }
+
+    machine copy_step(
+        input: @[u32],
+        dst: @mutable [u32],
+        base: u64,
+        idx: u64
+    )
+        requires idx <= input.length, base <= dst.length, input.length <= dst.length - base
+        reaches none
+        terminates by input.length - idx
+    {
+        match idx < input.length {
+            false -> {
+            },
+            true -> {
+                dst[base + idx] = input[idx];
+                copy_step(input, dst, base, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `remap_expr` in `copy_subtree_with_occurrences` (`table_copies.rs`):
+// reverse-scans `copies.expressions` so the most recent copied handle wins, falling back to `old`.
+public machine remap_copied_expression(
+    correspondence: @[CorrespondenceEntry],
+    old_handle: u32
+) -> u32
+    reaches none
+{
+    scan_rev(correspondence, old_handle, correspondence.length)
+
+    machine scan_rev(
+        entries: @[CorrespondenceEntry],
+        target: u32,
+        rem: u64
+    ) -> u32
+        requires rem <= entries.length
+        reaches none
+        terminates by rem
+    {
+        match rem == 0u64 {
+            true -> target,
+            false -> {
+                let idx: u64 = rem - 1u64;
+                let e: CorrespondenceEntry = entries[idx];
+                match e.original == target {
+                    true -> e.copied,
+                    false -> scan_rev(entries, target, idx)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `rebind_statement_operand_captures` in `table_copies.rs`:
+// rebinds every `StatementArgument` capture whose `call == source_stmt` to `target_stmt`.
+public machine rebind_statement_captures(
+    captures: @mutable [CaptureRecord],
+    source_stmt: u32,
+    target_stmt: u32
+) -> u64
+    reaches none
+{
+    step(captures, source_stmt, target_stmt, 0u64, 0u64)
+
+    machine step(
+        rows: @mutable [CaptureRecord],
+        src: u32,
+        dst: u32,
+        idx: u64,
+        rebound: u64
+    ) -> u64
+        requires idx <= rows.length, rebound <= idx
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> rebound,
+            true -> {
+                let row: CaptureRecord = rows[idx];
+                match row.owner_kind == CAPTURE_STMT_ARG && row.owner_handle == src {
+                    true -> {
+                        rows[idx] = CaptureRecord {
+                            owner_kind: CAPTURE_STMT_ARG,
+                            owner_handle: dst,
+                            position: row.position
+                        };
+                        step(rows, src, dst, idx + 1u64, rebound + 1u64)
+                    },
+                    false -> step(rows, src, dst, idx + 1u64, rebound)
+                }
+            }
+        }
+    }
+}

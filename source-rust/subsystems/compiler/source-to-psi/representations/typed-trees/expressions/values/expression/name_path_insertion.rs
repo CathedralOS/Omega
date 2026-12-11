@@ -7,16 +7,18 @@ impl ExpressionTable {
     /// Stores `path` as a name node, keeping its resolved symbols and
     /// the reserved `result` owner it denotes.
     pub fn insert_name_path(&mut self, path: &NamePath) -> ExpressionHandle {
-        let mut members = HandleSpan::empty();
-        for member in path.members() {
+        let members = if path.members().is_empty() {
+            HandleSpan::empty()
+        } else {
             self.name_path_members
-                .append_to_span(&mut members, member.clone());
-        }
-        let mut member_symbols = HandleSpan::empty();
-        for member_symbol in path.member_symbols() {
+                .insert_many(path.members().iter().cloned())
+        };
+        let member_symbols = if path.member_symbols().is_empty() {
+            HandleSpan::empty()
+        } else {
             self.name_path_member_symbols
-                .append_to_span(&mut member_symbols, *member_symbol);
-        }
+                .insert_many(path.member_symbols().iter().copied())
+        };
         self.insert(ExpressionNode::Name(TableNamePath {
             members,
             member_symbols,
