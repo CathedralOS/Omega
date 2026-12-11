@@ -120,6 +120,20 @@ machine test_network_source_and_planning(
     );
     require_true(miss.status == |tp|::SELECT_ERR_NO_MATCH);
 
+    // Root sharing a package name with one non-root dependency: O(log P) partition_point
+    // skips root (pkg 100) and resolves the unique non-root match (pkg 200).
+    bufs.packages[1] = |tp|::ClosurePackage { pkg_id: 200, name_id: 10 };
+    bufs.names[0] = 10;
+    let shared_root_name: |tp|::SelectResult = |tp|::select_update_packages(
+        100,
+        @bufs.root_edges[..],
+        @bufs.packages[..],
+        @bufs.names[0..1],
+        @mutable bufs.scratch[..],
+        @mutable bufs.out_selected[..]
+    );
+    require_true(shared_root_name.status == |tp|::SELECT_OK && shared_root_name.selected_len == 1 && bufs.out_selected[0] == 200);
+
     // `--to` update request invariants
     require_true(|tp|::validate_update_revision_request(true, 2, true, 1) == |tp|::UPDATE_ERR_TO_NEEDS_ONE);
     require_true(|tp|::validate_update_revision_request(false, 1, false, 0) == |tp|::UPDATE_ERR_MISSING_LOCK);
@@ -167,6 +181,20 @@ machine test_proposal_targets_envelope_and_source_diff(
         @mutable bufs.out_indices[..]
     );
     require_true(!rm_bad.ok);
+
+    // Singleton requested refresh fast path & upfront length-overflow fast fail.
+    let rm_single: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[..],
+        @bufs.requested_digests[0..1],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(rm_single.ok && rm_single.matched_len == 1 && bufs.out_indices[0] == 1);
+    let rm_too_many: |tp|::ResumeMatchResult = |tp|::match_resume_refresh_keys(
+        @bufs.accepted_digests[0..1],
+        @bufs.requested_digests[..],
+        @mutable bufs.out_indices[..]
+    );
+    require_true(!rm_too_many.ok && rm_too_many.matched_len == 0);
 
     // Baseline binary search lookup & output budget guard
     let lk1: |tp|::LookupResult = |tp|::find_baseline_package(@bufs.accepted_digests[..], 40);

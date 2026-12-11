@@ -12,6 +12,7 @@ use crate::resolution::graph::{CanonicalDependencySourceRequest, CanonicalSource
 use crate::review::inspect_source::PackageSourceRequest;
 use crate::review::inspect_source::SourceAdapter;
 use build_consent::source_acquisition::GitSourceRequest;
+use std::collections::HashSet;
 use std::path::Path;
 
 pub(super) struct Plan {
@@ -195,7 +196,10 @@ fn select_packages(
 ) -> Result<Vec<PackageKey>, PackageCommandError> {
     let root_key = subject.root().selected().key();
     let root_edges = root_dependency_requests(subject);
-    let mut selected = Vec::with_capacity(names.len());
+    let packages = subject.packages();
+    let mut selected: Vec<PackageKey> = Vec::with_capacity(names.len());
+    let mut seen_large: Option<HashSet<&PackageKey>> =
+        (names.len() > 4).then(|| HashSet::with_capacity(names.len()));
     let mut aliased = Vec::new();
     for name in names {
         aliased.clear();
@@ -206,10 +210,12 @@ fn select_packages(
                 .map(|edge| edge.selected().key()),
         );
         if aliased.is_empty() {
-            let mut candidates = subject
-                .packages()
+            let start =
+                packages.partition_point(|source| source.key().name().as_str() < name.as_str());
+            let mut candidates = packages[start..]
                 .iter()
-                .filter(|source| source.key() != root_key && source.key().name().as_str() == name);
+                .take_while(|source| source.key().name().as_str() == name.as_str())
+                .filter(|source| source.key() != root_key);
             let candidate = candidates
                 .next()
                 .ok_or_else(|| failure(format!("no accepted dependency matches {name:?}")))?;
@@ -219,7 +225,12 @@ fn select_packages(
                 )));
             }
             let package = candidate.key();
-            if selected.contains(package) {
+            let is_duplicate = if let Some(seen) = &mut seen_large {
+                !seen.insert(package)
+            } else {
+                selected.contains(package)
+            };
+            if is_duplicate {
                 return Err(failure(format!(
                     "dependency {name:?} was selected more than once"
                 )));
@@ -231,7 +242,12 @@ fn select_packages(
                 aliased.dedup();
             }
             for &package in &aliased {
-                if selected.contains(package) {
+                let is_duplicate = if let Some(seen) = &mut seen_large {
+                    !seen.insert(package)
+                } else {
+                    selected.contains(package)
+                };
+                if is_duplicate {
                     return Err(failure(format!(
                         "dependency {name:?} was selected more than once"
                     )));
