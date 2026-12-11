@@ -47,15 +47,13 @@ public trait ProviderSelectionsTests {
     machine run(
         bufs: @mutable ProviderTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProviderSelectionsTestFn = machine(bufs: @mutable ProviderTestBufs) crashes? Trap terminates?;
+public data ProviderSelectionsTestFn = machine(bufs: @mutable ProviderTestBufs) crashes? Trap;
 
 public machine with_provider_selections_bufs<const Test: ProviderSelectionsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProviderTestBufs;
     Test(@mutable bufs);
@@ -94,9 +92,7 @@ machine setup_fixture(
     m: @mutable |prov|::ProviderModule,
     boundary_terminates: bool,
     candidate_terminates: bool
-) -> |prov|::ProviderInstallationSelection
-    terminates?
-{
+) -> |prov|::ProviderInstallationSelection {
     m.identities.byte_len = 0u64;
     m.identities.count = 0u64;
     let req_id: u32 = |prov|::intern_identity(@mutable m.identities, @REQ_WORK_RUN[..]);
@@ -152,7 +148,6 @@ public machine test_provider_admission_enforces_boundary_termination_guarantee(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let id: |prov|::TerminalExecutionIdentity = make_exec_id(1u8);
     mutable sels: [|prov|::ProviderInstallationSelection; 1];
@@ -179,7 +174,6 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let id: |prov|::TerminalExecutionIdentity = make_exec_id(3u8);
     let sel1: |prov|::ProviderInstallationSelection = setup_fixture(@mutable bufs.prov_mod, true, true);
@@ -270,7 +264,6 @@ public machine test_component_provider_admission_and_invocation_scope(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let recv_id: |prov|::TerminalExecutionIdentity = make_exec_id(10u8);
     let prov_id: |prov|::TerminalExecutionIdentity = make_exec_id(20u8);
@@ -315,7 +308,6 @@ public machine test_dependency_reach_complete_paths_and_call_path(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let n_entry: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
     let n_mid: |cp|::CallableId = |cp|::CallableId { is_boundary: true, id: 2u32 };
@@ -360,7 +352,6 @@ public machine test_logical_reach_closure_and_interpreter_admission(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Sort & dedup bindings, detect competing bodies vs convergence vs monotonicity violation.
     mutable b1: [|lr|::BindingPair; 3] = [
@@ -418,7 +409,6 @@ public machine test_dependency_reach_toolchain_boundary_and_gates(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Mirrors `toolchain_boundary_provider_is_attributed_only_to_calling_package_edge`.
     let root_m: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
@@ -562,7 +552,6 @@ machine setup_domain_fixture(
     with_parent: bool
 )
     requires domain_id < 1000u32
-    terminates?
 {
     view.identities.byte_len = 0u64;
     view.identities.count = 0u64;
@@ -658,7 +647,6 @@ public machine test_component_memberships_admission_and_denial_distinction(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Distinguish empty issuer denial (`has_establishment_routes = true`, `route_count = 0`)
     // from unrestricted issuance (`has_establishment_routes = false`) across different local IDs.
@@ -797,7 +785,6 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
 )
     satisfies ProviderSelectionsTests::run
     crashes? Trap
-    terminates?
 {
     let m1: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 1u32 };
     let m2: |cp|::CallableId = |cp|::CallableId { is_boundary: false, id: 2u32 };
