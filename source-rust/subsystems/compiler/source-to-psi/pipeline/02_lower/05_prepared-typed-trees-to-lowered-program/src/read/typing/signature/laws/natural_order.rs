@@ -99,7 +99,7 @@ impl<'p> Converter<'p, '_> {
             left: reached,
             right: zero_value,
         });
-        let mut premises = clause.premises.clone();
+        let mut premises = clause.premises;
         premises.push(reached);
         // The case of `S k` splits on the guard `x_r ∸ k`, under `k`.
         let ranked_in = self.variable((count - 1 - within.measure) as u32 + 1);
@@ -125,7 +125,8 @@ impl<'p> Converter<'p, '_> {
             data: within.data,
             cases: guarded,
         });
-        let mut formals = vec![nat];
+        let mut formals = Vec::with_capacity(types.len() + 1);
+        formals.push(nat);
         formals.extend_from_slice(types);
         let mut statement = self.implication(&premises, clause.goal);
         for &formal in formals.iter().rev() {
@@ -141,8 +142,9 @@ impl<'p> Converter<'p, '_> {
             SignatureEntryKind::Statement { law },
             format!("{} within fuel", clause.machine_name),
         );
-        let mut formal_names = vec!["fuel".to_owned()];
-        formal_names.extend(clause.formal_names.iter().cloned());
+        let mut formal_names = Vec::with_capacity(clause.formal_names.len() + 1);
+        formal_names.push("fuel".to_owned());
+        formal_names.extend(clause.formal_names);
         self.signature.laws.push(Law {
             statement: entry,
             formals,
@@ -423,7 +425,8 @@ impl<'p> Converter<'p, '_> {
             .iter()
             .filter(|(_, symbol)| {
                 let name = self.name(**symbol);
-                name == lemma.name || name.ends_with(&format!("::{}", lemma.name))
+                name.strip_suffix(lemma.name)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with("::"))
             })
             .map(|(machine, _)| machine)
             .collect();
@@ -549,7 +552,8 @@ impl<'p> Converter<'p, '_> {
             name,
         );
         let head = self.constant(entry);
-        let mut operands = vec![subject];
+        let mut operands = Vec::with_capacity(variables.len() + 1);
+        operands.push(subject);
         operands.extend(variables);
         Ok(self.signature.arena.apply_arguments(head, &operands))
     }
@@ -589,26 +593,22 @@ impl<'p> Converter<'p, '_> {
         ) else {
             return Err(refused());
         };
-        let functions: Vec<u32> = (0..self.signature.entries.len() as u32)
-            .filter(|&entry| {
-                matches!(
-                    self.signature.entries[entry as usize].kind,
-                    SignatureEntryKind::Function { .. }
-                )
-            })
-            .collect();
+        let entry_count = self.signature.entries.len() as u32;
         let defines = |converter: &Self, entry: u32, expected: TermHandle| {
-            converter.signature.declarations[entry as usize]
+            matches!(
+                converter.signature.entries[entry as usize].kind,
+                SignatureEntryKind::Function { .. }
+            ) && converter.signature.declarations[entry as usize]
                 .body
                 .is_some_and(|body| converter.signature.arena.structurally_equal(body, expected))
         };
         let pred = self.canonical_pred(&shape, data, zero, successor);
-        for &candidate in &functions {
+        for candidate in 0..entry_count {
             if !defines(self, candidate, pred) {
                 continue;
             }
             let monus = self.canonical_monus(&shape, data, zero, successor, candidate);
-            if let Some(&order) = functions.iter().find(|&&entry| defines(self, entry, monus)) {
+            if let Some(order) = (0..entry_count).find(|&entry| defines(self, entry, monus)) {
                 return Ok(order);
             }
         }
@@ -725,8 +725,22 @@ impl<'p> Converter<'p, '_> {
                 "fuel recursion needs a checked initial value of its constrained result",
             )),
             SignatureEntryKind::Record { fields, .. } => {
+                if fields.is_empty() {
+                    return Err(foreign_signature(id, "mathematical record with no field"));
+                }
+                if let [field] = fields.as_slice() {
+                    let Term::Constant { declaration, .. } = self.signature.arena.get(*field)
+                    else {
+                        return Err(reject_signature(
+                            id,
+                            "fuel recursion needs a checked initial value of its dependent result",
+                        ));
+                    };
+                    return self.inhabitant(id, declaration);
+                }
+                let fields = fields.clone();
                 let mut values = Vec::with_capacity(fields.len());
-                for field in fields.clone() {
+                for field in fields {
                     let Term::Constant { declaration, .. } = self.signature.arena.get(field) else {
                         return Err(reject_signature(
                             id,
