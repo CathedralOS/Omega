@@ -259,8 +259,9 @@ public machine emit_field_read(
         terminates?
     {
         let base: u64 = |xops|::place_off(ir, src_p);
-        transition base > f_byte_off {
-            true ->
+        transition {
+            ir.places[src_p].type_id == |psi|::TY_CODE_LAYOUT -> |xops|::emit_code_layout_field(ir, out, plan, vb, dst_v, src_p, f_byte_off, false),
+            base > f_byte_off ->
                 match |xops|::is_record_or_layout(ty) || ty == |psi|::TY_ARRAY || ty == |psi|::TY_SLICE {
                     true -> (|xops|::emit_rbp_byte(out, 141, base - f_byte_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v))),
                     _ -> (|xops|::emit_rbp_load_typed(out, base - f_byte_off, ty) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v)))

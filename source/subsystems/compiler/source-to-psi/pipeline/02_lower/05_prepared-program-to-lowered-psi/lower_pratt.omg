@@ -3624,7 +3624,7 @@ public machine lower_turbofish_atom(
     };
     transition {
         is_sz || is_al -> lower_layout_query_m(src, prog, mono, prov, ts, i, ac, args_s, is_sz, pos, base, expected_ty, ir),
-        is_ao || is_cl -> lower_machine_meta_query(src, prog, ts, i, ac, args_s, is_ao, pos, ir),
+        is_ao || is_cl -> lower_machine_meta_query(src, prog, mono, ts, i, ac, args_s, is_ao, pos, ir),
         sum_tpl > 0 && sum_tpl < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, sum_tpl) ->
             lower_tf_sum_case(src, prog, mono, prov, ts, sum_tpl, ac.next_tok + 1, args_s, ac.end_byte, pos, base, expected_ty, ir),
         ac.next_tok > i + 2 && ac.next_tok < 4091 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_COLON2 && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, ac.next_tok + 1)) && |lcor|::tok_kind(ts, ac.next_tok + 2) == |lex|::TOK_LPAREN && args_s > 0 && args_s <= ac.end_byte && ac.end_byte <= src.length ->
@@ -3738,7 +3738,8 @@ public machine lower_turbofish_atom(
 
     machine lower_machine_meta_query(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
         ts: @|lex|::TokenStream,
         i: u64,
         ac: |lcor|::AngleCloseRes,
@@ -3751,25 +3752,36 @@ public machine lower_turbofish_atom(
         terminates?
     {
         transition ac.next_tok > i + 2 && ac.next_tok < 4093 && |lcor|::tok_kind(ts, ac.next_tok) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, ac.next_tok + 1) == |lex|::TOK_RPAREN
-                && args_s > 0 && args_s <= ac.end_byte {
-            true -> emit_mmq(src, prog, args_s, ac.end_byte - args_s, ac.next_tok + 2, is_addr, pos, ir),
+                && args_s > 0 && args_s < ac.end_byte && ac.end_byte <= src.length {
+            true -> emit_mmq(src, prog, mono, args_s, ac.end_byte, ac.next_tok + 2, is_addr, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 167, pos)
         }
         machine emit_mmq(
             src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ms: u64,
-            ml: u64,
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            machine_start: u64,
+            machine_end: u64,
             next_i: u64,
             is_addr: bool,
             pos: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> |lcor|::ExprResult
+            requires machine_start < machine_end, machine_end <= src.length
             terminates?
         {
-            let eff_ml: u64 = strip_mmq_generics(src, ms, ml);
-            let mdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, ms, eff_ml);
-            let is_proof: bool = mdid > 0 && mdid < |arena|::MAX_DECLS && (prog.decl_proof_flags[mdid] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
+            let generic_start: u64 = find_generic_open(src, machine_start, machine_end);
+            let name_end: u64 = |lcor|::trim_span_ws_end(src, machine_start, generic_start);
+            let lookup_end: u64 = match generic_start < machine_end && name_end >= 2 && name_end - 2 >= machine_start && name_end <= src.length
+                    && src[name_end - 1] == 58 && src[name_end - 2] == 58 {
+                true -> |lcor|::trim_span_ws_end(src, machine_start, name_end - 2),
+                _ -> name_end
+            };
+            let declaration: u64 = match lookup_end > machine_start {
+                true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, machine_start, lookup_end - machine_start),
+                _ -> 0
+            };
+            let is_proof: bool = declaration > 0 && declaration < |arena|::MAX_DECLS && (prog.decl_proof_flags[declaration] & (|arena|::FLAG_IS_THEOREM | |arena|::FLAG_IS_AXIOM)) != 0;
             let op: u8 = match is_addr {
                 true -> |psi|::OP_MACHINE_ADDR,
                 _ -> |psi|::OP_CODE_LAYOUT
@@ -3779,33 +3791,56 @@ public machine lower_turbofish_atom(
                 _ -> |psi|::TY_CODE_LAYOUT
             };
             transition {
-                mdid == 0 || mdid >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 167, pos),
+                declaration == 0 || declaration >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 167, pos),
                 is_proof -> fail_mmq(|arena|::CHK_ADDR_PROOF_ONLY, pos, ir),
-                _ -> push_mmq(op, rty, mdid, next_i, pos, ir)
-            }
-            machine strip_mmq_generics(
-                src: @[u8],
-                s: u64,
-                l: u64
-            ) -> u64
-                terminates?
-            {
-                let end_p: u64 = match s <= src.length && l <= src.length - s {
-                    true -> s + l,
-                    _ -> src.length
-                };
-                let lt_p: u64 = find_lt_mmq(src, s, end_p);
-                let t0: u64 = |lcor|::trim_span_ws_end(src, s, lt_p);
-                let t1: u64 = match t0 >= 2 && t0 - 2 >= s && t0 <= src.length && src[t0 - 1] == 58 && src[t0 - 2] == 58 {
-                    true -> |lcor|::trim_span_ws_end(src, s, t0 - 2),
-                    _ -> t0
-                };
-                match t1 > s {
-                    true -> t1 - s,
-                    _ -> l
+                _ -> {
+                    let selected: u64 = exact_machine_application(src, prog, mono, declaration, generic_start, machine_end);
+                    transition selected > 0 && selected < |arena|::MAX_DECLS {
+                        true -> push_mmq(op, rty, selected, next_i, pos, ir),
+                        _ -> |lcor|::err_expr_d(ir, 167, pos)
+                    }
                 }
             }
-            machine find_lt_mmq(
+
+            machine exact_machine_application(
+                src: @[u8],
+                program: @mutable |pops|::ProgramArena,
+                mono: @mutable |mcor|::MonoTable,
+                declaration: u64,
+                generic_start: u64,
+                machine_end: u64
+            ) -> u64
+                requires declaration < |arena|::MAX_DECLS, machine_end <= src.length
+                terminates?
+            {
+                let argument_end: u64 = |lcor|::trim_span_ws_end(src, generic_start, machine_end);
+                let depth: u64 = mono.cur_depth;
+                transition {
+                    generic_start == machine_end && (program.decls[declaration].flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 -> declaration,
+                    generic_start < argument_end && argument_end <= src.length && argument_end - generic_start > 2 && src[argument_end - 1] == 62 && depth < 64 -> {
+                        let caller: |mcor|::TypeSubst = mono.cur_subst;
+                        mutable arguments: |mcor|::TypeSubst = |mono|::empty_subst();
+                        let parsed: bool = |mono|::parse_explicit_gargs(
+                            src,
+                            program,
+                            mono,
+                            declaration,
+                            generic_start + 1,
+                            argument_end - 1,
+                            @caller,
+                            depth,
+                            @mutable arguments
+                        );
+                        transition parsed {
+                            true -> |mono|::instantiate_decl(src, program, mono, declaration, @arguments, depth + 1),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            }
+
+            machine find_generic_open(
                 src: @[u8],
                 cur: u64,
                 end_p: u64
@@ -3816,7 +3851,7 @@ public machine lower_turbofish_atom(
                     true ->
                         match src[cur] == 60 {
                             true -> cur,
-                            _ -> find_lt_mmq(src, cur + 1, end_p)
+                            _ -> find_generic_open(src, cur + 1, end_p)
                         },
                     _ -> end_p
                 }

@@ -4069,13 +4069,21 @@ public machine emit_x64_with_ready_plan(
     {
         let track: bool = abi == |obuf|::ABI_SYSV64 && out.tracked_code_end == out.len && out.tracked_fixup_end == start_fix && out.decl_emitted[did] == 0
             && trackable_edges(ir, 0);
-        out.decl_offsets[did] = out.len;
+        let body_start: u64 = out.len;
+        out.decl_offsets[did] = body_start;
         out.decl_emitted[did] = 1;
         out.dirty_decl_max = match did > out.dirty_decl_max {
             true -> did,
             _ -> out.dirty_decl_max
         };
         let ok: bool = begin_emit(prog, ir, start_fix, abi, plan, out);
+        match ok && out.len >= body_start && out.len <= |obuf|::OUT_BUF_CAP {
+            true -> {
+                out.decl_code_lengths[did] = (out.len - body_start) as u32;
+            },
+            _ -> {
+            }
+        };
         match ok && abi == |obuf|::ABI_SYSV64 && prog.access_policies.dirty != 0 {
             true -> record_issued_results(prog, ir, out, 1),
             _ -> {
@@ -4154,7 +4162,7 @@ public machine emit_x64_with_ready_plan(
     {
         let op: u8 = ir.insts[i].op;
         transition {
-            op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_CODE_LAYOUT || op == |psi|::OP_TASK_START || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_INST || op == |psi|::OP_HW_INSTALL || op == |psi|::OP_EXT_ROOT_INSTALL ->
+            op == |psi|::OP_CALL_INDIRECT || op == |psi|::OP_TASK_START || op == |psi|::OP_ASM_BEGIN || op == |psi|::OP_ASM_INST || op == |psi|::OP_HW_INSTALL || op == |psi|::OP_EXT_ROOT_INSTALL ->
                 false,
             _ -> trackable_edges(ir, i + 1)
         }
@@ -5402,6 +5410,14 @@ public machine patch_call_fixups(
     |xops|::patch_call_fixups(out)
 }
 
+public machine append_code_layout_metadata(
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
+    |xops|::append_code_layout_metadata(out, 0)
+}
+
 public machine verify_state_plan(
     actual_fp: u64,
     permitted_fp: u64,
@@ -5533,7 +5549,8 @@ public machine patch_linux_entry_calls(
             i >= end && head < |arena|::MAX_DECLS -> walk(out, queue, head + 1),
             i < |obuf|::OUT_MAX_FIXUPS && i < out.fixup_count -> {
                 let fix: |obuf|::Fixup = out.fixups[i];
-                transition fix.kind != |obuf|::FIXUP_CALL || enqueue(out, queue, fix.target_id as u64) {
+                let demands_body: bool = fix.kind == |obuf|::FIXUP_CALL || fix.kind == |obuf|::FIXUP_CODE_LAYOUT;
+                transition !demands_body || enqueue(out, queue, fix.target_id as u64) {
                     true -> walk_edges(out, queue, head, i + 1, end),
                     _ -> false
                 }

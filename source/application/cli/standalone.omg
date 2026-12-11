@@ -2978,7 +2978,7 @@ machine cli_mark_needed_callees(
         terminates?
     {
         let ins: |psi|::Inst = ir.insts[idx];
-        let td: u64 = match ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_SELECT_MACHINE {
+        let td: u64 = match ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_SELECT_MACHINE || ins.op == |psi|::OP_MACHINE_ADDR || ins.op == |psi|::OP_CODE_LAYOUT {
             true -> ins.arg0,
             _ -> 0
         };
@@ -3030,6 +3030,24 @@ machine cli_find_next_needed(
 }
 
 // Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and encode `.psi` wire bytes for an already-indexed `ProgramArena` under `prov`.
+public data NativeLayoutRetention {
+    needed: bool;
+    incomplete: bool;
+    output: |obuf|::OutputBuffer;
+}
+
+machine has_code_layout_query(
+    body: @|psi|::TerminalMachine,
+    instruction: u64
+) -> bool
+    terminates?
+{
+    transition {
+        instruction > body.inst_count || instruction >= |psi|::MAX_INSTS -> false,
+        body.insts[instruction].op == |psi|::OP_CODE_LAYOUT && (body.inst_flags[instruction] & |psi|::INST_ERASED) == 0 -> true,
+        _ -> has_code_layout_query(body, instruction + 1)
+    }
+}
 public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     src: @[u8],
     entry_fid: u64,
@@ -3047,8 +3065,54 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
 ) -> bool
     terminates?
 {
+    mutable disabled: [NativeLayoutRetention; 0];
+    cli_emit_loaded_prog_psi_with_layouts(
+        src,
+        entry_fid,
+        entry_name_s,
+        entry_name_l,
+        disable_opt_mask,
+        ts,
+        prog,
+        prov,
+        ef,
+        ir,
+        cs,
+        psi_mod,
+        psi_buf,
+        @mutable disabled[..]
+    )
+}
+
+public machine cli_emit_loaded_prog_psi_with_layouts(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    retention: @mutable [NativeLayoutRetention]
+) -> bool
+    terminates?
+{
     |sa_cor|::reset_excl_facts(ef);
     |psi_wire|::reset_psi_module(psi_mod);
+    match retention.length > 0 {
+        true -> {
+            retention[0].needed = false;
+            retention[0].incomplete = false;
+            |emit|::reset_output(@mutable retention[0].output);
+        },
+        _ -> {
+        }
+    };
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     mutable check_prov: |ptab|::ProviderTable;
@@ -3088,7 +3152,8 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
                 ir,
                 cs,
                 psi_mod,
-                psi_buf
+                psi_buf,
+                retention
             ),
         _ -> {
             match !prov.ok {
@@ -3126,13 +3191,58 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention]
     ) -> bool
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, psi_mod, psi_buf),
-            _ -> drain_needed(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, psi_mod, psi_buf, 0)
+            true ->
+                step(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    disable_opt_mask,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    did,
+                    main_id,
+                    ir,
+                    cs,
+                    psi_mod,
+                    psi_buf,
+                    retention
+                ),
+            _ ->
+                drain_needed(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    disable_opt_mask,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    main_id,
+                    ir,
+                    cs,
+                    psi_mod,
+                    psi_buf,
+                    retention,
+                    0
+                )
         }
     }
     machine drain_needed(
@@ -3154,6 +3264,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention],
         steps: u64
     ) -> bool
         terminates?
@@ -3164,7 +3275,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
                 // Replay the checks in declaration order with the same initial
                 // return-summary state as --check.
                 cs.ret_sum_dcount = |arena|::MAX_DECLS;
-                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, psi_buf)
+                emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, psi_buf, retention)
             },
             nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS ->
                 step_need(
@@ -3187,6 +3298,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
                     cs,
                     psi_mod,
                     psi_buf,
+                    retention,
                     steps
                 ),
             _ -> false
@@ -3210,12 +3322,34 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention]
     ) -> bool
         terminates?
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, psi_buf),
+            true ->
+                step_sorted(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    disable_opt_mask,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    did,
+                    main_id,
+                    ir,
+                    cs,
+                    psi_mod,
+                    psi_buf,
+                    retention
+                ),
             _ -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, psi_buf)
         }
     }
@@ -3237,7 +3371,8 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention]
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3253,8 +3388,37 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
                 ),
             _ -> true
         };
+        match ok && do_emit && retention.length > 0 && retention[0].needed && !retention[0].incomplete {
+            true -> {
+                let emitted_body: bool = |native|::emit_body(|sa_cor|::TGT_LINUX_X86_64, prog, ir, cs, @mutable retention[0].output);
+                retention[0].incomplete = !emitted_body;
+            },
+            _ -> {
+            }
+        };
         transition ok {
-            true -> emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did + 1, main_id, ir, cs, psi_mod, psi_buf),
+            true ->
+                emit_sorted(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    disable_opt_mask,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    did + 1,
+                    main_id,
+                    ir,
+                    cs,
+                    psi_mod,
+                    psi_buf,
+                    retention
+                ),
             _ -> false
         }
     }
@@ -3278,13 +3442,14 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention],
         steps: u64
     ) -> bool
         requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS
         terminates?
     {
         emitted[nd] = true;
-        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs);
+        let ok: bool = check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, retention);
         transition ok {
             true ->
                 drain_needed(
@@ -3306,6 +3471,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
                     cs,
                     psi_mod,
                     psi_buf,
+                    retention,
                     steps + 1
                 ),
             _ -> false
@@ -3363,7 +3529,8 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
-        psi_buf: @mutable |pw_cod|::PsiBuffer
+        psi_buf: @mutable |pw_cod|::PsiBuffer,
+        retention: @mutable [NativeLayoutRetention]
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
@@ -3382,12 +3549,33 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
             }
         };
         let ok: bool = match is_m {
-            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs),
+            true -> check_and_discover_callees(src, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, retention),
             _ -> true
         };
         transition ok {
             true ->
-                walk(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did + 1, next_main, ir, cs, psi_mod, psi_buf),
+                walk(
+                    src,
+                    efid,
+                    ens,
+                    enl,
+                    disable_opt_mask,
+                    ts,
+                    prog,
+                    prov,
+                    check_prov,
+                    ef,
+                    mt,
+                    emitted,
+                    needed,
+                    did + 1,
+                    next_main,
+                    ir,
+                    cs,
+                    psi_mod,
+                    psi_buf,
+                    retention
+                ),
             _ -> false
         }
     }
@@ -3405,14 +3593,24 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         needed: @mutable [bool; 4096],
         did: u64,
         ir: @mutable |psi|::TerminalMachine,
-        cs: @mutable |cst|::CheckState
+        cs: @mutable |cst|::CheckState,
+        retention: @mutable [NativeLayoutRetention]
     ) -> bool
         requires did < |arena|::MAX_DECLS
         terminates?
     {
         let ok: bool = check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs) && |cln_ir|::fixup_cleanup_ir(prog, ir);
         match ok && !mt.used_unbound_bnd {
-            true -> cli_mark_needed_callees(prog, ir, emitted, needed),
+            true -> {
+                cli_mark_needed_callees(prog, ir, emitted, needed);
+                match retention.length > 0 && !retention[0].needed && has_code_layout_query(ir, 1) {
+                    true -> {
+                        retention[0].needed = true;
+                    },
+                    _ -> {
+                    }
+                };
+            },
             _ -> {
             }
         };
