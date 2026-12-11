@@ -8,7 +8,7 @@ use super::{Comparison, Facts, Operand, Scalar, SpinCondition, Subject, Subjects
 use predicate::{ALWAYS, Guard, NEVER};
 pub(in super::super) use predicate::{Observation, Predicate};
 use semantic_vocabulary::{BlockId, OperationId, ValueId};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use terminal_psi::{
     AtomicAccessEvent, Block, Operation, OperationKind, StructuralAccess, StructuralArgument,
     TerminalMachine, Terminator,
@@ -433,18 +433,25 @@ fn derive_with<'a>(
     if single_block {
         analysis.block(header_block)?;
     } else {
-        let mut incoming = BTreeMap::from([(header, 0usize)]);
+        let mut incoming: Vec<(BlockId, usize)> = vec![(header, 0usize)];
         let mut pending = vec![header];
         while let Some(id) = pending.pop() {
             for (_, target) in machine.block(&id)?.terminator.successor_edges() {
                 if !internal_edge(target) {
                     continue;
                 }
-                let count = incoming.entry(target).or_default();
-                if *count == 0 {
-                    pending.push(target);
+                match incoming.binary_search_by_key(&target, |&(block, _)| block) {
+                    Ok(index) => {
+                        if incoming[index].1 == 0 {
+                            pending.push(target);
+                        }
+                        incoming[index].1 += 1;
+                    }
+                    Err(index) => {
+                        incoming.insert(index, (target, 1));
+                        pending.push(target);
+                    }
                 }
-                *count += 1;
             }
         }
         let mut ready = VecDeque::from([header]);
@@ -457,9 +464,11 @@ fn derive_with<'a>(
                 if !internal_edge(target) {
                     continue;
                 }
-                let count = incoming.get_mut(&target)?;
-                *count -= 1;
-                if *count == 0 {
+                let index = incoming
+                    .binary_search_by_key(&target, |&(block, _)| block)
+                    .ok()?;
+                incoming[index].1 -= 1;
+                if incoming[index].1 == 0 {
                     ready.push_back(target);
                 }
             }

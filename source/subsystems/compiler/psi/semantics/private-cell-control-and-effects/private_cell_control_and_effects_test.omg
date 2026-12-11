@@ -1,4 +1,5 @@
 use control_coverage_and_frontier.omg as ccf;
+use flat_sync_tables.omg as fst;
 use normal_effects_and_cas_attempt.omg as neca;
 
 public trait PrivateCellControlAndEffectsTests {
@@ -188,4 +189,60 @@ public machine test_atomic_attempt_witness_partitioning()
     assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_UNCOMMITTED, true, false) == |neca|::RES_MATCHED_PRIOR);
     assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, true, false) == |neca|::RES_SKIP);
     assert_true(|neca|::attempt_case_resident_kind(|neca|::OUTCOME_MISMATCHED, false, true) == |neca|::RES_MISMATCHED_PRIOR);
+}
+
+public machine test_flat_sync_frontier_stable_words_and_incoming()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // DescendingFrontier: out-of-order inserts pop smallest coord first in O(1),
+    // duplicate pending coord joins payload, re-queuing visited coord reports cycle!
+    mutable fr: |fst|::DescendingFrontier;
+    assert_true(|fst|::frontier_queue(@mutable fr, 30u64, 1u64) == |fst|::FRONTIER_QUEUED);
+    assert_true(|fst|::frontier_queue(@mutable fr, 10u64, 2u64) == |fst|::FRONTIER_QUEUED);
+    assert_true(|fst|::frontier_queue(@mutable fr, 20u64, 4u64) == |fst|::FRONTIER_QUEUED);
+    assert_true(|fst|::frontier_queue(@mutable fr, 10u64, 8u64) == |fst|::FRONTIER_JOINED);
+
+    let p1: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr);
+    assert_true(p1.found && p1.coord == 10u64 && p1.payload_mask == (2u64 | 8u64));
+    // Re-queuing already visited coord 10 fails with FRONTIER_CYCLE
+    assert_true(|fst|::frontier_queue(@mutable fr, 10u64, 16u64) == |fst|::FRONTIER_CYCLE);
+
+    let p2: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr);
+    let p3: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr);
+    let p4: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr);
+    assert_true(p2.found && p2.coord == 20u64);
+    assert_true(p3.found && p3.coord == 30u64);
+    assert_true(!p4.found);
+
+    // FlatStableWords: groups identical (home, ty, mask) preserving first-seen order;
+    // distinct mask on the same home forms a separate group.
+    mutable sw: |fst|::FlatStableWords;
+    let k_a: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 5u64,
+        scalar_ty: 1u64,
+        has_mask: false,
+        mask_val: 0u64
+    };
+    let k_a_masked: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 5u64,
+        scalar_ty: 1u64,
+        has_mask: true,
+        mask_val: 255u64
+    };
+    assert_true(|fst|::stable_words_record(@mutable sw, k_a) == 0u64);
+    assert_true(|fst|::stable_words_record(@mutable sw, k_a_masked) == 1u64);
+    assert_true(|fst|::stable_words_record(@mutable sw, k_a) == 0u64);
+    assert_true(sw.len == 2u64 && sw.counts[0u64] == 2u64 && sw.counts[1u64] == 1u64);
+
+    // FlatIncomingTable: Kahn indegree accounting (first edge returns true, release to 0 returns true)
+    mutable inc: |fst|::FlatIncomingTable;
+    assert_true(|fst|::incoming_add_edge(@mutable inc, 40u64));
+    assert_true(|fst|::incoming_add_edge(@mutable inc, 10u64));
+    assert_true(!|fst|::incoming_add_edge(@mutable inc, 40u64));
+    assert_true(!|fst|::incoming_release_edge(@mutable inc, 40u64));
+    assert_true(|fst|::incoming_release_edge(@mutable inc, 40u64));
+    assert_true(|fst|::incoming_release_edge(@mutable inc, 10u64));
+    assert_true(!|fst|::incoming_release_edge(@mutable inc, 99u64));
 }
