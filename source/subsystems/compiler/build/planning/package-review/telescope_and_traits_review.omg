@@ -1,0 +1,715 @@
+// Package-review signature binder telescopes, generic parameter contracts,
+// conformance bound projection, and ordinary public trait/requirement review.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/`:
+// - `telescope.rs`
+// - `traits.rs`
+
+use declaration_review.omg as dr;
+
+// Lexical binder namespace kinds (`SignatureScope::{declaration, service, method}`).
+public const BINDER_NS_DECLARATION: u8 = 1u8;
+public const BINDER_NS_SERVICE_PARAMETER: u8 = 2u8;
+public const BINDER_NS_TYPE_PARAMETER: u8 = 3u8;
+
+// `TypeParameterKind` tags (`telescope.rs::scoped_parameters`).
+public const TYPE_PARAM_TYPE: u8 = 1u8;
+public const TYPE_PARAM_IMPLEMENTATION: u8 = 2u8;
+public const TYPE_PARAM_CONST: u8 = 3u8;
+public const TYPE_PARAM_VALUE: u8 = 4u8;
+public const TYPE_PARAM_MACHINE_REQ_IDENTITY: u8 = 5u8;
+public const TYPE_PARAM_MACHINE_STRUCTURAL: u8 = 6u8;
+public const TYPE_PARAM_MACHINE_NOMINAL: u8 = 7u8;
+public const TYPE_PARAM_PROOF: u8 = 8u8;
+public const TYPE_PARAM_PROPOSITION: u8 = 9u8;
+
+// `TerminationGuarantee` tags (`telescope.rs`, `traits.rs`).
+public const TERMINATION_NO_GUARANTEE: u8 = 0u8;
+public const TERMINATION_TERMINATES: u8 = 1u8;
+
+// `PackageReviewTraitCompositionKind` tags (`traits.rs::trait_shape`).
+public const TRAIT_COMP_POLICY: u8 = 1u8;
+public const TRAIT_COMP_SERVICE_REACH: u8 = 2u8;
+
+// Status codes for telescope and trait review.
+public const TT_OK: u8 = 0u8;
+public const TT_ERR_INVALID_OR_DUP_BINDER: u8 = 1u8;
+public const TT_ERR_HIGHER_ORDER_PARAM: u8 = 2u8;
+public const TT_ERR_STRUCTURAL_CONTRACT: u8 = 3u8;
+public const TT_ERR_PREMISED_TERMINATION: u8 = 4u8;
+public const TT_ERR_MISSING_BOUND_BINDER: u8 = 5u8;
+public const TT_ERR_MISSING_BOUND_LIFETIME: u8 = 6u8;
+public const TT_ERR_BUILD_SCOPE_TRAIT: u8 = 7u8;
+public const TT_ERR_TRAIT_REFINEMENT: u8 = 8u8;
+public const TT_ERR_PARENT_TELESCOPE: u8 = 9u8;
+public const TT_ERR_PARENT_IMPL_ARG: u8 = 10u8;
+public const TT_ERR_PARENT_LIFETIME: u8 = 11u8;
+public const TT_ERR_REQUIREMENT_CONTRACT: u8 = 12u8;
+public const TT_ERR_REQUIREMENT_FORMAL_COUNT: u8 = 13u8;
+public const TT_ERR_CAPACITY: u8 = 14u8;
+
+public const SCOPE_MAX_BINDERS: u64 = 64u64;
+public const SCOPE_MAX_LIFETIMES: u64 = 64u64;
+
+// ---------------------------------------------------------------------------
+// 1. Signature binder telescope (`telescope.rs::SignatureScope`)
+// ---------------------------------------------------------------------------
+
+public data ScopeBinderRow [copy] {
+    symbol_id: u32;
+    namespace_kind: u8;
+    assigned_ordinal: u32;
+}
+
+public data ScopeLifetimeRow [copy] {
+    declaration_symbol: u32;
+    source_ordinal: u32;
+    assigned_ordinal: u32;
+}
+
+public data SignatureScopeTable {
+    binder_count: u64;
+    binders: [ScopeBinderRow; 64];
+    lifetime_count: u64;
+    lifetimes: [ScopeLifetimeRow; 64];
+}
+
+public machine signature_scope_init(
+    scope: @mutable SignatureScopeTable
+) {
+    scope.binder_count = 0u64;
+    scope.lifetime_count = 0u64;
+}
+
+machine scope_has_binder(
+    scope: @SignatureScopeTable,
+    symbol_id: u32,
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= 64u64
+    terminates by count - idx
+{
+    transition idx < count {
+        true ->
+            match scope.binders[idx].symbol_id == symbol_id {
+                true -> true,
+                _ -> scope_has_binder(scope, symbol_id, idx + 1u64, count)
+            },
+        _ -> false
+    }
+}
+
+// Mirrors `telescope.rs::SignatureScope::extend`: validates non-zero unique
+// binder symbols, assigns lexical ordinals (`$T{start+i}`, `service-parameter:{i}`,
+// or `type-parameter:{i}`), and appends lifetime identities.
+public machine signature_scope_extend(
+    scope: @mutable SignatureScopeTable,
+    owner_symbol: u32,
+    binder_symbols: @[u32],
+    lifetime_count: u32,
+    namespace_kind: u8
+) -> u8 {
+    match scope.binder_count > SCOPE_MAX_BINDERS || scope.lifetime_count > SCOPE_MAX_LIFETIMES {
+        true -> TT_ERR_CAPACITY,
+        _ -> {
+            let base_ordinal: u64 = match namespace_kind == BINDER_NS_DECLARATION {
+                true -> scope.binder_count,
+                _ -> 0u64
+            };
+            let bst: u8 = add_binders(scope, binder_symbols, namespace_kind, base_ordinal, 0u64);
+            match bst != TT_OK {
+                true -> bst,
+                _ -> add_lifetimes(scope, owner_symbol, 0u64, lifetime_count as u64)
+            }
+        }
+    }
+
+    machine add_binders(
+        sc: @mutable SignatureScopeTable,
+        syms: @[u32],
+        ns: u8,
+        base: u64,
+        idx: u64
+    ) -> u8
+        requires idx <= syms.length
+        terminates by syms.length - idx
+    {
+        transition idx < syms.length {
+            true -> {
+                let sym: u32 = syms[idx];
+                match sym == 0u32 {
+                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                    _ ->
+                        match sc.binder_count <= SCOPE_MAX_BINDERS {
+                            true ->
+                                match scope_has_binder(sc, sym, 0u64, sc.binder_count) {
+                                    true -> TT_ERR_INVALID_OR_DUP_BINDER,
+                                    _ ->
+                                        match sc.binder_count < SCOPE_MAX_BINDERS {
+                                            true -> {
+                                                let slot: u64 = sc.binder_count;
+                                                let ord_u64: u64 = match base <= 4294967295u64 && idx <= 4294967295u64 - base {
+                                                    true -> base + idx,
+                                                    _ -> 0u64
+                                                };
+                                                sc.binders[slot] = ScopeBinderRow {
+                                                    symbol_id: sym,
+                                                    namespace_kind: ns,
+                                                    assigned_ordinal: ord_u64 as u32
+                                                };
+                                                sc.binder_count = slot + 1u64;
+                                                add_binders(sc, syms, ns, base, idx + 1u64)
+                                            },
+                                            _ -> TT_ERR_CAPACITY
+                                        }
+                                },
+                            _ -> TT_ERR_CAPACITY
+                        }
+                }
+            },
+            _ -> TT_OK
+        }
+    }
+
+    machine add_lifetimes(
+        sc: @mutable SignatureScopeTable,
+        owner: u32,
+        cur: u64,
+        total: u64
+    ) -> u8
+        requires cur <= total && total <= 4294967295u64
+        terminates by total - cur
+    {
+        transition cur < total {
+            true ->
+                match sc.lifetime_count < SCOPE_MAX_LIFETIMES {
+                    true -> {
+                        let slot: u64 = sc.lifetime_count;
+                        sc.lifetimes[slot] = ScopeLifetimeRow {
+                            declaration_symbol: owner,
+                            source_ordinal: cur as u32,
+                            assigned_ordinal: slot as u32
+                        };
+                        sc.lifetime_count = slot + 1u64;
+                        add_lifetimes(sc, owner, cur + 1u64, total)
+                    },
+                    _ -> TT_ERR_CAPACITY
+                },
+            _ -> TT_OK
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Generic parameter kind & structural machine parameter contract (`telescope.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `telescope.rs::scoped_parameters` kind admissibility.
+public machine validate_type_parameter_kind(
+    kind: u8
+) -> u8 {
+    match kind {
+        1u8 -> TT_OK,
+        2u8 -> TT_OK,
+        3u8 -> TT_OK,
+        4u8 -> TT_OK,
+        5u8 -> TT_OK,
+        6u8 -> TT_OK,
+        7u8 -> TT_OK,
+        _ -> TT_ERR_HIGHER_ORDER_PARAM
+    }
+}
+
+// Mirrors `telescope.rs::structural_machine_parameter_contract`.
+public machine validate_structural_machine_parameter_contract(
+    type_param_count: u32,
+    conformance_bound_count: u32,
+    native_callback_param_count: u32,
+    closed_reach: bool,
+    service_reach_is_installation_bound: bool,
+    service_reach_count: u32,
+    termination_kind: u8,
+    termination_premise_count: u32
+) -> u8 {
+    let invalid_shape: bool = type_param_count != 0u32 || conformance_bound_count != 0u32 || native_callback_param_count != 0u32 || (!closed_reach
+        && (service_reach_is_installation_bound || service_reach_count != 0u32));
+    match invalid_shape {
+        true -> TT_ERR_STRUCTURAL_CONTRACT,
+        _ ->
+            match termination_kind == TERMINATION_NO_GUARANTEE {
+                true -> TT_OK,
+                _ ->
+                    match termination_kind == TERMINATION_TERMINATES && termination_premise_count == 0u32 {
+                        true -> TT_OK,
+                        _ -> TT_ERR_PREMISED_TERMINATION
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Conformance bound ordinal resolution (`telescope.rs::conformance_bounds`)
+// ---------------------------------------------------------------------------
+
+public data ConformanceBoundInput [copy] {
+    binder_symbol: u32;
+    trait_symbol: u32;
+    has_lifetime_arg: bool;
+    lifetime_name_id: u32;
+}
+
+public data ConformanceBoundRow [copy] {
+    binder_ordinal: u32;
+    trait_symbol: u32;
+    has_lifetime_arg: bool;
+    lifetime_ordinal: u32;
+}
+
+public data ResolveBoundsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine find_u32_index(
+    haystack: @[u32],
+    needle: u32,
+    idx: u64
+) -> u64
+    requires idx <= haystack.length
+    terminates by haystack.length - idx
+{
+    transition idx < haystack.length {
+        true ->
+            match haystack[idx] == needle {
+                true -> idx,
+                _ -> find_u32_index(haystack, needle, idx + 1u64)
+            },
+        _ -> haystack.length
+    }
+}
+
+machine bound_less(
+    a: ConformanceBoundRow,
+    b: ConformanceBoundRow
+) -> bool {
+    match a.binder_ordinal < b.binder_ordinal {
+        true -> true,
+        _ ->
+            match a.binder_ordinal > b.binder_ordinal {
+                true -> false,
+                _ -> a.trait_symbol < b.trait_symbol
+            }
+    }
+}
+
+machine sort_bounds(
+    rows: @mutable [ConformanceBoundRow],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_bound(rows, i);
+            sort_bounds(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_bound(
+        rs: @mutable [ConformanceBoundRow],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match bound_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: ConformanceBoundRow = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_bound(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `telescope.rs::conformance_bounds`.
+public machine resolve_conformance_bounds(
+    decl_param_symbols: @[u32],
+    decl_lifetime_ids: @[u32],
+    bounds: @[ConformanceBoundInput],
+    out: @mutable [ConformanceBoundRow]
+) -> ResolveBoundsOutcome {
+    match bounds.length > out.length {
+        true -> ResolveBoundsOutcome { status: TT_ERR_CAPACITY, count: 0u64 },
+        _ -> walk(decl_param_symbols, decl_lifetime_ids, bounds, out, 0u64)
+    }
+
+    machine walk(
+        params: @[u32],
+        lifetimes: @[u32],
+        bs: @[ConformanceBoundInput],
+        dst: @mutable [ConformanceBoundRow],
+        idx: u64
+    ) -> ResolveBoundsOutcome
+        requires idx <= bs.length && bs.length <= dst.length
+        terminates by bs.length - idx
+    {
+        transition idx < bs.length {
+            true -> {
+                let b: ConformanceBoundInput = bs[idx];
+                let p_idx: u64 = find_u32_index(params, b.binder_symbol, 0u64);
+                match p_idx < params.length && p_idx <= 4294967295u64 {
+                    true ->
+                        match b.has_lifetime_arg {
+                            true -> {
+                                let lt_idx: u64 = find_u32_index(lifetimes, b.lifetime_name_id, 0u64);
+                                match lt_idx < lifetimes.length && lt_idx <= 4294967295u64 {
+                                    true -> {
+                                        dst[idx] = ConformanceBoundRow {
+                                            binder_ordinal: p_idx as u32,
+                                            trait_symbol: b.trait_symbol,
+                                            has_lifetime_arg: true,
+                                            lifetime_ordinal: lt_idx as u32
+                                        };
+                                        walk(params, lifetimes, bs, dst, idx + 1u64)
+                                    },
+                                    _ -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_LIFETIME, count: idx }
+                                }
+                            },
+                            _ -> {
+                                dst[idx] = ConformanceBoundRow {
+                                    binder_ordinal: p_idx as u32,
+                                    trait_symbol: b.trait_symbol,
+                                    has_lifetime_arg: false,
+                                    lifetime_ordinal: 0u32
+                                };
+                                walk(params, lifetimes, bs, dst, idx + 1u64)
+                            }
+                        },
+                    _ -> ResolveBoundsOutcome { status: TT_ERR_MISSING_BOUND_BINDER, count: idx }
+                }
+            },
+            _ -> {
+                sort_bounds(dst, bs.length, 0u64);
+                ResolveBoundsOutcome { status: TT_OK, count: bs.length }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Public trait shape, parent composition, and requirement review (`traits.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `traits.rs::public_traits` and `trait_shape` admission checks.
+public machine validate_public_trait_shape(
+    in_build_scope: bool,
+    has_refines: bool,
+    refinement_clause_count: u32
+) -> u8 {
+    match in_build_scope {
+        true -> TT_ERR_BUILD_SCOPE_TRAIT,
+        _ ->
+            match has_refines || refinement_clause_count != 0u32 {
+                true -> TT_ERR_TRAIT_REFINEMENT,
+                _ -> TT_OK
+            }
+    }
+}
+
+public data TraitParentVerdict [copy] {
+    status: u8;
+    composition_kind: u8;
+}
+
+// Mirrors `traits.rs::trait_shape` parent telescope & implementation argument check.
+public machine validate_trait_parent(
+    actual_arg_count: u32,
+    formal_arg_count: u32,
+    actual_lifetime_count: u32,
+    formal_lifetime_count: u32,
+    all_impl_args_closed_or_param: bool,
+    all_lifetimes_declared: bool,
+    parent_is_boundary: bool
+) -> TraitParentVerdict {
+    match actual_arg_count != formal_arg_count || actual_lifetime_count != formal_lifetime_count {
+        true -> TraitParentVerdict { status: TT_ERR_PARENT_TELESCOPE, composition_kind: 0u8 },
+        _ ->
+            match !all_impl_args_closed_or_param {
+                true -> TraitParentVerdict { status: TT_ERR_PARENT_IMPL_ARG, composition_kind: 0u8 },
+                _ ->
+                    match !all_lifetimes_declared {
+                        true -> TraitParentVerdict { status: TT_ERR_PARENT_LIFETIME, composition_kind: 0u8 },
+                        _ ->
+                            TraitParentVerdict {
+                                status: TT_OK,
+                                composition_kind: match parent_is_boundary {
+                                    true -> TRAIT_COMP_SERVICE_REACH,
+                                    _ -> TRAIT_COMP_POLICY
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public data TraitRequirementVerdict [copy] {
+    status: u8;
+    exposure: u8;
+    termination_kind: u8;
+}
+
+// Mirrors `traits.rs::requirement` and `scoped_requirement_parameters`.
+public machine validate_trait_requirement(
+    trait_is_public: bool,
+    trait_is_boundary: bool,
+    sig_is_default: bool,
+    sig_conformance_bound_count: u32,
+    sig_native_callback_count: u32,
+    formal_param_count: u32,
+    metadata_param_type_count: u32,
+    metadata_terminates: bool
+) -> TraitRequirementVerdict {
+    let bad_contract: bool = (sig_is_default && trait_is_boundary) || sig_conformance_bound_count != 0u32 || (sig_native_callback_count != 0u32
+        && !trait_is_boundary);
+    match bad_contract {
+        true -> TraitRequirementVerdict {
+                status: TT_ERR_REQUIREMENT_CONTRACT,
+                exposure: 0u8,
+                termination_kind: TERMINATION_NO_GUARANTEE
+            },
+        _ ->
+            match formal_param_count != metadata_param_type_count {
+                true -> TraitRequirementVerdict {
+                        status: TT_ERR_REQUIREMENT_FORMAL_COUNT,
+                        exposure: 0u8,
+                        termination_kind: TERMINATION_NO_GUARANTEE
+                    },
+                _ ->
+                    TraitRequirementVerdict {
+                        status: TT_OK,
+                        exposure: match trait_is_public {
+                            true -> |dr|::EXPOSURE_PUBLIC_INTERFACE,
+                            _ -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+                        },
+                        termination_kind: match metadata_terminates {
+                            true -> TERMINATION_TERMINATES,
+                            _ -> TERMINATION_NO_GUARANTEE
+                        }
+                    }
+            }
+    }
+}
+
+public data ParameterQualificationInput [copy] {
+    position: u32;
+    domain_symbol: u32;
+}
+
+public data ParameterQualificationRow [copy] {
+    structural_index: u32;
+    domain_symbol: u32;
+}
+
+public data ProjectQualificationsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine search_u32_sorted(
+    sorted: @[u32],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= sorted.length && span <= sorted.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= sorted.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let cur: u32 = sorted[mid];
+                            match cur == target {
+                                true -> mid,
+                                _ ->
+                                    match cur < target {
+                                        true -> search_u32_sorted(sorted, target, mid + 1u64, rem - 1u64),
+                                        _ -> search_u32_sorted(sorted, target, lo, half)
+                                    }
+                            }
+                        },
+                        _ -> sorted.length
+                    }
+                },
+                _ -> sorted.length
+            }
+        },
+        _ -> sorted.length
+    }
+}
+
+machine qual_less(
+    a: ParameterQualificationRow,
+    b: ParameterQualificationRow
+) -> bool {
+    match a.structural_index < b.structural_index {
+        true -> true,
+        _ ->
+            match a.structural_index > b.structural_index {
+                true -> false,
+                _ -> a.domain_symbol < b.domain_symbol
+            }
+    }
+}
+
+machine qual_eq(
+    a: ParameterQualificationRow,
+    b: ParameterQualificationRow
+) -> bool {
+    a.structural_index == b.structural_index && a.domain_symbol == b.domain_symbol
+}
+
+machine sort_quals(
+    rows: @mutable [ParameterQualificationRow],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_qual(rows, i);
+            sort_quals(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_qual(
+        rs: @mutable [ParameterQualificationRow],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match qual_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: ParameterQualificationRow = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_qual(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine dedup_quals(
+    rows: @mutable [ParameterQualificationRow],
+    n: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    terminates by n - read_idx
+{
+    transition read_idx < n {
+        true -> {
+            let cur: ParameterQualificationRow = rows[read_idx];
+            match write_len == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    dedup_quals(rows, n, read_idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = write_len - 1u64;
+                    match qual_eq(rows[prev_idx], cur) {
+                        true -> dedup_quals(rows, n, read_idx + 1u64, write_len),
+                        _ -> {
+                            rows[write_len] = cur;
+                            dedup_quals(rows, n, read_idx + 1u64, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> write_len
+    }
+}
+
+// Mirrors `traits.rs::requirement` parameter qualification projection:
+// binary-searches `structural_parameter_positions`, keeps matching entries,
+// sorts, and deduplicates in-place.
+public machine project_parameter_qualifications(
+    structural_positions: @[u32],
+    inputs: @[ParameterQualificationInput],
+    out: @mutable [ParameterQualificationRow]
+) -> ProjectQualificationsOutcome {
+    walk(structural_positions, inputs, out, 0u64, 0u64)
+
+    machine walk(
+        spos: @[u32],
+        ins: @[ParameterQualificationInput],
+        dst: @mutable [ParameterQualificationRow],
+        idx: u64,
+        out_len: u64
+    ) -> ProjectQualificationsOutcome
+        requires idx <= ins.length && out_len <= dst.length
+        terminates by ins.length - idx
+    {
+        transition idx < ins.length {
+            true -> {
+                let q: ParameterQualificationInput = ins[idx];
+                let slot: u64 = search_u32_sorted(spos, q.position, 0u64, spos.length);
+                match slot < spos.length && slot <= 4294967295u64 {
+                    true ->
+                        match out_len < dst.length {
+                            true -> {
+                                dst[out_len] = ParameterQualificationRow {
+                                    structural_index: slot as u32,
+                                    domain_symbol: q.domain_symbol
+                                };
+                                walk(spos, ins, dst, idx + 1u64, out_len + 1u64)
+                            },
+                            _ -> ProjectQualificationsOutcome { status: TT_ERR_CAPACITY, count: out_len }
+                        },
+                    _ -> walk(spos, ins, dst, idx + 1u64, out_len)
+                }
+            },
+            _ -> {
+                sort_quals(dst, out_len, 0u64);
+                let unique: u64 = dedup_quals(dst, out_len, 0u64, 0u64);
+                ProjectQualificationsOutcome { status: TT_OK, count: unique }
+            }
+        }
+    }
+}

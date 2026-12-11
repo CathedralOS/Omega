@@ -1,0 +1,823 @@
+// Package-review public domain contracts, issuance/access plan normalization,
+// byte-sequence predicate projection, and alias/inheritance worklist expansion.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/domains.rs`.
+// Establishment route tags (`PackageReviewDomainEstablishmentRoute`).
+public const ROUTE_CHECKED_REQUIREMENT: u8 = 1u8;
+public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
+public const ROUTE_EXACT_MACHINE: u8 = 3u8;
+
+// `AccessPlanJudgment` tags.
+public const ACCESS_JUDGMENT_UNCHECKED: u8 = 0u8;
+public const ACCESS_JUDGMENT_CHECKED: u8 = 1u8;
+
+// `CheckedIssuance` tags.
+public const ISSUANCE_UNRESTRICTED: u8 = 0u8;
+public const ISSUANCE_ONLY: u8 = 1u8;
+
+// `AccessExposure` tags.
+public const ACCESS_EXPOSURE_EXPORTED: u8 = 1u8;
+public const ACCESS_EXPOSURE_BINDING_PRIVATE: u8 = 2u8;
+
+// `ObservationDemand` tags.
+public const OBS_DEMAND_NONE: u8 = 0u8;
+public const OBS_DEMAND_STABLE: u8 = 1u8;
+public const OBS_DEMAND_EXTERNAL: u8 = 2u8;
+public const OBS_DEMAND_ATOMIC: u8 = 3u8;
+
+// `ExternalRead` tags.
+public const EXTERNAL_READ_NONE: u8 = 0u8;
+public const EXTERNAL_READ_READ: u8 = 1u8;
+public const EXTERNAL_READ_TAKE: u8 = 2u8;
+
+// `ByteSequencePredicate` tags (`reviewed_byte_predicate`).
+public const BYTE_PRED_UNKNOWN: u8 = 0u8;
+public const BYTE_PRED_VALID_UTF8: u8 = 1u8;
+public const BYTE_PRED_NO_NUL: u8 = 2u8;
+public const BYTE_PRED_ASCII_ONLY: u8 = 3u8;
+public const BYTE_PRED_NON_EMPTY: u8 = 4u8;
+
+// `PackageReviewDomainRequirements` tags.
+public const DOMAIN_REQ_INHERITED: u8 = 0u8;
+public const DOMAIN_REQ_ALIAS: u8 = 1u8;
+
+// `PackageReviewDomainUsePosition` tags.
+public const DOMAIN_USE_PARAMETER: u8 = 1u8;
+public const DOMAIN_USE_RESULT: u8 = 2u8;
+public const DOMAIN_USE_PREDICATE: u8 = 3u8;
+public const DOMAIN_USE_FIELD: u8 = 4u8;
+
+// Status codes for domain review.
+public const DOMAIN_OK: u8 = 0u8;
+public const DOMAIN_ERR_UNCHECKED_ISSUANCE: u8 = 1u8;
+public const DOMAIN_ERR_ACCESS_REACH_NONEMPTY: u8 = 2u8;
+public const DOMAIN_ERR_MISSING_GOVERNED_FIELD: u8 = 3u8;
+public const DOMAIN_ERR_INVALID_OWNER_CASE: u8 = 4u8;
+public const DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE: u8 = 5u8;
+public const DOMAIN_ERR_SEMANTIC_ROLES_UNAVAILABLE: u8 = 6u8;
+public const DOMAIN_ERR_MISSING_REQUIRED_DECL: u8 = 7u8;
+public const DOMAIN_ERR_MISSING_CHECKED_INSTANCE: u8 = 8u8;
+public const DOMAIN_ERR_CAPACITY: u8 = 9u8;
+public const DOMAIN_ERR_INVALID_ROUTE: u8 = 10u8;
+
+// ---------------------------------------------------------------------------
+// 1. Establishment route sorting & deduplication (`review_establishment_routes`)
+// ---------------------------------------------------------------------------
+
+public data EstablishmentRouteRow [copy] {
+    kind: u8;
+    primary_key: u64;
+    secondary_key: u64;
+}
+
+public data ReviewRoutesOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine route_less(
+    a: EstablishmentRouteRow,
+    b: EstablishmentRouteRow
+) -> bool {
+    match a.kind < b.kind {
+        true -> true,
+        _ ->
+            match a.kind > b.kind {
+                true -> false,
+                _ ->
+                    match a.primary_key < b.primary_key {
+                        true -> true,
+                        _ ->
+                            match a.primary_key > b.primary_key {
+                                true -> false,
+                                _ -> a.secondary_key < b.secondary_key
+                            }
+                    }
+            }
+    }
+}
+
+machine route_eq(
+    a: EstablishmentRouteRow,
+    b: EstablishmentRouteRow
+) -> bool {
+    a.kind == b.kind && a.primary_key == b.primary_key && a.secondary_key == b.secondary_key
+}
+
+machine sort_routes(
+    rows: @mutable [EstablishmentRouteRow],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_route(rows, i);
+            sort_routes(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_route(
+        rs: @mutable [EstablishmentRouteRow],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match route_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: EstablishmentRouteRow = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_route(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine dedup_routes(
+    rows: @mutable [EstablishmentRouteRow],
+    n: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    terminates by n - read_idx
+{
+    transition read_idx < n {
+        true -> {
+            let cur: EstablishmentRouteRow = rows[read_idx];
+            match write_len == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    dedup_routes(rows, n, read_idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = write_len - 1u64;
+                    match route_eq(rows[prev_idx], cur) {
+                        true -> dedup_routes(rows, n, read_idx + 1u64, write_len),
+                        _ -> {
+                            rows[write_len] = cur;
+                            dedup_routes(rows, n, read_idx + 1u64, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> write_len
+    }
+}
+
+// Mirrors `domains.rs::review_establishment_routes`.
+public machine review_establishment_routes(
+    raw: @[EstablishmentRouteRow],
+    out: @mutable [EstablishmentRouteRow]
+) -> ReviewRoutesOutcome {
+    match raw.length > out.length {
+        true -> ReviewRoutesOutcome { status: DOMAIN_ERR_CAPACITY, count: 0u64 },
+        _ -> {
+            let copied: u8 = copy_and_check(raw, out, 0u64);
+            match copied != DOMAIN_OK {
+                true -> ReviewRoutesOutcome { status: copied, count: 0u64 },
+                _ -> {
+                    sort_routes(out, raw.length, 0u64);
+                    let unique: u64 = dedup_routes(out, raw.length, 0u64, 0u64);
+                    ReviewRoutesOutcome { status: DOMAIN_OK, count: unique }
+                }
+            }
+        }
+    }
+
+    machine copy_and_check(
+        src: @[EstablishmentRouteRow],
+        dst: @mutable [EstablishmentRouteRow],
+        idx: u64
+    ) -> u8
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                let r: EstablishmentRouteRow = src[idx];
+                let valid_kind: bool = r.kind == ROUTE_CHECKED_REQUIREMENT || r.kind == ROUTE_BOUNDARY_REQUIREMENT || r.kind == ROUTE_EXACT_MACHINE;
+                match !valid_kind {
+                    true -> DOMAIN_ERR_INVALID_ROUTE,
+                    _ -> {
+                        dst[idx] = r;
+                        copy_and_check(src, dst, idx + 1u64)
+                    }
+                }
+            },
+            _ -> DOMAIN_OK
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Domain issuance, access-plan validation, and governed-field lookup
+// ---------------------------------------------------------------------------
+
+public data DomainIssuanceAccessVerdict [copy] {
+    status: u8;
+    has_restricted_issuance: bool;
+    has_access_plan: bool;
+}
+
+// Mirrors `domains.rs::domain_issuance_and_access`.
+public machine validate_domain_issuance_and_access(
+    has_policy: bool,
+    judgment: u8,
+    reach_service_count: u64,
+    issuance_kind: u8,
+    has_operation_rules: bool
+) -> DomainIssuanceAccessVerdict {
+    match !has_policy {
+        true -> DomainIssuanceAccessVerdict {
+                status: DOMAIN_OK,
+                has_restricted_issuance: false,
+                has_access_plan: false
+            },
+        _ ->
+            match judgment != ACCESS_JUDGMENT_CHECKED {
+                true -> DomainIssuanceAccessVerdict {
+                        status: DOMAIN_ERR_UNCHECKED_ISSUANCE,
+                        has_restricted_issuance: false,
+                        has_access_plan: false
+                    },
+                _ ->
+                    match reach_service_count != 0u64 {
+                        true -> DomainIssuanceAccessVerdict {
+                                status: DOMAIN_ERR_ACCESS_REACH_NONEMPTY,
+                                has_restricted_issuance: false,
+                                has_access_plan: false
+                            },
+                        _ ->
+                            DomainIssuanceAccessVerdict {
+                                status: DOMAIN_OK,
+                                has_restricted_issuance: issuance_kind == ISSUANCE_ONLY,
+                                has_access_plan: has_operation_rules
+                            }
+                    }
+            }
+    }
+}
+
+public data GovernedFieldRow [copy] {
+    handle: u32;
+    has_owner_case: bool;
+    owner_case_is_case_node: bool;
+    case_name_id: u32;
+    field_name_id: u32;
+}
+
+public data AccessRegionResolution [copy] {
+    status: u8;
+    is_subject: bool;
+    has_case_name: bool;
+    case_name_id: u32;
+    field_name_id: u32;
+}
+
+machine search_governed_field(
+    fields: @[GovernedFieldRow],
+    handle: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= fields.length && span <= fields.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= fields.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let cur: u32 = fields[mid].handle;
+                            match cur == handle {
+                                true -> mid,
+                                _ ->
+                                    match cur < handle {
+                                        true -> search_governed_field(fields, handle, mid + 1u64, rem - 1u64),
+                                        _ -> search_governed_field(fields, handle, lo, half)
+                                    }
+                            }
+                        },
+                        _ -> fields.length
+                    }
+                },
+                _ -> fields.length
+            }
+        },
+        _ -> fields.length
+    }
+}
+
+// Mirrors `domains.rs::domain_access_plan::{field_identity, region_of}`.
+public machine resolve_domain_access_region(
+    schema_root: u32,
+    governed_fields: @[GovernedFieldRow],
+    handle: u32
+) -> AccessRegionResolution {
+    match handle == schema_root {
+        true -> AccessRegionResolution {
+                status: DOMAIN_OK,
+                is_subject: true,
+                has_case_name: false,
+                case_name_id: 0u32,
+                field_name_id: 0u32
+            },
+        _ -> {
+            let idx: u64 = search_governed_field(governed_fields, handle, 0u64, governed_fields.length);
+            match idx < governed_fields.length {
+                true -> {
+                    let f: GovernedFieldRow = governed_fields[idx];
+                    match f.has_owner_case && !f.owner_case_is_case_node {
+                        true ->
+                            AccessRegionResolution {
+                                status: DOMAIN_ERR_INVALID_OWNER_CASE,
+                                is_subject: false,
+                                has_case_name: false,
+                                case_name_id: 0u32,
+                                field_name_id: 0u32
+                            },
+                        _ ->
+                            AccessRegionResolution {
+                                status: DOMAIN_OK,
+                                is_subject: false,
+                                has_case_name: f.has_owner_case,
+                                case_name_id: f.case_name_id,
+                                field_name_id: f.field_name_id
+                            }
+                    }
+                },
+                _ ->
+                    AccessRegionResolution {
+                        status: DOMAIN_ERR_MISSING_GOVERNED_FIELD,
+                        is_subject: false,
+                        has_case_name: false,
+                        case_name_id: 0u32,
+                        field_name_id: 0u32
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `domains.rs::public_domains` pre-checks and `reviewed_byte_predicate`.
+public machine validate_public_domain_roles(
+    has_cleanup_selection: bool,
+    operator_count: u64,
+    has_arithmetic_policy: bool
+) -> u8 {
+    match has_cleanup_selection || operator_count != 0u64 {
+        true -> DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE,
+        _ ->
+            match has_arithmetic_policy {
+                true -> DOMAIN_ERR_SEMANTIC_ROLES_UNAVAILABLE,
+                _ -> DOMAIN_OK
+            }
+    }
+}
+
+public machine classify_byte_sequence_predicate(
+    source_predicate: u8
+) -> u8 {
+    match source_predicate {
+        1u8 -> BYTE_PRED_VALID_UTF8,
+        2u8 -> BYTE_PRED_NO_NUL,
+        3u8 -> BYTE_PRED_ASCII_ONLY,
+        4u8 -> BYTE_PRED_NON_EMPTY,
+        _ -> BYTE_PRED_UNKNOWN
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Domain requirements & alias worklist expansion (`domain_requirements`)
+// ---------------------------------------------------------------------------
+
+public data DomainDeclGraphRow [copy] {
+    symbol_id: u32;
+    is_alias: bool;
+    has_checked_instance: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data DomainInstanceEdge [copy] {
+    symbol_id: u32;
+    semantic_id: u32;
+}
+
+public data ExpandRequirementsOutcome [copy] {
+    status: u8;
+    kind: u8;
+    atom_count: u64;
+}
+
+machine find_decl_row(
+    decls: @[DomainDeclGraphRow],
+    symbol_id: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= decls.length && span <= decls.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            match half < span {
+                true -> {
+                    let rem: u64 = span - half;
+                    match rem > 0u64 && half <= decls.length - lo {
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let cur: u32 = decls[mid].symbol_id;
+                            match cur == symbol_id {
+                                true -> mid,
+                                _ ->
+                                    match cur < symbol_id {
+                                        true -> find_decl_row(decls, symbol_id, mid + 1u64, rem - 1u64),
+                                        _ -> find_decl_row(decls, symbol_id, lo, half)
+                                    }
+                            }
+                        },
+                        _ -> decls.length
+                    }
+                },
+                _ -> decls.length
+            }
+        },
+        _ -> decls.length
+    }
+}
+
+machine edge_eq(
+    a: DomainInstanceEdge,
+    b: DomainInstanceEdge
+) -> bool {
+    a.symbol_id == b.symbol_id && a.semantic_id == b.semantic_id
+}
+
+machine edge_less(
+    a: DomainInstanceEdge,
+    b: DomainInstanceEdge
+) -> bool {
+    match a.symbol_id < b.symbol_id {
+        true -> true,
+        _ ->
+            match a.symbol_id > b.symbol_id {
+                true -> false,
+                _ -> a.semantic_id < b.semantic_id
+            }
+    }
+}
+
+machine contains_edge(
+    seen: @[DomainInstanceEdge],
+    seen_len: u64,
+    item: DomainInstanceEdge,
+    idx: u64
+) -> bool
+    requires idx <= seen_len && seen_len <= seen.length
+    terminates by seen_len - idx
+{
+    transition idx < seen_len {
+        true ->
+            match edge_eq(seen[idx], item) {
+                true -> true,
+                _ -> contains_edge(seen, seen_len, item, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+data PushChildrenResult [copy] {
+    status: u8;
+    pending_len: u64;
+}
+
+machine push_children(
+    edges: @[DomainInstanceEdge],
+    start: u64,
+    len: u64,
+    offset: u64,
+    pending: @mutable [DomainInstanceEdge],
+    pending_len: u64
+) -> PushChildrenResult
+    requires start <= edges.length && len <= edges.length - start && offset <= len && pending_len <= pending.length
+    ensures result.pending_len <= pending.length
+    terminates by len - offset
+{
+    transition offset < len {
+        true ->
+            match pending_len < pending.length {
+                true -> {
+                    pending[pending_len] = edges[start + offset];
+                    push_children(edges, start, len, offset + 1u64, pending, pending_len + 1u64)
+                },
+                _ -> PushChildrenResult { status: DOMAIN_ERR_CAPACITY, pending_len: pending_len }
+            },
+        _ -> PushChildrenResult { status: DOMAIN_OK, pending_len: pending_len }
+    }
+}
+
+machine sort_edges(
+    rows: @mutable [DomainInstanceEdge],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_edge(rows, i);
+            sort_edges(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_edge(
+        rs: @mutable [DomainInstanceEdge],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match edge_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: DomainInstanceEdge = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_edge(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine dedup_edges(
+    rows: @mutable [DomainInstanceEdge],
+    n: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    terminates by n - read_idx
+{
+    transition read_idx < n {
+        true -> {
+            let cur: DomainInstanceEdge = rows[read_idx];
+            match write_len == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    dedup_edges(rows, n, read_idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = write_len - 1u64;
+                    match edge_eq(rows[prev_idx], cur) {
+                        true -> dedup_edges(rows, n, read_idx + 1u64, write_len),
+                        _ -> {
+                            rows[write_len] = cur;
+                            dedup_edges(rows, n, read_idx + 1u64, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> write_len
+    }
+}
+
+// Mirrors `domains.rs::domain_requirements`: expands transparent aliases and
+// inherited domain applications using a cycle-safe `included` set, producing
+// sorted deduplicated leaf domain atoms (`Alias` vs `Inherited`).
+public machine expand_domain_requirements(
+    root_is_alias: bool,
+    initial_pending: @[DomainInstanceEdge],
+    decls: @[DomainDeclGraphRow],
+    edges: @[DomainInstanceEdge],
+    pending_buf: @mutable [DomainInstanceEdge],
+    included_buf: @mutable [DomainInstanceEdge],
+    atoms_out: @mutable [DomainInstanceEdge],
+    step_budget: u64
+) -> ExpandRequirementsOutcome {
+    let req_kind: u8 = match root_is_alias {
+        true -> DOMAIN_REQ_ALIAS,
+        _ -> DOMAIN_REQ_INHERITED
+    };
+    match initial_pending.length > pending_buf.length {
+        true -> ExpandRequirementsOutcome {
+                status: DOMAIN_ERR_CAPACITY,
+                kind: req_kind,
+                atom_count: 0u64
+            },
+        _ -> {
+            seed_pending(initial_pending, pending_buf, 0u64);
+            drain(req_kind, decls, edges, pending_buf, initial_pending.length, included_buf, 0u64, atoms_out, 0u64, step_budget)
+        }
+    }
+
+    machine seed_pending(
+        src: @[DomainInstanceEdge],
+        dst: @mutable [DomainInstanceEdge],
+        idx: u64
+    )
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                seed_pending(src, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine drain(
+        kind: u8,
+        ds: @[DomainDeclGraphRow],
+        es: @[DomainInstanceEdge],
+        pending: @mutable [DomainInstanceEdge],
+        pending_len: u64,
+        included: @mutable [DomainInstanceEdge],
+        included_len: u64,
+        atoms: @mutable [DomainInstanceEdge],
+        atom_len: u64,
+        budget: u64
+    ) -> ExpandRequirementsOutcome
+        requires pending_len <= pending.length && included_len <= included.length && atom_len <= atoms.length
+        terminates by budget
+    {
+        transition pending_len > 0u64 && budget > 0u64 {
+            true -> {
+                let next_pending: u64 = pending_len - 1u64;
+                let item: DomainInstanceEdge = pending[next_pending];
+                match contains_edge(@included[..], included_len, item, 0u64) {
+                    true -> drain(kind, ds, es, pending, next_pending, included, included_len, atoms, atom_len, budget - 1u64),
+                    _ ->
+                        match included_len < included.length {
+                            true -> {
+                                included[included_len] = item;
+                                let next_inc: u64 = included_len + 1u64;
+                                let didx: u64 = find_decl_row(ds, item.symbol_id, 0u64, ds.length);
+                                match didx < ds.length {
+                                    true -> {
+                                        let decl: DomainDeclGraphRow = ds[didx];
+                                        match decl.is_alias {
+                                            true ->
+                                                match decl.child_start <= es.length && decl.child_len <= es.length - decl.child_start {
+                                                    true -> {
+                                                        let pushed: PushChildrenResult = push_children(
+                                                            es,
+                                                            decl.child_start,
+                                                            decl.child_len,
+                                                            0u64,
+                                                            pending,
+                                                            next_pending
+                                                        );
+                                                        match pushed.status != DOMAIN_OK {
+                                                            true -> ExpandRequirementsOutcome { status: pushed.status, kind: kind, atom_count: atom_len },
+                                                            _ ->
+                                                                drain(
+                                                                    kind,
+                                                                    ds,
+                                                                    es,
+                                                                    pending,
+                                                                    pushed.pending_len,
+                                                                    included,
+                                                                    next_inc,
+                                                                    atoms,
+                                                                    atom_len,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        ExpandRequirementsOutcome {
+                                                            status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
+                                                            kind: kind,
+                                                            atom_count: atom_len
+                                                        }
+                                                },
+                                            _ ->
+                                                match !decl.has_checked_instance {
+                                                    true ->
+                                                        ExpandRequirementsOutcome {
+                                                            status: DOMAIN_ERR_MISSING_CHECKED_INSTANCE,
+                                                            kind: kind,
+                                                            atom_count: atom_len
+                                                        },
+                                                    _ ->
+                                                        match atom_len < atoms.length {
+                                                            true -> {
+                                                                atoms[atom_len] = item;
+                                                                let next_atoms: u64 = atom_len + 1u64;
+                                                                match decl.child_start <= es.length && decl.child_len <= es.length - decl.child_start {
+                                                                    true -> {
+                                                                        let pushed: PushChildrenResult = push_children(
+                                                                            es,
+                                                                            decl.child_start,
+                                                                            decl.child_len,
+                                                                            0u64,
+                                                                            pending,
+                                                                            next_pending
+                                                                        );
+                                                                        match pushed.status != DOMAIN_OK {
+                                                                            true ->
+                                                                                ExpandRequirementsOutcome {
+                                                                                    status: pushed.status,
+                                                                                    kind: kind,
+                                                                                    atom_count: next_atoms
+                                                                                },
+                                                                            _ ->
+                                                                                drain(
+                                                                                    kind,
+                                                                                    ds,
+                                                                                    es,
+                                                                                    pending,
+                                                                                    pushed.pending_len,
+                                                                                    included,
+                                                                                    next_inc,
+                                                                                    atoms,
+                                                                                    next_atoms,
+                                                                                    budget - 1u64
+                                                                                )
+                                                                        }
+                                                                    },
+                                                                    _ ->
+                                                                        ExpandRequirementsOutcome {
+                                                                            status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
+                                                                            kind: kind,
+                                                                            atom_count: next_atoms
+                                                                        }
+                                                                }
+                                                            },
+                                                            _ -> ExpandRequirementsOutcome {
+                                                                    status: DOMAIN_ERR_CAPACITY,
+                                                                    kind: kind,
+                                                                    atom_count: atom_len
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    },
+                                    _ -> ExpandRequirementsOutcome {
+                                            status: DOMAIN_ERR_MISSING_REQUIRED_DECL,
+                                            kind: kind,
+                                            atom_count: atom_len
+                                        }
+                                }
+                            },
+                            _ -> ExpandRequirementsOutcome {
+                                    status: DOMAIN_ERR_CAPACITY,
+                                    kind: kind,
+                                    atom_count: atom_len
+                                }
+                        }
+                }
+            },
+            _ ->
+                match pending_len > 0u64 {
+                    true -> ExpandRequirementsOutcome {
+                            status: DOMAIN_ERR_CAPACITY,
+                            kind: kind,
+                            atom_count: atom_len
+                        },
+                    _ -> {
+                        sort_edges(atoms, atom_len, 0u64);
+                        let unique: u64 = dedup_edges(atoms, atom_len, 0u64, 0u64);
+                        ExpandRequirementsOutcome { status: DOMAIN_OK, kind: kind, atom_count: unique }
+                    }
+                }
+        }
+    }
+}
