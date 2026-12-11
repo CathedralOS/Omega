@@ -257,19 +257,31 @@ pub(crate) fn assign_constant_expression_symbols(
         }
     };
     let owner_by_initializer = (initializers.len() > 1).then(|| {
-        let mut by_expr = arena::HandleKeyMap::default();
+        let mut by_expr: Vec<((u32, u32), symbols::SymbolHandle)> =
+            Vec::with_capacity(program.roots.const_declarations.len() * 2);
         for declaration in program.roots.const_declarations.iter() {
             if declaration.initializer.is_valid() {
-                by_expr
-                    .entry(declaration.initializer)
-                    .or_insert(declaration.symbol);
+                by_expr.push((
+                    (
+                        declaration.initializer.arena_index(),
+                        declaration.initializer.generation(),
+                    ),
+                    declaration.symbol,
+                ));
             }
             if declaration.authored_initializer.is_valid() {
-                by_expr
-                    .entry(declaration.authored_initializer)
-                    .or_insert(declaration.symbol);
+                by_expr.push((
+                    (
+                        declaration.authored_initializer.arena_index(),
+                        declaration.authored_initializer.generation(),
+                    ),
+                    declaration.symbol,
+                ));
             }
         }
+        // Stable sort + dedup preserves the first declaration for each initializer handle.
+        by_expr.sort_by_key(|(expr, _)| *expr);
+        by_expr.dedup_by_key(|(expr, _)| *expr);
         by_expr
     });
     let declarations = &mut program.tables.declarations;
@@ -296,10 +308,14 @@ pub(crate) fn assign_constant_expression_symbols(
     };
     for initializer in initializers {
         scope.symbol = match &owner_by_initializer {
-            Some(by_expr) => by_expr
-                .get(&initializer)
-                .copied()
-                .unwrap_or_else(symbols::SymbolHandle::invalid),
+            Some(by_expr) => {
+                let key = (initializer.arena_index(), initializer.generation());
+                by_expr
+                    .binary_search_by_key(&key, |(expr, _)| *expr)
+                    .ok()
+                    .map(|index| by_expr[index].1)
+                    .unwrap_or_else(symbols::SymbolHandle::invalid)
+            }
             None => program
                 .roots
                 .const_declarations

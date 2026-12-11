@@ -174,20 +174,118 @@ pub(crate) fn owned_conformance_namespace(
     Ok(SymbolHandle::invalid())
 }
 
+#[inline]
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+struct FlatSymbolMap<V> {
+    slots: Vec<Option<(SymbolHandle, V)>>,
+    len: usize,
+}
+
+impl<V> Default for FlatSymbolMap<V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<V> FlatSymbolMap<V> {
+    fn get(&self, key: SymbolHandle) -> Option<&V> {
+        use std::hash::BuildHasher;
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, value)) if *existing_key == key => return Some(value),
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    fn get_mut(&mut self, key: SymbolHandle) -> Option<&mut V> {
+        use std::hash::BuildHasher;
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(key) as usize) & mask;
+        loop {
+            match &self.slots[slot] {
+                Some((existing_key, _)) if *existing_key == key => {
+                    return self.slots[slot].as_mut().map(|(_, value)| value);
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    fn contains_key(&self, key: SymbolHandle) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: SymbolHandle, value: V) {
+        use std::hash::BuildHasher;
+        if (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = (arena::BuildIndexHasher.hash_one(key) as usize) & mask;
+        loop {
+            match &mut self.slots[slot] {
+                Some((existing_key, existing_value)) if *existing_key == key => {
+                    *existing_value = value;
+                    return;
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    self.slots[slot] = Some((key, value));
+                    self.len += 1;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn grow(&mut self) {
+        use std::hash::BuildHasher;
+        let new_capacity = (self.slots.len() * 2).max(4);
+        let mut new_slots: Vec<Option<(SymbolHandle, V)>> = Vec::with_capacity(new_capacity);
+        new_slots.resize_with(new_capacity, || None);
+        let mask = new_capacity - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut slot = (arena::BuildIndexHasher.hash_one(entry.0) as usize) & mask;
+            while new_slots[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            new_slots[slot] = Some(entry);
+        }
+        self.slots = new_slots;
+    }
+}
+
 /*
     Static declaration context of owned map rows and nested machines. These
     exact binders are visible during formation without becoming runtime captures
     or fresh invocation parameters. Referenced map rows capture nothing.
 */
 pub(in crate::names) struct DeclarationTypeScopes {
-    owned: arena::HandleKeyMap<SymbolHandle, Vec<TypeParameter>>,
+    owned: FlatSymbolMap<Vec<TypeParameter>>,
 }
 
 impl DeclarationTypeScopes {
     pub(in crate::names) fn of(
         program: &SymbolResolvedTrees,
     ) -> Result<Self, Vec<diagnostics::Diagnostic>> {
-        let mut owned = arena::HandleKeyMap::default();
+        let mut owned = FlatSymbolMap::default();
         let mut diagnostics = Vec::new();
         for conformance in program.conformances.iter() {
             for row in conformance
@@ -204,7 +302,7 @@ impl DeclarationTypeScopes {
                         continue;
                     }
                 };
-                if owned.contains_key(&machine) {
+                if owned.contains_key(machine) {
                     diagnostics.push(
                         diagnostics::Diagnostic::error(
                             "owned conformance realization has ambiguous enclosing capture scope",
@@ -238,7 +336,7 @@ impl DeclarationTypeScopes {
             let parent = program.machines.get(machine.lexical_parent);
             let mut parameters = program.machine_type_parameters(parent).to_vec();
             parameters.extend(evidence_type_parameters(&parent.conformance_bounds));
-            if let Some(inherited) = owned.get(&parent.symbol) {
+            if let Some(inherited) = owned.get(parent.symbol) {
                 parameters = declaration_type_scope(&parameters, inherited);
             }
             if let Some(data) = program.data_definition_by_symbol(parent.attached_data_symbol) {
@@ -247,7 +345,7 @@ impl DeclarationTypeScopes {
                     program.data_type_parameters(data.type_parameters),
                 );
             }
-            if let Some(inherited) = owned.get_mut(&machine.symbol) {
+            if let Some(inherited) = owned.get_mut(machine.symbol) {
                 *inherited = declaration_type_scope(inherited, &parameters);
             } else {
                 owned.insert(machine.symbol, parameters);
@@ -261,7 +359,7 @@ impl DeclarationTypeScopes {
     }
 
     pub(in crate::names) fn parameters(&self, machine: SymbolHandle) -> &[TypeParameter] {
-        self.owned.get(&machine).map(Vec::as_slice).unwrap_or(&[])
+        self.owned.get(machine).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
@@ -280,28 +378,58 @@ pub(in crate::names) struct AttachedMachine {
 */
 pub(in crate::names) struct AttachedMachines {
     pub(in crate::names) list: Vec<AttachedMachine>,
-    by_owner: arena::HandleKeyMap<SymbolHandle, Vec<usize>>,
+    owners: Vec<((u32, u32), u32, u32)>,
+    positions: Vec<usize>,
 }
 
 impl AttachedMachines {
     /* Roster positions of machines attached to `owner`, in roster order. */
     pub(in crate::names) fn positions_for_owner(&self, owner: SymbolHandle) -> &[usize] {
-        self.by_owner.get(&owner).map(Vec::as_slice).unwrap_or(&[])
+        let key = symbol_key(owner);
+        match self
+            .owners
+            .binary_search_by_key(&key, |(owner, _, _)| *owner)
+        {
+            Ok(slot) => {
+                let (_, start, end) = self.owners[slot];
+                &self.positions[start as usize..end as usize]
+            }
+            Err(_) => &[],
+        }
     }
 }
 
 pub(in crate::names) fn attached_machines(program: &SymbolResolvedTrees) -> AttachedMachines {
     let list = attached_machine_list(program);
-    let mut by_owner: arena::HandleKeyMap<SymbolHandle, Vec<usize>> = Default::default();
-    for (index, entry) in list.iter().enumerate() {
-        by_owner.entry(entry.owner).or_default().push(index);
+    let mut pairs: Vec<((u32, u32), usize)> = list
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (symbol_key(entry.owner), index))
+        .collect();
+    if !pairs.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+        // Stable sort keeps each owner's positions in roster order.
+        pairs.sort_by_key(|(owner, _)| *owner);
     }
-    AttachedMachines { list, by_owner }
+    let mut owners: Vec<((u32, u32), u32, u32)> = Vec::new();
+    let mut positions = Vec::with_capacity(pairs.len());
+    for (owner, position) in pairs {
+        let start = positions.len() as u32;
+        positions.push(position);
+        match owners.last_mut() {
+            Some((last, _, end)) if *last == owner => *end = start + 1,
+            _ => owners.push((owner, start, start + 1)),
+        }
+    }
+    AttachedMachines {
+        list,
+        owners,
+        positions,
+    }
 }
 
 fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> {
     let mut closed_ordinals = vec![false; program.machines.len()];
-    let mut closed_symbols = arena::HandleKeyMap::default();
+    let mut closed_symbols: Vec<(u32, u32)> = Vec::new();
     for row in program.conformances.iter().flat_map(|c| &c.rows) {
         if row.source.owns_realization() {
             if let Some(index) = row.provisional_realization_ordinal {
@@ -309,17 +437,24 @@ fn attached_machine_list(program: &SymbolResolvedTrees) -> Vec<AttachedMachine> 
                     *closed = true;
                 }
             } else if row.realization_machine.is_valid() {
-                closed_symbols.insert(row.realization_machine, ());
+                closed_symbols.push(symbol_key(row.realization_machine));
             }
         }
+    }
+    if closed_symbols.len() > 1 {
+        closed_symbols.sort_unstable();
+        closed_symbols.dedup();
     }
     program
         .machines
         .iter()
         .enumerate()
         .filter_map(|(ordinal, machine)| {
-            let closed_realization =
-                closed_ordinals[ordinal] || closed_symbols.contains_key(&machine.symbol);
+            let closed_realization = closed_ordinals[ordinal]
+                || (!closed_symbols.is_empty()
+                    && closed_symbols
+                        .binary_search(&symbol_key(machine.symbol))
+                        .is_ok());
             (!closed_realization
                 && machine.symbol.is_valid()
                 && machine.attached_data_symbol.is_valid())
@@ -536,10 +671,27 @@ impl BinderRoles {
     }
 }
 
+struct FlatTraitRequirements {
+    traits: Vec<((u32, u32), u32, u32)>,
+    symbols: Vec<SymbolHandle>,
+}
+
+impl FlatTraitRequirements {
+    fn get(&self, owner: SymbolHandle) -> Option<&[SymbolHandle]> {
+        let key = symbol_key(owner);
+        let slot = self
+            .traits
+            .binary_search_by_key(&key, |(trait_key, _, _)| *trait_key)
+            .ok()?;
+        let (_, start, end) = self.traits[slot];
+        Some(&self.symbols[start as usize..end as usize])
+    }
+}
+
 /// A lexical call names a requirement declared by this trait or one of its parents.
 pub(in crate::names) struct TraitLexicalScopes {
-    machine_traits: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
-    requirements: arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>,
+    machine_traits: Vec<((u32, u32), SymbolHandle)>,
+    requirements: FlatTraitRequirements,
 }
 
 /*
@@ -596,39 +748,95 @@ impl record_storage::Record for RetainedDeclarationScopes {
 
 impl TraitLexicalScopes {
     pub(in crate::names) fn of(program: &SymbolResolvedTrees, symbols: &SymbolTable) -> Self {
-        let requirements = program
-            .traits
-            .iter()
-            .map(|trait_definition| {
-                let mut requirements = Vec::new();
-                collect_trait_requirements(
-                    program,
-                    trait_definition,
-                    &mut Vec::new(),
-                    &mut requirements,
-                );
-                (trait_definition.symbol, requirements)
-            })
-            .collect();
-        let trait_by_implementation: arena::HandleKeyMap<_, _> = program
+        let mut trait_entries: Vec<((u32, u32), u32, u32)> =
+            Vec::with_capacity(program.traits.len());
+        let mut requirement_symbols: Vec<SymbolHandle> = Vec::new();
+        let mut visited = Vec::new();
+        let mut collected = Vec::new();
+        for trait_definition in program.traits.iter() {
+            visited.clear();
+            collected.clear();
+            collect_trait_requirements(program, trait_definition, &mut visited, &mut collected);
+            let start = requirement_symbols.len() as u32;
+            requirement_symbols.extend_from_slice(&collected);
+            let end = requirement_symbols.len() as u32;
+            trait_entries.push((symbol_key(trait_definition.symbol), start, end));
+        }
+        // Keep last definition on duplicate trait symbol keys to match HashMap::collect semantics.
+        if !trait_entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            trait_entries.sort_by_key(|(key, _, _)| *key);
+            let mut write = 0usize;
+            for read in 0..trait_entries.len() {
+                if write > 0 && trait_entries[write - 1].0 == trait_entries[read].0 {
+                    trait_entries[write - 1] = trait_entries[read];
+                } else {
+                    trait_entries[write] = trait_entries[read];
+                    write += 1;
+                }
+            }
+            trait_entries.truncate(write);
+        }
+        let requirements = FlatTraitRequirements {
+            traits: trait_entries,
+            symbols: requirement_symbols,
+        };
+        let mut trait_by_implementation: Vec<((u32, u32), SymbolHandle)> = program
             .conformances
             .iter()
-            .map(|implementation| (implementation.symbol, implementation.trait_symbol))
+            .map(|implementation| {
+                (
+                    symbol_key(implementation.symbol),
+                    implementation.trait_symbol,
+                )
+            })
             .collect();
-        let mut machine_traits = arena::HandleKeyMap::default();
+        if !trait_by_implementation
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+        {
+            trait_by_implementation.sort_by_key(|(key, _)| *key);
+            let mut write = 0usize;
+            for read in 0..trait_by_implementation.len() {
+                if write > 0
+                    && trait_by_implementation[write - 1].0 == trait_by_implementation[read].0
+                {
+                    trait_by_implementation[write - 1] = trait_by_implementation[read];
+                } else {
+                    trait_by_implementation[write] = trait_by_implementation[read];
+                    write += 1;
+                }
+            }
+            trait_by_implementation.truncate(write);
+        }
+        let mut machine_traits: Vec<((u32, u32), SymbolHandle)> = Vec::new();
         for machine in program.machines.iter() {
             let root = machine.lexical_root(&program.machines);
             let declaring = root.trait_default_origin.declaring_trait;
             let owner = if declaring.is_valid() {
                 Some(declaring)
             } else {
+                let owner_key = symbol_key(symbols.get(root.symbol).declaration_owner);
                 trait_by_implementation
-                    .get(&symbols.get(root.symbol).declaration_owner)
-                    .copied()
+                    .binary_search_by_key(&owner_key, |(key, _)| *key)
+                    .ok()
+                    .map(|index| trait_by_implementation[index].1)
             };
             if let Some(owner) = owner.filter(|owner| owner.is_valid()) {
-                machine_traits.insert(machine.symbol, owner);
+                machine_traits.push((symbol_key(machine.symbol), owner));
             }
+        }
+        if !machine_traits.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            machine_traits.sort_by_key(|(key, _)| *key);
+            let mut write = 0usize;
+            for read in 0..machine_traits.len() {
+                if write > 0 && machine_traits[write - 1].0 == machine_traits[read].0 {
+                    machine_traits[write - 1] = machine_traits[read];
+                } else {
+                    machine_traits[write] = machine_traits[read];
+                    write += 1;
+                }
+            }
+            machine_traits.truncate(write);
         }
         Self {
             requirements,
@@ -640,12 +848,14 @@ impl TraitLexicalScopes {
         &self,
         machine: SymbolHandle,
     ) -> LexicalRequirements<'_> {
-        self.requirements_of(
-            self.machine_traits
-                .get(&machine)
-                .copied()
-                .unwrap_or_default(),
-        )
+        let key = symbol_key(machine);
+        let owner = self
+            .machine_traits
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+            .ok()
+            .map(|index| self.machine_traits[index].1)
+            .unwrap_or_default();
+        self.requirements_of(owner)
     }
 
     /*
@@ -707,7 +917,7 @@ pub(in crate::names) struct LexicalRequirements<'program> {
     /* The trait whose own requirements are visible; invalid outside a trait. */
     owner: SymbolHandle,
     /* The callable requirements visible through each trait. */
-    requirements: Option<&'program arena::HandleKeyMap<SymbolHandle, Vec<SymbolHandle>>>,
+    requirements: Option<&'program FlatTraitRequirements>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -745,7 +955,7 @@ impl LexicalRequirements<'_> {
         if !owner.is_valid() {
             return RequirementLookup::NotFound;
         }
-        let Some(requirements) = self.requirements.and_then(|scopes| scopes.get(&owner)) else {
+        let Some(requirements) = self.requirements.and_then(|scopes| scopes.get(owner)) else {
             let direct = symbols
                 .child_handles(owner)
                 .into_iter()
