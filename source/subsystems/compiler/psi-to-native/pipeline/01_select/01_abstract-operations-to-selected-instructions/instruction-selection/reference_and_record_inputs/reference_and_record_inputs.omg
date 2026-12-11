@@ -1,0 +1,152 @@
+public data FieldLayoutMode [copy] {
+    case NaturalAligned;
+    case AuthoredDirectOffset;
+    case AuthoredFragmentedEnvelope;
+}
+
+public data FieldStepResult [copy] {
+    valid: bool;
+    field_offset: u64;
+    next_cursor: u64;
+}
+
+public data BorrowAccessKind [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public data MultiplicityKind [copy] {
+    case Unrestricted;
+    case Affine;
+    case Linear;
+}
+
+public data CarrierShape [copy] {
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data CodecLatticeKind [copy] {
+    case Unset;
+    case Uniform;
+    case Conflict;
+}
+
+public data CodecLatticeState [copy] {
+    kind: CodecLatticeKind;
+    codec_id: u64;
+}
+
+public machine place_record_field_offset(
+    cursor: u64,
+    mode: FieldLayoutMode,
+    authored_offset: u64,
+    storage_bytes: u64,
+    storage_align: u64,
+    record_total_bytes: u64
+) -> FieldStepResult
+    requires cursor <= 1073741824u64
+    requires authored_offset <= 1073741824u64
+    requires storage_bytes <= 1073741824u64
+    requires storage_align >= 1u64
+    requires storage_align <= 4096u64
+    ensures result.next_cursor <= record_total_bytes
+{
+    let aligned_offset: u64 = match mode {
+        FieldLayoutMode::AuthoredDirectOffset -> authored_offset,
+        FieldLayoutMode::AuthoredFragmentedEnvelope -> authored_offset,
+        FieldLayoutMode::NaturalAligned -> ((cursor + (storage_align - 1u64)) / storage_align) * storage_align
+    };
+    let end: u64 = aligned_offset + storage_bytes;
+    match end <= record_total_bytes {
+        true -> FieldStepResult { valid: true, field_offset: aligned_offset, next_cursor: end },
+        false -> FieldStepResult { valid: false, field_offset: 0u64, next_cursor: 0u64 }
+    }
+}
+
+public machine package_reference_slot_compatible(
+    slot_bytes: u64,
+    slot_align: u64,
+    operand_bytes: u64,
+    operand_align: u64
+) -> bool {
+    slot_bytes == 16u64 && slot_align == 8u64 && operand_align == 8u64 && (operand_bytes == 8u64 || operand_bytes == 16u64)
+}
+
+public machine descriptor_field_is_readable(
+    actual_access: BorrowAccessKind,
+    parent_multiplicity: MultiplicityKind,
+    expected_is_shared: bool
+) -> bool {
+    match actual_access {
+        BorrowAccessKind::SharedBorrow -> true,
+        BorrowAccessKind::MutableBorrow ->
+            match parent_multiplicity {
+                MultiplicityKind::Affine -> true,
+                _ -> expected_is_shared
+            },
+        _ -> false
+    }
+}
+
+public machine address_join_carrier_shape(
+    is_scalar_storage: bool
+) -> CarrierShape {
+    match is_scalar_storage {
+        true -> CarrierShape { byte_size: 16u64, alignment: 8u64 },
+        false -> CarrierShape { byte_size: 8u64, alignment: 8u64 }
+    }
+}
+
+public machine address_join_storage_bytes(
+    has_pointer_slots: bool,
+    is_scalar_descriptor: bool,
+    has_codec: bool,
+    codec_bytes: u64,
+    lent_bytes: u64
+) -> u64 {
+    match has_pointer_slots {
+        true -> 8u64,
+        false ->
+            match is_scalar_descriptor {
+                true -> 16u64,
+                false ->
+                    match has_codec {
+                        true -> codec_bytes,
+                        false -> lent_bytes
+                    }
+            }
+    }
+}
+
+public machine bounded_owner_loan_eligible(
+    path_is_empty: bool,
+    is_bounded_owner_loan: bool,
+    types_match: bool,
+    has_claims: bool,
+    multiplicity: MultiplicityKind,
+    has_projected_qualifications: bool
+) -> bool {
+    let not_linear: bool = match multiplicity {
+        MultiplicityKind::Linear -> false,
+        _ -> true
+    };
+    path_is_empty && is_bounded_owner_loan && types_match && !has_claims && not_linear && !has_projected_qualifications
+}
+
+public machine merge_uniform_codec(
+    state: CodecLatticeState,
+    incoming_codec_id: u64
+) -> CodecLatticeState {
+    match state.kind {
+        CodecLatticeKind::Unset -> CodecLatticeState { kind: CodecLatticeKind::Uniform, codec_id: incoming_codec_id },
+        CodecLatticeKind::Uniform ->
+            match state.codec_id == incoming_codec_id {
+                true -> state,
+                false -> CodecLatticeState { kind: CodecLatticeKind::Conflict, codec_id: 0u64 }
+            },
+        CodecLatticeKind::Conflict -> CodecLatticeState { kind: CodecLatticeKind::Conflict, codec_id: 0u64 }
+    }
+}

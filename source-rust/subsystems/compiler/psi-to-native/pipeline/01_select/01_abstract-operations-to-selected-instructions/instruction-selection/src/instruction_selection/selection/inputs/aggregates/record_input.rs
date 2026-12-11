@@ -5,7 +5,6 @@ use calling_conventions::ValueShape;
 use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use terminal_psi::{
     RecordFieldValue, StructuralFieldType, StructuralMultiplicity, StructuralTypeShape,
-    find_structural_type,
 };
 
 pub(crate) fn declared_parameters<'source>(
@@ -49,13 +48,7 @@ pub(crate) fn fields(
     {
         return None;
     }
-    let mut selected_declarations = declarations
-        .iter()
-        .filter(|entry| entry.id == result.structural_type);
-    let declaration = selected_declarations.next()?;
-    if selected_declarations.next().is_some() {
-        return None;
-    }
+    let declaration = declarations.declaration(result.structural_type).ok()?;
     let StructuralTypeShape::Record {
         fields: expected, ..
     } = &declaration.shape
@@ -324,7 +317,7 @@ pub(crate) fn structural_operand_shape(
                 }
                 result.structural_type
             };
-            let declaration = find_structural_type(declarations, child_type)?;
+            let declaration = declarations.declaration(child_type).ok()?;
             if declaration.shape
                 != StructuralTypeShape::ByteSequence(field_type.byte_sequence_carrier()?)
             {
@@ -335,80 +328,85 @@ pub(crate) fn structural_operand_shape(
                 declarations,
             )?
         }
-        field_type if descriptor_shape(field_type, declarations).is_some() => {
-            let expected = descriptor_shape(field_type, declarations)?;
-            if argument.access != terminal_psi::StructuralAccess::Owned
-                || !argument.path.is_empty()
-                || argument.place == parent.place
-            {
-                return None;
-            }
-            let child_type = view_type(source, argument.place)
-                .or_else(|| element_view_type(source, argument.place))?;
-            let occurrence_access = view_access(source, argument.place);
-            let readable = match occurrence_access {
-                Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
-                Some(terminal_psi::StructuralAccess::MutableBorrow) => {
-                    parent.multiplicity == StructuralMultiplicity::Affine
+        field_type => {
+            if let Some(expected) = descriptor_shape(field_type, declarations) {
+                if argument.access != terminal_psi::StructuralAccess::Owned
+                    || !argument.path.is_empty()
+                    || argument.place == parent.place
+                {
+                    return None;
                 }
-                _ => false,
-            };
-            if !readable
-                || !descriptor_family(
-                    find_structural_type(declarations, child_type)
-                        .map(|declaration| &declaration.shape),
-                    &expected,
-                    occurrence_access,
-                )
-            {
-                return None;
-            }
-            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-                child_type,
-                declarations,
-            )?
-        }
-        StructuralFieldType::Structural(nested) => {
-            if argument.access != terminal_psi::StructuralAccess::Owned
-                || !argument.path.is_empty()
-                || argument.place == parent.place
-            {
-                return None;
-            }
-            let signature = source.structural.as_ref()?;
-            let mut matches = place_parameters(source, signature, argument.place)
-                .map(|parameter| {
-                    (
-                        parameter.structural_type,
-                        parameter.access == terminal_psi::StructuralAccess::Owned,
+                let child_type = view_type(source, argument.place)
+                    .or_else(|| element_view_type(source, argument.place))?;
+                let occurrence_access = view_access(source, argument.place);
+                let readable = match occurrence_access {
+                    Some(terminal_psi::StructuralAccess::SharedBorrow) => true,
+                    Some(terminal_psi::StructuralAccess::MutableBorrow) => {
+                        parent.multiplicity == StructuralMultiplicity::Affine
+                    }
+                    _ => false,
+                };
+                if !readable
+                    || !descriptor_family(
+                        declarations
+                            .declaration(child_type)
+                            .ok()
+                            .map(|declaration| &declaration.shape),
+                        &expected,
+                        occurrence_access,
                     )
-                })
-                .chain(source.instructions().filter_map(|row| {
-                    let result = row.kind.get_structural_result()?;
-                    (result.place == argument.place).then_some((result.structural_type, true))
-                }));
-            let (child_type, plain_owned) = matches.next()?;
-            if matches.next().is_some() || child_type != *nested || !plain_owned {
+                {
+                    return None;
+                }
+                crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                    child_type,
+                    declarations,
+                )?
+            } else if let StructuralFieldType::Structural(nested) = field_type {
+                if argument.access != terminal_psi::StructuralAccess::Owned
+                    || !argument.path.is_empty()
+                    || argument.place == parent.place
+                {
+                    return None;
+                }
+                let signature = source.structural.as_ref()?;
+                let mut matches = place_parameters(source, signature, argument.place)
+                    .map(|parameter| {
+                        (
+                            parameter.structural_type,
+                            parameter.access == terminal_psi::StructuralAccess::Owned,
+                        )
+                    })
+                    .chain(source.instructions().filter_map(|row| {
+                        let result = row.kind.get_structural_result()?;
+                        (result.place == argument.place).then_some((result.structural_type, true))
+                    }));
+                let (child_type, plain_owned) = matches.next()?;
+                if matches.next().is_some() || child_type != *nested || !plain_owned {
+                    return None;
+                }
+                crate::instruction_selection::structural_inputs::structural_reference_input::shape(
+                    *nested,
+                    declarations,
+                )?
+            } else {
                 return None;
             }
-            crate::instruction_selection::structural_inputs::structural_reference_input::shape(
-                *nested,
-                declarations,
-            )?
         }
-        _ => return None,
     };
     Some(shape)
 }
 
-fn descriptor_shape(
+fn descriptor_shape<'a>(
     field_type: &StructuralFieldType,
-    declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-) -> Option<StructuralTypeShape> {
+    declarations: &'a crate::instruction_selection::native_geometry::NativeGeometry<'a>,
+) -> Option<std::borrow::Cow<'a, StructuralTypeShape>> {
     match field_type {
-        StructuralFieldType::Structural(child) => find_structural_type(declarations, *child)
+        StructuralFieldType::Structural(child) => declarations
+            .declaration(*child)
+            .ok()
             .filter(|declaration| !declaration.owns_linear_claim)
-            .map(|declaration| declaration.shape.clone())
+            .map(|declaration| &declaration.shape)
             // Owned sequences carry aggregate storage, including when a
             // local supplies a record field. Only physical descriptors use
             // the view-origin and access checks above.
@@ -422,14 +420,17 @@ fn descriptor_shape(
                         terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
                     )
                 )
-            }),
+            })
+            .map(std::borrow::Cow::Borrowed),
         StructuralFieldType::ByteSequence(
             carrier @ terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
         )
         | StructuralFieldType::PredicateByteSequence {
             carrier: carrier @ terminal_psi::ByteSequenceCarrier::BorrowedView { .. },
             ..
-        } => Some(StructuralTypeShape::ByteSequence(*carrier)),
+        } => Some(std::borrow::Cow::Owned(StructuralTypeShape::ByteSequence(
+            *carrier,
+        ))),
         _ => None,
     }
 }
