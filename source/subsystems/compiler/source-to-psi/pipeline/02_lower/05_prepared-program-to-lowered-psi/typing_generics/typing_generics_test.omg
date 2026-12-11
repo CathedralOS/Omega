@@ -1,0 +1,368 @@
+use static_contexts.omg as sc;
+use templates.omg as tmpl;
+
+public data Trap {}
+
+public trait Stage05TypingGenericsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_static_reach_contexts_normalizes_wrapper_and_refuses_corrupt()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    // Helper (owner 1) has callback param F (sym 100) at position 0.
+    // Wrapper (owner 2) inherits F (sym 100) at position 1 (after T at pos 0).
+    let reach_params: [|sc|::StaticReachParamRow; 1] = [|sc|::StaticReachParamRow { owner: 1u64, parameter: 0u64, requirement: 9u64 }];
+    let roster: [|sc|::OwnerParamRosterRow; 3] = [
+        |sc|::OwnerParamRosterRow {
+            owner: 1u64,
+            position: 0u64,
+            param_symbol: 100u64,
+            kind_signature: 55u64,
+            is_evidence: false
+        },
+        |sc|::OwnerParamRosterRow {
+            owner: 2u64,
+            position: 0u64,
+            param_symbol: 99u64,
+            kind_signature: 11u64,
+            is_evidence: false
+        },
+        |sc|::OwnerParamRosterRow {
+            owner: 2u64,
+            position: 1u64,
+            param_symbol: 100u64,
+            kind_signature: 55u64,
+            is_evidence: false
+        }
+    ];
+    let source_calls: [|sc|::SourceCallRow; 1] = [|sc|::SourceCallRow { machine: 2u64, site_id: 7u64, source_member: 1u64 }];
+    mutable call_sites: [|sc|::CallSiteBindingRow; 1] = [|sc|::CallSiteBindingRow { machine: 2u64, site_id: 7u64, callee: 9u64, is_call_op: true, has_binding: true, binding: 0u64 }];
+    mutable origins: [|sc|::OriginRow; 4] = [
+        |sc|::OriginRow {
+            param_symbol: 0u64,
+            kind_signature: 0u64,
+            is_evidence: false,
+            requirement: 0u64
+        },
+        |sc|::OriginRow {
+            param_symbol: 0u64,
+            kind_signature: 0u64,
+            is_evidence: false,
+            requirement: 0u64
+        },
+        |sc|::OriginRow {
+            param_symbol: 0u64,
+            kind_signature: 0u64,
+            is_evidence: false,
+            requirement: 0u64
+        },
+        |sc|::OriginRow {
+            param_symbol: 0u64,
+            kind_signature: 0u64,
+            is_evidence: false,
+            requirement: 0u64
+        }
+    ];
+    mutable positions: [|sc|::PositionMapRow; 4] = [
+        |sc|::PositionMapRow { owner: 0u64, param_symbol: 0u64, position: 0u64 },
+        |sc|::PositionMapRow { owner: 0u64, param_symbol: 0u64, position: 0u64 },
+        |sc|::PositionMapRow { owner: 0u64, param_symbol: 0u64, position: 0u64 },
+        |sc|::PositionMapRow { owner: 0u64, param_symbol: 0u64, position: 0u64 }
+    ];
+    mutable published: [|sc|::StaticReachParamRow; 4] = [
+        |sc|::StaticReachParamRow { owner: 0u64, parameter: 0u64, requirement: 0u64 },
+        |sc|::StaticReachParamRow { owner: 0u64, parameter: 0u64, requirement: 0u64 },
+        |sc|::StaticReachParamRow { owner: 0u64, parameter: 0u64, requirement: 0u64 },
+        |sc|::StaticReachParamRow { owner: 0u64, parameter: 0u64, requirement: 0u64 }
+    ];
+
+    let ok_res: |sc|::StaticReachContextsOutcome = |sc|::static_reach_contexts(
+        @reach_params[..],
+        @roster[..],
+        @source_calls[..],
+        @mutable call_sites[..],
+        @mutable origins[..],
+        @mutable positions[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(ok_res.status, |sc|::STATIC_OK);
+    assert_eq_u64(ok_res.published_count, 2u64);
+    assert_eq_u64(ok_res.normalized_count, 1u64);
+    // Helper binding 0 normalized to wrapper position 1.
+    assert_eq_u64(call_sites[0u64].binding, 1u64);
+    assert_eq_u64(published[1u64].owner, 2u64);
+    assert_eq_u64(published[1u64].parameter, 1u64);
+
+    // Negative: repeated source call refuses.
+    let dup_calls: [|sc|::SourceCallRow; 2] = [
+        |sc|::SourceCallRow { machine: 2u64, site_id: 7u64, source_member: 1u64 },
+        |sc|::SourceCallRow { machine: 2u64, site_id: 7u64, source_member: 1u64 }
+    ];
+    let dup_res: |sc|::StaticReachContextsOutcome = |sc|::static_reach_contexts(
+        @reach_params[..],
+        @roster[..],
+        @dup_calls[..],
+        @mutable call_sites[..],
+        @mutable origins[..],
+        @mutable positions[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(dup_res.status, |sc|::STATIC_ERR_REPEATED_SOURCE_CALL);
+
+    // Negative: non-call operation with static_reach_binding refuses.
+    mutable non_call_sites: [|sc|::CallSiteBindingRow; 1] = [|sc|::CallSiteBindingRow { machine: 2u64, site_id: 7u64, callee: 9u64, is_call_op: false, has_binding: true, binding: 0u64 }];
+    let non_call_res: |sc|::StaticReachContextsOutcome = |sc|::static_reach_contexts(
+        @reach_params[..],
+        @roster[..],
+        @source_calls[..],
+        @mutable non_call_sites[..],
+        @mutable origins[..],
+        @mutable positions[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(non_call_res.status, |sc|::STATIC_ERR_NON_CALL_BINDING);
+}
+
+public machine test_template_classifiers_mathematical_type_and_open_type()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    let tparams: [|tmpl|::TypeParamRow; 4] = [
+        |tmpl|::TypeParamRow {
+            symbol: 10u64,
+            kind: |tmpl|::TPARAM_MACHINE_STRUCTURAL,
+            sig_id: 501u64,
+            is_mathematical_binder: true
+        },
+        |tmpl|::TypeParamRow {
+            symbol: 11u64,
+            kind: |tmpl|::TPARAM_VALUE,
+            sig_id: 0u64,
+            is_mathematical_binder: true
+        },
+        |tmpl|::TypeParamRow {
+            symbol: 12u64,
+            kind: |tmpl|::TPARAM_TYPE,
+            sig_id: 0u64,
+            is_mathematical_binder: true
+        },
+        |tmpl|::TypeParamRow {
+            symbol: 13u64,
+            kind: |tmpl|::TPARAM_MACHINE_STRUCTURAL,
+            sig_id: 502u64,
+            is_mathematical_binder: false
+        }
+    ];
+
+    let math_meta: |tmpl|::MachineTemplateMeta = |tmpl|::MachineTemplateMeta {
+        machine_symbol: 1u64,
+        has_enclosing: false,
+        enclosing_idx: 0u64,
+        is_generic_template: true,
+        in_named_law: false,
+        conformance_bound_count: 0u64,
+        tparam_start: 0u64,
+        tparam_len: 2u64,
+        dispatches: false,
+        has_result: true,
+        has_ensures: false
+    };
+    assert_true(|tmpl|::mathematical_template(true, math_meta, @tparams[..]));
+    assert_true(!|tmpl|::mathematical_template(false, math_meta, @tparams[..]));
+    assert_true(!|tmpl|::type_template(true, math_meta, @tparams[..]));
+
+    // Type-only template satisfies both type_template and open_type_template.
+    let type_only: |tmpl|::MachineTemplateMeta = |tmpl|::MachineTemplateMeta {
+        machine_symbol: 2u64,
+        has_enclosing: false,
+        enclosing_idx: 0u64,
+        is_generic_template: true,
+        in_named_law: false,
+        conformance_bound_count: 0u64,
+        tparam_start: 2u64,
+        tparam_len: 1u64,
+        dispatches: false,
+        has_result: true,
+        has_ensures: false
+    };
+    assert_true(|tmpl|::type_template(true, type_only, @tparams[..]));
+    assert_true(|tmpl|::open_type_template(true, type_only, @tparams[..]));
+
+    // Mixed type + structural machine satisfies type_template, not open_type_template.
+    let mixed: |tmpl|::MachineTemplateMeta = |tmpl|::MachineTemplateMeta {
+        machine_symbol: 3u64,
+        has_enclosing: false,
+        enclosing_idx: 0u64,
+        is_generic_template: true,
+        in_named_law: false,
+        conformance_bound_count: 0u64,
+        tparam_start: 2u64,
+        tparam_len: 2u64,
+        dispatches: false,
+        has_result: true,
+        has_ensures: false
+    };
+    assert_true(|tmpl|::type_template(true, mixed, @tparams[..]));
+    assert_true(!|tmpl|::open_type_template(true, mixed, @tparams[..]));
+}
+
+public machine test_callable_parameter_o1_parent_and_fallback()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    let tparams: [|tmpl|::TypeParamRow; 2] = [
+        |tmpl|::TypeParamRow {
+            symbol: 10u64,
+            kind: |tmpl|::TPARAM_MACHINE_STRUCTURAL,
+            sig_id: 700u64,
+            is_mathematical_binder: true
+        },
+        |tmpl|::TypeParamRow {
+            symbol: 20u64,
+            kind: |tmpl|::TPARAM_MACHINE_STRUCTURAL,
+            sig_id: 800u64,
+            is_mathematical_binder: true
+        }
+    ];
+    let machines: [|tmpl|::MachineTemplateMeta; 2] = [
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 1u64,
+            has_enclosing: false,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 0u64,
+            tparam_len: 1u64,
+            dispatches: false,
+            has_result: true,
+            has_ensures: false
+        },
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 2u64,
+            has_enclosing: false,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 1u64,
+            tparam_len: 1u64,
+            dispatches: false,
+            has_result: true,
+            has_ensures: false
+        }
+    ];
+
+    // Direct O(1) parent lookup hits machine 1.
+    let direct: |tmpl|::CallableParamLookup = |tmpl|::callable_parameter(true, 20u64, true, 1u64, @machines[..], @tparams[..]);
+    assert_true(direct.found);
+    assert_eq_u64(direct.sig_id, 800u64);
+
+    // Missing parent index falls back cleanly to machine scan.
+    let fallback: |tmpl|::CallableParamLookup = |tmpl|::callable_parameter(true, 10u64, false, 0u64, @machines[..], @tparams[..]);
+    assert_true(fallback.found);
+    assert_eq_u64(fallback.sig_id, 700u64);
+
+    // Non-mathematical mode returns not found.
+    let disabled: |tmpl|::CallableParamLookup = |tmpl|::callable_parameter(false, 10u64, true, 0u64, @machines[..], @tparams[..]);
+    assert_true(!disabled.found);
+}
+
+public machine test_template_body_requires_lowering_ancestors()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    // 0: dispatching outer, 1: pure child of 0, 2: pure root, 3: unit-without-ensures root.
+    let machines: [|tmpl|::MachineTemplateMeta; 4] = [
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 1u64,
+            has_enclosing: false,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 0u64,
+            tparam_len: 0u64,
+            dispatches: true,
+            has_result: true,
+            has_ensures: false
+        },
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 2u64,
+            has_enclosing: true,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 0u64,
+            tparam_len: 0u64,
+            dispatches: false,
+            has_result: true,
+            has_ensures: false
+        },
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 3u64,
+            has_enclosing: false,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 0u64,
+            tparam_len: 0u64,
+            dispatches: false,
+            has_result: true,
+            has_ensures: false
+        },
+        |tmpl|::MachineTemplateMeta {
+            machine_symbol: 4u64,
+            has_enclosing: false,
+            enclosing_idx: 0u64,
+            is_generic_template: true,
+            in_named_law: false,
+            conformance_bound_count: 0u64,
+            tparam_start: 0u64,
+            tparam_len: 0u64,
+            dispatches: false,
+            has_result: false,
+            has_ensures: false
+        }
+    ];
+
+    assert_true(|tmpl|::template_body_requires_lowering(0u64, @machines[..]));
+    assert_true(|tmpl|::template_body_requires_lowering(1u64, @machines[..]));
+    assert_true(!|tmpl|::template_body_requires_lowering(2u64, @machines[..]));
+    assert_true(|tmpl|::template_body_requires_lowering(3u64, @machines[..]));
+}

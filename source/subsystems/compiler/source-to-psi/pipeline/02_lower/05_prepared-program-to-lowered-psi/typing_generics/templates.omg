@@ -1,0 +1,301 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) generic mathematical
+// template classification, O(1) parent-owner callable parameter lookup, and
+// zero-allocation short-circuiting enclosing-dispatch checks.
+// Ports core template classification and lookup logic from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/generics/templates.rs`.
+
+public const TPARAM_TYPE: u64 = 1u64;
+public const TPARAM_MACHINE_STRUCTURAL: u64 = 2u64;
+public const TPARAM_MACHINE_OTHER: u64 = 3u64;
+public const TPARAM_VALUE: u64 = 4u64;
+public const TPARAM_OTHER: u64 = 5u64;
+
+public data MachineTemplateMeta [copy] {
+    machine_symbol: u64;
+    has_enclosing: bool;
+    enclosing_idx: u64;
+    is_generic_template: bool;
+    in_named_law: bool;
+    conformance_bound_count: u64;
+    tparam_start: u64;
+    tparam_len: u64;
+    dispatches: bool;
+    has_result: bool;
+    has_ensures: bool;
+}
+
+public data TypeParamRow [copy] {
+    symbol: u64;
+    kind: u64;
+    sig_id: u64;
+    is_mathematical_binder: bool;
+}
+
+public data CallableParamLookup [copy] {
+    found: bool;
+    sig_id: u64;
+}
+
+machine all_math_template_params_loop(
+    tparams: @[TypeParamRow],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false -> {
+            let k: u64 = tparams[start + offset].kind;
+            match k == TPARAM_MACHINE_STRUCTURAL || k == TPARAM_VALUE {
+                false -> false,
+                true -> all_math_template_params_loop(tparams, start, len, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine mathematical_template(
+    mathematical: bool,
+    meta: MachineTemplateMeta,
+    tparams: @[TypeParamRow]
+) -> bool {
+    match !mathematical || !meta.is_generic_template || meta.in_named_law {
+        true -> false,
+        false ->
+            match meta.conformance_bound_count == 0u64 && meta.tparam_len > 0u64 && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
+                false -> false,
+                true -> all_math_template_params_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64)
+            }
+    }
+}
+
+machine scan_type_template_params_loop(
+    tparams: @[TypeParamRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    saw_type: bool
+) -> bool
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> saw_type,
+        false -> {
+            let k: u64 = tparams[start + offset].kind;
+            match k == TPARAM_TYPE {
+                true -> scan_type_template_params_loop(tparams, start, len, offset + 1u64, true),
+                false ->
+                    match k == TPARAM_MACHINE_STRUCTURAL {
+                        false -> false,
+                        true -> scan_type_template_params_loop(tparams, start, len, offset + 1u64, saw_type)
+                    }
+            }
+        }
+    }
+}
+
+public machine type_template(
+    mathematical: bool,
+    meta: MachineTemplateMeta,
+    tparams: @[TypeParamRow]
+) -> bool {
+    match mathematical && meta.is_generic_template && meta.conformance_bound_count == 0u64 && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
+        false -> false,
+        true -> scan_type_template_params_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64, false)
+    }
+}
+
+machine all_math_binders_loop(
+    tparams: @[TypeParamRow],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match tparams[start + offset].is_mathematical_binder {
+                false -> false,
+                true -> all_math_binders_loop(tparams, start, len, offset + 1u64)
+            }
+    }
+}
+
+machine all_type_only_params_loop(
+    tparams: @[TypeParamRow],
+    start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match tparams[start + offset].kind == TPARAM_TYPE {
+                false -> false,
+                true -> all_type_only_params_loop(tparams, start, len, offset + 1u64)
+            }
+    }
+}
+
+public machine open_type_template(
+    mathematical: bool,
+    meta: MachineTemplateMeta,
+    tparams: @[TypeParamRow]
+) -> bool {
+    match mathematical && meta.is_generic_template && meta.in_named_law {
+        true ->
+            match meta.conformance_bound_count == 0u64 && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
+                false -> false,
+                true -> all_math_binders_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64)
+            },
+        false ->
+            match type_template(mathematical, meta, tparams) && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
+                false -> false,
+                true -> all_type_only_params_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64)
+            }
+    }
+}
+
+machine find_structural_machine_param_loop(
+    tparams: @[TypeParamRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    param_symbol: u64
+) -> CallableParamLookup
+    requires start <= tparams.length
+    requires len <= tparams.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> CallableParamLookup { found: false, sig_id: 0u64 },
+        false -> {
+            let row: TypeParamRow = tparams[start + offset];
+            match row.symbol == param_symbol {
+                true ->
+                    match row.kind == TPARAM_MACHINE_STRUCTURAL {
+                        true -> CallableParamLookup { found: true, sig_id: row.sig_id },
+                        false -> CallableParamLookup { found: false, sig_id: 0u64 }
+                    },
+                false -> find_structural_machine_param_loop(tparams, start, len, offset + 1u64, param_symbol)
+            }
+        }
+    }
+}
+
+machine lookup_callable_in_machine(
+    mathematical: bool,
+    meta: MachineTemplateMeta,
+    tparams: @[TypeParamRow],
+    param_symbol: u64
+) -> CallableParamLookup {
+    match mathematical_template(mathematical, meta, tparams) && meta.tparam_start <= tparams.length && meta.tparam_len <= tparams.length - meta.tparam_start {
+        false -> CallableParamLookup { found: false, sig_id: 0u64 },
+        true -> find_structural_machine_param_loop(tparams, meta.tparam_start, meta.tparam_len, 0u64, param_symbol)
+    }
+}
+
+machine scan_machines_for_callable_loop(
+    mathematical: bool,
+    machines: @[MachineTemplateMeta],
+    tparams: @[TypeParamRow],
+    param_symbol: u64,
+    pos: u64
+) -> CallableParamLookup
+    requires pos <= machines.length
+    terminates by machines.length - pos
+{
+    match pos == machines.length {
+        true -> CallableParamLookup { found: false, sig_id: 0u64 },
+        false -> {
+            let hit: CallableParamLookup = lookup_callable_in_machine(mathematical, machines[pos], tparams, param_symbol);
+            match hit.found {
+                true -> hit,
+                false -> scan_machines_for_callable_loop(mathematical, machines, tparams, param_symbol, pos + 1u64)
+            }
+        }
+    }
+}
+
+// Looks up a structural machine parameter signature in O(1) via its parent
+// machine index first, falling back to scanning mathematical template
+// machines only if the parent index does not directly own it.
+public machine callable_parameter(
+    mathematical: bool,
+    param_symbol: u64,
+    has_parent_machine: bool,
+    parent_machine_idx: u64,
+    machines: @[MachineTemplateMeta],
+    tparams: @[TypeParamRow]
+) -> CallableParamLookup {
+    match mathematical {
+        false -> CallableParamLookup { found: false, sig_id: 0u64 },
+        true ->
+            match has_parent_machine && parent_machine_idx < machines.length {
+                true -> {
+                    let direct: CallableParamLookup = lookup_callable_in_machine(true, machines[parent_machine_idx], tparams, param_symbol);
+                    match direct.found {
+                        true -> direct,
+                        false -> scan_machines_for_callable_loop(true, machines, tparams, param_symbol, 0u64)
+                    }
+                },
+                false -> scan_machines_for_callable_loop(true, machines, tparams, param_symbol, 0u64)
+            }
+    }
+}
+
+machine any_enclosing_dispatches_loop(
+    machines: @[MachineTemplateMeta],
+    has_cur: bool,
+    cur_idx: u64,
+    steps: u64
+) -> bool
+    terminates by steps
+{
+    match !has_cur || steps == 0u64 || cur_idx >= machines.length {
+        true -> false,
+        false -> {
+            let cur: MachineTemplateMeta = machines[cur_idx];
+            match cur.dispatches {
+                true -> true,
+                false -> any_enclosing_dispatches_loop(machines, cur.has_enclosing, cur.enclosing_idx, steps - 1u64)
+            }
+        }
+    }
+}
+
+// Zero-allocation short-circuiting check matching `template_body`: a template
+// machine must be lowered if it states nothing, dispatches itself, or has any
+// enclosing machine that dispatches.
+public machine template_body_requires_lowering(
+    machine_idx: u64,
+    machines: @[MachineTemplateMeta]
+) -> bool
+    requires machine_idx < machines.length
+{
+    let meta: MachineTemplateMeta = machines[machine_idx];
+    let states_nothing: bool = !meta.has_result && !meta.has_ensures;
+    match states_nothing || meta.dispatches {
+        true -> true,
+        false -> any_enclosing_dispatches_loop(machines, meta.has_enclosing, meta.enclosing_idx, machines.length)
+    }
+}

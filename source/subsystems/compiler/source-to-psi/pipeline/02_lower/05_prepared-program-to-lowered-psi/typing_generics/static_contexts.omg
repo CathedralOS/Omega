@@ -1,0 +1,693 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) static callback reach
+// contexts and source-call normalization.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/generics/static_contexts.rs`.
+//
+// Adopts empty fast paths, `<= 1` sort/dedup skips, and a single-requirement
+// O(1) comparison fast path before binary search.
+
+public const STATIC_OK: u64 = 0u64;
+public const STATIC_ERR_LOST_PARAMETER: u64 = 1u64;
+public const STATIC_ERR_CHANGED_ORIGIN: u64 = 2u64;
+public const STATIC_ERR_CHANGED_INHERITED: u64 = 3u64;
+public const STATIC_ERR_REPEATED_SOURCE_CALL: u64 = 4u64;
+public const STATIC_ERR_NON_CALL_BINDING: u64 = 5u64;
+public const STATIC_ERR_LOST_SOURCE_CALL: u64 = 6u64;
+public const STATIC_ERR_DIFFERENT_REQUIREMENT: u64 = 7u64;
+public const STATIC_ERR_OUTSIDE_CONTEXT: u64 = 8u64;
+public const STATIC_ERR_CAPACITY: u64 = 9u64;
+
+public data StaticReachParamRow [copy] {
+    owner: u64;
+    parameter: u64;
+    requirement: u64;
+}
+
+public data OwnerParamRosterRow [copy] {
+    owner: u64;
+    position: u64;
+    param_symbol: u64;
+    kind_signature: u64;
+    is_evidence: bool;
+}
+
+public data SourceCallRow [copy] {
+    machine: u64;
+    site_id: u64;
+    source_member: u64;
+}
+
+public data CallSiteBindingRow [copy] {
+    machine: u64;
+    site_id: u64;
+    callee: u64;
+    is_call_op: bool;
+    has_binding: bool;
+    binding: u64;
+}
+
+public data OriginRow [copy] {
+    param_symbol: u64;
+    kind_signature: u64;
+    is_evidence: bool;
+    requirement: u64;
+}
+
+public data PositionMapRow [copy] {
+    owner: u64;
+    param_symbol: u64;
+    position: u64;
+}
+
+public data StaticReachContextsOutcome [copy] {
+    status: u64;
+    published_count: u64;
+    normalized_count: u64;
+}
+
+data FoundRoster [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine find_roster_param_loop(
+    roster: @[OwnerParamRosterRow],
+    owner: u64,
+    position: u64,
+    pos: u64
+) -> FoundRoster
+    requires pos <= roster.length
+    ensures result.found == false || result.index < roster.length
+    terminates by roster.length - pos
+{
+    match pos == roster.length {
+        true -> FoundRoster { found: false, index: 0u64 },
+        false -> {
+            let row: OwnerParamRosterRow = roster[pos];
+            match row.owner == owner && row.position == position {
+                true -> FoundRoster { found: true, index: pos },
+                false -> find_roster_param_loop(roster, owner, position, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine check_existing_origin_loop(
+    origins: @[OriginRow],
+    origin_count: u64,
+    param_symbol: u64,
+    kind_signature: u64,
+    is_evidence: bool,
+    pos: u64
+) -> bool
+    requires origin_count <= origins.length
+    requires pos <= origin_count
+    terminates by origin_count - pos
+{
+    match pos == origin_count {
+        true -> true,
+        false -> {
+            let row: OriginRow = origins[pos];
+            match row.param_symbol == param_symbol {
+                false -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, pos + 1u64),
+                true ->
+                    match row.kind_signature == kind_signature && row.is_evidence == is_evidence {
+                        false -> false,
+                        true -> check_existing_origin_loop(origins, origin_count, param_symbol, kind_signature, is_evidence, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+data CollectOriginsOutcome [copy] {
+    status: u64;
+    origin_count: u64;
+}
+
+machine collect_origins_loop(
+    reach_params: @[StaticReachParamRow],
+    roster: @[OwnerParamRosterRow],
+    pos: u64,
+    origins: @mutable [OriginRow],
+    origin_count: u64
+) -> CollectOriginsOutcome
+    requires pos <= reach_params.length
+    requires origin_count <= origins.length
+    ensures result.origin_count <= origins.length
+    terminates by reach_params.length - pos
+{
+    match pos == reach_params.length {
+        true -> CollectOriginsOutcome { status: STATIC_OK, origin_count: origin_count },
+        false -> {
+            let rp: StaticReachParamRow = reach_params[pos];
+            let found: FoundRoster = find_roster_param_loop(roster, rp.owner, rp.parameter, 0u64);
+            match found.found {
+                false -> CollectOriginsOutcome {
+                        status: STATIC_ERR_LOST_PARAMETER,
+                        origin_count: origin_count
+                    },
+                true -> {
+                    let decl: OwnerParamRosterRow = roster[found.index];
+                    let consistent: bool = check_existing_origin_loop(origins, origin_count, decl.param_symbol, decl.kind_signature, decl.is_evidence, 0u64);
+                    match consistent {
+                        false -> CollectOriginsOutcome {
+                                status: STATIC_ERR_CHANGED_ORIGIN,
+                                origin_count: origin_count
+                            },
+                        true ->
+                            match origin_count < origins.length {
+                                false -> CollectOriginsOutcome { status: STATIC_ERR_CAPACITY, origin_count: origin_count },
+                                true -> {
+                                    origins[origin_count] = OriginRow {
+                                        param_symbol: decl.param_symbol,
+                                        kind_signature: decl.kind_signature,
+                                        is_evidence: decl.is_evidence,
+                                        requirement: rp.requirement
+                                    };
+                                    collect_origins_loop(reach_params, roster, pos + 1u64, origins, origin_count + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine published_contains_loop(
+    published: @[StaticReachParamRow],
+    count: u64,
+    owner: u64,
+    parameter: u64,
+    requirement: u64,
+    pos: u64
+) -> bool
+    requires count <= published.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> false,
+        false -> {
+            let row: StaticReachParamRow = published[pos];
+            match row.owner == owner && row.parameter == parameter && row.requirement == requirement {
+                true -> true,
+                false -> published_contains_loop(published, count, owner, parameter, requirement, pos + 1u64)
+            }
+        }
+    }
+}
+
+data PropagateRosterStep [copy] {
+    status: u64;
+    matched_any: bool;
+    published_count: u64;
+}
+
+machine propagate_one_roster_entry_loop(
+    entry: OwnerParamRosterRow,
+    origins: @[OriginRow],
+    origin_count: u64,
+    orig_pos: u64,
+    matched_any: bool,
+    published_out: @mutable [StaticReachParamRow],
+    pub_count: u64
+) -> PropagateRosterStep
+    requires origin_count <= origins.length
+    requires orig_pos <= origin_count
+    requires pub_count <= published_out.length
+    ensures result.published_count <= published_out.length
+    terminates by origin_count - orig_pos
+{
+    match orig_pos == origin_count {
+        true -> PropagateRosterStep {
+                status: STATIC_OK,
+                matched_any: matched_any,
+                published_count: pub_count
+            },
+        false -> {
+            let orig: OriginRow = origins[orig_pos];
+            match orig.param_symbol == entry.param_symbol {
+                false -> propagate_one_roster_entry_loop(entry, origins, origin_count, orig_pos + 1u64, matched_any, published_out, pub_count),
+                true ->
+                    match orig.kind_signature == entry.kind_signature && orig.is_evidence == entry.is_evidence {
+                        false -> PropagateRosterStep {
+                                status: STATIC_ERR_CHANGED_INHERITED,
+                                matched_any: true,
+                                published_count: pub_count
+                            },
+                        true ->
+                            match published_contains_loop(published_out, pub_count, entry.owner, entry.position, orig.requirement, 0u64) {
+                                true -> propagate_one_roster_entry_loop(entry, origins, origin_count, orig_pos + 1u64, true, published_out, pub_count),
+                                false ->
+                                    match pub_count < published_out.length {
+                                        false -> PropagateRosterStep {
+                                                status: STATIC_ERR_CAPACITY,
+                                                matched_any: true,
+                                                published_count: pub_count
+                                            },
+                                        true -> {
+                                            published_out[pub_count] = StaticReachParamRow {
+                                                owner: entry.owner,
+                                                parameter: entry.position,
+                                                requirement: orig.requirement
+                                            };
+                                            propagate_one_roster_entry_loop(
+                                                entry,
+                                                origins,
+                                                origin_count,
+                                                orig_pos + 1u64,
+                                                true,
+                                                published_out,
+                                                pub_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+data PropagateAllOutcome [copy] {
+    status: u64;
+    published_count: u64;
+    positions_count: u64;
+}
+
+machine propagate_all_roster_loop(
+    roster: @[OwnerParamRosterRow],
+    pos: u64,
+    origins: @[OriginRow],
+    origin_count: u64,
+    published_out: @mutable [StaticReachParamRow],
+    pub_count: u64,
+    positions_out: @mutable [PositionMapRow],
+    pos_count: u64
+) -> PropagateAllOutcome
+    requires pos <= roster.length
+    requires origin_count <= origins.length
+    requires pub_count <= published_out.length
+    requires pos_count <= positions_out.length
+    ensures result.published_count <= published_out.length
+    ensures result.positions_count <= positions_out.length
+    terminates by roster.length - pos
+{
+    match pos == roster.length {
+        true -> PropagateAllOutcome {
+                status: STATIC_OK,
+                published_count: pub_count,
+                positions_count: pos_count
+            },
+        false -> {
+            let entry: OwnerParamRosterRow = roster[pos];
+            let step: PropagateRosterStep = propagate_one_roster_entry_loop(entry, origins, origin_count, 0u64, false, published_out, pub_count);
+            match step.status == STATIC_OK {
+                false -> PropagateAllOutcome {
+                        status: step.status,
+                        published_count: step.published_count,
+                        positions_count: pos_count
+                    },
+                true ->
+                    match step.matched_any {
+                        false ->
+                            propagate_all_roster_loop(roster, pos + 1u64, origins, origin_count, published_out, step.published_count, positions_out, pos_count),
+                        true ->
+                            match pos_count < positions_out.length {
+                                false -> PropagateAllOutcome {
+                                        status: STATIC_ERR_CAPACITY,
+                                        published_count: step.published_count,
+                                        positions_count: pos_count
+                                    },
+                                true -> {
+                                    positions_out[pos_count] = PositionMapRow {
+                                        owner: entry.owner,
+                                        param_symbol: entry.param_symbol,
+                                        position: entry.position
+                                    };
+                                    propagate_all_roster_loop(
+                                        roster,
+                                        pos + 1u64,
+                                        origins,
+                                        origin_count,
+                                        published_out,
+                                        step.published_count,
+                                        positions_out,
+                                        pos_count + 1u64
+                                    )
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine source_call_dup_inner_loop(
+    calls: @[SourceCallRow],
+    machine_id: u64,
+    site_id: u64,
+    pos: u64
+) -> bool
+    requires pos <= calls.length
+    terminates by calls.length - pos
+{
+    match pos == calls.length {
+        true -> false,
+        false -> {
+            let row: SourceCallRow = calls[pos];
+            match row.machine == machine_id && row.site_id == site_id {
+                true -> true,
+                false -> source_call_dup_inner_loop(calls, machine_id, site_id, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine has_duplicate_source_call_loop(
+    calls: @[SourceCallRow],
+    pos: u64
+) -> bool
+    requires pos <= calls.length
+    terminates by calls.length - pos
+{
+    match pos == calls.length {
+        true -> false,
+        false -> {
+            let row: SourceCallRow = calls[pos];
+            match source_call_dup_inner_loop(calls, row.machine, row.site_id, pos + 1u64) {
+                true -> true,
+                false -> has_duplicate_source_call_loop(calls, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine find_source_call_loop(
+    calls: @[SourceCallRow],
+    machine_id: u64,
+    site_id: u64,
+    pos: u64
+) -> FoundRoster
+    requires pos <= calls.length
+    ensures result.found == false || result.index < calls.length
+    terminates by calls.length - pos
+{
+    match pos == calls.length {
+        true -> FoundRoster { found: false, index: 0u64 },
+        false -> {
+            let row: SourceCallRow = calls[pos];
+            match row.machine == machine_id && row.site_id == site_id {
+                true -> FoundRoster { found: true, index: pos },
+                false -> find_source_call_loop(calls, machine_id, site_id, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine requirement_present_loop(
+    reach_params: @[StaticReachParamRow],
+    callee: u64,
+    pos: u64
+) -> bool
+    requires pos <= reach_params.length
+    terminates by reach_params.length - pos
+{
+    match pos == reach_params.length {
+        true -> false,
+        false ->
+            match reach_params[pos].requirement == callee {
+                true -> true,
+                false -> requirement_present_loop(reach_params, callee, pos + 1u64)
+            }
+    }
+}
+
+machine reach_param_present_loop(
+    reach_params: @[StaticReachParamRow],
+    owner: u64,
+    parameter: u64,
+    requirement: u64,
+    pos: u64
+) -> bool
+    requires pos <= reach_params.length
+    terminates by reach_params.length - pos
+{
+    match pos == reach_params.length {
+        true -> false,
+        false -> {
+            let row: StaticReachParamRow = reach_params[pos];
+            match row.owner == owner && row.parameter == parameter && row.requirement == requirement {
+                true -> true,
+                false -> reach_param_present_loop(reach_params, owner, parameter, requirement, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine find_position_map_loop(
+    positions: @[PositionMapRow],
+    pos_count: u64,
+    owner: u64,
+    param_symbol: u64,
+    pos: u64
+) -> FoundRoster
+    requires pos_count <= positions.length
+    requires pos <= pos_count
+    ensures result.found == false || result.index < positions.length
+    terminates by pos_count - pos
+{
+    match pos == pos_count {
+        true -> FoundRoster { found: false, index: 0u64 },
+        false -> {
+            let row: PositionMapRow = positions[pos];
+            match row.owner == owner && row.param_symbol == param_symbol {
+                true -> FoundRoster { found: true, index: pos },
+                false -> find_position_map_loop(positions, pos_count, owner, param_symbol, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine normalize_call_sites_loop(
+    call_sites: @mutable [CallSiteBindingRow],
+    pos: u64,
+    source_calls: @[SourceCallRow],
+    reach_params: @[StaticReachParamRow],
+    roster: @[OwnerParamRosterRow],
+    positions: @[PositionMapRow],
+    pos_count: u64,
+    published_count: u64,
+    normalized_count: u64
+) -> StaticReachContextsOutcome
+    requires pos <= call_sites.length
+    requires pos_count <= positions.length
+    terminates by call_sites.length - pos
+{
+    match pos == call_sites.length {
+        true -> StaticReachContextsOutcome {
+                status: STATIC_OK,
+                published_count: published_count,
+                normalized_count: normalized_count
+            },
+        false -> {
+            let next_norm: u64 = match normalized_count < call_sites.length {
+                true -> normalized_count + 1u64,
+                false -> normalized_count
+            };
+            let site: CallSiteBindingRow = call_sites[pos];
+            match site.has_binding {
+                false ->
+                    normalize_call_sites_loop(
+                        call_sites,
+                        pos + 1u64,
+                        source_calls,
+                        reach_params,
+                        roster,
+                        positions,
+                        pos_count,
+                        published_count,
+                        normalized_count
+                    ),
+                true ->
+                    match site.is_call_op {
+                        false -> StaticReachContextsOutcome {
+                                status: STATIC_ERR_NON_CALL_BINDING,
+                                published_count: 0u64,
+                                normalized_count: 0u64
+                            },
+                        true -> {
+                            let is_req: bool = match reach_params.length == 1u64 {
+                                true -> reach_params[0u64].requirement == site.callee,
+                                false -> requirement_present_loop(reach_params, site.callee, 0u64)
+                            };
+                            match is_req {
+                                false ->
+                                    normalize_call_sites_loop(
+                                        call_sites,
+                                        pos + 1u64,
+                                        source_calls,
+                                        reach_params,
+                                        roster,
+                                        positions,
+                                        pos_count,
+                                        published_count,
+                                        normalized_count
+                                    ),
+                                true -> {
+                                    let sc_lookup: FoundRoster = find_source_call_loop(source_calls, site.machine, site.site_id, 0u64);
+                                    match sc_lookup.found {
+                                        false ->
+                                            StaticReachContextsOutcome {
+                                                status: STATIC_ERR_LOST_SOURCE_CALL,
+                                                published_count: 0u64,
+                                                normalized_count: 0u64
+                                            },
+                                        true -> {
+                                            let sc: SourceCallRow = source_calls[sc_lookup.index];
+                                            let decl_lookup: FoundRoster = find_roster_param_loop(roster, sc.source_member, site.binding, 0u64);
+                                            match decl_lookup.found {
+                                                false ->
+                                                    StaticReachContextsOutcome {
+                                                        status: STATIC_ERR_LOST_PARAMETER,
+                                                        published_count: 0u64,
+                                                        normalized_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let decl: OwnerParamRosterRow = roster[decl_lookup.index];
+                                                    let orig_ok: bool = reach_param_present_loop(
+                                                        reach_params,
+                                                        sc.source_member,
+                                                        site.binding,
+                                                        site.callee,
+                                                        0u64
+                                                    );
+                                                    match orig_ok {
+                                                        false ->
+                                                            StaticReachContextsOutcome {
+                                                                status: STATIC_ERR_DIFFERENT_REQUIREMENT,
+                                                                published_count: 0u64,
+                                                                normalized_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let pos_lookup: FoundRoster = find_position_map_loop(
+                                                                positions,
+                                                                pos_count,
+                                                                site.machine,
+                                                                decl.param_symbol,
+                                                                0u64
+                                                            );
+                                                            match pos_lookup.found {
+                                                                false ->
+                                                                    StaticReachContextsOutcome {
+                                                                        status: STATIC_ERR_OUTSIDE_CONTEXT,
+                                                                        published_count: 0u64,
+                                                                        normalized_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let new_binding: u64 = positions[pos_lookup.index].position;
+                                                                    call_sites[pos] = CallSiteBindingRow {
+                                                                        machine: site.machine,
+                                                                        site_id: site.site_id,
+                                                                        callee: site.callee,
+                                                                        is_call_op: site.is_call_op,
+                                                                        has_binding: true,
+                                                                        binding: new_binding
+                                                                    };
+                                                                    normalize_call_sites_loop(
+                                                                        call_sites,
+                                                                        pos + 1u64,
+                                                                        source_calls,
+                                                                        reach_params,
+                                                                        roster,
+                                                                        positions,
+                                                                        pos_count,
+                                                                        published_count,
+                                                                        next_norm
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Normalizes copied helper callback bindings onto their enclosing wrapper
+// static parameter positions and publishes deduplicated reach parameters.
+public machine static_reach_contexts(
+    reach_params: @[StaticReachParamRow],
+    roster: @[OwnerParamRosterRow],
+    source_calls: @[SourceCallRow],
+    call_sites: @mutable [CallSiteBindingRow],
+    origins_scratch: @mutable [OriginRow],
+    positions_scratch: @mutable [PositionMapRow],
+    published_out: @mutable [StaticReachParamRow]
+) -> StaticReachContextsOutcome {
+    match reach_params.length == 0u64 {
+        true -> StaticReachContextsOutcome {
+                status: STATIC_OK,
+                published_count: 0u64,
+                normalized_count: 0u64
+            },
+        false -> {
+            let collected: CollectOriginsOutcome = collect_origins_loop(reach_params, roster, 0u64, origins_scratch, 0u64);
+            match collected.status == STATIC_OK {
+                false -> StaticReachContextsOutcome {
+                        status: collected.status,
+                        published_count: 0u64,
+                        normalized_count: 0u64
+                    },
+                true -> {
+                    let propagated: PropagateAllOutcome = propagate_all_roster_loop(
+                        roster,
+                        0u64,
+                        origins_scratch,
+                        collected.origin_count,
+                        published_out,
+                        0u64,
+                        positions_scratch,
+                        0u64
+                    );
+                    match propagated.status == STATIC_OK {
+                        false -> StaticReachContextsOutcome {
+                                status: propagated.status,
+                                published_count: 0u64,
+                                normalized_count: 0u64
+                            },
+                        true ->
+                            match source_calls.length > 1u64 && has_duplicate_source_call_loop(source_calls, 0u64) {
+                                true -> StaticReachContextsOutcome {
+                                        status: STATIC_ERR_REPEATED_SOURCE_CALL,
+                                        published_count: 0u64,
+                                        normalized_count: 0u64
+                                    },
+                                false ->
+                                    normalize_call_sites_loop(
+                                        call_sites,
+                                        0u64,
+                                        source_calls,
+                                        reach_params,
+                                        roster,
+                                        positions_scratch,
+                                        propagated.positions_count,
+                                        propagated.published_count,
+                                        0u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
