@@ -156,10 +156,7 @@
     binView: "history",         // "history" | "snapshot"
     binViewUserSet: false,
     enabledBins: null,          // Set<string> initialized per host
-    appScale: "log",
-    appView: "snapshot",        // "snapshot" | "history"
-    appMetric: "share",         // "share" | "rate"
-    enabledAppKernels: null,    // Set<string> initialized per host
+    appPrefs: {},               // { [appId]: { view, scale, metric, kernels: Set<string> } }
     chistMetric: "wall",        // "wall" | "rss" | "build"
     chistScale: "log",
     enabledCompileHist: new Set(CORE_WORKLOADS),
@@ -634,7 +631,7 @@
       state.diveViewUserSet = false;
       state.binViewUserSet = false;
       state.enabledBins = null;
-      state.enabledAppKernels = null;
+      state.appPrefs = {};
       updateHash();
       renderDashboard();
     });
@@ -767,29 +764,60 @@
       });
     });
 
-    document.querySelectorAll(".mode-btn[data-app-scale]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.appScale = btn.dataset.appScale;
-        syncModeButtons("data-app-scale", state.appScale);
+    const appGrid = $("appGrid");
+    appGrid.addEventListener("click", (e) => {
+      const viewBtn = e.target.closest(".mode-btn[data-card-view]");
+      if (viewBtn) {
+        const pref = ensureAppPrefById(viewBtn.dataset.appId);
+        pref.view = viewBtn.dataset.cardView;
         const h = currentHost();
         if (h) renderApps(h, activeOverlayEntries(h));
-      });
+        return;
+      }
+      const scaleBtn = e.target.closest(".mode-btn[data-card-scale]");
+      if (scaleBtn) {
+        const pref = ensureAppPrefById(scaleBtn.dataset.appId);
+        pref.scale = scaleBtn.dataset.cardScale;
+        const h = currentHost();
+        if (h) renderApps(h, activeOverlayEntries(h));
+        return;
+      }
+      const metricBtn = e.target.closest(".mode-btn[data-card-metric]");
+      if (metricBtn) {
+        const pref = ensureAppPrefById(metricBtn.dataset.appId);
+        pref.metric = metricBtn.dataset.cardMetric;
+        const h = currentHost();
+        if (h) renderApps(h, activeOverlayEntries(h));
+        return;
+      }
+      const presetBtn = e.target.closest(".text-btn[data-card-preset]");
+      if (presetBtn) {
+        const appId = presetBtn.dataset.appId;
+        const h = currentHost();
+        const overlays = h ? activeOverlayEntries(h) : [];
+        const app = overlays[0]?.prof?.apps?.find((a) => a.id === appId);
+        if (!app) return;
+        const pref = getAppPref(app);
+        pref.kernels.clear();
+        if (presetBtn.dataset.cardPreset === "all") {
+          (app.workloads || []).forEach((w) => pref.kernels.add(w.name));
+        }
+        renderApps(h, overlays);
+      }
     });
-    document.querySelectorAll(".mode-btn[data-app-view]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.appView = btn.dataset.appView;
-        syncModeButtons("data-app-view", state.appView);
-        const h = currentHost();
-        if (h) renderApps(h, activeOverlayEntries(h));
-      });
-    });
-    document.querySelectorAll(".mode-btn[data-app-metric]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.appMetric = btn.dataset.appMetric;
-        syncModeButtons("data-app-metric", state.appMetric);
-        const h = currentHost();
-        if (h) renderApps(h, activeOverlayEntries(h));
-      });
+    appGrid.addEventListener("change", (e) => {
+      const cb = e.target.closest("input[type='checkbox'][data-card-kernel]");
+      if (!cb) return;
+      const appId = cb.dataset.appId;
+      const kname = cb.dataset.cardKernel;
+      const h = currentHost();
+      const overlays = h ? activeOverlayEntries(h) : [];
+      const app = overlays[0]?.prof?.apps?.find((a) => a.id === appId);
+      if (!app) return;
+      const pref = getAppPref(app);
+      if (cb.checked) pref.kernels.add(kname);
+      else pref.kernels.delete(kname);
+      renderApps(h, overlays);
     });
 
     document.querySelectorAll(".mode-btn[data-chist-metric]").forEach((btn) => {
@@ -878,7 +906,7 @@
     // Close open dropdown popovers on outside click
     const POPOVER_IDS = [
       "compareMenu", "overheadStageMenu", "psiStageMenu", "nativeStageMenu",
-      "diveWorkloadsMenu", "binFilterMenu", "appKernelMenu",
+      "diveWorkloadsMenu", "binFilterMenu",
       "compileHistMenu", "runtimeHistMenu",
     ];
     document.addEventListener("click", (e) => {
@@ -887,6 +915,9 @@
         const menu = $(id);
         if (menu && menu.open && !menu.contains(e.target)) menu.open = false;
       }
+      document.querySelectorAll(".app-kernel-menu[open]").forEach((menu) => {
+        if (!menu.contains(e.target)) menu.open = false;
+      });
     });
   }
 
@@ -907,7 +938,7 @@
         state.diveViewUserSet = false;
         state.binViewUserSet = false;
         state.enabledBins = null;
-        state.enabledAppKernels = null;
+        state.appPrefs = {};
         updateHash();
         renderHostTabs();
         renderMachineSelect();
@@ -1087,21 +1118,6 @@
       0,
       () => renderBinarySizes(currentHost(), activeOverlayEntries(currentHost()))
     );
-
-    const appKernels = [];
-    for (const app of active.apps || []) {
-      for (const w of app.workloads || []) {
-        if (!appKernels.some((x) => x.key === w.name)) {
-          appKernels.push({ key: w.name, label: w.label, color: SERIES_PALETTE[appKernels.length % SERIES_PALETTE.length] });
-        }
-      }
-    }
-    if (!state.enabledAppKernels) {
-      state.enabledAppKernels = new Set(appKernels.map((k) => k.key));
-    }
-    buildFilterDropdown("app", appKernels, state.enabledAppKernels, "appKernelGrid", "appKernelSummary", "Kernels", 8, () => {
-      renderApps(currentHost(), activeOverlayEntries(currentHost()));
-    });
 
     syncFilterDropdownUI("overhead");
     syncFilterDropdownUI("psi");
@@ -2079,6 +2095,72 @@
     return anns;
   }
 
+  function ensureAppPrefById(appId) {
+    if (!state.appPrefs[appId]) {
+      state.appPrefs[appId] = { view: "snapshot", scale: "log", metric: "share", kernels: null };
+    }
+    return state.appPrefs[appId];
+  }
+
+  function getAppPref(app) {
+    const pref = ensureAppPrefById(app.id);
+    const allNames = (app.workloads || []).map((w) => w.name);
+    if (!pref.kernels) {
+      pref.kernels = new Set(allNames);
+    }
+    return pref;
+  }
+
+  function renderAppCardControls(app, pref, hasAnyComp, isOpen) {
+    const allWls = app.workloads || [];
+    const selCount = allWls.filter((w) => pref.kernels.has(w.name)).length;
+    const kernelMenuHtml = allWls.length > 1
+      ? `
+        <details class="stage-menu app-kernel-menu" data-app-id="${esc(app.id)}"${isOpen ? " open" : ""}>
+          <summary class="ctrl-btn compact-btn">Workloads (${selCount}/${allWls.length})</summary>
+          <div class="stage-popover wide-pop right-pop">
+            <div class="stage-pop-head">
+              <span>${esc(app.name)} Workloads</span>
+              <div class="stage-bulk">
+                <button class="text-btn" data-card-preset="all" data-app-id="${esc(app.id)}" type="button">All</button>
+                <span class="sep">/</span>
+                <button class="text-btn" data-card-preset="none" data-app-id="${esc(app.id)}" type="button">None</button>
+              </div>
+            </div>
+            <div class="stage-grid-8x1">
+              ${allWls
+                .map((w, idx) => {
+                  const col = SERIES_PALETTE[idx % SERIES_PALETTE.length];
+                  const chk = pref.kernels.has(w.name) ? " checked" : "";
+                  return `<label class="stage-chk"><input type="checkbox" data-card-kernel="${esc(w.name)}" data-app-id="${esc(app.id)}"${chk} /><span class="swatch" style="background:${col}"></span><span>${esc(w.label)}</span></label>`;
+                })
+                .join("")}
+            </div>
+          </div>
+        </details>`
+      : "";
+    const metricHtml = pref.view === "history" && hasAnyComp
+      ? `
+        <div class="mode-switch" role="group" aria-label="${esc(app.name)} history metric">
+          <button class="mode-btn ${pref.metric === "share" ? "active" : ""}" data-card-metric="share" data-app-id="${esc(app.id)}" type="button">% of Comparator</button>
+          <button class="mode-btn ${pref.metric === "rate" ? "active" : ""}" data-card-metric="rate" data-app-id="${esc(app.id)}" type="button">Throughput</button>
+        </div>`
+      : "";
+    return `
+      <div class="head-controls">
+        ${kernelMenuHtml}
+        ${metricHtml}
+        <div class="mode-switch" role="group" aria-label="${esc(app.name)} scale mode">
+          <button class="mode-btn ${pref.scale === "log" ? "active" : ""}" data-card-scale="log" data-app-id="${esc(app.id)}" type="button">Log</button>
+          <button class="mode-btn ${pref.scale === "linear" ? "active" : ""}" data-card-scale="linear" data-app-id="${esc(app.id)}" type="button">Linear</button>
+        </div>
+        <div class="mode-switch" role="group" aria-label="${esc(app.name)} view mode">
+          <button class="mode-btn ${pref.view === "snapshot" ? "active" : ""}" data-card-view="snapshot" data-app-id="${esc(app.id)}" type="button">Snapshot</button>
+          <button class="mode-btn ${pref.view === "history" ? "active" : ""}" data-card-view="history" data-app-id="${esc(app.id)}" type="button">History</button>
+        </div>
+      </div>`;
+  }
+
   function renderApps(host, overlays) {
     const primary = overlays[0];
     const apps = primary?.prof?.apps || [];
@@ -2089,16 +2171,21 @@
     }
     section.hidden = false;
     $("appProfileLabel").textContent = overlayTitleSummary(overlays);
-    $("appHistMetricSwitch").hidden = state.appView !== "history";
+
+    const openMenus = new Set(
+      Array.from(document.querySelectorAll(".app-kernel-menu[open]")).map((el) => el.dataset.appId)
+    );
 
     const cmpColor = "#6b7c8a";
     const profHist = (host.history || []).filter((pt) => pt.profile === primary.id);
 
     $("appGrid").innerHTML = apps
       .map((app, appIdx) => {
+        const pref = getAppPref(app);
         const b = app.build || {};
         const kpiParts = [];
         const hasComp = Boolean(app.comparator);
+        const hasAnyComp = (app.workloads || []).some((w) => w.rust_rate != null && w.rust_rate > 0);
         const revChip = app.revision
           ? `<span class="rev-pill" title="Pinned app revision ${esc(app.revision)}">@ ${esc(app.revision.slice(0, 7))}</span>`
           : "";
@@ -2119,15 +2206,19 @@
           kpiParts.push(`<span>RSS <b>${b.omega_rss_mib.toFixed(1)} MiB</b> vs ${b.rust_rss_mib.toFixed(1)} MiB</span>`);
         }
 
-        const wlist = (app.workloads || []).filter((w) => !state.enabledAppKernels || state.enabledAppKernels.has(w.name));
+        const wlist = (app.workloads || []).filter((w) => pref.kernels.has(w.name));
         const cmpSuffix = hasComp ? ` <span class="panel-sub">vs ${esc(app.comparator)}</span>` : "";
+        const controlsHtml = renderAppCardControls(app, pref, hasAnyComp, openMenus.has(app.id));
 
-        if (state.appView === "history") {
+        if (pref.view === "history") {
           return `
             <div class="app-card">
               <div class="panel-head">
-                <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
-                <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+                <span class="app-title-group">
+                  <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
+                  <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+                </span>
+                ${controlsHtml}
               </div>
               ${kpiParts.length ? `<div class="app-kpis">${kpiParts.join("")}</div>` : ""}
               <div id="appHistSlot_${appIdx}"></div>
@@ -2155,7 +2246,7 @@
                 const maxVal = Math.max(...allRates, 1);
                 const pctWidth = (v) => {
                   if (!v || v <= 0) return 0;
-                  if (state.appScale === "linear") return Math.max(2, (v / maxVal) * 100);
+                  if (pref.scale === "linear") return Math.max(2, (v / maxVal) * 100);
                   return Math.max(4, (Math.log(v + 1) / Math.log(maxVal + 1)) * 100);
                 };
                 const sharePct = hasRowComp ? ((w.omega_rate / w.rust_rate) * 100).toFixed(1) : null;
@@ -2184,13 +2275,16 @@
                   </div>`;
               })
               .join("")
-          : `<div class="ts-empty">Select at least one kernel in the Kernels filter above.</div>`;
+          : `<div class="ts-empty">Select at least one workload in the Workloads filter above.</div>`;
 
         return `
           <div class="app-card">
             <div class="panel-head">
-              <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
-              <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+              <span class="app-title-group">
+                <span class="panel-title">${esc(app.name)}${revChip}${cmpSuffix}</span>
+                <span class="badge live">${esc(app.verify || "VERIFIED")}</span>
+              </span>
+              ${controlsHtml}
             </div>
             <div class="app-legend">
               ${legendChips}
@@ -2202,41 +2296,41 @@
       })
       .join("");
 
-    if (state.appView === "history") {
-      apps.forEach((app, appIdx) => {
-        const slot = $(`appHistSlot_${appIdx}`);
-        if (!slot) return;
-        const wlist = (app.workloads || []).filter((w) => !state.enabledAppKernels || state.enabledAppKernels.has(w.name));
-        if (!wlist.length) {
-          slot.innerHTML = `<div class="ts-empty">Select at least one kernel in the Kernels filter above.</div>`;
-          return;
-        }
-        const appPts = profHist.filter((pt) => pt.apps?.[app.id]);
-        if (!appPts.length) {
-          slot.innerHTML = `<div class="ts-empty">No historical points recorded for ${esc(app.name)} yet.</div>`;
-          return;
-        }
-        const hasAnyComp = wlist.some((w) => w.rust_rate != null && w.rust_rate > 0);
-        const isShare = state.appMetric === "share" && hasAnyComp;
-        const unit = isShare ? "%" : ` ${wlist[0]?.unit || "MiB/s"}`;
-        const seriesList = wlist.map((w, idx) => ({
-          label: w.label,
-          color: SERIES_PALETTE[idx % SERIES_PALETTE.length],
-          points: appPts,
-          fn: (pt) => {
-            const tup = pt.apps?.[app.id]?.workloads?.[w.name];
-            if (!tup || tup[0] == null) return null;
-            if (isShare) return tup[1] > 0 ? (tup[0] / tup[1]) * 100 : null;
-            return tup[0];
-          },
-        }));
-        const pinAnnotations = buildAppPinAnnotations(appPts, app.id);
-        mountSeriesChart(slot, appPts, seriesList, unit, state.appScale === "log", {
-          wide: true,
-          annotations: pinAnnotations,
-        });
+    apps.forEach((app, appIdx) => {
+      const pref = getAppPref(app);
+      if (pref.view !== "history") return;
+      const slot = $(`appHistSlot_${appIdx}`);
+      if (!slot) return;
+      const wlist = (app.workloads || []).filter((w) => pref.kernels.has(w.name));
+      if (!wlist.length) {
+        slot.innerHTML = `<div class="ts-empty">Select at least one workload in the Workloads filter above.</div>`;
+        return;
+      }
+      const appPts = profHist.filter((pt) => pt.apps?.[app.id]);
+      if (!appPts.length) {
+        slot.innerHTML = `<div class="ts-empty">No historical points recorded for ${esc(app.name)} yet.</div>`;
+        return;
+      }
+      const hasAnyComp = wlist.some((w) => w.rust_rate != null && w.rust_rate > 0);
+      const isShare = pref.metric === "share" && hasAnyComp;
+      const unit = isShare ? "%" : ` ${wlist[0]?.unit || "MiB/s"}`;
+      const seriesList = wlist.map((w, idx) => ({
+        label: w.label,
+        color: SERIES_PALETTE[idx % SERIES_PALETTE.length],
+        points: appPts,
+        fn: (pt) => {
+          const tup = pt.apps?.[app.id]?.workloads?.[w.name];
+          if (!tup || tup[0] == null) return null;
+          if (isShare) return tup[1] > 0 ? (tup[0] / tup[1]) * 100 : null;
+          return tup[0];
+        },
+      }));
+      const pinAnnotations = buildAppPinAnnotations(appPts, app.id);
+      mountSeriesChart(slot, appPts, seriesList, unit, pref.scale === "log", {
+        wide: true,
+        annotations: pinAnnotations,
       });
-    }
+    });
   }
 
   function niceTicks(maxVal, logScale) {

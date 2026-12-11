@@ -43,38 +43,10 @@
       <!-- Row 2: 4 High-Level Stat Tiles (with delta vs previous commit) -->
       <section class="stat-grid" id="statGrid"></section>
 
-      <!-- Row 3: Real-App Benchmarks · 5 Pillars (Snapshot + History + Auto Pin Epoch Markers) -->
+      <!-- Row 3: Real-App Benchmarks · 5 Pillars (Full-Row Per-Project Controls + Auto Pin Epoch Markers) -->
       <section id="appSection" hidden>
         <div class="section-bar">
           <span class="section-label">Real-App Benchmarks · 5 Pillars · <span id="appProfileLabel" class="accent"></span></span>
-          <div class="head-controls">
-            <details class="stage-menu" id="appKernelMenu">
-              <summary class="ctrl-btn compact-btn" id="appKernelSummary">Kernels</summary>
-              <div class="stage-popover wide-pop">
-                <div class="stage-pop-head">
-                  <span>Pillar Workloads</span>
-                  <div class="stage-bulk">
-                    <button class="text-btn" data-filter-preset="app:all" type="button">All</button>
-                    <span class="sep">/</span>
-                    <button class="text-btn" data-filter-preset="app:none" type="button">None</button>
-                  </div>
-                </div>
-                <div class="stage-grid-8x1" id="appKernelGrid"></div>
-              </div>
-            </details>
-            <div class="mode-switch" id="appHistMetricSwitch" role="group" aria-label="App history metric" hidden>
-              <button class="mode-btn active" data-app-metric="share" type="button">% of Comparator</button>
-              <button class="mode-btn" data-app-metric="rate" type="button">Throughput</button>
-            </div>
-            <div class="mode-switch" role="group" aria-label="App scale mode">
-              <button class="mode-btn active" data-app-scale="log" type="button">Log</button>
-              <button class="mode-btn" data-app-scale="linear" type="button">Linear</button>
-            </div>
-            <div class="mode-switch" role="group" aria-label="App view mode">
-              <button class="mode-btn active" data-app-view="snapshot" type="button">Snapshot</button>
-              <button class="mode-btn" data-app-view="history" type="button">History</button>
-            </div>
-          </div>
         </div>
         <div class="app-grid" id="appGrid"></div>
       </section>
