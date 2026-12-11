@@ -337,12 +337,12 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
                     make_ret_inst(Architecture::X86_64, 1, 5, op),
                 ],
             ),
-            // offset 6..11 (`e9 <rel32>`)
+            // offset 16..21 (`e9 <rel32>`), padded to 32
             make_fragment(
                 tramp,
                 vec![make_call_inst(Architecture::X86_64, 0, 0, op, target, true)],
             ),
-            // offset 11..12 (`c3`)
+            // offset 32..33 (`c3`), padded to 48
             make_fragment(target, vec![make_ret_inst(Architecture::X86_64, 0, 0, op)]),
         ],
     );
@@ -352,8 +352,27 @@ fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
 
     let caller_call = &placed.resolved_internal_machine_calls[0];
     assert_eq!(caller_call.callee, tramp);
-    assert_eq!(caller_call.callee_section_offset, 11);
-    assert_eq!(caller_call.displacement, 6); // 11 - 5
+    assert_eq!(caller_call.callee_section_offset, 32);
+    assert_eq!(caller_call.displacement, 27); // 32 - 5
+    assert_eq!(placed.section_alignment, 16);
+    assert_eq!(placed.byte_count, 48);
+    assert_eq!(placed.functions[0].section_offset, 0);
+    assert_eq!(placed.functions[0].byte_count, 16);
+    assert_eq!(placed.functions[1].section_offset, 16);
+    assert_eq!(placed.functions[1].byte_count, 16);
+    assert_eq!(placed.functions[2].section_offset, 32);
+    assert_eq!(placed.functions[2].byte_count, 16);
+    // Trailing padding must be canonical x86-64 multi-byte NOPs and corruption must reject.
+    assert_eq!(
+        &placed.bytes[6..16],
+        &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90]
+    );
+    let mut corrupted = placed.clone();
+    corrupted.bytes[6] = 0xcc;
+    assert_eq!(
+        check_placed_section(&plan, &corrupted),
+        Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+    );
 }
 
 #[test]

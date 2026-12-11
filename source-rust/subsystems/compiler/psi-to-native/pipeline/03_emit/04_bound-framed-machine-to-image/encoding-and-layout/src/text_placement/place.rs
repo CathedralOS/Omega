@@ -56,7 +56,7 @@ pub(crate) fn place_fixed_frame(
 ) -> Result<RelocationFreeTextSectionPlacement, RelocationFreeTextSectionPlacementError> {
     let section_alignment = match fragments.target.architecture {
         Architecture::Aarch64 => 4,
-        Architecture::X86_64 => 1,
+        Architecture::X86_64 => X86_64_FUNCTION_ALIGNMENT,
         Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
         }
@@ -79,8 +79,10 @@ pub(crate) fn place_fixed_frame(
         if usize_to_u64(function.bytes.len())? != function.byte_count {
             return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
         }
+        let padded_byte_count =
+            padded_function_byte_count(fragments.target.architecture, function.byte_count)?;
         next_offset = next_offset
-            .checked_add(function.byte_count)
+            .checked_add(padded_byte_count)
             .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
     }
 
@@ -222,12 +224,19 @@ pub(crate) fn place_fixed_frame(
                 }
             }
         }
+        let padded_byte_count =
+            padded_function_byte_count(fragments.target.architecture, function.byte_count)?;
+        let pad_bytes = usize::try_from(padded_byte_count - function.byte_count)
+            .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+        if pad_bytes > 0 {
+            append_x86_64_nop_padding(&mut bytes, pad_bytes);
+        }
         let blocks = place_block_spans(fragments.target.architecture, function, section_offset)?;
         functions.push(PlacedFunctionFragment {
             source_function_index: usize_to_u64(source_function_index)?,
             machine: function.machine,
             section_offset,
-            byte_count: function.byte_count,
+            byte_count: padded_byte_count,
             blocks,
         });
     }
