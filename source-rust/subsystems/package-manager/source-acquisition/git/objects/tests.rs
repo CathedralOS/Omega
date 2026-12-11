@@ -640,8 +640,8 @@ fn inert_gitlink_graph_keeps_exact_identity_and_refuses_source_consumption() {
         .is_err()
     );
     let graph = super::AuthenticatedGitTreeGraph::authenticate(&tree, entries).unwrap();
-    for path in [b"dependency".to_vec(), b"dependency/build.omg".to_vec()] {
-        assert!(select_regular_files(&graph, vec![path], LocalSourceLimits::default()).is_err());
+    for path in [b"dependency".as_slice(), b"dependency/build.omg".as_slice()] {
+        assert!(select_regular_files(&graph, &[path], LocalSourceLimits::default()).is_err());
     }
     assert!(
         GitTreeProjectionPlan::from_graph(
@@ -708,12 +708,12 @@ fn repository_metadata_budget_does_not_expand_selected_source_budget() {
         max_entries: 1,
         ..LocalSourceLimits::default()
     };
-    let selected = select_regular_files(&graph, vec![b"file-000000.omg".to_vec()], limits).unwrap();
+    let selected = select_regular_files(&graph, &[b"file-000000.omg".as_slice()], limits).unwrap();
     assert_eq!(selected.len(), 1);
     assert!(matches!(
         select_regular_files(
             &graph,
-            vec![b"file-000000.omg".to_vec(), b"file-000001.omg".to_vec()],
+            &[b"file-000000.omg".as_slice(), b"file-000001.omg".as_slice()],
             limits
         ),
         Err(SourceResolveError::TooManyFiles { limit: 1 })

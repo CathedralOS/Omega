@@ -25,7 +25,7 @@ pub(in crate::source_acquisition::git::resolution) fn open_root(
     let mut root_entries = inspection.open_regular_files(
         executor,
         repository,
-        [b"build.omg".to_vec()],
+        &[b"build.omg".as_slice()],
         LocalSourceLimits {
             max_entries: 1,
             max_bytes: declaration_limits
@@ -66,15 +66,45 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
         return Err(too_many_files(maximum_members));
     }
 
-    let mut seen_members: HashSet<&str> = HashSet::with_capacity(member_paths.len());
+    let mut seen_unsorted: Option<HashSet<&str>> = None;
+    let mut previous_member: Option<&str> = None;
     let mut member_declaration_paths = Vec::with_capacity(member_paths.len());
-    for member_path in member_paths {
+    for (member_index, member_path) in member_paths.iter().enumerate() {
         let member_str = member_path.as_str();
-        if !seen_members.insert(member_str) {
-            return Err(SourceResolveError::GitTreeInvalid {
-                path: member_str.as_bytes().to_vec(),
-                message: "workspace planner returned one member path more than once".to_owned(),
-            });
+        if let Some(seen) = &mut seen_unsorted {
+            if !seen.insert(member_str) {
+                return Err(SourceResolveError::GitTreeInvalid {
+                    path: member_str.as_bytes().to_vec(),
+                    message: "workspace planner returned one member path more than once".to_owned(),
+                });
+            }
+        } else if let Some(previous) = previous_member {
+            match previous.cmp(member_str) {
+                std::cmp::Ordering::Less => previous_member = Some(member_str),
+                std::cmp::Ordering::Equal => {
+                    return Err(SourceResolveError::GitTreeInvalid {
+                        path: member_str.as_bytes().to_vec(),
+                        message: "workspace planner returned one member path more than once"
+                            .to_owned(),
+                    });
+                }
+                std::cmp::Ordering::Greater => {
+                    let mut seen = HashSet::with_capacity(member_paths.len());
+                    for prior in &member_paths[..member_index] {
+                        seen.insert(prior.as_str());
+                    }
+                    if !seen.insert(member_str) {
+                        return Err(SourceResolveError::GitTreeInvalid {
+                            path: member_str.as_bytes().to_vec(),
+                            message: "workspace planner returned one member path more than once"
+                                .to_owned(),
+                        });
+                    }
+                    seen_unsorted = Some(seen);
+                }
+            }
+        } else {
+            previous_member = Some(member_str);
         }
         let mut declaration_path = String::with_capacity(member_str.len() + "/build.omg".len());
         declaration_path.push_str(member_str);
@@ -90,9 +120,7 @@ pub(in crate::source_acquisition::git::resolution) fn open_members(
     let member_entries = inspection.open_regular_files(
         executor,
         repository,
-        member_declaration_paths
-            .iter()
-            .map(|path| path.as_bytes().to_vec()),
+        &member_declaration_paths,
         LocalSourceLimits {
             max_entries: maximum_members,
             max_bytes: remaining_declaration_bytes,

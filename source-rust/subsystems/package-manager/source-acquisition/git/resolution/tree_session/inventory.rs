@@ -16,13 +16,12 @@ use crate::source_acquisition::git::objects::GitTreeEntryKind;
 use crate::source_acquisition::git::objects::tree::git_path_from_bytes;
 use crate::source_acquisition::git::resolution::acquisition::with_git_repository_from_retained_cache;
 use crate::source_acquisition::git::resolution::selection::GitRevisionSelection;
-use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::limits::{
-    GIT_TREE_GRAPH_ENTRY_LIMIT, SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_DEPTH_ABSOLUTE_LIMIT,
+    CANONICAL_DIRECTORY_MODE, DEFAULT_BUILD_OUTPUT_DIRECTORY, GIT_TREE_GRAPH_ENTRY_LIMIT,
+    SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_DEPTH_ABSOLUTE_LIMIT,
 };
 use crate::source_acquisition::local::resolution_observations::CapturedLocalSource;
 use crate::source_acquisition::tree::ResolvedLocalSource;
-use crate::source_acquisition::tree::capture::{SourceTreePolicy, excluded_from_capture};
 use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use crate::source_acquisition::{LocalSourceLimits, SourceResolveError, SourceResolver};
 use std::sync::Arc;
@@ -63,47 +62,33 @@ impl GitWorkspaceSession {
                 let mut entries =
                     self.inspection
                         .open_catalog_inventory(executor, repository, catalog_limits)?;
-                entries.retain(|entry| !catalog_entry_excluded(&entry.relative_path));
+                entries.retain(|entry| !catalog_entry_excluded_bytes(&entry.relative_bytes));
                 let mut identity = SourceIdentityHasher::new(entries.len());
                 let mut file_count = 0;
                 let mut has_symlink = false;
                 let mut rows = Vec::with_capacity(entries.len());
                 for entry in entries {
-                    match &entry.kind {
-                        GitTreeEntryKind::Tree => {
-                            identity.add_directory(&entry.relative_bytes, CANONICAL_DIRECTORY_MODE)
-                        }
-                        GitTreeEntryKind::File { bytes, executable } => {
-                            identity.add_file(
-                                &entry.relative_bytes,
-                                *executable,
-                                bytes.as_slice(),
-                            )?;
-                            file_count += 1;
-                        }
-                        GitTreeEntryKind::Symlink { target_bytes } => {
-                            identity.add_symlink(&entry.relative_bytes, target_bytes.as_slice());
-                            file_count += 1;
-                            has_symlink = true;
-                        }
-                        GitTreeEntryKind::Gitlink => {
-                            unreachable!("authenticated source projection rejects gitlinks")
-                        }
-                    }
-
                     let node = match entry.kind {
                         GitTreeEntryKind::Tree => {
+                            identity.add_directory(&entry.relative_bytes, CANONICAL_DIRECTORY_MODE);
                             crate::source_acquisition::capture::CapturedSourceNode::Directory
                         }
                         GitTreeEntryKind::File { executable, bytes } => {
+                            let payload = bytes.as_slice();
+                            identity.add_file(&entry.relative_bytes, executable, payload)?;
+                            file_count += 1;
                             crate::source_acquisition::capture::CapturedSourceNode::File {
-                                bytes: Arc::from(bytes.as_slice()),
+                                bytes: Arc::from(payload),
                                 executable,
                             }
                         }
                         GitTreeEntryKind::Symlink { target_bytes } => {
+                            let target = target_bytes.as_slice();
+                            identity.add_symlink(&entry.relative_bytes, target);
+                            file_count += 1;
+                            has_symlink = true;
                             crate::source_acquisition::capture::CapturedSourceNode::Symlink {
-                                target: git_path_from_bytes(target_bytes.as_slice())?,
+                                target: git_path_from_bytes(target)?,
                             }
                         }
                         GitTreeEntryKind::Gitlink => {
@@ -154,24 +139,16 @@ impl GitWorkspaceSession {
     }
 }
 
-fn catalog_entry_excluded(relative_path: &std::path::Path) -> bool {
-    let mut components = relative_path.components();
-    let Some(first) = components.next() else {
+fn catalog_entry_excluded_bytes(relative_bytes: &[u8]) -> bool {
+    let mut segments = relative_bytes.split(|&byte| byte == b'/');
+    let Some(first) = segments.next() else {
         return false;
     };
-    if excluded_from_capture(
-        SourceTreePolicy::LocalPackage,
-        std::path::Path::new(""),
-        first.as_os_str(),
-    ) {
+    if first == b".git"
+        || first == DEFAULT_BUILD_OUTPUT_DIRECTORY.as_bytes()
+        || first.eq_ignore_ascii_case(b"omega.lock")
+    {
         return true;
     }
-    let nested_dir = std::path::Path::new("nested");
-    components.any(|component| {
-        excluded_from_capture(
-            SourceTreePolicy::LocalPackage,
-            nested_dir,
-            component.as_os_str(),
-        )
-    })
+    segments.any(|segment| segment == b".git")
 }

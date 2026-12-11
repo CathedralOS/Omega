@@ -115,22 +115,55 @@ machine has_duplicate_member_loop(
     }
 }
 
+machine check_member_duplicate(
+    members: @[DeclarationEntry; 8],
+    member_index: u64,
+    member_id: u64,
+    has_previous: bool,
+    previous_member_id: u64,
+    is_strictly_sorted: bool
+) -> bool {
+    transition (is_strictly_sorted && has_previous) {
+        true -> {
+            transition (member_id > previous_member_id) {
+                true -> false,
+                false -> {
+                    transition (member_id == previous_member_id) {
+                        true -> true,
+                        false -> has_duplicate_member_loop(members, member_index, 0u64, member_id, member_index)
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (is_strictly_sorted) {
+                true -> false,
+                false -> has_duplicate_member_loop(members, member_index, 0u64, member_id, member_index)
+            }
+        }
+    }
+}
+
 machine validate_members_loop(
     members: @[DeclarationEntry; 8],
     count: u64,
-    idx: u64,
+    member_index: u64,
+    has_previous: bool,
+    previous_member_id: u64,
+    is_strictly_sorted: bool,
     max_decl_bytes: u64,
     remaining_bytes: u64,
-    rem: u64
+    remaining_steps: u64
 ) -> u64
-    terminates by rem
+    terminates by remaining_steps
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (remaining_steps == 0u64 || member_index >= count || member_index >= 8u64) {
         true -> STATUS_OK,
         false -> {
-            let entry: DeclarationEntry = members[idx];
-            let dup: bool = has_duplicate_member_loop(members, idx, 0u64, entry.member_id, idx);
-            transition (dup) {
+            let entry: DeclarationEntry = members[member_index];
+            let next_sorted: bool = is_strictly_sorted && (!has_previous || entry.member_id > previous_member_id);
+            let is_duplicate: bool = check_member_duplicate(members, member_index, entry.member_id, has_previous, previous_member_id, is_strictly_sorted);
+            transition (is_duplicate) {
                 true -> ERR_DUPLICATE_MEMBER,
                 false -> {
                     transition (entry.kind != ENTRY_KIND_FILE) {
@@ -138,7 +171,18 @@ machine validate_members_loop(
                         false -> {
                             transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
                                 true -> ERR_TOO_MANY_BYTES,
-                                false -> validate_members_loop(members, count, idx + 1u64, max_decl_bytes, remaining_bytes - entry.size, rem - 1u64)
+                                false ->
+                                    validate_members_loop(
+                                        members,
+                                        count,
+                                        member_index + 1u64,
+                                        true,
+                                        entry.member_id,
+                                        next_sorted,
+                                        max_decl_bytes,
+                                        remaining_bytes - entry.size,
+                                        remaining_steps - 1u64
+                                    )
                             }
                         }
                     }
@@ -192,7 +236,7 @@ public machine validate_member_declarations(
                         false -> {
                             let remaining: u64 = max_total_bytes - root_bytes;
                             let capped: u64 = min_u64(member_count, 8u64);
-                            let check: u64 = validate_members_loop(members, capped, 0u64, max_decl_bytes, remaining, capped);
+                            let check: u64 = validate_members_loop(members, capped, 0u64, false, 0u64, true, max_decl_bytes, remaining, capped);
                             transition (check != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
@@ -311,4 +355,123 @@ public machine summarize_catalog_inventory(
 ) -> InventorySummary {
     let capped: u64 = min_u64(count, 8u64);
     summarize_inventory_loop(entries, capped, 0u64, 0u64, 0u64, 0u64, false, capped)
+}
+
+machine ascii_lowercase_byte(
+    byte: u8
+) -> u8 {
+    transition (byte >= 65u8 && byte <= 90u8) {
+        true -> {
+            byte + 32u8
+        },
+        false -> byte
+    }
+}
+
+machine segment_is_dot_git(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 4u64) {
+        false -> false,
+        true -> {
+            segment[0u64] == 46u8 && segment[1u64] == 103u8 && segment[2u64] == 105u8 && segment[3u64] == 116u8
+        }
+    }
+}
+
+machine segment_is_default_build_output(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 5u64) {
+        false -> false,
+        true -> {
+            segment[0u64] == 98u8 && segment[1u64] == 117u8 && segment[2u64] == 105u8 && segment[3u64] == 108u8 && segment[4u64] == 100u8
+        }
+    }
+}
+
+machine segment_is_omega_lock_case_insensitive(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 10u64) {
+        false -> false,
+        true -> {
+            ascii_lowercase_byte(segment[0u64]) == 111u8 && ascii_lowercase_byte(segment[1u64]) == 109u8 && ascii_lowercase_byte(segment[2u64]) == 101u8
+                && ascii_lowercase_byte(segment[3u64]) == 103u8 && ascii_lowercase_byte(segment[4u64]) == 97u8 && segment[5u64] == 46u8 && ascii_lowercase_byte(segment[6u64]) == 108u8
+                && ascii_lowercase_byte(segment[7u64]) == 111u8 && ascii_lowercase_byte(segment[8u64]) == 99u8 && ascii_lowercase_byte(segment[9u64]) == 107u8
+        }
+    }
+}
+
+machine find_next_slash(
+    relative_bytes: @[u8],
+    scan_index: u64,
+    remaining_steps: u64
+) -> u64
+    terminates by remaining_steps
+{
+    transition (remaining_steps == 0u64 || scan_index >= relative_bytes.length) {
+        true -> relative_bytes.length,
+        false -> {
+            transition (relative_bytes[scan_index] == 47u8) {
+                true -> scan_index,
+                false -> find_next_slash(relative_bytes, scan_index + 1u64, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine check_segment_excluded(
+    segment: @[u8],
+    is_root_segment: bool
+) -> bool {
+    transition (is_root_segment) {
+        true -> {
+            segment_is_dot_git(segment) || segment_is_default_build_output(segment) || segment_is_omega_lock_case_insensitive(segment)
+        },
+        false -> segment_is_dot_git(segment)
+    }
+}
+
+machine catalog_entry_excluded_segments_loop(
+    relative_bytes: @[u8],
+    segment_start: u64,
+    is_root_segment: bool,
+    remaining_steps: u64
+) -> bool
+    terminates by remaining_steps
+{
+    transition (remaining_steps == 0u64 || segment_start > relative_bytes.length) {
+        true -> false,
+        false -> {
+            let segment_end: u64 = find_next_slash(relative_bytes, segment_start, relative_bytes.length - segment_start);
+            transition (segment_end < segment_start || segment_end > relative_bytes.length) {
+                true -> false,
+                false -> {
+                    let segment: @[u8] = relative_bytes[segment_start..segment_end];
+                    let excluded_here: bool = check_segment_excluded(segment, is_root_segment);
+                    transition (excluded_here) {
+                        true -> true,
+                        false -> {
+                            transition (segment_end >= relative_bytes.length) {
+                                true -> false,
+                                false -> catalog_entry_excluded_segments_loop(relative_bytes, segment_end + 1u64, false, remaining_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `inventory.rs::catalog_entry_excluded_bytes`: single-pass raw-byte
+// check of `/`-separated Git paths against LocalPackage exclusions.
+public machine catalog_entry_excluded_bytes(
+    relative_bytes: @[u8]
+) -> bool {
+    transition (relative_bytes.length == 0u64) {
+        true -> false,
+        false -> catalog_entry_excluded_segments_loop(relative_bytes, 0u64, true, relative_bytes.length)
+    }
 }

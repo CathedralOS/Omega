@@ -229,15 +229,35 @@ impl GitTreeProjectionPlan {
     }
 }
 
-pub(super) fn select_regular_files(
+pub(super) fn select_regular_files<P: AsRef<[u8]>>(
     graph: &AuthenticatedGitTreeGraph,
-    exact_paths: Vec<Vec<u8>>,
+    exact_paths: &[P],
     limits: LocalSourceLimits,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
-    let request = GitTreeProjectionRequest::new(exact_paths, Vec::new());
-    validate_request_paths(&request)?;
-    let mut selected = Vec::with_capacity(request.declaration_paths.len());
-    for path in &request.declaration_paths {
+    validate_declaration_paths(exact_paths)?;
+    if exact_paths.len() > limits.max_entries {
+        for raw_path in exact_paths {
+            let path = raw_path.as_ref();
+            let entry = graph.entry(path).ok_or_else(|| {
+                git_tree_invalid(
+                    path,
+                    "requested declaration path is absent from the Git tree",
+                )
+            })?;
+            entry.validate_source_entry()?;
+            if !matches!(&entry.kind, GitTreeEntryKind::File { .. }) {
+                return Err(git_tree_invalid(
+                    path,
+                    "requested declaration path is not a regular file",
+                ));
+            }
+        }
+        return Err(too_many_files(limits.max_entries));
+    }
+    let mut selected = Vec::with_capacity(exact_paths.len());
+    let mut total_bytes = 0_u64;
+    for raw_path in exact_paths {
+        let path = raw_path.as_ref();
         let entry = graph.entry(path).ok_or_else(|| {
             git_tree_invalid(
                 path,
@@ -251,40 +271,33 @@ pub(super) fn select_regular_files(
                 "requested declaration path is not a regular file",
             ));
         }
-        selected.push(entry);
+        total_bytes = total_bytes
+            .checked_add(entry.size)
+            .ok_or(too_many_bytes(limits.max_bytes))?;
+        if total_bytes > limits.max_bytes {
+            return Err(too_many_bytes(limits.max_bytes));
+        }
+        selected.push(entry.clone());
     }
-    if selected.len() > limits.max_entries {
-        return Err(too_many_files(limits.max_entries));
-    }
-    let mut total_bytes = 0_u64;
-    selected
-        .into_iter()
-        .map(|entry| {
-            total_bytes = total_bytes
-                .checked_add(entry.size)
-                .ok_or(too_many_bytes(limits.max_bytes))?;
-            if total_bytes > limits.max_bytes {
-                return Err(too_many_bytes(limits.max_bytes));
-            }
-            Ok(entry.clone())
-        })
-        .collect()
+    Ok(selected)
 }
 
-fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), SourceResolveError> {
+fn validate_declaration_paths<P: AsRef<[u8]>>(
+    declaration_paths: &[P],
+) -> Result<(), SourceResolveError> {
     let validation_limits = LocalSourceLimits {
         max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
         ..LocalSourceLimits::default()
     };
     let mut seen_unsorted: Option<HashSet<&[u8]>> = None;
     let mut previous: Option<&[u8]> = None;
-    for (path_index, path) in request.declaration_paths.iter().enumerate() {
-        validate_git_path(path, validation_limits)?;
-        let slice = path.as_slice();
+    for (path_index, path) in declaration_paths.iter().enumerate() {
+        let slice = path.as_ref();
+        validate_git_path(slice, validation_limits)?;
         if let Some(seen) = &mut seen_unsorted {
             if !seen.insert(slice) {
                 return Err(git_tree_invalid(
-                    path,
+                    slice,
                     "declaration path was requested more than once",
                 ));
             }
@@ -293,18 +306,18 @@ fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), Sour
                 std::cmp::Ordering::Less => previous = Some(slice),
                 std::cmp::Ordering::Equal => {
                     return Err(git_tree_invalid(
-                        path,
+                        slice,
                         "declaration path was requested more than once",
                     ));
                 }
                 std::cmp::Ordering::Greater => {
-                    let mut seen = HashSet::with_capacity(request.declaration_paths.len());
-                    for prior in &request.declaration_paths[..path_index] {
-                        seen.insert(prior.as_slice());
+                    let mut seen = HashSet::with_capacity(declaration_paths.len());
+                    for prior in &declaration_paths[..path_index] {
+                        seen.insert(prior.as_ref());
                     }
                     if !seen.insert(slice) {
                         return Err(git_tree_invalid(
-                            path,
+                            slice,
                             "declaration path was requested more than once",
                         ));
                     }
@@ -315,7 +328,16 @@ fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), Sour
             previous = Some(slice);
         }
     }
+    Ok(())
+}
+
+fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), SourceResolveError> {
+    validate_declaration_paths(&request.declaration_paths)?;
     if !request.member_tree_path.is_empty() {
+        let validation_limits = LocalSourceLimits {
+            max_depth: SOURCE_DEPTH_ABSOLUTE_LIMIT,
+            ..LocalSourceLimits::default()
+        };
         validate_git_path(&request.member_tree_path, validation_limits)?;
     }
     Ok(())
