@@ -29,40 +29,49 @@ impl TypedTrees {
         {
             return Err("callback requirements lost their source application");
         }
-        let invocation = self.static_machine_application(application).clone();
+        let binding_declaration;
+        let lexical_owner;
+        {
+            let bindings = self.static_machine_application_bindings(application);
+            if !bindings
+                .iter()
+                .any(|binding| matches!(binding.value, StaticMachineBindingValue::Machine(_)))
+            {
+                return Ok(());
+            }
+            let invocation = self.static_machine_application(application);
+            binding_declaration = invocation.binding_declaration;
+            lexical_owner = invocation.lexical_owner;
+            let declaration = self
+                .machine_by_symbol(binding_declaration)
+                .ok_or("callback requirements lost their binding declaration")?;
+            let parameters = self.machine_callable_parameters(declaration);
+            if parameters.len() != bindings.len()
+                || parameters
+                    .iter()
+                    .zip(bindings)
+                    .any(|(parameter, binding)| parameter.symbol != binding.parameter)
+            {
+                return Err("callback requirements have another binder tuple");
+            }
+            let _ = self
+                .static_application_lifetimes_for_declaration(application, binding_declaration)?;
+            if self.static_machine_application_arguments(application).len() != bindings.len() {
+                return Err("callback requirements have an incomplete argument tuple");
+            }
+            if self.static_callback_requirements(application).is_ok() {
+                return Ok(());
+            }
+        }
         let bindings = self
             .static_machine_application_bindings(application)
             .to_vec();
-        if !bindings
-            .iter()
-            .any(|binding| matches!(binding.value, StaticMachineBindingValue::Machine(_)))
-        {
-            return Ok(());
-        }
-        let declaration = self
-            .machine_by_symbol(invocation.binding_declaration)
-            .ok_or("callback requirements lost their binding declaration")?;
-        let parameters = self.machine_callable_parameters(declaration);
-        if parameters.len() != bindings.len()
-            || parameters
-                .iter()
-                .zip(&bindings)
-                .any(|(parameter, binding)| parameter.symbol != binding.parameter)
-        {
-            return Err("callback requirements have another binder tuple");
-        }
         let lifetime_rows = self
-            .static_application_lifetimes_for_declaration(
-                application,
-                invocation.binding_declaration,
-            )?
+            .static_application_lifetimes_for_declaration(application, binding_declaration)?
             .into_owned();
         let arguments = self
             .static_machine_application_arguments(application)
             .to_vec();
-        if arguments.len() != bindings.len() {
-            return Err("callback requirements have an incomplete argument tuple");
-        }
         let types = bindings
             .iter()
             .filter_map(|binding| match binding.value {
@@ -76,9 +85,23 @@ impl TypedTrees {
             .zip(arguments)
             .map(|(binding, argument)| (binding.parameter, argument))
             .collect::<Vec<_>>();
-        if self.static_callback_requirements(application).is_ok() {
-            return Ok(());
-        }
+        let base_lifetimes = lifetime_rows
+            .iter()
+            .map(|binding| {
+                let region = crate::source_state::type_identity::lifetime_parameter_identity(
+                    self,
+                    lexical_owner,
+                    binding.argument.as_str(),
+                )
+                .ok_or("callback requirement lifetime lost its supplying declaration")?;
+                Ok(CallableLifetimeBinding {
+                    parameter: binding.parameter.clone(),
+                    argument: binding.argument.clone(),
+                    region,
+                    origin: CallableLifetimeOrigin::Lexical,
+                })
+            })
+            .collect::<Result<Vec<_>, &'static str>>()?;
         let previous = self
             .applied_callable_signatures
             .callback_rows(application)
@@ -92,7 +115,7 @@ impl TypedTrees {
             .snapshot_static_machine_bindings(application);
         let retained_lifetimes = self
             .callable_lifetime_substitutions
-            .insert_many(lifetime_rows.iter().cloned());
+            .insert_many(lifetime_rows);
         for binding in &bindings {
             if !matches!(binding.value, StaticMachineBindingValue::Machine(_)) {
                 continue;
@@ -102,29 +125,12 @@ impl TypedTrees {
                 .ok_or("callback requirement lost its complete originating contract")?
                 .signature()
                 .clone();
-            let lifetimes = lifetime_rows
-                .iter()
-                .map(|binding| {
-                    let region = crate::source_state::type_identity::lifetime_parameter_identity(
-                        self,
-                        invocation.lexical_owner,
-                        binding.argument.as_str(),
-                    )
-                    .ok_or("callback requirement lifetime lost its supplying declaration")?;
-                    Ok(CallableLifetimeBinding {
-                        parameter: binding.parameter.clone(),
-                        argument: binding.argument.clone(),
-                        region,
-                        origin: CallableLifetimeOrigin::Lexical,
-                    })
-                })
-                .collect::<Result<Vec<_>, &'static str>>()?;
             let mut substitution = CallableApplication {
-                region_scope: invocation.binding_declaration,
+                region_scope: binding_declaration,
                 types: types.clone(),
                 static_arguments: static_arguments.clone(),
-                static_argument_owner: invocation.lexical_owner,
-                lifetimes,
+                static_argument_owner: lexical_owner,
+                lifetimes: base_lifetimes.clone(),
                 ..Default::default()
             };
             let signature = substitution.signature(self, &source)?;
@@ -133,7 +139,7 @@ impl TypedTrees {
                     owner: AppliedCallableOwner::StaticCallback {
                         parameter: binding.parameter,
                         application,
-                        lexical_owner: invocation.lexical_owner,
+                        lexical_owner,
                         source,
                         bindings: snapshot,
                         lifetimes: retained_lifetimes,
@@ -202,12 +208,14 @@ impl TypedTrees {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        applications.sort_unstable_by_key(|application| {
-            (application.arena_index(), application.generation())
-        });
-        applications.dedup();
         if applications.is_empty() {
             return Ok(());
+        }
+        if applications.len() > 1 {
+            applications.sort_unstable_by_key(|application| {
+                (application.arena_index(), application.generation())
+            });
+            applications.dedup();
         }
         let exact_sources = self
             .symbols
@@ -350,9 +358,11 @@ impl TypedTrees {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        callbacks.sort_unstable_by_key(|(parameter, _)| {
-            (parameter.arena_index(), parameter.generation())
-        });
+        if callbacks.len() > 1 {
+            callbacks.sort_unstable_by_key(|(parameter, _)| {
+                (parameter.arena_index(), parameter.generation())
+            });
+        }
         let mut rows = self
             .applied_callable_signatures
             .callback_rows(application)
@@ -363,9 +373,11 @@ impl TypedTrees {
                 Ok(((parameter.arena_index(), parameter.generation()), row))
             })
             .collect::<Result<Vec<_>, &'static str>>()?;
-        rows.sort_unstable_by_key(|(key, _)| *key);
         if rows.len() != callbacks.len() {
             return Err("closed callback selection has an incomplete or extra contract roster");
+        }
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|(key, _)| *key);
         }
         let mut required = Vec::with_capacity(rows.len());
         let mut shared = None;
