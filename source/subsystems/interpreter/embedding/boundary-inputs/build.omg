@@ -1,0 +1,8 @@
+use boundary_inputs_test.omg as bi_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_embedding_boundary_inputs" };
+    _ = builder.tests.group::<|bi_test|::InterpreterEmbeddingBoundaryInputsTests::run>();
+}

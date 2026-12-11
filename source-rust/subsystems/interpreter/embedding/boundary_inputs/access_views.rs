@@ -25,6 +25,18 @@ fn overlaps(left: &StructuralRuntimePlace, right: &StructuralRuntimePlace) -> bo
         && (left.path.starts_with(&right.path) || right.path.starts_with(&left.path))
 }
 
+fn overlaps_place_and_value(
+    left: &StructuralRuntimePlace,
+    right: &TerminalStructuralValue,
+) -> bool {
+    left.opaque_identity == right.opaque_identity
+        && (left.path.starts_with(&right.path) || right.path.starts_with(&left.path))
+}
+
+fn same_place_and_value(left: &StructuralRuntimePlace, right: &TerminalStructuralValue) -> bool {
+    left.opaque_identity == right.opaque_identity && left.path == right.path
+}
+
 fn input_parameter<'module>(
     module: &'module TerminalModule,
     row: &TerminalAccessViewInput,
@@ -44,11 +56,16 @@ pub(crate) fn establish_access_view_inputs(
         .access_view_inputs
         .iter()
         .filter(|row| row.machine == entry)
-        .map(|row| input_parameter(module, row).map(|_| row))
+        .map(|row| input_parameter(module, row).map(|parameter| (row, parameter)))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut seen = Vec::with_capacity(establishments.len());
+    let expected_inputs: std::collections::BTreeSet<&TerminalAccessViewInput> =
+        entry_rows.iter().map(|(row, _)| *row).collect();
+    let mut establishment_by_input: BTreeMap<
+        &TerminalAccessViewInput,
+        &TerminalAccessViewEstablishment,
+    > = BTreeMap::new();
     for establishment in establishments {
-        if !entry_rows.contains(&&establishment.input) {
+        if !expected_inputs.contains(&establishment.input) {
             return Err(
                 TerminalInterpretError::AccessViewInputEstablishmentUnexpected {
                     machine: establishment.input.machine,
@@ -56,16 +73,16 @@ pub(crate) fn establish_access_view_inputs(
                 },
             );
         }
-        match seen.binary_search(&&establishment.input) {
-            Ok(_) => {
-                return Err(
-                    TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
-                        machine: establishment.input.machine,
-                        position: establishment.input.position,
-                    },
-                );
-            }
-            Err(index) => seen.insert(index, &establishment.input),
+        if establishment_by_input
+            .insert(&establishment.input, establishment)
+            .is_some()
+        {
+            return Err(
+                TerminalInterpretError::AccessViewInputEstablishmentDuplicate {
+                    machine: establishment.input.machine,
+                    position: establishment.input.position,
+                },
+            );
         }
         let referent = &establishment.referent;
         terminal_semantics::validate_access_view_referent(
@@ -81,12 +98,14 @@ pub(crate) fn establish_access_view_inputs(
             error => TerminalInterpretError::AccessViewReferent(error),
         })?;
     }
+    let entry_machine = if entry_rows.is_empty() {
+        None
+    } else {
+        Some(module.machine(entry).ok_or(malformed())?)
+    };
     let mut occurrences: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence> = BTreeMap::new();
-    for row in entry_rows {
-        let Some(establishment) = establishments
-            .iter()
-            .find(|establishment| establishment.input == *row)
-        else {
+    for (row, parameter) in entry_rows {
+        let Some(&establishment) = establishment_by_input.get(row) else {
             return Err(TerminalInterpretError::AccessViewInputsRequireCustody);
         };
         let referent = StructuralRuntimePlace::from(&establishment.referent);
@@ -101,13 +120,12 @@ pub(crate) fn establish_access_view_inputs(
                 );
             }
         }
-        let parameter = input_parameter(module, row)?;
         let view = structural_arguments
             .get(row.runtime_position as usize)
             .filter(|view| view.structural_type == parameter.structural_type)
             .ok_or(malformed())?;
         if occurrences.iter().any(|(previous_row, previous)| {
-            previous.view == StructuralRuntimePlace::from(view)
+            same_place_and_value(&previous.view, view)
                 && (previous.referent != referent
                     || previous.structural_type != establishment.referent.structural_type
                     || previous.qualifications != establishment.referent.qualifications
@@ -124,21 +142,17 @@ pub(crate) fn establish_access_view_inputs(
                 TerminalInterpretError::AccessViewInputEstablishmentAliasing(view.opaque_identity),
             );
         }
+        let entry_machine = entry_machine.ok_or(malformed())?;
         if structural_arguments
             .iter()
-            .zip(
-                &module
-                    .machine(entry)
-                    .ok_or(malformed())?
-                    .structural_parameters,
-            )
+            .zip(&entry_machine.structural_parameters)
             .enumerate()
             .filter(|(position, _)| *position != row.runtime_position as usize)
             .any(|(_, (argument, formal))| {
                 (exclusive(row.access)
                     || exclusive(formal.access)
                     || formal.access == StructuralAccess::Owned)
-                    && overlaps(&referent, &StructuralRuntimePlace::from(argument))
+                    && overlaps_place_and_value(&referent, argument)
             })
         {
             return Err(
@@ -175,6 +189,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
     ) -> Result<BTreeMap<TerminalAccessViewInput, AccessViewOccurrence>, TerminalInterpretError>
     {
         let module = &self.program.catalogs;
+        let callee_machine = module.machine(callee);
         let mut bound: BTreeMap<TerminalAccessViewInput, AccessViewOccurrence> = BTreeMap::new();
         for row in module
             .access
@@ -237,7 +252,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
                     .access_view_occurrences
                     .iter()
                     .find(|(source, occurrence)| {
-                        occurrence.view == StructuralRuntimePlace::from(&resolved)
+                        same_place_and_value(&occurrence.view, &resolved)
                             && source.view_identity == row.view_identity
                             && source.policy_identity == row.policy_identity
                             && source.policy_plan_machine_identity
@@ -280,10 +295,10 @@ impl crate::engine::execution::TerminalExecution<'_> {
                     );
                 }
             }
-            if values.iter().any(|(place, value)| {
-                *place != parameter.place
-                    && module.machine(callee).is_some_and(|machine| {
-                        machine
+            if let Some(machine) = callee_machine
+                && values.iter().any(|(place, value)| {
+                    *place != parameter.place
+                        && machine
                             .structural_parameters
                             .iter()
                             .find(|formal| formal.place == *place)
@@ -291,13 +306,10 @@ impl crate::engine::execution::TerminalExecution<'_> {
                                 (exclusive(row.access)
                                     || exclusive(formal.access)
                                     || formal.access == StructuralAccess::Owned)
-                                    && overlaps(
-                                        &occurrence.referent,
-                                        &StructuralRuntimePlace::from(value),
-                                    )
+                                    && overlaps_place_and_value(&occurrence.referent, value)
                             })
-                    })
-            }) {
+                })
+            {
                 return Err(
                     TerminalInterpretError::AccessViewInputEstablishmentAliasing(
                         occurrence.referent.opaque_identity,

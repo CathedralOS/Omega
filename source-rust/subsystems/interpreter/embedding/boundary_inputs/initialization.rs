@@ -28,6 +28,7 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
                     .map(|contents| (contents.argument_index, false)),
             )
     };
+    let mut other_path_scratch = Vec::new();
     for (position, (argument_index, zeroed)) in initializers().enumerate() {
         let invalid = || {
             if zeroed {
@@ -43,7 +44,7 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
             .arguments
             .get(argument_index as usize)
             .ok_or_else(invalid)?;
-        let overlaps = |other_index: u32, path: &[terminal_psi::StructuralPathSegment]| {
+        let mut overlaps = |other_index: u32, path: &[terminal_psi::StructuralPathSegment]| {
             inputs
                 .arguments
                 .get(other_index as usize)
@@ -51,9 +52,14 @@ pub(crate) fn validate(inputs: TerminalStructuralInputs<'_>) -> Result<(), Termi
                     if root.opaque_identity != other.opaque_identity {
                         return false;
                     }
-                    let mut other_path = other.path.clone();
-                    other_path.extend_from_slice(path);
-                    structural_paths_may_overlap(&root.path, &other_path)
+                    if path.is_empty() {
+                        return structural_paths_may_overlap(&root.path, &other.path);
+                    }
+                    other_path_scratch.clear();
+                    other_path_scratch.reserve(other.path.len() + path.len());
+                    other_path_scratch.extend_from_slice(&other.path);
+                    other_path_scratch.extend_from_slice(path);
+                    structural_paths_may_overlap(&root.path, &other_path_scratch)
                 })
         };
         if initializers()

@@ -132,34 +132,33 @@ impl TerminalExecution<'_> {
                 TerminalStorageContents::Bytes(_) | TerminalStorageContents::Elements { .. }
             )
         });
-        if !has_backing
-            && leaves.iter().any(|leaf| {
-                matches!(
-                    leaf.kind,
-                    StorageLeafKind::Opaque { .. } | StorageLeafKind::ByteField { .. }
-                )
-            })
-        {
+        let mut visible = Vec::with_capacity(leaves.len());
+        let mut byte_arrays = Vec::new();
+        let mut deferred_arrays = Vec::new();
+        let mut has_opaque_or_byte_field = false;
+        for leaf in &leaves {
+            match &leaf.kind {
+                StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. } => {
+                    visible.push(leaf);
+                }
+                StorageLeafKind::ByteField { .. } | StorageLeafKind::Opaque { .. } => {
+                    has_opaque_or_byte_field = true;
+                    visible.push(leaf);
+                }
+                StorageLeafKind::ByteArray { .. } => {
+                    byte_arrays.push(leaf);
+                    deferred_arrays.push(leaf);
+                }
+                StorageLeafKind::EmptyScalarArray { .. } => {
+                    deferred_arrays.push(leaf);
+                }
+            }
+        }
+        if !has_backing && has_opaque_or_byte_field {
             return Err(invalid(
                 "scalar/case contents cannot establish opaque or reference backing",
             ));
         }
-        let mut visible = leaves
-            .iter()
-            .filter(|leaf| {
-                matches!(
-                    leaf.kind,
-                    StorageLeafKind::Scalar { .. }
-                        | StorageLeafKind::Case { .. }
-                        | StorageLeafKind::ByteField { .. }
-                        | StorageLeafKind::Opaque { .. }
-                )
-            })
-            .collect::<Vec<_>>();
-        let byte_arrays = leaves
-            .iter()
-            .filter(|leaf| matches!(leaf.kind, StorageLeafKind::ByteArray { .. }))
-            .collect::<Vec<_>>();
         visible.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         if visible.len() != values.len() {
             return Err(invalid(
@@ -215,7 +214,7 @@ impl TerminalExecution<'_> {
                 continue;
             }
             leaf.validate_value(value).map_err(invalid)?;
-            match (&leaf.kind, value.contents.clone()) {
+            match (&leaf.kind, &value.contents) {
                 (
                     StorageLeafKind::Scalar { destination, .. },
                     TerminalStorageContents::Scalar { value, .. },
@@ -224,7 +223,7 @@ impl TerminalExecution<'_> {
                         .iter()
                         .any(|array| leaf.path.starts_with(&array.path))
                     {
-                        staged.stage_scalar_endpoint(destination, value)?;
+                        staged.stage_scalar_endpoint(destination, value.clone())?;
                     }
                 }
                 (
@@ -240,7 +239,7 @@ impl TerminalExecution<'_> {
                 _ => return Err(invalid("contents do not select a scalar or case")),
             }
         }
-        for leaf in &leaves {
+        for leaf in deferred_arrays {
             match &leaf.kind {
                 StorageLeafKind::ByteArray {
                     destination,
@@ -251,8 +250,8 @@ impl TerminalExecution<'_> {
                         .iter()
                         .skip(values.partition_point(|value| value.path < leaf.path))
                         .take_while(|value| value.path.starts_with(&leaf.path))
-                        .map(|value| match value.contents.clone() {
-                            TerminalStorageContents::Scalar { value, .. } => Ok(value),
+                        .map(|value| match &value.contents {
+                            TerminalStorageContents::Scalar { value, .. } => Ok(value.clone()),
                             _ => Err(invalid("byte array element is not a scalar")),
                         })
                         .collect::<Result<Vec<_>, _>>()?;

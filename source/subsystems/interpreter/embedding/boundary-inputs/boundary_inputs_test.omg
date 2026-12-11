@@ -1,0 +1,202 @@
+use access_views_and_initialization.omg as avi;
+
+public trait InterpreterEmbeddingBoundaryInputsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_access_view_establishments_and_aliasing()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_SHARED_BORROW));
+    require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_SHARED_BORROW, |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW));
+
+    // Segments: [1, 2] at 0..2, [1] at 2..3, [3] at 3..4
+    let segments: [u32; 4] = [1u32, 2u32, 1u32, 3u32];
+    let expected_keys: [u64; 2] = [10u64, 20u64];
+
+    // Disjoint referents under mutable borrow -> OK.
+    let valid_rows: [|avi|::AccessViewEstablishmentRow; 2] = [
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 20u64,
+            access: |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 100u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 0u64,
+                segment_length: 2u64
+            },
+            metadata_fingerprint: 7u64
+        },
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 10u64,
+            access: |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 101u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 3u64,
+                segment_length: 1u64
+            },
+            metadata_fingerprint: 8u64
+        }
+    ];
+    mutable seen: [bool; 2] = [false, false];
+    require_true(|avi|::validate_access_view_establishments(@segments[..], @expected_keys[..], 2u64, @valid_rows[..], 2u64, @mutable seen[..]) == |avi|::ACCESS_VIEW_STATUS_OK);
+
+    // Overlapping referents under mutable borrow -> ALIASING.
+    let aliasing_rows: [|avi|::AccessViewEstablishmentRow; 2] = [
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 10u64,
+            access: |avi|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 100u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 0u64,
+                segment_length: 2u64
+            },
+            metadata_fingerprint: 7u64
+        },
+        |avi|::AccessViewEstablishmentRow {
+            input_key: 20u64,
+            access: |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            view_place: |avi|::PathSliceRange {
+                opaque_identity: 101u64,
+                segment_start_index: 0u64,
+                segment_length: 0u64
+            },
+            referent_place: |avi|::PathSliceRange {
+                opaque_identity: 1u64,
+                segment_start_index: 2u64,
+                segment_length: 1u64
+            },
+            metadata_fingerprint: 8u64
+        }
+    ];
+    mutable seen_2: [bool; 2] = [false, false];
+    require_true(|avi|::validate_access_view_establishments(@segments[..], @expected_keys[..], 2u64, @aliasing_rows[..], 2u64, @mutable seen_2[..]) == |avi|::ACCESS_VIEW_STATUS_ALIASING);
+
+    // Duplicate key -> DUPLICATE; missing key -> MISSING_CUSTODY.
+    let duplicate_rows: [|avi|::AccessViewEstablishmentRow; 2] = [valid_rows[0u64], valid_rows[0u64]];
+    mutable seen_3: [bool; 2] = [false, false];
+    require_true(|avi|::validate_access_view_establishments(@segments[..], @expected_keys[..], 2u64, @duplicate_rows[..], 2u64, @mutable seen_3[..]) == |avi|::ACCESS_VIEW_STATUS_DUPLICATE);
+    mutable seen_4: [bool; 2] = [false, false];
+    require_true(|avi|::validate_access_view_establishments(@segments[..], @expected_keys[..], 2u64, @valid_rows[..], 1u64, @mutable seen_4[..]) == |avi|::ACCESS_VIEW_STATUS_MISSING_CUSTODY);
+}
+
+public machine test_initialization_overlap_and_contents_leaf_partition()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    let segments: [u32; 3] = [1u32, 2u32, 3u32];
+    let arguments: [|avi|::PathSliceRange; 2] = [
+        |avi|::PathSliceRange {
+            opaque_identity: 50u64,
+            segment_start_index: 0u64,
+            segment_length: 1u64
+        },
+        |avi|::PathSliceRange {
+            opaque_identity: 60u64,
+            segment_start_index: 2u64,
+            segment_length: 1u64
+        }
+    ];
+    let zero_args: [u64; 1] = [0u64];
+    let erased: [|avi|::ErasedFieldEntry; 1] = [|avi|::ErasedFieldEntry { argument_index: 0u64, path_segment_count: 1u64, carrier_name_length: 4u64 }];
+    let initializers: [|avi|::InitializerEntry; 2] = [
+        |avi|::InitializerEntry { argument_index: 0u64, is_zero_initialized: true },
+        |avi|::InitializerEntry { argument_index: 1u64, is_zero_initialized: false }
+    ];
+    let disjoint_inputs: [|avi|::PathSliceRange; 1] = [|avi|::PathSliceRange { opaque_identity: 70u64, segment_start_index: 0u64, segment_length: 1u64 }];
+    require_true(|avi|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        2u64,
+        @zero_args[..],
+        1u64,
+        @erased[..],
+        1u64,
+        @initializers[..],
+        2u64,
+        @disjoint_inputs[..],
+        1u64
+    ) == |avi|::INIT_STATUS_OK);
+
+    // Overlapping scalar input on argument 1 (complete contents) -> CONTENTS_OVERLAP_OR_MISSING.
+    let overlapping_inputs: [|avi|::PathSliceRange; 1] = [|avi|::PathSliceRange { opaque_identity: 60u64, segment_start_index: 2u64, segment_length: 1u64 }];
+    require_true(|avi|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        2u64,
+        @zero_args[..],
+        1u64,
+        @erased[..],
+        1u64,
+        @initializers[..],
+        2u64,
+        @overlapping_inputs[..],
+        1u64
+    ) == |avi|::INIT_STATUS_CONTENTS_OVERLAP_OR_MISSING);
+
+    // Erased field naming a non-zero-initialized argument -> ERASED_FIELD_INVALID.
+    let bad_erased: [|avi|::ErasedFieldEntry; 1] = [|avi|::ErasedFieldEntry { argument_index: 1u64, path_segment_count: 1u64, carrier_name_length: 4u64 }];
+    require_true(|avi|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        2u64,
+        @zero_args[..],
+        1u64,
+        @bad_erased[..],
+        1u64,
+        @initializers[..],
+        2u64,
+        @disjoint_inputs[..],
+        1u64
+    ) == |avi|::INIT_STATUS_ERASED_FIELD_INVALID);
+
+    // Single-pass contents leaf partitioning.
+    let leaf_kinds: [u8; 6] = [
+        |avi|::LEAF_KIND_SCALAR,
+        |avi|::LEAF_KIND_CASE,
+        |avi|::LEAF_KIND_BYTE_ARRAY,
+        |avi|::LEAF_KIND_OPAQUE,
+        |avi|::LEAF_KIND_EMPTY_SCALAR_ARRAY,
+        |avi|::LEAF_KIND_SCALAR
+    ];
+    let partition: |avi|::LeafPartitionSummary = |avi|::partition_contents_leaves_single_pass(@leaf_kinds[..], 6u64);
+    require_true(partition.visible_leaf_count == 4u64);
+    require_true(partition.byte_array_count == 1u64);
+    require_true(partition.deferred_array_count == 2u64);
+    require_true(partition.has_opaque_or_byte_field);
+}
