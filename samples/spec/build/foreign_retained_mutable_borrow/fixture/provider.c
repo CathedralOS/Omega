@@ -1,13 +1,8 @@
 #include <stdint.h>
 #include <stddef.h>
-#if defined(_WIN32)
-#define RETENTION_EXPORT __declspec(dllexport)
-#else
-#define RETENTION_EXPORT
-#endif
+#include "../../foreign_nested_record_backing/fixture/provider_platform.h"
 enum state { VACANT, CAPACITY, REGISTERED };
 static struct slot { enum state state; uint64_t capacity_generation; uint64_t registration_generation; uint64_t *root; } slots[2];
-static void invalid(void) { __builtin_trap(); }
 static struct slot *lookup(uint64_t token, enum state state) {
     uint64_t index = token & 3;
     if (index < 1 || index > 2) invalid();
@@ -30,7 +25,6 @@ RETENTION_EXPORT uint64_t mutretain_acquire(void) {
         return (slot->capacity_generation << 2) | (i + 1);
     }
     invalid();
-    return 0;
 }
 RETENTION_EXPORT uint64_t mutretain_register(uint64_t capacity, uint64_t *root) {
     struct slot *slot = lookup(capacity, CAPACITY);
