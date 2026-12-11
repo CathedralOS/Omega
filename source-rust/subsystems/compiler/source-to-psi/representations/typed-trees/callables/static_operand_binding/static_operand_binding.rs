@@ -505,6 +505,18 @@ impl Operand {
         )
     }
 
+    fn find_operand_parameter(
+        parameters: &[crate::source_state::data::TypeParameter],
+        index: usize,
+        parameter: SymbolHandle,
+    ) -> Served<&crate::source_state::data::TypeParameter> {
+        parameters
+            .get(index)
+            .filter(|binder| binder.symbol == parameter)
+            .or_else(|| parameters.iter().find(|binder| binder.symbol == parameter))
+            .ok_or(Stop::Defect("an operand lost its declared parameter"))
+    }
+
     pub fn require_nominal_callbacks_with_lifetimes(
         program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],
@@ -512,14 +524,12 @@ impl Operand {
         supplying_owner: SymbolHandle,
         explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
     ) -> Served<()> {
-        let bindings = Self::operand_type_bindings(program, operands)?;
-        for operand in operands {
-            let Some(binder) = parameters
-                .iter()
-                .find(|binder| binder.symbol == operand.parameter)
-            else {
-                return Err(Stop::Defect("an operand lost its declared parameter"));
-            };
+        if operands.is_empty() {
+            return Ok(());
+        }
+        let mut bindings: Option<Vec<(SymbolHandle, TypeReferenceHandle)>> = None;
+        for (index, operand) in operands.iter().enumerate() {
+            let binder = Self::find_operand_parameter(parameters, index, operand.parameter)?;
             let TypeParameterKind::Machine {
                 contract:
                     crate::source_state::data::MachineParameterContract::Nominal {
@@ -545,6 +555,12 @@ impl Operand {
                     ));
                 }
             };
+            let resolved_bindings = match &bindings {
+                Some(existing) => existing.as_slice(),
+                None => bindings
+                    .insert(Self::operand_type_bindings(program, operands)?)
+                    .as_slice(),
+            };
             require_nominal_selection(
                 program,
                 nominal_callback::Receiving {
@@ -556,15 +572,16 @@ impl Operand {
                 chosen,
                 explicit_binding,
                 supplying_owner,
-                &bindings,
+                resolved_bindings,
             )?;
         }
-        Self::require_static_records_with_lifetimes(
+        Self::require_static_records_with_bindings(
             program,
             parameters,
             operands,
             supplying_owner,
             explicit_lifetimes,
+            bindings,
         )
     }
 
@@ -593,18 +610,33 @@ impl Operand {
         supplying_owner: SymbolHandle,
         explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
     ) -> Served<()> {
+        Self::require_static_records_with_bindings(
+            program,
+            parameters,
+            operands,
+            supplying_owner,
+            explicit_lifetimes,
+            None,
+        )
+    }
+
+    fn require_static_records_with_bindings(
+        program: &mut TypedTrees,
+        parameters: &[crate::source_state::data::TypeParameter],
+        operands: &[Operand],
+        supplying_owner: SymbolHandle,
+        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
+        mut bindings: Option<Vec<(SymbolHandle, TypeReferenceHandle)>>,
+    ) -> Served<()> {
         use crate::source_state::type_identity::lifetime_parameter_identity;
 
-        let bindings = Self::operand_type_bindings(program, operands)?;
+        if operands.is_empty() {
+            return Ok(());
+        }
         let mut unified_lifetimes = explicit_lifetimes.to_vec();
         if explicit_lifetimes.is_empty() {
-            for operand in operands {
-                let Some(binder) = parameters
-                    .iter()
-                    .find(|binder| binder.symbol == operand.parameter)
-                else {
-                    return Err(Stop::Defect("an operand lost its declared parameter"));
-                };
+            for (index, operand) in operands.iter().enumerate() {
+                let binder = Self::find_operand_parameter(parameters, index, operand.parameter)?;
                 let TypeParameterKind::Const { type_reference } = binder.kind else {
                     continue;
                 };
@@ -697,17 +729,22 @@ impl Operand {
                 }
             }
         }
-        for operand in operands {
-            let Some(binder) = parameters
-                .iter()
-                .find(|binder| binder.symbol == operand.parameter)
-            else {
-                return Err(Stop::Defect("an operand lost its declared parameter"));
-            };
+        for (index, operand) in operands.iter().enumerate() {
+            let binder = Self::find_operand_parameter(parameters, index, operand.parameter)?;
             let TypeParameterKind::Const { type_reference } = binder.kind else {
                 continue;
             };
             let owner = program.symbols.get(operand.parameter).parent;
+            if program
+                .static_record_schema(type_reference, owner)
+                .is_none()
+            {
+                continue;
+            }
+            if bindings.is_none() {
+                bindings = Some(Self::operand_type_bindings(program, operands)?);
+            }
+            let resolved_bindings = bindings.as_deref().unwrap_or(&[]);
             let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
                 continue;
             };
@@ -727,7 +764,7 @@ impl Operand {
                     reference,
                     supplying_owner,
                     &raw_required,
-                    &bindings,
+                    resolved_bindings,
                     &unified_lifetimes,
                 )?;
             } else {
@@ -736,7 +773,7 @@ impl Operand {
                         program,
                         owner,
                         supplying_owner,
-                        &bindings,
+                        resolved_bindings,
                         &unified_lifetimes,
                     )
                     .ok_or(unserved(
@@ -1207,10 +1244,7 @@ fn read_callable_info_operand(
                 program.symbols.name(parameter),
             )));
         };
-        let elements = program
-            .expression_table
-            .expression_handles(*elements)
-            .to_vec();
+        let elements = program.expression_table.expression_handles(*elements);
         if elements.len() != expected_len {
             return Err(Stop::Rejected(format!(
                 "static argument for `{}` supplies {} callable descriptions, but the declared length is {expected_len}",
@@ -1219,7 +1253,7 @@ fn read_callable_info_operand(
             )));
         }
         let mut keys = Vec::with_capacity(elements.len());
-        for element in elements {
+        for &element in elements {
             keys.push(validate_callable_info_expression(
                 program,
                 element,
@@ -1528,18 +1562,25 @@ fn bound_arguments_match(
     written: &[TypeReferenceHandle],
     earlier: &[Operand],
 ) -> Served<bool> {
-    let substitutions = earlier
-        .iter()
-        .filter_map(|operand| match operand.value {
-            StaticMachineBindingValue::Type(reference)
-            | StaticMachineBindingValue::Const(reference)
-                if reference.is_valid() =>
-            {
-                Some((operand.parameter, reference))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    if bound.is_empty() {
+        return Ok(true);
+    }
+    let substitutions = if earlier.is_empty() {
+        Vec::new()
+    } else {
+        earlier
+            .iter()
+            .filter_map(|operand| match operand.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference)
+                    if reference.is_valid() =>
+                {
+                    Some((operand.parameter, reference))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
     for (&bound, &written) in bound.iter().zip(written) {
         let applied = program
             .substitute_type_parameters(bound, owner, &substitutions)
@@ -2310,6 +2351,12 @@ pub fn bind(
     application: StaticMachineApplicationHandle,
     operands: &[Operand],
 ) -> Served<()> {
+    if operands.is_empty() {
+        program
+            .expression_table
+            .set_static_machine_application_bindings(application, &[]);
+        return Ok(());
+    }
     let supplier = program
         .expression_table
         .static_machine_application(application)
