@@ -117,36 +117,34 @@ impl AppliedTraitScope<'_> {
         let enclosing = program.enclosing_invocation_frames(argument_owner).ok()?;
         let region = invocation_region_scope(program, declaration, argument_owner, bindings)?;
         self.argument_owner = argument_owner;
-        self.substitutions.splice(0..0, arguments.iter().copied());
-        for start in &mut self.substitution_scope_starts {
-            *start += arguments.len();
+        if !arguments.is_empty() {
+            self.substitutions.splice(0..0, arguments.iter().copied());
+            for start in &mut self.substitution_scope_starts {
+                *start += arguments.len();
+            }
         }
         self.substitution_scope_starts.insert(0, 0);
         self.region_scopes.insert(0, region);
+        let mut frame_arguments = Vec::new();
         for frame in enclosing {
             // Untyped bindings remain unresolved. They cannot close a
             // demanded trait operand, but unrelated traits still form.
-            let arguments = frame
-                .bindings
-                .iter()
-                .filter_map(|binding| {
-                    use crate::source_state::static_applications::StaticMachineBindingValue;
-                    let reference = match &binding.value {
-                        StaticMachineBindingValue::Type(reference)
-                        | StaticMachineBindingValue::Const(reference) => *reference,
-                        StaticMachineBindingValue::Machine(argument)
-                        | StaticMachineBindingValue::Conformance(argument) => {
-                            argument.type_reference
-                        }
-                        // Logical evidence supplies no runtime type or region.
-                        StaticMachineBindingValue::Proof(_)
-                        | StaticMachineBindingValue::RuntimeValue { .. } => return None,
-                    };
-                    reference
-                        .is_valid()
-                        .then_some((binding.parameter, reference))
-                })
-                .collect::<Vec<_>>();
+            frame_arguments.clear();
+            for binding in frame.bindings {
+                use crate::source_state::static_applications::StaticMachineBindingValue;
+                let reference = match &binding.value {
+                    StaticMachineBindingValue::Type(reference)
+                    | StaticMachineBindingValue::Const(reference) => *reference,
+                    StaticMachineBindingValue::Machine(argument)
+                    | StaticMachineBindingValue::Conformance(argument) => argument.type_reference,
+                    // Logical evidence supplies no runtime type or region.
+                    StaticMachineBindingValue::Proof(_)
+                    | StaticMachineBindingValue::RuntimeValue { .. } => continue,
+                };
+                if reference.is_valid() {
+                    frame_arguments.push((binding.parameter, reference));
+                }
+            }
             let region = invocation_region_scope(
                 program,
                 frame.declaration,
@@ -154,9 +152,12 @@ impl AppliedTraitScope<'_> {
                 &frame.lifetimes,
             )?;
             self.argument_owner = frame.argument_owner;
-            self.substitutions.splice(0..0, arguments.iter().copied());
-            for start in &mut self.substitution_scope_starts {
-                *start += arguments.len();
+            if !frame_arguments.is_empty() {
+                self.substitutions
+                    .splice(0..0, frame_arguments.iter().copied());
+                for start in &mut self.substitution_scope_starts {
+                    *start += frame_arguments.len();
+                }
             }
             self.substitution_scope_starts.insert(0, 0);
             self.region_scopes.insert(0, region);

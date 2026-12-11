@@ -1,0 +1,155 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/record_values_and_regions/`.
+
+use record_values_and_regions.omg as rvr;
+
+public trait RecordValuesAndRegionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_boundary_slot_views_and_const_chains()
+    satisfies RecordValuesAndRegionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let parents_ok: [|rvr|::InheritedParentRow; 2] = [
+        |rvr|::InheritedParentRow {
+            trait_symbol: 10u32,
+            is_boundary: true,
+            matches_application: true,
+            has_witness_fields: false,
+            has_open_contract: false
+        },
+        |rvr|::InheritedParentRow {
+            trait_symbol: 20u32,
+            is_boundary: false,
+            matches_application: true,
+            has_witness_fields: false,
+            has_open_contract: false
+        }
+    ];
+    let parents_witness_and_open: [|rvr|::InheritedParentRow; 1] = [|rvr|::InheritedParentRow { trait_symbol: 20u32, is_boundary: false, matches_application: true, has_witness_fields: true, has_open_contract: true }];
+    let parents_ambig: [|rvr|::InheritedParentRow; 2] = [
+        |rvr|::InheritedParentRow {
+            trait_symbol: 20u32,
+            is_boundary: false,
+            matches_application: true,
+            has_witness_fields: false,
+            has_open_contract: false
+        },
+        |rvr|::InheritedParentRow {
+            trait_symbol: 20u32,
+            is_boundary: false,
+            matches_application: true,
+            has_witness_fields: false,
+            has_open_contract: false
+        }
+    ];
+
+    let v_ok: u8 = |rvr|::validate_boundary_slot_view(true, false, false, 20u32, true, @parents_ok[..]);
+    let v_not_b: u8 = |rvr|::validate_boundary_slot_view(false, false, false, 20u32, true, @parents_ok[..]);
+    let v_witness: u8 = |rvr|::validate_boundary_slot_view(true, false, false, 20u32, true, @parents_witness_and_open[..]);
+    let v_ambig: u8 = |rvr|::validate_boundary_slot_view(true, false, false, 20u32, true, @parents_ambig[..]);
+
+    // Const alias chain: C1 -> C2 (computed pending); C3 -> C4 (evaluated 90); C5 <-> C6 (cycle).
+    let consts: [|rvr|::ConstRecordRow; 6] = [
+        |rvr|::ConstRecordRow {
+            symbol: 1u32,
+            has_evaluated_conformance: false,
+            evaluated_conformance: 0u32,
+            initializer_is_name: true,
+            initializer_target: 2u32,
+            has_record_schema: true
+        },
+        |rvr|::ConstRecordRow {
+            symbol: 2u32,
+            has_evaluated_conformance: false,
+            evaluated_conformance: 0u32,
+            initializer_is_name: false,
+            initializer_target: 0u32,
+            has_record_schema: true
+        },
+        |rvr|::ConstRecordRow {
+            symbol: 3u32,
+            has_evaluated_conformance: false,
+            evaluated_conformance: 0u32,
+            initializer_is_name: true,
+            initializer_target: 4u32,
+            has_record_schema: true
+        },
+        |rvr|::ConstRecordRow {
+            symbol: 4u32,
+            has_evaluated_conformance: true,
+            evaluated_conformance: 90u32,
+            initializer_is_name: false,
+            initializer_target: 0u32,
+            has_record_schema: true
+        },
+        |rvr|::ConstRecordRow {
+            symbol: 5u32,
+            has_evaluated_conformance: false,
+            evaluated_conformance: 0u32,
+            initializer_is_name: true,
+            initializer_target: 6u32,
+            has_record_schema: true
+        },
+        |rvr|::ConstRecordRow {
+            symbol: 6u32,
+            has_evaluated_conformance: false,
+            evaluated_conformance: 0u32,
+            initializer_is_name: true,
+            initializer_target: 5u32,
+            has_record_schema: true
+        }
+    ];
+    mutable vis: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let c_pend: |rvr|::ChainResolveResult = |rvr|::resolve_const_record_chain(@consts[..], 1u32, @mutable vis[..]);
+    let c_eval: |rvr|::ChainResolveResult = |rvr|::resolve_const_record_chain(@consts[..], 3u32, @mutable vis[..]);
+    let c_cyc: |rvr|::ChainResolveResult = |rvr|::resolve_const_record_chain(@consts[..], 5u32, @mutable vis[..]);
+
+    require_true(v_ok == |rvr|::VIEW_OK && v_not_b == |rvr|::VIEW_NOT_BOUNDARY && v_witness == |rvr|::VIEW_ERR_WITNESS_FIELDS && v_ambig == |rvr|::VIEW_ERR_AMBIGUOUS
+        && c_pend.status == |rvr|::CHAIN_PENDING_COMPUTED && c_pend.symbol == 2u32 && c_eval.status == |rvr|::CHAIN_TERMINAL_TARGET && c_eval.symbol == 90u32
+        && c_cyc.status == |rvr|::CHAIN_CYCLE);
+}
+
+machine test_region_scope_signature_and_abstract_invariance()
+    satisfies RecordValuesAndRegionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Frame 0: machine invocation (2 subs, 1 lifetime); Frame 1: trait frame (0 subs, 0 lifetimes).
+    let frames_abs: [|rvr|::RegionFrameSummary; 2] = [
+        |rvr|::RegionFrameSummary { is_machine_owner: true, lifetime_count: 1u32 },
+        |rvr|::RegionFrameSummary { is_machine_owner: false, lifetime_count: 0u32 }
+    ];
+    let starts_abs: [u64; 2] = [0u64, 2u64];
+
+    // Same frames but trailing trait frame carries 1 lifetime binding -> NOT abstract equivalent.
+    let frames_lt: [|rvr|::RegionFrameSummary; 2] = [
+        |rvr|::RegionFrameSummary { is_machine_owner: true, lifetime_count: 1u32 },
+        |rvr|::RegionFrameSummary { is_machine_owner: false, lifetime_count: 1u32 }
+    ];
+
+    let keeps_ok: bool = |rvr|::scope_keeps_declared_signatures(0u32, @frames_abs[..], @starts_abs[..], 2u64);
+    let keeps_extra_sub: bool = !|rvr|::scope_keeps_declared_signatures(0u32, @frames_abs[..], @starts_abs[..], 3u64);
+    let abs_ok: bool = |rvr|::scope_is_abstract_projection_equivalent(0u32, 0u32, @frames_abs[..], @starts_abs[..], 2u64);
+    let abs_with_lt: bool = !|rvr|::scope_is_abstract_projection_equivalent(0u32, 0u32, @frames_lt[..], @starts_abs[..], 2u64);
+
+    require_true(keeps_ok && keeps_extra_sub && abs_ok && abs_with_lt);
+}

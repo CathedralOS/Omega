@@ -187,37 +187,37 @@ impl TypedTrees {
                 required.declaration.name.as_str(),
             ));
         };
-        let mut has_witness_field = false;
         let mut open_contract: Option<String> = None;
-        parent
-            .try_visit(self, &mut |scope| {
-                if !has_witness_field && scope.declaration.has_value_fields(self) {
-                    has_witness_field = true;
-                }
-                if !has_witness_field && open_contract.is_none() {
-                    for signature in self.trait_machine_signatures(scope.declaration) {
-                        if let Err(missing) = self.requirement_has_closed_boundary_contract(signature)
-                        {
-                            open_contract = Some(format!(
-                                "boundary trait `{}` inherits ordinary requirement `{}::{}` which {missing}",
-                                declaration.name.as_str(),
-                                scope.declaration.name.as_str(),
-                                signature.name.as_str(),
-                            ));
-                            break;
-                        }
+        let witness_field_marker = "__witness_field__";
+        match parent.try_visit(self, &mut |scope| {
+            if scope.declaration.has_value_fields(self) {
+                return Err(witness_field_marker);
+            }
+            if open_contract.is_none() {
+                for signature in self.trait_machine_signatures(scope.declaration) {
+                    if let Err(missing) = self.requirement_has_closed_boundary_contract(signature) {
+                        open_contract = Some(format!(
+                            "boundary trait `{}` inherits ordinary requirement `{}::{}` which {missing}",
+                            declaration.name.as_str(),
+                            scope.declaration.name.as_str(),
+                            signature.name.as_str(),
+                        ));
+                        break;
                     }
                 }
-                Ok(())
-            })
-            .map_err(str::to_owned)?;
-        if has_witness_field {
-            return Err(format!(
-                "boundary-slot view of `{}` as `{}` is unavailable because `{}` declares value or witness fields not fixed by the slot's public contract",
-                declaration.name.as_str(),
-                required.declaration.name.as_str(),
-                required.declaration.name.as_str(),
-            ));
+            }
+            Ok(())
+        }) {
+            Ok(()) => {}
+            Err(reason) if reason == witness_field_marker => {
+                return Err(format!(
+                    "boundary-slot view of `{}` as `{}` is unavailable because `{}` declares value or witness fields not fixed by the slot's public contract",
+                    declaration.name.as_str(),
+                    required.declaration.name.as_str(),
+                    required.declaration.name.as_str(),
+                ));
+            }
+            Err(reason) => return Err(reason.to_owned()),
         }
         if let Some(reason) = open_contract {
             return Err(reason);
@@ -413,9 +413,10 @@ impl TypedTrees {
         &self,
         mut symbol: SymbolHandle,
     ) -> Option<SymbolHandle> {
-        let mut visited: Option<Vec<SymbolHandle>> = None;
+        let mut first_seen: Option<SymbolHandle> = None;
+        let mut visited: Vec<SymbolHandle> = Vec::new();
         while let Some(constant) = self.const_declaration_by_symbol(symbol) {
-            if visited.as_ref().is_some_and(|seen| seen.contains(&symbol)) {
+            if first_seen == Some(symbol) || visited.contains(&symbol) {
                 return None;
             }
             if constant.evaluated_record_conformance.is_valid() {
@@ -428,7 +429,11 @@ impl TypedTrees {
             self.static_record_schema(constant.declared_type, symbol)?;
             match self.expression_table.expression(initializer) {
                 ExpressionNode::Name(path) => {
-                    visited.get_or_insert_with(Vec::new).push(symbol);
+                    if first_seen.is_none() {
+                        first_seen = Some(symbol);
+                    } else {
+                        visited.push(symbol);
+                    }
                     symbol = path.symbol;
                 }
                 _ => return Some(symbol),
@@ -448,10 +453,10 @@ impl TypedTrees {
         use application_identity::const_value::DecodedCanonicalConstValue;
 
         let const_handle = self
-            .roots
+            .tables
             .const_declarations
-            .handles()
-            .find(|&handle| self.tables.const_declarations.get(handle).symbol == constant_symbol)
+            .first_position_for_symbol(self.roots.const_declarations, constant_symbol)
+            .map(|position| self.roots.const_declarations.handle_at(position as u32))
             .ok_or_else(|| "computed operation record constant disappeared".to_owned())?;
         let constant = self.tables.const_declarations.get(const_handle).clone();
         if constant.evaluated_record_conformance.is_valid() {
