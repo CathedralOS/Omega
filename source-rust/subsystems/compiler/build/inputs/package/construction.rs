@@ -31,7 +31,7 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::InvalidRootRole { role: root_role });
         }
         let mut canonical_packages = BTreeMap::new();
-        let mut roots: BTreeMap<PathBuf, PackageKeyIdentity> = BTreeMap::new();
+        let mut roots: Vec<(PathBuf, PackageKeyIdentity)> = Vec::with_capacity(packages.len());
 
         for package in packages {
             if package.identity != root && package.canonical_source_metadata.is_some() {
@@ -112,27 +112,54 @@ impl PackageCompilationInputs {
                 });
             }
             let normalized_root = normalize_root_for_comparison(&canonical_root);
-            if let Some(first) = roots.insert(normalized_root, package.identity) {
-                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                    first,
-                    duplicate: package.identity,
-                    path: canonical_root,
-                });
+            if roots
+                .last()
+                .is_some_and(|(last, _)| *last < normalized_root)
+                || roots.is_empty()
+            {
+                roots.push((normalized_root, package.identity));
+            } else {
+                match roots.binary_search_by(|(existing, _)| existing.cmp(&normalized_root)) {
+                    Ok(index) => {
+                        let first = std::mem::replace(&mut roots[index].1, package.identity);
+                        errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                            first,
+                            duplicate: package.identity,
+                            path: canonical_root,
+                        });
+                    }
+                    Err(index) => roots.insert(index, (normalized_root, package.identity)),
+                }
             }
         }
 
         // Directory handoffs retain their logical package paths for imports and
         // diagnostics. Compare the original acquisitions for physical overlap.
-        let mut acquired_roots: BTreeMap<PathBuf, PackageKeyIdentity> = BTreeMap::new();
-        for identity in roots.values() {
+        let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
+            Vec::with_capacity(roots.len());
+        for (_, identity) in &roots {
             let acquired = canonical_packages[identity].acquired_root();
             let normalized_acquired = normalize_root_for_comparison(acquired);
-            if let Some(first) = acquired_roots.insert(normalized_acquired, *identity) {
-                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                    first,
-                    duplicate: *identity,
-                    path: acquired.to_owned(),
-                });
+            if acquired_roots
+                .last()
+                .is_some_and(|(last, _)| *last < normalized_acquired)
+                || acquired_roots.is_empty()
+            {
+                acquired_roots.push((normalized_acquired, *identity));
+            } else {
+                match acquired_roots
+                    .binary_search_by(|(existing, _)| existing.cmp(&normalized_acquired))
+                {
+                    Ok(index) => {
+                        let first = std::mem::replace(&mut acquired_roots[index].1, *identity);
+                        errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                            first,
+                            duplicate: *identity,
+                            path: acquired.to_owned(),
+                        });
+                    }
+                    Err(index) => acquired_roots.insert(index, (normalized_acquired, *identity)),
+                }
             }
         }
         append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
@@ -396,16 +423,19 @@ fn normalize_root_for_comparison(path: &Path) -> PathBuf {
 }
 
 pub(super) fn append_overlapping_source_roots(
-    roots: &BTreeMap<PathBuf, PackageKeyIdentity>,
+    roots: &[(PathBuf, PackageKeyIdentity)],
     packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     let mut overlaps = Vec::new();
     for (root, identity) in roots {
         for ancestor in root.ancestors().skip(1) {
-            let Some((ancestor_root, ancestor_identity)) = roots.get_key_value(ancestor) else {
+            let Ok(ancestor_index) =
+                roots.binary_search_by(|(candidate, _)| candidate.as_path().cmp(ancestor))
+            else {
                 continue;
             };
+            let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
             if let (Some(parent), Some(child)) = (
                 acquired_tree(&packages[ancestor_identity]),
                 acquired_tree(&packages[identity]),

@@ -562,11 +562,7 @@ pub fn write_compilation_inputs(
         inputs.source.write(output)?;
         inputs.target.purpose.write(output)?;
         write_slice_with(
-            &inputs
-                .target
-                .dependency_build_handoffs
-                .iter()
-                .collect::<Vec<_>>(),
+            &inputs.target.dependency_build_handoffs,
             output,
             |(key, handoff), output| {
                 output.record(|output| {
@@ -575,7 +571,11 @@ pub fn write_compilation_inputs(
                 })
             },
         )?;
-        inputs.target.accepted_semantic_bindings.write(output)?;
+        output.sequence(inputs.target.accepted_semantic_bindings.len())?;
+        for (role, binding) in &inputs.target.accepted_semantic_bindings {
+            role.write(output)?;
+            binding.write(output)?;
+        }
         inputs
             .target
             .independent_component_descriptions
@@ -599,11 +599,52 @@ pub fn read_compilation_inputs<Context>(
                 Ok((key, handoff))
             })
         })?;
-        let mut dependency_build_handoffs = BTreeMap::new();
+        let mut dependency_build_handoffs: Vec<(
+            (
+                PackageKeyIdentity,
+                crate::build_declarations::DependencyPurpose,
+            ),
+            PackageBuildHandoff,
+        )> = Vec::with_capacity(handoff_entries.len());
         for (key, handoff) in handoff_entries {
-            dependency_build_handoffs.insert(key, handoff);
+            if dependency_build_handoffs
+                .last()
+                .is_some_and(|(last, _)| *last < key)
+                || dependency_build_handoffs.is_empty()
+            {
+                dependency_build_handoffs.push((key, handoff));
+            } else {
+                match dependency_build_handoffs
+                    .binary_search_by_key(&key, |(existing, _)| *existing)
+                {
+                    Ok(index) => dependency_build_handoffs[index].1 = handoff,
+                    Err(index) => dependency_build_handoffs.insert(index, (key, handoff)),
+                }
+            }
         }
-        let accepted_semantic_bindings = BTreeMap::read(input)?;
+        let binding_count = input.sequence::<(
+            crate::AcceptedSemanticBindingRole,
+            crate::AcceptedSemanticBinding,
+        )>()?;
+        let mut accepted_semantic_bindings = Vec::with_capacity(binding_count);
+        for _ in 0..binding_count {
+            let role = crate::AcceptedSemanticBindingRole::read(input)?;
+            let binding = crate::AcceptedSemanticBinding::read(input)?;
+            if accepted_semantic_bindings
+                .last()
+                .is_some_and(|(last, _)| *last < role)
+                || accepted_semantic_bindings.is_empty()
+            {
+                accepted_semantic_bindings.push((role, binding));
+            } else {
+                match accepted_semantic_bindings
+                    .binary_search_by_key(&role, |(existing, _)| *existing)
+                {
+                    Ok(_) => return Err(input.error("duplicate map key")),
+                    Err(index) => accepted_semantic_bindings.insert(index, (role, binding)),
+                }
+            }
+        }
         let independent_component_descriptions = BTreeMap::read(input)?;
         let target = PackageCompilationTargetInputs {
             purpose,

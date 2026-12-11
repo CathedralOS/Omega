@@ -13,7 +13,7 @@ use build_consent::build_output::PackageGeneratedSource;
 use retained_product_selections::{CapturedNativeDeclaration, RetainedProviderSelection};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_declarations::declaration_selection::CapturedNativeIntent;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -255,15 +255,22 @@ impl PackageCompilationInputs {
     }
 
     fn dependency_source_instances(&self) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
-        let mut instances: BTreeSet<(PackageKeyIdentity, DependencyPurpose)> = BTreeSet::new();
+        let mut instances: Vec<(PackageKeyIdentity, DependencyPurpose)> =
+            Vec::with_capacity(self.source.packages.len());
         let mut pending = vec![(self.source.root, DependencyPurpose::Product)];
         pending.extend(
             self.build_dependencies()
                 .map(|(_, _, package)| (package, DependencyPurpose::Build)),
         );
         while let Some((package, scope)) = pending.pop() {
-            if !instances.insert((package, scope)) {
-                continue;
+            let key = (package, scope);
+            if instances.last().is_some_and(|last| *last < key) || instances.is_empty() {
+                instances.push(key);
+            } else {
+                match instances.binary_search(&key) {
+                    Ok(_) => continue,
+                    Err(index) => instances.insert(index, key),
+                }
             }
             if let Some(record) = self.source.packages.get(&package) {
                 pending.extend(
@@ -274,8 +281,11 @@ impl PackageCompilationInputs {
                 );
             }
         }
-        instances.remove(&(self.source.root, DependencyPurpose::Product));
-        instances.into_iter().collect()
+        if let Ok(index) = instances.binary_search(&(self.source.root, DependencyPurpose::Product))
+        {
+            instances.remove(index);
+        }
+        instances
     }
 
     pub fn execution_reach_policy(
@@ -363,12 +373,28 @@ impl PackageCompilationInputs {
         }
     }
 
+    fn required_dependency_source_instances_sorted(
+        &self,
+    ) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
+        let mut required: Vec<(PackageKeyIdentity, DependencyPurpose)> = self
+            .dependency_source_instances()
+            .into_iter()
+            .map(|(package, scope)| (package, self.instance_purpose(scope)))
+            .collect();
+        if required.len() > 1 {
+            if !required.is_sorted() {
+                required.sort_unstable();
+            }
+            required.dedup();
+        }
+        required
+    }
+
     pub fn required_dependency_source_instances(
         &self,
     ) -> BTreeSet<(PackageKeyIdentity, DependencyPurpose)> {
-        self.dependency_source_instances()
+        self.required_dependency_source_instances_sorted()
             .into_iter()
-            .map(|(package, scope)| (package, self.instance_purpose(scope)))
             .collect()
     }
 
@@ -377,8 +403,9 @@ impl PackageCompilationInputs {
         bundles: Vec<PackageBuildHandoff>,
     ) -> Result<Self, Vec<PackageCompilationInputError>> {
         let mut errors = Vec::new();
-        let required = self.required_dependency_source_instances();
-        let mut generated = BTreeMap::new();
+        let required = self.required_dependency_source_instances_sorted();
+        let mut generated: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)> =
+            Vec::with_capacity(required.len());
         for bundle in bundles {
             let package = bundle.package();
             let purpose = bundle.purpose();
@@ -390,7 +417,8 @@ impl PackageCompilationInputs {
                 errors.push(PackageCompilationInputError::ForeignBuildHandoff { package });
                 continue;
             }
-            if !required.contains(&(package, purpose)) {
+            let key = (package, purpose);
+            if required.binary_search(&key).is_err() {
                 errors.push(PackageCompilationInputError::BuildHandoffPurposeMismatch {
                     package,
                     purpose,
@@ -400,13 +428,25 @@ impl PackageCompilationInputs {
             if bundle.dependency_closure() != &self.dependency_closure_for(package) {
                 errors.push(PackageCompilationInputError::BuildHandoffClosureMismatch { package });
             }
-            if generated.insert((package, purpose), bundle).is_some() {
-                errors.push(PackageCompilationInputError::DuplicateBuildHandoff { package });
+            if generated.last().is_some_and(|(last, _)| *last < key) || generated.is_empty() {
+                generated.push((key, bundle));
+            } else {
+                match generated.binary_search_by_key(&key, |(existing, _)| *existing) {
+                    Ok(index) => {
+                        generated[index].1 = bundle;
+                        errors
+                            .push(PackageCompilationInputError::DuplicateBuildHandoff { package });
+                    }
+                    Err(index) => generated.insert(index, (key, bundle)),
+                }
             }
         }
-        for (package, purpose) in required {
-            if !generated.contains_key(&(package, purpose)) {
-                errors.push(PackageCompilationInputError::MissingBuildHandoff { package });
+        for key in required {
+            if generated
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+                .is_err()
+            {
+                errors.push(PackageCompilationInputError::MissingBuildHandoff { package: key.0 });
             }
         }
         if errors.is_empty() {
@@ -419,7 +459,10 @@ impl PackageCompilationInputs {
 
     #[doc(hidden)]
     pub fn dependency_build_handoffs(&self) -> impl Iterator<Item = &PackageBuildHandoff> {
-        self.target.dependency_build_handoffs.values()
+        self.target
+            .dependency_build_handoffs
+            .iter()
+            .map(|(_, bundle)| bundle)
     }
 
     pub fn dependency_build_handoff_instances(
@@ -428,10 +471,12 @@ impl PackageCompilationInputs {
         self.dependency_source_instances()
             .into_iter()
             .filter_map(|(package, scope)| {
+                let key = (package, self.instance_purpose(scope));
                 self.target
                     .dependency_build_handoffs
-                    .get(&(package, self.instance_purpose(scope)))
-                    .map(|bundle| (scope, bundle))
+                    .binary_search_by_key(&key, |(existing, _)| *existing)
+                    .ok()
+                    .map(|index| (scope, &self.target.dependency_build_handoffs[index].1))
             })
     }
 
@@ -443,8 +488,8 @@ impl PackageCompilationInputs {
         let errors = self
             .target
             .dependency_build_handoffs
-            .values()
-            .filter_map(|bundle| {
+            .iter()
+            .filter_map(|(_, bundle)| {
                 let expected_target = match bundle.purpose() {
                     DependencyPurpose::Product => selected_target,
                     DependencyPurpose::Build => bundle.build_execution_profile(),
@@ -472,10 +517,10 @@ impl PackageCompilationInputs {
         let errors = self
             .target
             .dependency_build_handoffs
-            .values()
-            .filter(|bundle| bundle.build_execution_profile() != execution_profile)
+            .iter()
+            .filter(|(_, bundle)| bundle.build_execution_profile() != execution_profile)
             .map(
-                |bundle| PackageCompilationInputError::BuildHandoffExecutionProfileMismatch {
+                |(_, bundle)| PackageCompilationInputError::BuildHandoffExecutionProfileMismatch {
                     package: bundle.package(),
                     bundle_profile: bundle.build_execution_profile(),
                     execution_profile,
