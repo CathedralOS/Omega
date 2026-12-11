@@ -294,11 +294,25 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     require_true(|sa|::slot_arena_is_valid(@bufs.arena, reused.handle));
 
     // Span allocation & invalidation when one member is freed.
+    // Batched `slot_arena_alloc_span` bumps revision once across the entire span.
+    let rev_before_span: u64 = bufs.arena.revision;
     let span: |h|::OptHandleSpan = |sa|::slot_arena_alloc_span(@mutable bufs.arena, 3u32);
-    require_true(span.some && |sa|::slot_arena_span_valid(@bufs.arena, span.span));
+    require_true(span.some && bufs.arena.revision > rev_before_span && bufs.arena.revision - rev_before_span == 1u64 && |sa|::slot_arena_span_valid(
+        @bufs.arena,
+        span.span
+    ));
     let mid: |h|::OptHandle = |h|::span_handle_at(span.span, 1u32);
     require_true(mid.some && |sa|::slot_arena_free(@mutable bufs.arena, mid.handle));
     require_true(!|sa|::slot_arena_span_valid(@bufs.arena, span.span));
+
+    // Single-pass `slot_arena_validate_storage`: zero generation takes precedence over fresh mismatch.
+    let gens_zero: [u32; 2] = [1u32, 0u32];
+    let occ_all: [bool; 2] = [true, true];
+    let empty_free: [u32; 0] = [];
+    require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_zero[..], @occ_all[..], @empty_free[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_ZERO_GEN);
+    let gens_mixed: [u32; 2] = [1u32, 2u32];
+    require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
+    require_true(|sa|::slot_arena_validate_storage(2u64, true, @gens_mixed[..], @occ_all[..], @empty_free[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
 
     // Clear bumps fresh_generation and invalidates all earlier handles.
     |sa|::slot_arena_clear(@mutable bufs.arena);

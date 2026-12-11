@@ -184,8 +184,14 @@ impl<T> Arena<T> {
             if slots.generations.len() != items.len() || slots.occupied.len() != items.len() {
                 return Err("arena slot roster does not match payload storage");
             }
-            if slots.generations.contains(&0) {
-                return Err("arena slot roster has a zero generation");
+            let mut all_fresh_generation = true;
+            for &generation in &slots.generations {
+                if generation == 0 {
+                    return Err("arena slot roster has a zero generation");
+                }
+                if generation != fresh_generation {
+                    all_fresh_generation = false;
+                }
             }
             match slots.free_indices.as_slice() {
                 [] => {
@@ -235,13 +241,7 @@ impl<T> Arena<T> {
                     }
                 }
             }
-            if fresh
-                && (slots.occupied.contains(&false)
-                    || slots
-                        .generations
-                        .iter()
-                        .any(|generation| *generation != fresh_generation))
-            {
+            if fresh && (!slots.free_indices.is_empty() || !all_fresh_generation) {
                 return Err("arena fresh storage disagrees with its slot roster");
             }
             items.len() - slots.free_indices.len()
@@ -531,6 +531,16 @@ impl<T: Default> Arena<T> {
         }
     }
 
+    #[inline]
+    fn extend_slot_metadata(&mut self, new_len: usize) {
+        if !self.implicit_slot_metadata {
+            let generation = self.fresh_generation;
+            let metadata = self.slot_metadata_mut();
+            metadata.generations.resize(new_len, generation);
+            metadata.occupied.resize(new_len, true);
+        }
+    }
+
     fn materialize_slot_metadata(&mut self) {
         if self.implicit_slot_metadata && !self.items.is_empty() {
             let length = self.items.len();
@@ -640,11 +650,32 @@ impl<T: Default> Arena<T> {
                     .expect("arena span index overflow")
                     != next_arena_index(self.items.len()))
         {
-            assert!(
-                self.valid_span_range(*span).is_some(),
-                "arena span append on an unresolvable span"
+            let range = self
+                .valid_span_range(*span)
+                .expect("arena span append on an unresolvable span");
+            let added = range
+                .len()
+                .checked_add(1)
+                .expect("arena span count overflow");
+            let count = u32::try_from(added).expect("arena span count overflow");
+            let start_index = next_arena_index(self.items.len());
+            self.items.reserve(added);
+            self.items.extend_from_within(range);
+            self.items.push(item);
+            let handle = Handle::from_parts(
+                next_arena_index(self.items.len() - 1),
+                self.fresh_generation,
             );
-            *span = self.copy_span_pair(*span, HandleSpan::empty());
+            self.extend_slot_metadata(self.items.len());
+            self.active_count = self
+                .active_count
+                .checked_add(added)
+                .expect("arena active count overflow");
+            *span = HandleSpan::from_parts(
+                Handle::from_parts(start_index, self.fresh_generation),
+                count,
+            );
+            return handle;
         }
 
         let handle = self.append(item);
@@ -663,21 +694,22 @@ impl<T: Default> Arena<T> {
 
     pub fn insert_many(&mut self, items: impl IntoIterator<Item = T>) -> HandleSpan<T> {
         self.bump_revision();
-        let start_index = next_arena_index(self.items.len());
-        let mut count = 0u32;
+        let start_len = self.items.len();
+        let start_index = next_arena_index(start_len);
+        let iter = items.into_iter();
+        self.items.reserve(iter.size_hint().0);
+        self.items.extend(iter);
+        let added = self.items.len() - start_len;
 
-        for item in items {
-            self.items.push(item);
-            self.append_slot_metadata();
-            count = count.checked_add(1).expect("arena span count overflow");
-        }
-
-        if count == 0 {
+        if added == 0 {
             HandleSpan::empty()
         } else {
+            let count = u32::try_from(added).expect("arena span count overflow");
+            let _ = next_arena_index(self.items.len() - 1);
+            self.extend_slot_metadata(self.items.len());
             self.active_count = self
                 .active_count
-                .checked_add(usize::try_from(count).expect("arena span count overflow"))
+                .checked_add(added)
                 .expect("arena active count overflow");
 
             HandleSpan::from_parts(
@@ -727,21 +759,18 @@ impl<T: Default> Arena<T> {
         self.bump_revision();
         let start_len = self.items.len();
         let start_index = next_arena_index(start_len);
+        let iter = items.into_iter();
+        self.items.reserve(iter.size_hint().0);
         let mut count = 0u32;
 
-        for item in items {
+        for item in iter {
             match item {
                 Ok(item) => {
                     self.items.push(item);
-                    self.append_slot_metadata();
                     count = count.checked_add(1).expect("arena span count overflow");
                 }
                 Err(error) => {
                     self.items.truncate(start_len);
-                    if let Some(metadata) = self.slot_metadata.as_mut() {
-                        metadata.generations.truncate(start_len);
-                        metadata.occupied.truncate(start_len);
-                    }
                     return Err(error);
                 }
             }
@@ -750,6 +779,8 @@ impl<T: Default> Arena<T> {
         if count == 0 {
             Ok(HandleSpan::empty())
         } else {
+            let _ = next_arena_index(self.items.len() - 1);
+            self.extend_slot_metadata(self.items.len());
             self.active_count = self
                 .active_count
                 .checked_add(usize::try_from(count).expect("arena span count overflow"))
@@ -770,9 +801,8 @@ impl<T: Default> Arena<T> {
         let second_range = self.valid_span_range(second);
         let count = first_range
             .as_ref()
-            .map(|range| range.len())
-            .unwrap_or(0)
-            .checked_add(second_range.as_ref().map(|range| range.len()).unwrap_or(0))
+            .map_or(0, Range::len)
+            .checked_add(second_range.as_ref().map_or(0, Range::len))
             .expect("arena copied span count overflow");
 
         if count == 0 {
@@ -781,21 +811,17 @@ impl<T: Default> Arena<T> {
         self.bump_revision();
 
         let start_index = next_arena_index(self.items.len());
+        self.items.reserve(count);
 
         if let Some(first_range) = first_range {
-            for index in first_range {
-                self.items.push(self.items[index].clone());
-                self.append_slot_metadata();
-            }
+            self.items.extend_from_within(first_range);
         }
 
         if let Some(second_range) = second_range {
-            for index in second_range {
-                self.items.push(self.items[index].clone());
-                self.append_slot_metadata();
-            }
+            self.items.extend_from_within(second_range);
         }
 
+        self.extend_slot_metadata(self.items.len());
         self.active_count = self
             .active_count
             .checked_add(count)
@@ -1040,12 +1066,15 @@ impl<T: Default> Arena<T> {
 
     /// Reuse dense storage without allowing a retired handle to name a new row.
     pub fn retire_all_retain_capacity(&mut self) {
-        let latest_generation = self
-            .slot_metadata()
-            .generations
-            .iter()
-            .copied()
-            .fold(self.fresh_generation, u32::max);
+        let latest_generation = if self.implicit_slot_metadata {
+            self.fresh_generation
+        } else {
+            self.slot_metadata()
+                .generations
+                .iter()
+                .copied()
+                .fold(self.fresh_generation, u32::max)
+        };
         let generation = latest_generation
             .checked_add(1)
             .expect("arena generation exhausted during dense retirement");
@@ -1133,15 +1162,22 @@ impl<T: Default> Arena<T> {
             }
             return;
         }
-        for index in 0..self.items.len() {
-            if !self.slot_metadata().occupied[index] {
-                continue;
+        let Some(metadata) = self.slot_metadata.as_deref() else {
+            return;
+        };
+        for (index, ((&occupied, &generation), item)) in metadata
+            .occupied
+            .iter()
+            .zip(&metadata.generations)
+            .zip(&mut self.items)
+            .enumerate()
+        {
+            if occupied {
+                visit(
+                    Handle::from_parts(next_arena_index(index), generation),
+                    item,
+                );
             }
-
-            let arena_index = next_arena_index(index);
-            let handle = Handle::from_parts(arena_index, self.slot_metadata().generations[index]);
-
-            visit(handle, &mut self.items[index]);
         }
     }
 
@@ -1161,13 +1197,12 @@ impl<T: Default> Arena<T> {
             };
         }
 
-        if self
-            .slot_metadata()
+        let metadata = self.slot_metadata();
+        if metadata
             .generations
             .get(index)
             .is_some_and(|generation| *generation == handle.generation())
-            && self
-                .slot_metadata()
+            && metadata
                 .occupied
                 .get(index)
                 .is_some_and(|occupied| *occupied)
