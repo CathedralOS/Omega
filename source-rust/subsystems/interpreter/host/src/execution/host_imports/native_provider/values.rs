@@ -62,7 +62,9 @@ impl ReferenceCodecs {
                 codec: OnceCell::new(),
             })
             .collect();
-        types.sort_unstable_by_key(|row| row.declaration.id);
+        if !types.is_sorted_by_key(|row| row.declaration.id) {
+            types.sort_unstable_by_key(|row| row.declaration.id);
+        }
         Self {
             types,
             layouts: layouts.to_vec(),
@@ -297,6 +299,11 @@ impl StorageCodec {
         }
         let mut bytes = vec![0; self.extent];
         let values_strictly_sorted = values.windows(2).all(|pair| pair[0].path < pair[1].path);
+        let fields_strictly_sorted = values_strictly_sorted
+            && self
+                .fields
+                .windows(2)
+                .all(|pair| pair[0].path < pair[1].path);
         let sorted_indices = if values_strictly_sorted {
             None
         } else {
@@ -312,21 +319,29 @@ impl StorageCodec {
             }
             Some(order)
         };
-        for field in &self.fields {
-            let value = match &sorted_indices {
-                None => {
-                    let position = values
-                        .binary_search_by(|candidate| candidate.path.cmp(&field.path))
-                        .map_err(|_| rejection("native record field is absent"))?;
-                    &values[position]
+        for (field_index, field) in self.fields.iter().enumerate() {
+            let value = if fields_strictly_sorted {
+                let candidate = &values[field_index];
+                if candidate.path != field.path {
+                    return Err(rejection("native record field is absent"));
                 }
-                Some(order) => {
-                    let position = order
-                        .binary_search_by(|candidate_index| {
-                            values[*candidate_index].path.cmp(&field.path)
-                        })
-                        .map_err(|_| rejection("native record field is absent"))?;
-                    &values[order[position]]
+                candidate
+            } else {
+                match &sorted_indices {
+                    None => {
+                        let position = values
+                            .binary_search_by(|candidate| candidate.path.cmp(&field.path))
+                            .map_err(|_| rejection("native record field is absent"))?;
+                        &values[position]
+                    }
+                    Some(order) => {
+                        let position = order
+                            .binary_search_by(|candidate_index| {
+                                values[*candidate_index].path.cmp(&field.path)
+                            })
+                            .map_err(|_| rejection("native record field is absent"))?;
+                        &values[order[position]]
+                    }
                 }
             };
             let TerminalStorageContents::Scalar {

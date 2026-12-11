@@ -1,0 +1,658 @@
+// Native-provider original-home address provenance, repetition-aware pointer-slot
+// resolution, byte-loan window contiguity, and O(P) parameter ordinal admission.
+// Mirrors:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/native_provider.rs
+
+public const HOST_ADDRESS_OK: u8 = 0u8;
+public const HOST_ADDRESS_INVALID_CARRIER: u8 = 1u8;
+public const HOST_ADDRESS_NOT_HOST_PROVENANCE: u8 = 2u8;
+
+public const REFERENCE_SLOT_NO_MATCH: u8 = 0u8;
+public const REFERENCE_SLOT_MATCHED: u8 = 1u8;
+public const REFERENCE_SLOT_INVALID_RECIPE: u8 = 2u8;
+public const REFERENCE_SLOT_INVALID_SLOT: u8 = 3u8;
+
+public const BYTE_LOAN_OK: u8 = 0u8;
+public const BYTE_LOAN_EMPTY_TYPED_REQUIRES_ANCHOR: u8 = 1u8;
+public const BYTE_LOAN_PRECEDES_HOME: u8 = 2u8;
+public const BYTE_LOAN_NON_CONTIGUOUS: u8 = 3u8;
+public const BYTE_LOAN_OUT_OF_BOUNDS: u8 = 4u8;
+
+public const PARAMETER_KIND_SCALAR: u8 = 0u8;
+public const PARAMETER_KIND_STRUCTURAL: u8 = 1u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const SHAPE_CLASS_INTEGER: u8 = 0u8;
+public const SHAPE_CLASS_FLOAT: u8 = 1u8;
+public const SHAPE_CLASS_REFERENCE: u8 = 2u8;
+public const SHAPE_CLASS_RECORD: u8 = 3u8;
+
+public const ORDINALS_OK: u8 = 0u8;
+public const ORDINALS_INVALID_LENGTH: u8 = 1u8;
+public const ORDINALS_OUT_OF_RANGE: u8 = 2u8;
+public const ORDINALS_DUPLICATE_NATIVE: u8 = 3u8;
+public const ORDINALS_DUPLICATE_FORMAL: u8 = 4u8;
+
+const INDEX_ABSENT: u64 = 18446744073709551615u64;
+const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data HostAddressCheck [copy] {
+    status: u8;
+    address: u64;
+}
+
+public data PointerRepetitionDimension [copy] {
+    path_position: u64;
+    element_length: u64;
+    byte_stride: u64;
+}
+
+public data ReferenceSlotOffsetResult [copy] {
+    status: u8;
+    byte_offset: u64;
+}
+
+public data ByteLoanWindowResult [copy] {
+    status: u8;
+    base_offset: u64;
+}
+
+// Mirrors `original_homes::host_address_value`:
+// Only a host-provenance address or null (0) with a valid host-address carrier
+// may return to a native import.
+public machine classify_host_address_argument(
+    carrier_is_host_address: bool,
+    value_is_host_provenance: bool,
+    raw_address: u64
+) -> HostAddressCheck
+    reaches none
+{
+    match carrier_is_host_address {
+        false -> HostAddressCheck { status: HOST_ADDRESS_INVALID_CARRIER, address: 0u64 },
+        true ->
+            match value_is_host_provenance {
+                true -> HostAddressCheck { status: HOST_ADDRESS_OK, address: raw_address },
+                false ->
+                    match raw_address == 0u64 {
+                        true -> HostAddressCheck { status: HOST_ADDRESS_OK, address: 0u64 },
+                        false -> HostAddressCheck { status: HOST_ADDRESS_NOT_HOST_PROVENANCE, address: 0u64 }
+                    }
+            }
+    }
+}
+
+// Checked multiplication without overflow. Returns `U64_MAX_VALUE` only if exact or
+// uses a separate overflow flag via `CheckedProduct`.
+data CheckedProduct [copy] {
+    overflowed: bool;
+    value: u64;
+}
+
+machine checked_multiply_u64_loop(
+    factor_left: u64,
+    factor_right: u64,
+    accumulator: u64
+) -> CheckedProduct
+    reaches none
+    terminates by factor_right
+{
+    match factor_right == 0u64 {
+        true -> CheckedProduct { overflowed: false, value: accumulator },
+        false -> {
+            let is_odd: bool = (factor_right % 2u64) == 1u64;
+            let remaining_after_acc: u64 = U64_MAX_VALUE - accumulator;
+            match is_odd && factor_left > remaining_after_acc {
+                true -> CheckedProduct { overflowed: true, value: 0u64 },
+                false -> {
+                    let next_acc: u64 = match is_odd {
+                        true -> accumulator + factor_left,
+                        false -> accumulator
+                    };
+                    let next_right: u64 = factor_right / 2u64;
+                    match next_right == 0u64 {
+                        true -> CheckedProduct { overflowed: false, value: next_acc },
+                        false ->
+                            match factor_left >(U64_MAX_VALUE - factor_left) {
+                                true -> CheckedProduct { overflowed: true, value: 0u64 },
+                                false -> checked_multiply_u64_loop(factor_left + factor_left, next_right, next_acc)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_multiply_u64(
+    factor_left: u64,
+    factor_right: u64
+) -> CheckedProduct
+    reaches none
+{
+    checked_multiply_u64_loop(factor_left, factor_right, 0u64)
+}
+
+machine has_duplicate_position_before(
+    dimensions: @[PointerRepetitionDimension],
+    scan_index: u64,
+    limit_index: u64,
+    target_position: u64
+) -> bool
+    requires limit_index <= dimensions.length
+    requires scan_index <= limit_index
+    reaches none
+    terminates by limit_index - scan_index
+{
+    match scan_index == limit_index {
+        true -> false,
+        false ->
+            match dimensions[scan_index].path_position == target_position {
+                true -> true,
+                false -> has_duplicate_position_before(dimensions, scan_index + 1u64, limit_index, target_position)
+            }
+    }
+}
+
+const VALIDATE_DIMS_ACTIVE: u8 = 0u8;
+const VALIDATE_DIMS_EMPTY: u8 = 1u8;
+const VALIDATE_DIMS_INVALID: u8 = 2u8;
+
+// Validates repetition dimensions in declaration order, matching the exact
+// zero-length short-circuit and max-offset overflow rules of coordinate expansion
+// without enumerating the Cartesian product.
+machine validate_repetition_dimensions(
+    template_segments: @[u64],
+    template_count: u64,
+    dimensions: @[PointerRepetitionDimension],
+    dimension_index: u64,
+    dimension_count: u64,
+    max_byte_offset: u64
+) -> u8
+    requires template_count <= template_segments.length
+    requires dimension_count <= dimensions.length
+    requires dimension_index <= dimension_count
+    reaches none
+    terminates by dimension_count - dimension_index
+{
+    match dimension_index == dimension_count {
+        true -> VALIDATE_DIMS_ACTIVE,
+        false -> {
+            let dimension: PointerRepetitionDimension = dimensions[dimension_index];
+            match dimension.element_length == 0u64 {
+                true -> VALIDATE_DIMS_EMPTY,
+                false ->
+                    match dimension.path_position >= template_count {
+                        true -> VALIDATE_DIMS_INVALID,
+                        false -> {
+                            let template_segment: u64 = template_segments[dimension.path_position];
+                            let duplicate: bool = has_duplicate_position_before(dimensions, 0u64, dimension_index, dimension.path_position);
+                            match template_segment != 0u64 || duplicate {
+                                true -> VALIDATE_DIMS_INVALID,
+                                false -> {
+                                    let max_element_index: u64 = dimension.element_length - 1u64;
+                                    let displacement: CheckedProduct = checked_multiply_u64(max_element_index, dimension.byte_stride);
+                                    match displacement.overflowed || max_byte_offset >(U64_MAX_VALUE - displacement.value) {
+                                        true -> VALIDATE_DIMS_INVALID,
+                                        false ->
+                                            validate_repetition_dimensions(
+                                                template_segments,
+                                                template_count,
+                                                dimensions,
+                                                dimension_index + 1u64,
+                                                dimension_count,
+                                                max_byte_offset + displacement.value
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_repetition_for_position(
+    dimensions: @[PointerRepetitionDimension],
+    dimension_index: u64,
+    dimension_count: u64,
+    target_position: u64
+) -> u64
+    requires dimension_count <= dimensions.length
+    requires dimension_index <= dimension_count
+    reaches none
+    terminates by dimension_count - dimension_index
+{
+    match dimension_index == dimension_count {
+        true -> INDEX_ABSENT,
+        false ->
+            match dimensions[dimension_index].path_position == target_position {
+                true -> dimension_index,
+                false -> find_repetition_for_position(dimensions, dimension_index + 1u64, dimension_count, target_position)
+            }
+    }
+}
+
+machine match_reference_segments(
+    template_segments: @[u64],
+    actual_segments: @[u64],
+    segment_index: u64,
+    segment_count: u64,
+    dimensions: @[PointerRepetitionDimension],
+    dimension_count: u64,
+    current_offset: u64,
+    region_byte_size: u64,
+    allocation_byte_size: u64
+) -> ReferenceSlotOffsetResult
+    requires segment_count <= template_segments.length
+    requires segment_count <= actual_segments.length
+    requires segment_index <= segment_count
+    requires dimension_count <= dimensions.length
+    reaches none
+    terminates by segment_count - segment_index
+{
+    match segment_index == segment_count {
+        true -> {
+            let valid_pointer_slot: bool = (region_byte_size == 8u64) && ((current_offset % 8u64) == 0u64) && (current_offset <= allocation_byte_size)
+                && (8u64 <= (allocation_byte_size - current_offset));
+            match valid_pointer_slot {
+                true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_MATCHED, byte_offset: current_offset },
+                false -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_SLOT, byte_offset: 0u64 }
+            }
+        },
+        false -> {
+            let expected_segment: u64 = template_segments[segment_index];
+            let actual_segment: u64 = actual_segments[segment_index];
+            let dimension_index: u64 = find_repetition_for_position(dimensions, 0u64, dimension_count, segment_index);
+            match dimension_index == INDEX_ABSENT || dimension_index >= dimension_count {
+                true ->
+                    match expected_segment == actual_segment {
+                        true ->
+                            match_reference_segments(
+                                template_segments,
+                                actual_segments,
+                                segment_index + 1u64,
+                                segment_count,
+                                dimensions,
+                                dimension_count,
+                                current_offset,
+                                region_byte_size,
+                                allocation_byte_size
+                            ),
+                        false -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 }
+                    },
+                false -> {
+                    let dimension: PointerRepetitionDimension = dimensions[dimension_index];
+                    match actual_segment >= dimension.element_length {
+                        true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 },
+                        false -> {
+                            let displacement: CheckedProduct = checked_multiply_u64(actual_segment, dimension.byte_stride);
+                            match displacement.overflowed || current_offset >(U64_MAX_VALUE - displacement.value) {
+                                true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+                                false ->
+                                    match_reference_segments(
+                                        template_segments,
+                                        actual_segments,
+                                        segment_index + 1u64,
+                                        segment_count,
+                                        dimensions,
+                                        dimension_count,
+                                        current_offset + displacement.value,
+                                        region_byte_size,
+                                        allocation_byte_size
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors our O(path_len + dims) repetition-aware `original_homes::reference_location`.
+// Matches `actual_segments` against an opaque region recipe directly without
+// expanding the Cartesian product of repeated array dimensions.
+public machine resolve_reference_slot_offset(
+    base_byte_offset: u64,
+    region_byte_size: u64,
+    allocation_byte_size: u64,
+    template_segments: @[u64],
+    actual_segments: @[u64],
+    template_count: u64,
+    actual_count: u64,
+    dimensions: @[PointerRepetitionDimension],
+    dimension_count: u64
+) -> ReferenceSlotOffsetResult
+    reaches none
+{
+    match template_count > template_segments.length || actual_count > actual_segments.length || dimension_count > dimensions.length {
+        true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+        false -> {
+            let validation: u8 = validate_repetition_dimensions(template_segments, template_count, dimensions, 0u64, dimension_count, base_byte_offset);
+            match validation == VALIDATE_DIMS_INVALID {
+                true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+                false ->
+                    match validation == VALIDATE_DIMS_EMPTY || template_count != actual_count {
+                        true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 },
+                        false ->
+                            match_reference_segments(
+                                template_segments,
+                                actual_segments,
+                                0u64,
+                                template_count,
+                                dimensions,
+                                dimension_count,
+                                base_byte_offset,
+                                region_byte_size,
+                                allocation_byte_size
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine verify_contiguous_bytes_loop(
+    byte_offsets: @[u64],
+    byte_index: u64,
+    byte_count: u64,
+    expected_base_offset: u64
+) -> u8
+    requires byte_count <= byte_offsets.length
+    requires byte_index <= byte_count
+    reaches none
+    terminates by byte_count - byte_index
+{
+    match byte_index == byte_count {
+        true -> BYTE_LOAN_OK,
+        false -> {
+            let cell_offset: u64 = byte_offsets[byte_index];
+            match cell_offset < byte_index {
+                true -> BYTE_LOAN_PRECEDES_HOME,
+                false ->
+                    match (cell_offset - byte_index) != expected_base_offset {
+                        true -> BYTE_LOAN_NON_CONTIGUOUS,
+                        false -> verify_contiguous_bytes_loop(byte_offsets, byte_index + 1u64, byte_count, expected_base_offset)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `NativeContext::byte_loan` window contiguity and empty-typed-view anchor validation.
+public machine verify_byte_loan_window(
+    byte_offsets: @[u64],
+    byte_count: u64,
+    captured_offset: u64,
+    is_typed_root: bool,
+    home_extent: u64
+) -> ByteLoanWindowResult
+    reaches none
+{
+    match byte_count > byte_offsets.length {
+        true -> ByteLoanWindowResult { status: BYTE_LOAN_OUT_OF_BOUNDS, base_offset: 0u64 },
+        false ->
+            match byte_count == 0u64 {
+                true ->
+                    match is_typed_root {
+                        true -> ByteLoanWindowResult {
+                                status: BYTE_LOAN_EMPTY_TYPED_REQUIRES_ANCHOR,
+                                base_offset: 0u64
+                            },
+                        false ->
+                            match captured_offset > home_extent {
+                                true -> ByteLoanWindowResult { status: BYTE_LOAN_OUT_OF_BOUNDS, base_offset: 0u64 },
+                                false -> ByteLoanWindowResult { status: BYTE_LOAN_OK, base_offset: captured_offset }
+                            }
+                    },
+                false -> {
+                    let base_offset: u64 = byte_offsets[0u64];
+                    let contiguity: u8 = verify_contiguous_bytes_loop(byte_offsets, 1u64, byte_count, base_offset);
+                    match contiguity != BYTE_LOAN_OK {
+                        true -> ByteLoanWindowResult { status: contiguity, base_offset: 0u64 },
+                        false ->
+                            match base_offset <= home_extent && byte_count <= (home_extent - base_offset) {
+                                true -> ByteLoanWindowResult { status: BYTE_LOAN_OK, base_offset: base_offset },
+                                false -> ByteLoanWindowResult { status: BYTE_LOAN_OUT_OF_BOUNDS, base_offset: 0u64 }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_u64_table(
+    table: @mutable [u64],
+    entry_index: u64,
+    entry_count: u64,
+    sentinel_value: u64
+) -> u8
+    requires entry_count <= table.length
+    requires entry_index <= entry_count
+    reaches none
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> ORDINALS_OK,
+        false -> {
+            table[entry_index] = sentinel_value;
+            clear_u64_table(table, entry_index + 1u64, entry_count, sentinel_value)
+        }
+    }
+}
+
+machine compute_kind_indices_loop(
+    parameter_kinds: @[u8],
+    formal_index: u64,
+    parameter_count: u64,
+    scalar_count: u64,
+    structural_count: u64,
+    kind_index_by_formal: @mutable [u64]
+) -> u8
+    requires parameter_count <= parameter_kinds.length
+    requires parameter_count <= kind_index_by_formal.length
+    requires formal_index <= parameter_count
+    reaches none
+    terminates by parameter_count - formal_index
+{
+    match formal_index == parameter_count {
+        true -> ORDINALS_OK,
+        false ->
+            match parameter_kinds[formal_index] == PARAMETER_KIND_SCALAR {
+                true ->
+                    match scalar_count == U64_MAX_VALUE {
+                        true -> ORDINALS_OUT_OF_RANGE,
+                        false -> {
+                            kind_index_by_formal[formal_index] = scalar_count;
+                            compute_kind_indices_loop(
+                                parameter_kinds,
+                                formal_index + 1u64,
+                                parameter_count,
+                                scalar_count + 1u64,
+                                structural_count,
+                                kind_index_by_formal
+                            )
+                        }
+                    },
+                false ->
+                    match structural_count == U64_MAX_VALUE {
+                        true -> ORDINALS_OUT_OF_RANGE,
+                        false -> {
+                            kind_index_by_formal[formal_index] = structural_count;
+                            compute_kind_indices_loop(
+                                parameter_kinds,
+                                formal_index + 1u64,
+                                parameter_count,
+                                scalar_count,
+                                structural_count + 1u64,
+                                kind_index_by_formal
+                            )
+                        }
+                    }
+            }
+    }
+}
+
+machine scatter_ordinals_loop(
+    native_ordinals: @[u64],
+    formal_ordinals: @[u64],
+    row_index: u64,
+    parameter_count: u64,
+    formal_by_native: @mutable [u64],
+    seen_formal: @mutable [u64]
+) -> u8
+    requires parameter_count <= native_ordinals.length
+    requires parameter_count <= formal_ordinals.length
+    requires parameter_count <= formal_by_native.length
+    requires parameter_count <= seen_formal.length
+    requires row_index <= parameter_count
+    reaches none
+    terminates by parameter_count - row_index
+{
+    match row_index == parameter_count {
+        true -> ORDINALS_OK,
+        false -> {
+            let native_ordinal: u64 = native_ordinals[row_index];
+            let formal_ordinal: u64 = formal_ordinals[row_index];
+            match native_ordinal >= parameter_count || native_ordinal >= formal_by_native.length || formal_ordinal >= parameter_count || formal_ordinal >= seen_formal.length {
+                true -> ORDINALS_OUT_OF_RANGE,
+                false ->
+                    match formal_by_native[native_ordinal] != INDEX_ABSENT {
+                        true -> ORDINALS_DUPLICATE_NATIVE,
+                        false ->
+                            match seen_formal[formal_ordinal] != 0u64 {
+                                true -> ORDINALS_DUPLICATE_FORMAL,
+                                false -> {
+                                    formal_by_native[native_ordinal] = formal_ordinal;
+                                    seen_formal[formal_ordinal] = 1u64;
+                                    scatter_ordinals_loop(native_ordinals, formal_ordinals, row_index + 1u64, parameter_count, formal_by_native, seen_formal)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_kind_indices_for_native_loop(
+    formal_by_native: @[u64],
+    kind_index_by_formal: @[u64],
+    native_ordinal: u64,
+    parameter_count: u64,
+    kind_index_by_native_out: @mutable [u64]
+) -> u8
+    requires parameter_count <= formal_by_native.length
+    requires parameter_count <= kind_index_by_formal.length
+    requires parameter_count <= kind_index_by_native_out.length
+    requires native_ordinal <= parameter_count
+    reaches none
+    terminates by parameter_count - native_ordinal
+{
+    match native_ordinal == parameter_count {
+        true -> ORDINALS_OK,
+        false -> {
+            let formal_ordinal: u64 = formal_by_native[native_ordinal];
+            match formal_ordinal >= parameter_count || formal_ordinal >= kind_index_by_formal.length {
+                true -> ORDINALS_OUT_OF_RANGE,
+                false -> {
+                    kind_index_by_native_out[native_ordinal] = kind_index_by_formal[formal_ordinal];
+                    resolve_kind_indices_for_native_loop(
+                        formal_by_native,
+                        kind_index_by_formal,
+                        native_ordinal + 1u64,
+                        parameter_count,
+                        kind_index_by_native_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors our O(P) single-pass `native_provider::admit_parameters` ordinal bijection
+// and scalar/structural kind-index mapping (eliminating O(P^2) ordinal & prefix scans).
+public machine validate_native_parameter_ordinals(
+    native_ordinals: @[u64],
+    formal_ordinals: @[u64],
+    parameter_kinds: @[u8],
+    parameter_count: u64,
+    formal_by_native_out: @mutable [u64],
+    kind_index_by_native_out: @mutable [u64],
+    scratch_seen_formal: @mutable [u64],
+    scratch_kind_by_formal: @mutable [u64]
+) -> u8
+    reaches none
+{
+    let lengths_ok: bool = (parameter_count <= native_ordinals.length) && (parameter_count <= formal_ordinals.length) && (parameter_count <= parameter_kinds.length)
+        && (parameter_count <= formal_by_native_out.length) && (parameter_count <= kind_index_by_native_out.length) && (parameter_count <= scratch_seen_formal.length)
+        && (parameter_count <= scratch_kind_by_formal.length);
+    match lengths_ok {
+        false -> ORDINALS_INVALID_LENGTH,
+        true -> {
+            let cleared_formal: u8 = clear_u64_table(formal_by_native_out, 0u64, parameter_count, INDEX_ABSENT);
+            let cleared_seen: u8 = clear_u64_table(scratch_seen_formal, 0u64, parameter_count, 0u64);
+            let scatter_status: u8 = scatter_ordinals_loop(native_ordinals, formal_ordinals, 0u64, parameter_count, formal_by_native_out, scratch_seen_formal);
+            match cleared_formal != ORDINALS_OK || cleared_seen != ORDINALS_OK || scatter_status != ORDINALS_OK {
+                true -> scatter_status,
+                false -> {
+                    let kind_status: u8 = compute_kind_indices_loop(parameter_kinds, 0u64, parameter_count, 0u64, 0u64, scratch_kind_by_formal);
+                    match kind_status != ORDINALS_OK {
+                        true -> kind_status,
+                        false ->
+                            resolve_kind_indices_for_native_loop(
+                                @formal_by_native_out[..],
+                                @scratch_kind_by_formal[..],
+                                0u64,
+                                parameter_count,
+                                kind_index_by_native_out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `native_provider::admit_parameters` physical transport checks for
+// scalar, byte-view, owned structural, and borrowed-loan structural parameters.
+public machine validate_native_parameter_transport(
+    parameter_kind: u8,
+    access: u8,
+    is_byte_view: bool,
+    shape_class: u8,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    physical_is_borrowed_class: bool,
+    physical_byte_size: u64,
+    physical_alignment: u64,
+    expected_byte_size: u64,
+    expected_alignment: u64
+) -> bool
+    reaches none
+{
+    match parameter_kind == PARAMETER_KIND_SCALAR {
+        true ->
+            (!physical_is_borrowed_class) && (shape_byte_size == expected_byte_size) && (physical_byte_size == expected_byte_size) && ((shape_class == SHAPE_CLASS_INTEGER)
+                || (shape_class == SHAPE_CLASS_FLOAT)),
+        false ->
+            match is_byte_view {
+                true ->
+                    ((access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW)) && (shape_class == SHAPE_CLASS_REFERENCE) && (shape_byte_size == 16u64)
+                        && (shape_alignment == 8u64) && (!physical_is_borrowed_class) && (physical_byte_size == 16u64) && (physical_alignment == 8u64),
+                false ->
+                    match access == ACCESS_OWNED {
+                        true -> (!physical_is_borrowed_class) && (physical_byte_size == expected_byte_size) && (physical_alignment == expected_alignment),
+                        false ->
+                            ((access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW)) && (shape_class == SHAPE_CLASS_REFERENCE)
+                                && (shape_byte_size == 8u64) && (shape_alignment == 8u64) && (!physical_is_borrowed_class) && (physical_byte_size == 8u64)
+                                && (physical_alignment == 8u64)
+                    }
+            }
+    }
+}

@@ -498,15 +498,37 @@ fn admit_parameters(
             "native import needs supported exact semantic formals without private ABI materializations",
         ));
     }
+    let mut rows_by_ordinal = vec![None; rows.len()];
+    for row in rows {
+        let ordinal = row.native_ordinal as usize;
+        let slot = rows_by_ordinal
+            .get_mut(ordinal)
+            .ok_or_else(|| rejection("native telescope lost an ordinal"))?;
+        if slot.replace(row).is_some() {
+            return Err(rejection(
+                "native semantic/native formal correspondence is repeated or changed",
+            ));
+        }
+    }
+    let mut scalar_count = 0usize;
+    let mut structural_count = 0usize;
+    let mut kind_index_by_formal = Vec::with_capacity(declaration.parameter_order.len());
+    for kind in &declaration.parameter_order {
+        match kind {
+            BoundaryParameterKind::Scalar => {
+                kind_index_by_formal.push(scalar_count);
+                scalar_count += 1;
+            }
+            BoundaryParameterKind::Structural => {
+                kind_index_by_formal.push(structural_count);
+                structural_count += 1;
+            }
+        }
+    }
     let mut parameters = Vec::with_capacity(rows.len());
     let mut seen = vec![false; rows.len()];
-    for ordinal in 0..rows.len() {
-        let mut matching = rows
-            .iter()
-            .filter(|row| row.native_ordinal as usize == ordinal);
-        let row = matching
-            .next()
-            .ok_or_else(|| rejection("native telescope lost an ordinal"))?;
+    for (ordinal, row) in rows_by_ordinal.into_iter().enumerate() {
+        let row = row.ok_or_else(|| rejection("native telescope lost an ordinal"))?;
         let BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } = row.origin else {
             return Err(rejection(
                 "native private parameter requires its own materialization codec",
@@ -516,8 +538,7 @@ fn admit_parameters(
         let repeated = seen
             .get_mut(formal)
             .ok_or_else(|| rejection("native semantic formal exceeds its declaration"))?;
-        if matching.next().is_some()
-            || std::mem::replace(repeated, true)
+        if std::mem::replace(repeated, true)
             || row.shape
                 != BoundaryNativeParameterShape::Semantic(application.signature.parameters[formal])
         {
@@ -531,13 +552,10 @@ fn admit_parameters(
             .get(application.signature.parameters[formal] as usize)
             .ok_or_else(|| rejection("native semantic formal shape is absent"))?;
         let physical = &application.plan.plan().call.parameters[ordinal].shape;
+        let kind_index = kind_index_by_formal[formal];
         match declaration.parameter_order[formal] {
             BoundaryParameterKind::Scalar => {
-                let index = declaration.parameter_order[..formal]
-                    .iter()
-                    .filter(|kind| **kind == BoundaryParameterKind::Scalar)
-                    .count();
-                let scalar = declaration.scalar_parameters[index];
+                let scalar = declaration.scalar_parameters[kind_index];
                 validate_scalar_shape(*shape, scalar)?;
                 if matches!(
                     physical.class,
@@ -548,14 +566,13 @@ fn admit_parameters(
                         "native scalar placement changes its value transport",
                     ));
                 }
-                parameters.push(Parameter::Scalar { index, scalar });
+                parameters.push(Parameter::Scalar {
+                    index: kind_index,
+                    scalar,
+                });
             }
             BoundaryParameterKind::Structural => {
-                let index = declaration.parameter_order[..formal]
-                    .iter()
-                    .filter(|kind| **kind == BoundaryParameterKind::Structural)
-                    .count();
-                let parameter = &declaration.structural_parameters[index];
+                let parameter = &declaration.structural_parameters[kind_index];
                 if matches!(program.structural_type(parameter.structural_type).map(|row| &row.shape),
                     Some(terminal_psi::StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView { access })) if access.is_none_or(|access| access == parameter.access))
                 {
@@ -572,7 +589,7 @@ fn admit_parameters(
                         ));
                     }
                     parameters.push(Parameter::ByteView {
-                        index,
+                        index: kind_index,
                         access: parameter.access,
                     });
                     continue;
@@ -619,7 +636,7 @@ fn admit_parameters(
                     ));
                 }
                 parameters.push(Parameter::Structural {
-                    index,
+                    index: kind_index,
                     access: parameter.access,
                     codec,
                 });
@@ -667,7 +684,7 @@ impl TerminalEffectHandler for NativeImport<'_> {
         if boundary != self.boundary
             || requests.iter().any(|request| {
                 request.root().artifact() != self.artifact
-                    || !self.storage_arguments.contains(&request.argument_index())
+                    || request.argument_index() >= self.storage_arguments.len()
             })
         {
             return Err(rejection(
