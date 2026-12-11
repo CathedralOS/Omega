@@ -1,0 +1,170 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/evaluation/activation/project.rs
+//   - source-rust/subsystems/compiler/build/evaluation/activation/provider_installation.rs
+//
+// Product destination classification, artifact-only request settlement, Build provider
+// backing verification, and sorted candidate lookup for Build provider installation.
+
+public const PRODUCT_VARIANT_UNSELECTED: u8 = 0u8;
+public const PRODUCT_VARIANT_PACKAGE: u8 = 1u8;
+public const PRODUCT_VARIANT_APPLICATION: u8 = 2u8;
+public const PRODUCT_VARIANT_SHARED_LIBRARY: u8 = 3u8;
+public const PRODUCT_VARIANT_INTERPRETED_BUILD: u8 = 4u8;
+public const PRODUCT_VARIANT_WORKSPACE: u8 = 5u8;
+
+public const ARTIFACT_ONLY_STATUS_OK: u8 = 0u8;
+public const ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION: u8 = 1u8;
+public const ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST: u8 = 2u8;
+
+public const PROVIDER_BACKING_OK: u8 = 0u8;
+public const PROVIDER_BACKING_DECLARATION_MISMATCH: u8 = 1u8;
+public const PROVIDER_BACKING_REQUIREMENT_MISMATCH: u8 = 2u8;
+public const PROVIDER_BACKING_MISSING_CODE: u8 = 3u8;
+
+public const CANDIDATE_LOOKUP_MISSING: u8 = 0u8;
+public const CANDIDATE_LOOKUP_UNIQUE: u8 = 1u8;
+public const CANDIDATE_LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data SortedProviderCandidate [copy] {
+    requirement_identity: u64;
+    candidate_id: u64;
+}
+
+public data ProviderCandidateSelection [copy] {
+    status: u8;
+    candidate_id: u64;
+}
+
+public machine product_variant_has_named_identity(
+    product_variant: u8
+) -> bool
+    terminates?
+{
+    product_variant == PRODUCT_VARIANT_PACKAGE || product_variant == PRODUCT_VARIANT_APPLICATION || product_variant == PRODUCT_VARIANT_SHARED_LIBRARY
+}
+
+public machine apply_artifact_only_requests(
+    product_variant: u8,
+    already_artifact_only: bool,
+    artifact_only_request_count: u64
+) -> u8
+    terminates?
+{
+    match artifact_only_request_count == 0u64 {
+        true -> ARTIFACT_ONLY_STATUS_OK,
+        false ->
+            match product_variant != PRODUCT_VARIANT_APPLICATION {
+                true -> ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION,
+                false ->
+                    match artifact_only_request_count > 1u64 || already_artifact_only {
+                        true -> ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST,
+                        false -> ARTIFACT_ONLY_STATUS_OK
+                    }
+            }
+    }
+}
+
+public machine validate_workspace_observation_root(
+    product_variant: u8,
+    is_returned_argument_zero: bool
+) -> bool
+    terminates?
+{
+    match product_variant == PRODUCT_VARIANT_WORKSPACE {
+        true -> is_returned_argument_zero,
+        false -> true
+    }
+}
+
+public machine validate_build_provider_backing(
+    declaration_matches: bool,
+    requirement_matches: bool,
+    application_matches: bool,
+    has_artifact_code: bool,
+    demanded_boundary_count: u64
+) -> u8
+    terminates?
+{
+    match !declaration_matches {
+        true -> PROVIDER_BACKING_DECLARATION_MISMATCH,
+        false ->
+            match !requirement_matches || !application_matches {
+                true -> PROVIDER_BACKING_REQUIREMENT_MISMATCH,
+                false ->
+                    match !has_artifact_code && demanded_boundary_count > 0u64 {
+                        true -> PROVIDER_BACKING_MISSING_CODE,
+                        false -> PROVIDER_BACKING_OK
+                    }
+            }
+    }
+}
+
+machine lower_bound_provider_candidate_loop(
+    sorted_candidates: @[SortedProviderCandidate],
+    low_index: u64,
+    high_index: u64,
+    requirement_identity: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= sorted_candidates.length
+    ensures result <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match sorted_candidates[middle_index].requirement_identity < requirement_identity {
+                true -> lower_bound_provider_candidate_loop(sorted_candidates, middle_index + 1u64, high_index, requirement_identity),
+                false -> lower_bound_provider_candidate_loop(sorted_candidates, low_index, middle_index, requirement_identity)
+            }
+        }
+    }
+}
+
+machine upper_bound_provider_candidate_loop(
+    sorted_candidates: @[SortedProviderCandidate],
+    low_index: u64,
+    high_index: u64,
+    requirement_identity: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= sorted_candidates.length
+    ensures result >= low_index
+    ensures result <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match sorted_candidates[middle_index].requirement_identity <= requirement_identity {
+                true -> upper_bound_provider_candidate_loop(sorted_candidates, middle_index + 1u64, high_index, requirement_identity),
+                false -> upper_bound_provider_candidate_loop(sorted_candidates, low_index, middle_index, requirement_identity)
+            }
+        }
+    }
+}
+
+public machine select_unique_provider_candidate(
+    sorted_candidates: @[SortedProviderCandidate],
+    candidate_count: u64,
+    requirement_identity: u64
+) -> ProviderCandidateSelection
+    requires candidate_count <= sorted_candidates.length
+    terminates?
+{
+    let first_match_index: u64 = lower_bound_provider_candidate_loop(sorted_candidates, 0u64, candidate_count, requirement_identity);
+    let last_match_index: u64 = upper_bound_provider_candidate_loop(sorted_candidates, first_match_index, candidate_count, requirement_identity);
+    match last_match_index == first_match_index {
+        true -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_MISSING, candidate_id: 0u64 },
+        false ->
+            match last_match_index - first_match_index == 1u64 {
+                true -> ProviderCandidateSelection {
+                        status: CANDIDATE_LOOKUP_UNIQUE,
+                        candidate_id: sorted_candidates[first_match_index].candidate_id
+                    },
+                false -> ProviderCandidateSelection { status: CANDIDATE_LOOKUP_AMBIGUOUS, candidate_id: 0u64 }
+            }
+    }
+}

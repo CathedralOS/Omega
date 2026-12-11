@@ -1,0 +1,274 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/evaluation/host/network.rs
+//   - source-rust/subsystems/compiler/build/evaluation/host/programs/files.rs
+//
+// Single-pass UDP reply-shape validation, bounded datagram send/receive admission,
+// and grant-bounded delegated program input read budgeting.
+
+public const DATAGRAM_CASE_NAME_OTHER: u8 = 0u8;
+public const DATAGRAM_CASE_NAME_RECEIVED: u8 = 1u8;
+public const DATAGRAM_CASE_NAME_UNAVAILABLE: u8 = 2u8;
+public const DATAGRAM_CASE_NAME_TOO_LARGE: u8 = 3u8;
+
+public const DATAGRAM_SHAPE_OK: u8 = 0u8;
+public const DATAGRAM_SHAPE_INCOMPATIBLE: u8 = 1u8;
+public const DATAGRAM_SHAPE_MISSING_COUNT_FIELD: u8 = 2u8;
+
+public const DATAGRAM_SEND_OK: u8 = 0u8;
+public const DATAGRAM_SEND_NOT_ADMITTED: u8 = 1u8;
+public const DATAGRAM_SEND_EXCEEDS_LIMIT: u8 = 2u8;
+
+public const DATAGRAM_REPLY_RECEIVED: u8 = 0u8;
+public const DATAGRAM_REPLY_TOO_LARGE: u8 = 1u8;
+public const DATAGRAM_REPLY_UNAVAILABLE: u8 = 2u8;
+
+public const PROGRAM_INPUT_OK: u8 = 0u8;
+public const PROGRAM_INPUT_EOF: u8 = 1u8;
+public const PROGRAM_INPUT_OVER_BUDGET: u8 = 2u8;
+
+public data DatagramCaseCandidate [copy] {
+    name_tag: u8;
+    case_identity: u64;
+    field_count: u64;
+    first_field_identity: u64;
+    first_field_is_count_u64: bool;
+}
+
+public data DatagramReplyShape [copy] {
+    status: u8;
+    received_case: u64;
+    count_field: u64;
+    unavailable_case: u64;
+    too_large_case: u64;
+}
+
+machine scan_datagram_cases_loop(
+    candidates: @[DatagramCaseCandidate],
+    candidate_count: u64,
+    candidate_index: u64,
+    has_received: bool,
+    received_case: u64,
+    received_field_count: u64,
+    count_field: u64,
+    count_field_valid: bool,
+    has_unavailable: bool,
+    unavailable_case: u64,
+    unavailable_empty: bool,
+    has_too_large: bool,
+    too_large_case: u64,
+    too_large_empty: bool
+) -> DatagramReplyShape
+    requires candidate_count <= candidates.length
+    requires candidate_index <= candidate_count
+    terminates?
+{
+    match candidate_index == candidate_count {
+        true ->
+            match !has_received || !has_unavailable || !has_too_large {
+                true ->
+                    DatagramReplyShape {
+                        status: DATAGRAM_SHAPE_INCOMPATIBLE,
+                        received_case: 0u64,
+                        count_field: 0u64,
+                        unavailable_case: 0u64,
+                        too_large_case: 0u64
+                    },
+                false ->
+                    match received_field_count != 1u64 {
+                        true ->
+                            DatagramReplyShape {
+                                status: DATAGRAM_SHAPE_MISSING_COUNT_FIELD,
+                                received_case: 0u64,
+                                count_field: 0u64,
+                                unavailable_case: 0u64,
+                                too_large_case: 0u64
+                            },
+                        false ->
+                            match !unavailable_empty || !too_large_empty || !count_field_valid {
+                                true ->
+                                    DatagramReplyShape {
+                                        status: DATAGRAM_SHAPE_INCOMPATIBLE,
+                                        received_case: 0u64,
+                                        count_field: 0u64,
+                                        unavailable_case: 0u64,
+                                        too_large_case: 0u64
+                                    },
+                                false ->
+                                    DatagramReplyShape {
+                                        status: DATAGRAM_SHAPE_OK,
+                                        received_case: received_case,
+                                        count_field: count_field,
+                                        unavailable_case: unavailable_case,
+                                        too_large_case: too_large_case
+                                    }
+                            }
+                    }
+            },
+        false -> {
+            let candidate: DatagramCaseCandidate = candidates[candidate_index];
+            match candidate.name_tag == DATAGRAM_CASE_NAME_RECEIVED && !has_received {
+                true ->
+                    scan_datagram_cases_loop(
+                        candidates,
+                        candidate_count,
+                        candidate_index + 1u64,
+                        true,
+                        candidate.case_identity,
+                        candidate.field_count,
+                        candidate.first_field_identity,
+                        candidate.first_field_is_count_u64,
+                        has_unavailable,
+                        unavailable_case,
+                        unavailable_empty,
+                        has_too_large,
+                        too_large_case,
+                        too_large_empty
+                    ),
+                false ->
+                    match candidate.name_tag == DATAGRAM_CASE_NAME_UNAVAILABLE && !has_unavailable {
+                        true ->
+                            scan_datagram_cases_loop(
+                                candidates,
+                                candidate_count,
+                                candidate_index + 1u64,
+                                has_received,
+                                received_case,
+                                received_field_count,
+                                count_field,
+                                count_field_valid,
+                                true,
+                                candidate.case_identity,
+                                candidate.field_count == 0u64,
+                                has_too_large,
+                                too_large_case,
+                                too_large_empty
+                            ),
+                        false ->
+                            match candidate.name_tag == DATAGRAM_CASE_NAME_TOO_LARGE && !has_too_large {
+                                true ->
+                                    scan_datagram_cases_loop(
+                                        candidates,
+                                        candidate_count,
+                                        candidate_index + 1u64,
+                                        has_received,
+                                        received_case,
+                                        received_field_count,
+                                        count_field,
+                                        count_field_valid,
+                                        has_unavailable,
+                                        unavailable_case,
+                                        unavailable_empty,
+                                        true,
+                                        candidate.case_identity,
+                                        candidate.field_count == 0u64
+                                    ),
+                                false ->
+                                    DatagramReplyShape {
+                                        status: DATAGRAM_SHAPE_INCOMPATIBLE,
+                                        received_case: 0u64,
+                                        count_field: 0u64,
+                                        unavailable_case: 0u64,
+                                        too_large_case: 0u64
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine admit_datagram_reply_shape(
+    candidates: @[DatagramCaseCandidate],
+    candidate_count: u64
+) -> DatagramReplyShape
+    requires candidate_count <= candidates.length
+    terminates?
+{
+    match candidate_count != 3u64 {
+        true -> DatagramReplyShape {
+                status: DATAGRAM_SHAPE_INCOMPATIBLE,
+                received_case: 0u64,
+                count_field: 0u64,
+                unavailable_case: 0u64,
+                too_large_case: 0u64
+            },
+        false -> scan_datagram_cases_loop(candidates, candidate_count, 0u64, false, 0u64, 0u64, 0u64, false, false, 0u64, false, false, 0u64, false)
+    }
+}
+
+public machine validate_datagram_send(
+    send_admitted: bool,
+    payload_bytes: u64,
+    max_datagram_bytes: u16
+) -> u8
+    terminates?
+{
+    match !send_admitted {
+        true -> DATAGRAM_SEND_NOT_ADMITTED,
+        false ->
+            match payload_bytes >(max_datagram_bytes as u64) {
+                true -> DATAGRAM_SEND_EXCEEDS_LIMIT,
+                false -> DATAGRAM_SEND_OK
+            }
+    }
+}
+
+public machine classify_datagram_receive(
+    socket_opened: bool,
+    receive_succeeded: bool,
+    received_bytes: u64,
+    destination_bytes: u64,
+    max_datagram_bytes: u16
+) -> u8
+    terminates?
+{
+    let peer_limit: u64 = max_datagram_bytes as u64;
+    let effective_limit: u64 = match destination_bytes < peer_limit {
+        true -> destination_bytes,
+        false -> peer_limit
+    };
+    match !socket_opened || !receive_succeeded {
+        true -> DATAGRAM_REPLY_UNAVAILABLE,
+        false ->
+            match received_bytes <= effective_limit {
+                true -> DATAGRAM_REPLY_RECEIVED,
+                false -> DATAGRAM_REPLY_TOO_LARGE
+            }
+    }
+}
+
+public machine compute_program_input_read_request(
+    budget_limit: u64,
+    bytes_read_so_far: u64,
+    chunk_capacity: u64
+) -> u64
+    requires bytes_read_so_far <= budget_limit
+    requires budget_limit <= 1073741824u64
+    requires chunk_capacity > 0u64
+    requires chunk_capacity <= 1048576u64
+    terminates?
+{
+    let remaining_budget: u64 = budget_limit - bytes_read_so_far;
+    match remaining_budget < chunk_capacity {
+        true -> remaining_budget + 1u64,
+        false -> chunk_capacity
+    }
+}
+
+public machine classify_program_input_chunk(
+    chunk_bytes_read: u64,
+    budget_limit: u64,
+    bytes_read_so_far: u64
+) -> u8
+    requires bytes_read_so_far <= budget_limit
+    terminates?
+{
+    match chunk_bytes_read == 0u64 {
+        true -> PROGRAM_INPUT_EOF,
+        false ->
+            match chunk_bytes_read > budget_limit - bytes_read_so_far {
+                true -> PROGRAM_INPUT_OVER_BUDGET,
+                false -> PROGRAM_INPUT_OK
+            }
+    }
+}

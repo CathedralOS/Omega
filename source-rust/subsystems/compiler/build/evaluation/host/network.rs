@@ -119,11 +119,20 @@ enum Reply {
     TooLarge,
 }
 
+const STACK_DATAGRAM_LIMIT: usize = 1500;
+
 fn receive_reply(socket: &UdpSocket, destination: &mut [u8], maximum: u16) -> Reply {
     let limit = destination.len().min(usize::from(maximum));
     // A single extra byte distinguishes a full view from a truncated datagram.
-    let mut packet = vec![0; limit + 1];
-    match socket.recv(&mut packet) {
+    let mut stack_packet = [0u8; STACK_DATAGRAM_LIMIT + 1];
+    let mut heap_packet;
+    let packet: &mut [u8] = if limit <= STACK_DATAGRAM_LIMIT {
+        &mut stack_packet[..=limit]
+    } else {
+        heap_packet = vec![0u8; limit + 1];
+        &mut heap_packet
+    };
+    match socket.recv(packet) {
         Ok(n) if n <= limit => {
             destination[..n].copy_from_slice(&packet[..n]);
             Reply::Received(n)
@@ -161,23 +170,32 @@ impl ReplyShape {
         let terminal_psi::StructuralTypeShape::Sum { cases } = &decl.shape else {
             return Err("datagram receive result must be a sum".into());
         };
-        let case = |name: &str| {
-            cases
-                .iter()
-                .find(|case| module.identities.text(case.identity) == Some(name))
-                .ok_or_else(|| format!("missing datagram result case {name}"))
-        };
-        let received = case("Received")?;
+        if cases.len() != 3 {
+            return Err("datagram receive has an incompatible result declaration".into());
+        }
+        let mut received = None;
+        let mut unavailable = None;
+        let mut too_large = None;
+        for case in cases {
+            match module.identities.text(case.identity) {
+                Some("Received") if received.is_none() => received = Some(case),
+                Some("Unavailable") if unavailable.is_none() => unavailable = Some(case),
+                Some("TooLarge") if too_large.is_none() => too_large = Some(case),
+                _ => {
+                    return Err("datagram receive has an incompatible result declaration".into());
+                }
+            }
+        }
+        let received = received.ok_or("missing datagram result case Received")?;
         let [count] = received.fields.as_slice() else {
             return Err("datagram result must contain the received byte count".into());
         };
-        let unavailable = case("Unavailable")?;
-        let too_large = case("TooLarge")?;
+        let unavailable = unavailable.ok_or("missing datagram result case Unavailable")?;
+        let too_large = too_large.ok_or("missing datagram result case TooLarge")?;
         let count_type = semantic_vocabulary::ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         );
-        if cases.len() != 3
-            || !unavailable.fields.is_empty()
+        if !unavailable.fields.is_empty()
             || !too_large.fields.is_empty()
             || count.field_type != terminal_psi::StructuralFieldType::Scalar(count_type)
             || module.identities.text(count.identity) != Some("count")

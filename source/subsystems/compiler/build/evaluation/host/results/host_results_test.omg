@@ -1,4 +1,5 @@
 use file_result.omg;
+use network_and_files.omg;
 use program_result.omg;
 
 public trait BuildEvaluationHostResultsTests {
@@ -161,4 +162,53 @@ public machine test_program_result_shape_and_byte_views()
     require_true(|program_result|::validate_borrowed_byte_views(1u64, 1u64, true, true, 2u64, @elements[..], 2u64, 4u64, 29u64) == |program_result|::BYTE_VIEWS_OVER_LIMIT);
     require_true(|program_result|::validate_borrowed_byte_views(1u64, 1u64, true, true, 2u64, @elements[..], 2u64, 1u64, 30u64) == |program_result|::BYTE_VIEWS_OVER_LIMIT);
     require_true(|program_result|::validate_borrowed_byte_views(0u64, 1u64, true, true, 2u64, @elements[..], 2u64, 4u64, 30u64) == |program_result|::BYTE_VIEWS_INVALID_ARGUMENT);
+}
+
+public machine test_host_network_datagrams_and_program_input_budget()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+    terminates?
+{
+    let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
+        |network_and_files|::DatagramCaseCandidate {
+            name_tag: |network_and_files|::DATAGRAM_CASE_NAME_RECEIVED,
+            case_identity: 10u64,
+            field_count: 1u64,
+            first_field_identity: 100u64,
+            first_field_is_count_u64: true
+        },
+        |network_and_files|::DatagramCaseCandidate {
+            name_tag: |network_and_files|::DATAGRAM_CASE_NAME_UNAVAILABLE,
+            case_identity: 11u64,
+            field_count: 0u64,
+            first_field_identity: 0u64,
+            first_field_is_count_u64: false
+        },
+        |network_and_files|::DatagramCaseCandidate {
+            name_tag: |network_and_files|::DATAGRAM_CASE_NAME_TOO_LARGE,
+            case_identity: 12u64,
+            field_count: 0u64,
+            first_field_identity: 0u64,
+            first_field_is_count_u64: false
+        }
+    ];
+    let shape: |network_and_files|::DatagramReplyShape = |network_and_files|::admit_datagram_reply_shape(@valid_cases[..], 3u64);
+    require_true(shape.status == |network_and_files|::DATAGRAM_SHAPE_OK && shape.received_case == 10u64 && shape.count_field == 100u64);
+    let incomplete: |network_and_files|::DatagramReplyShape = |network_and_files|::admit_datagram_reply_shape(@valid_cases[..], 2u64);
+    require_true(incomplete.status == |network_and_files|::DATAGRAM_SHAPE_INCOMPATIBLE);
+
+    require_true(|network_and_files|::validate_datagram_send(true, 0u64, 0u16) == |network_and_files|::DATAGRAM_SEND_OK);
+    require_true(|network_and_files|::validate_datagram_send(true, 1u64, 0u16) == |network_and_files|::DATAGRAM_SEND_EXCEEDS_LIMIT);
+    require_true(|network_and_files|::validate_datagram_send(false, 0u64, 64u16) == |network_and_files|::DATAGRAM_SEND_NOT_ADMITTED);
+
+    require_true(|network_and_files|::classify_datagram_receive(true, true, 2u64, 2u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_RECEIVED);
+    require_true(|network_and_files|::classify_datagram_receive(true, true, 3u64, 2u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_TOO_LARGE);
+    require_true(|network_and_files|::classify_datagram_receive(false, true, 0u64, 4u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_UNAVAILABLE);
+
+    require_true(|network_and_files|::compute_program_input_read_request(100u64, 95u64, 8192u64) == 6u64);
+    require_true(|network_and_files|::compute_program_input_read_request(100u64, 100u64, 8192u64) == 1u64);
+    require_true(|network_and_files|::compute_program_input_read_request(100000u64, 0u64, 8192u64) == 8192u64);
+    require_true(|network_and_files|::classify_program_input_chunk(0u64, 100u64, 100u64) == |network_and_files|::PROGRAM_INPUT_EOF);
+    require_true(|network_and_files|::classify_program_input_chunk(5u64, 100u64, 95u64) == |network_and_files|::PROGRAM_INPUT_OK);
+    require_true(|network_and_files|::classify_program_input_chunk(6u64, 100u64, 95u64) == |network_and_files|::PROGRAM_INPUT_OVER_BUDGET);
 }

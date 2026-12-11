@@ -96,7 +96,9 @@ fn read_input(
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
-            let count = runtime.read(ROOT, fd, &mut chunk, 8192)?;
+            let request_bytes = (limit - bytes.len()).saturating_add(1).min(chunk.len());
+            let count =
+                runtime.read(ROOT, fd, &mut chunk[..request_bytes], request_bytes as u64)?;
             let count = usize::try_from(count).map_err(|_| "program input read failed")?;
             if count == 0 {
                 return Ok(bytes);
