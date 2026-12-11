@@ -4,6 +4,7 @@ use project_services_and_command_state.omg as ps;
 
 public data Bufs {
     reqs: [|ps|::RequestEntry; 4];
+    completed: [|ps|::CompletedDependencyEntry; 4];
     slots: [|ps|::StoredHandoffSlot; 2];
     frame: [u64; 6];
     trans_keys: [u64; 3];
@@ -70,6 +71,57 @@ machine test_services_requests_handoffs_and_frames(
     require_true(lk_ins.found && lk_ins.value == 12);
     let miss: |ps|::LookupResult = |ps|::find_prepared_request(@bufs.reqs[..], c5, |ps|::PURPOSE_BUILD, 5);
     require_true(!miss.found);
+
+    // Completed dependency sorted index: ascending append, out-of-order insert, in-place overwrite
+    let d1: u64 = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        0,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 0
+        }
+    );
+    let d2: u64 = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d1,
+        |ps|::CompletedDependencyEntry {
+            package_id: 20,
+            purpose: |ps|::PURPOSE_BUILD,
+            target: 1,
+            completed_index: 1
+        }
+    );
+    let d3: u64 = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d2,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_BUILD,
+            target: 2,
+            completed_index: 2
+        }
+    );
+    let d4: u64 = |ps|::record_completed_dependency(
+        @mutable bufs.completed[..],
+        d3,
+        |ps|::CompletedDependencyEntry {
+            package_id: 10,
+            purpose: |ps|::PURPOSE_PRODUCT,
+            target: 1,
+            completed_index: 7
+        }
+    );
+    require_true(d4 == 3);
+    let hit_overwritten: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_PRODUCT, 1);
+    require_true(hit_overwritten.found && hit_overwritten.value == 7);
+    let hit_inserted: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_BUILD, 2);
+    require_true(hit_inserted.found && hit_inserted.value == 2);
+    let hit_tail: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 20, |ps|::PURPOSE_BUILD, 1);
+    require_true(hit_tail.found && hit_tail.value == 1);
+    let completed_miss: |ps|::LookupResult = |ps|::find_completed_dependency(@bufs.completed[..], d4, 10, |ps|::PURPOSE_PRODUCT, 2);
+    require_true(!completed_miss.found);
 
     // Stored handoff slot prefilter, digest matching, and bundled reopen decisions
     bufs.slots[0] = |ps|::StoredHandoffSlot { purpose: |ps|::PURPOSE_PRODUCT, target: 1, digest: 111 };

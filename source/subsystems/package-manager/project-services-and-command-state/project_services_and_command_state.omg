@@ -78,6 +78,13 @@ public data AugmentResult [copy] {
     len: u64;
 }
 
+public data CompletedDependencyEntry [copy] {
+    package_id: u64;
+    purpose: u8;
+    target: u64;
+    completed_index: u64;
+}
+
 // =========================================================================
 // 1. Prepared request table with O(1) ascending upsert (`services.rs`)
 // =========================================================================
@@ -259,6 +266,179 @@ public machine upsert_prepared_request(
                             transition count < entries.length {
                                 true -> {
                                     let _pos: u64 = insert_req_sorted_shift(entries, entry, count);
+                                    count + 1
+                                },
+                                false -> count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine completed_key_less(
+    a_package: u64,
+    a_purpose: u8,
+    a_target: u64,
+    b_package: u64,
+    b_purpose: u8,
+    b_target: u64
+) -> bool {
+    match a_package < b_package {
+        true -> true,
+        false ->
+            match a_package == b_package {
+                true ->
+                    match a_purpose < b_purpose {
+                        true -> true,
+                        false -> a_purpose == b_purpose && a_target < b_target
+                    },
+                false -> false
+            }
+    }
+}
+
+machine completed_key_eq(
+    a_package: u64,
+    a_purpose: u8,
+    a_target: u64,
+    b_package: u64,
+    b_purpose: u8,
+    b_target: u64
+) -> bool {
+    a_package == b_package && a_purpose == b_purpose && a_target == b_target
+}
+
+machine find_completed_bsearch(
+    entries: @[CompletedDependencyEntry],
+    count: u64,
+    package_id: u64,
+    purpose: u8,
+    target: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> LookupResult
+    requires count <= entries.length, high_index <= count, low_index <= high_index
+    ensures !result.found || result.value < count
+    terminates by remaining_steps
+{
+    transition low_index < high_index && remaining_steps > 0 {
+        true -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2;
+            transition low_index <= middle_index && middle_index < high_index {
+                true -> {
+                    let entry: CompletedDependencyEntry = entries[middle_index];
+                    match completed_key_eq(entry.package_id, entry.purpose, entry.target, package_id, purpose, target) {
+                        true -> LookupResult { found: true, value: middle_index },
+                        false ->
+                            match completed_key_less(entry.package_id, entry.purpose, entry.target, package_id, purpose, target) {
+                                true -> find_completed_bsearch(entries, count, package_id, purpose, target, middle_index + 1, high_index, remaining_steps - 1),
+                                false -> find_completed_bsearch(entries, count, package_id, purpose, target, low_index, middle_index, remaining_steps - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, value: 0 }
+            }
+        },
+        false -> LookupResult { found: false, value: 0 }
+    }
+}
+
+public machine find_completed_dependency(
+    entries: @[CompletedDependencyEntry],
+    count: u64,
+    package_id: u64,
+    purpose: u8,
+    target: u64
+) -> LookupResult
+    requires count <= entries.length
+{
+    let slot: LookupResult = find_completed_bsearch(entries, count, package_id, purpose, target, 0, count, count);
+    match slot.found {
+        true -> LookupResult { found: true, value: entries[slot.value].completed_index },
+        false -> LookupResult { found: false, value: 0 }
+    }
+}
+
+machine insert_completed_sorted_shift(
+    entries: @mutable [CompletedDependencyEntry],
+    entry: CompletedDependencyEntry,
+    insert_index: u64
+) -> u64
+    requires insert_index < entries.length
+    terminates by insert_index
+{
+    transition insert_index > 0 {
+        true -> {
+            let prev: CompletedDependencyEntry = entries[insert_index - 1];
+            match completed_key_less(entry.package_id, entry.purpose, entry.target, prev.package_id, prev.purpose, prev.target) {
+                true -> {
+                    entries[insert_index] = prev;
+                    insert_completed_sorted_shift(entries, entry, insert_index - 1)
+                },
+                false -> {
+                    entries[insert_index] = entry;
+                    insert_index
+                }
+            }
+        },
+        false -> {
+            entries[0] = entry;
+            0
+        }
+    }
+}
+
+public machine record_completed_dependency(
+    entries: @mutable [CompletedDependencyEntry],
+    count: u64,
+    entry: CompletedDependencyEntry
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+{
+    // O(1) ascending append fast path matching `services.rs::DependencyProducts::record_completed`
+    transition count == 0 {
+        true -> {
+            transition count < entries.length {
+                true -> {
+                    entries[0] = entry;
+                    1
+                },
+                false -> 0
+            }
+        },
+        false -> {
+            let last: CompletedDependencyEntry = entries[count - 1];
+            match completed_key_less(last.package_id, last.purpose, last.target, entry.package_id, entry.purpose, entry.target) {
+                true -> {
+                    transition count < entries.length {
+                        true -> {
+                            entries[count] = entry;
+                            count + 1
+                        },
+                        false -> count
+                    }
+                },
+                false -> {
+                    let existing: LookupResult = find_completed_bsearch(entries, count, entry.package_id, entry.purpose, entry.target, 0, count, count);
+                    match existing.found {
+                        true -> {
+                            transition existing.value < entries.length {
+                                true -> {
+                                    entries[existing.value] = entry;
+                                    count
+                                },
+                                false -> count
+                            }
+                        },
+                        false -> {
+                            transition count < entries.length {
+                                true -> {
+                                    let _pos: u64 = insert_completed_sorted_shift(entries, entry, count);
                                     count + 1
                                 },
                                 false -> count

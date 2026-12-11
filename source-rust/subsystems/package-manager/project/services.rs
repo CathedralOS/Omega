@@ -12,7 +12,6 @@ use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
 use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
-use std::collections::{BTreeMap, HashSet};
 
 pub(super) struct SourceServices<'a, 's, 'p> {
     pub host: &'a mut SourceHost<'s, 'p>,
@@ -267,45 +266,7 @@ impl SourceHost<'_, '_> {
         if libraries.is_empty() {
             return Ok(Vec::new());
         }
-        if libraries.len() > 1 {
-            let mut seen_unsorted: Option<HashSet<&str>> = None;
-            let mut previous_alias: Option<&str> = None;
-            for (library_index, library) in libraries.iter().enumerate() {
-                let alias = library.alias.as_str();
-                if let Some(seen) = &mut seen_unsorted {
-                    if !seen.insert(alias) {
-                        return Err(
-                            format!("duplicate supplied Build library alias `{alias}`").into()
-                        );
-                    }
-                } else if let Some(previous) = previous_alias {
-                    match previous.cmp(alias) {
-                        std::cmp::Ordering::Less => previous_alias = Some(alias),
-                        std::cmp::Ordering::Equal => {
-                            return Err(format!(
-                                "duplicate supplied Build library alias `{alias}`"
-                            )
-                            .into());
-                        }
-                        std::cmp::Ordering::Greater => {
-                            let mut seen = HashSet::with_capacity(libraries.len());
-                            for prior in &libraries[..library_index] {
-                                seen.insert(prior.alias.as_str());
-                            }
-                            if !seen.insert(alias) {
-                                return Err(format!(
-                                    "duplicate supplied Build library alias `{alias}`"
-                                )
-                                .into());
-                            }
-                            seen_unsorted = Some(seen);
-                        }
-                    }
-                } else {
-                    previous_alias = Some(alias);
-                }
-            }
-        }
+        validate_unique_supplied_aliases(libraries, |library| library.alias.as_str())?;
         let requests: Vec<_> = libraries
             .iter()
             .map(|library| BuildRequest::Dependency {
@@ -761,19 +722,18 @@ impl SourceHost<'_, '_> {
     }
 }
 
+type CompletedDependencyKey = (
+    semantic_vocabulary::PackageKeyIdentity,
+    DependencyPurpose,
+    &'static str,
+);
+
 /// Completed Build handoffs for one dependency walk. Each supplier Product
 /// stays tied to the occurrence that produced its handoff.
 #[derive(Default)]
 pub(super) struct DependencyProducts {
     completed: Vec<CompletedDependency>,
-    completed_index: BTreeMap<
-        (
-            semantic_vocabulary::PackageKeyIdentity,
-            DependencyPurpose,
-            &'static str,
-        ),
-        usize,
-    >,
+    completed_index: Vec<(CompletedDependencyKey, usize)>,
     independent_target: Option<target::TargetProfile>,
     /// Measured Build timings for every dependency Product opened in this walk.
     timings: Option<artifacts::compile_timings::CompileTimings>,
@@ -840,8 +800,9 @@ impl DependencyProducts {
     ) -> Option<&CompletedDependency> {
         let key = (package, purpose, deployment.target_name());
         self.completed_index
-            .get(&key)
-            .map(|&completed_dependency_index| &self.completed[completed_dependency_index])
+            .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
+            .ok()
+            .map(|entry_index| &self.completed[self.completed_index[entry_index].1])
     }
 
     fn record_completed(
@@ -857,7 +818,26 @@ impl DependencyProducts {
             supplier: None,
         });
         let key = (package, purpose, deployment.target_name());
-        self.completed_index.insert(key, completed_dependency_index);
+        if self
+            .completed_index
+            .last()
+            .is_none_or(|(last_key, _)| *last_key < key)
+        {
+            self.completed_index.push((key, completed_dependency_index));
+        } else {
+            match self
+                .completed_index
+                .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
+            {
+                Ok(existing_index) => {
+                    self.completed_index[existing_index].1 = completed_dependency_index;
+                }
+                Err(insert_index) => {
+                    self.completed_index
+                        .insert(insert_index, (key, completed_dependency_index));
+                }
+            }
+        }
         completed_dependency_index
     }
 
@@ -1196,23 +1176,81 @@ impl HandoffSources<'_> {
     }
 }
 
+fn validate_unique_supplied_aliases<T>(
+    items: &[T],
+    alias_of: impl Fn(&T) -> &str,
+) -> Result<(), PackageCommandError> {
+    if items.len() <= 1 {
+        return Ok(());
+    }
+    let mut seen_sorted: Option<Vec<&str>> = None;
+    let mut previous_alias: Option<&str> = None;
+    for (item_index, item) in items.iter().enumerate() {
+        let alias = alias_of(item);
+        if let Some(seen) = &mut seen_sorted {
+            match seen.binary_search(&alias) {
+                Ok(_) => {
+                    return Err(format!("duplicate supplied Build library alias `{alias}`").into());
+                }
+                Err(insert_index) => seen.insert(insert_index, alias),
+            }
+        } else if let Some(previous) = previous_alias {
+            match previous.cmp(alias) {
+                std::cmp::Ordering::Less => previous_alias = Some(alias),
+                std::cmp::Ordering::Equal => {
+                    return Err(format!("duplicate supplied Build library alias `{alias}`").into());
+                }
+                std::cmp::Ordering::Greater => {
+                    let mut seen = Vec::with_capacity(items.len());
+                    for prior in &items[..item_index] {
+                        seen.push(alias_of(prior));
+                    }
+                    match seen.binary_search(&alias) {
+                        Ok(_) => {
+                            return Err(format!(
+                                "duplicate supplied Build library alias `{alias}`"
+                            )
+                            .into());
+                        }
+                        Err(insert_index) => seen.insert(insert_index, alias),
+                    }
+                    seen_sorted = Some(seen);
+                }
+            }
+        } else {
+            previous_alias = Some(alias);
+        }
+    }
+    Ok(())
+}
+
 fn merge_bundled_children_into_frame(
     frame: &mut Vec<super::bundled_store::StoredBundledChild>,
     transitive_children: &[super::bundled_store::StoredBundledChild],
     self_child: super::bundled_store::StoredBundledChild,
 ) {
     if frame.len() + transitive_children.len() > 8 {
-        let mut seen_keys: HashSet<[u8; 32]> =
-            HashSet::with_capacity(frame.len() + transitive_children.len() + 1);
+        let mut seen_keys: Vec<[u8; 32]> =
+            Vec::with_capacity(frame.len() + transitive_children.len() + 1);
+        let mut is_sorted = true;
         for existing in frame.iter() {
-            seen_keys.insert(existing.store_key);
+            if let Some(last_key) = seen_keys.last()
+                && *last_key > existing.store_key
+            {
+                is_sorted = false;
+            }
+            seen_keys.push(existing.store_key);
+        }
+        if !is_sorted {
+            seen_keys.sort_unstable();
         }
         for child in transitive_children {
-            if seen_keys.insert(child.store_key) {
+            if let Err(insert_index) = seen_keys.binary_search(&child.store_key) {
+                seen_keys.insert(insert_index, child.store_key);
                 frame.push(child.clone());
             }
         }
-        if seen_keys.insert(self_child.store_key) {
+        if seen_keys.binary_search(&self_child.store_key).is_err() {
             frame.push(self_child);
         }
     } else {
@@ -1272,4 +1310,75 @@ fn stored_handoff<'a>(
         return Ok(None);
     };
     stored_handoff_from(child, first_slot_index, purpose, target, inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{merge_bundled_children_into_frame, validate_unique_supplied_aliases};
+    use crate::project::bundled_store::StoredBundledChild;
+    use package_compilation::build_declarations::DependencyPurpose;
+
+    fn stored_child(tag: u8) -> StoredBundledChild {
+        let mut store_key = [0u8; 32];
+        store_key[0] = tag;
+        StoredBundledChild {
+            package_name: format!("pkg_{tag}"),
+            purpose: DependencyPurpose::Product,
+            store_key,
+        }
+    }
+
+    #[test]
+    fn supplied_alias_validation_handles_sorted_unsorted_and_duplicates() {
+        assert!(validate_unique_supplied_aliases::<&str>(&[], |alias| alias).is_ok());
+        assert!(validate_unique_supplied_aliases(&["alpha"], |alias| alias).is_ok());
+        assert!(
+            validate_unique_supplied_aliases(&["alpha", "beta", "gamma"], |alias| alias).is_ok()
+        );
+        assert!(
+            validate_unique_supplied_aliases(&["gamma", "alpha", "beta", "delta"], |alias| alias)
+                .is_ok()
+        );
+
+        let adjacent_dup =
+            validate_unique_supplied_aliases(&["alpha", "beta", "beta"], |alias| alias)
+                .expect_err("adjacent duplicate alias should fail");
+        assert!(adjacent_dup.to_string().contains("`beta`"));
+
+        let out_of_order_dup =
+            validate_unique_supplied_aliases(&["alpha", "gamma", "beta", "alpha"], |alias| alias)
+                .expect_err("out-of-order duplicate alias should fail");
+        assert!(out_of_order_dup.to_string().contains("`alpha`"));
+
+        let immediate_drop_dup =
+            validate_unique_supplied_aliases(&["alpha", "gamma", "alpha"], |alias| alias)
+                .expect_err("duplicate on first unsorted element should fail");
+        assert!(immediate_drop_dup.to_string().contains("`alpha`"));
+    }
+
+    #[test]
+    fn merge_bundled_children_preserves_order_and_deduplicates_across_large_frame() {
+        let mut frame = vec![
+            stored_child(9),
+            stored_child(3),
+            stored_child(7),
+            stored_child(1),
+            stored_child(5),
+        ];
+        let transitive = vec![
+            stored_child(7),
+            stored_child(2),
+            stored_child(9),
+            stored_child(8),
+            stored_child(2),
+            stored_child(4),
+        ];
+        merge_bundled_children_into_frame(&mut frame, &transitive, stored_child(6));
+        let tags: Vec<u8> = frame.iter().map(|child| child.store_key[0]).collect();
+        assert_eq!(tags, vec![9, 3, 7, 1, 5, 2, 8, 4, 6]);
+
+        merge_bundled_children_into_frame(&mut frame, &[stored_child(4)], stored_child(3));
+        let tags_after_dup: Vec<u8> = frame.iter().map(|child| child.store_key[0]).collect();
+        assert_eq!(tags_after_dup, vec![9, 3, 7, 1, 5, 2, 8, 4, 6]);
+    }
 }
