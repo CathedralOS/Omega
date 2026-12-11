@@ -222,23 +222,24 @@ impl RecordWriter {
         self.write_var_u64(u64::from(value))
     }
 
-    pub fn sequence(&mut self, length: usize) -> Result<(), RecordError> {
-        let length = self.charge_sequence(length)?;
-        self.write_var_u64(length)
+    pub fn sequence(&mut self, element_count: usize) -> Result<(), RecordError> {
+        let encoded_element_count = self.charge_sequence(element_count)?;
+        self.write_var_u64(encoded_element_count)
     }
 
     /// Writes the fixed-width length used by external schemas such as OMGINST1.
-    pub fn fixed_u64_sequence(&mut self, length: usize) -> Result<(), RecordError> {
-        let length = self.charge_sequence(length)?;
-        self.extend(&length.to_le_bytes())
+    pub fn fixed_u64_sequence(&mut self, element_count: usize) -> Result<(), RecordError> {
+        let encoded_element_count = self.charge_sequence(element_count)?;
+        self.extend(&encoded_element_count.to_le_bytes())
     }
 
-    fn charge_sequence(&mut self, length: usize) -> Result<u64, RecordError> {
+    fn charge_sequence(&mut self, element_count: usize) -> Result<u64, RecordError> {
         self.remaining_elements = self
             .remaining_elements
-            .checked_sub(length)
+            .checked_sub(element_count)
             .ok_or_else(|| self.error("sequence element limit exceeded"))?;
-        u64::try_from(length).map_err(|_| self.error("sequence length does not fit the record"))
+        u64::try_from(element_count)
+            .map_err(|_| self.error("sequence length does not fit the record"))
     }
 
     pub fn finish(self) -> Vec<u8> {

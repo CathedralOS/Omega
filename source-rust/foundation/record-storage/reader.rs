@@ -135,29 +135,29 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     pub fn sequence<T>(&mut self) -> Result<usize, RecordError> {
-        let length = self.read_var_u64()?;
-        self.charge_sequence::<T>(length)
+        let encoded_element_count = self.read_var_u64()?;
+        self.charge_sequence::<T>(encoded_element_count)
     }
 
     /// Reads the fixed-width length used by external schemas such as OMGINST1.
     pub fn fixed_u64_sequence<T>(&mut self) -> Result<usize, RecordError> {
-        let length = u64::read(self)?;
-        self.charge_sequence::<T>(length)
+        let encoded_element_count = u64::read(self)?;
+        self.charge_sequence::<T>(encoded_element_count)
     }
 
-    fn charge_sequence<T>(&mut self, length: u64) -> Result<usize, RecordError> {
-        let length =
-            usize::try_from(length).map_err(|_| self.error("sequence length exceeds this host"))?;
+    fn charge_sequence<T>(&mut self, encoded_element_count: u64) -> Result<usize, RecordError> {
+        let element_count = usize::try_from(encoded_element_count)
+            .map_err(|_| self.error("sequence length exceeds this host"))?;
         self.remaining_elements = self
             .remaining_elements
-            .checked_sub(length)
+            .checked_sub(element_count)
             .ok_or_else(|| self.error("sequence element limit exceeded"))?;
         self.allocate(
-            length
+            element_count
                 .checked_mul(std::mem::size_of::<T>())
                 .ok_or_else(|| self.error("sequence allocation overflow"))?,
         )?;
-        Ok(length)
+        Ok(element_count)
     }
 
     pub fn record<T>(
