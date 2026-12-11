@@ -245,11 +245,19 @@ machine visit_block(
         false -> best
     };
     match cost > 0 && cost <= best && use_at == end && start < end {
-        true -> enqueue(exits, ir, block_id, count, cost + (end - start), entries),
+        true -> {
+            let successor_cost: u64 = cost + (end - start);
+            match successor_cost <= NO_NEXT_USE {
+                true -> enqueue(exits, ir, block_id, count, successor_cost, entries),
+                _ -> {
+                }
+            };
+        },
         false -> {
         }
     };
-    transition {
-        _ -> visit(ir, exits, val, count, remaining - 1, next_best, entries)
+    transition next_best <= NO_NEXT_USE {
+        true -> visit(ir, exits, val, count, remaining - 1, next_best, entries),
+        _ -> visit(ir, exits, val, count, remaining - 1, best, entries)
     }
 }
