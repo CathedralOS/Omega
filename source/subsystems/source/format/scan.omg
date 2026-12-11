@@ -829,7 +829,7 @@ public machine find_top_level(
     target: u8
 ) -> u64 {
     transition start < end {
-        true -> walk(tokens, delim_match, start, end, end - start, target, 0, 0, 0),
+        true -> walk(tokens, delim_match, start, end, target, 0, 0, 0),
         _ -> 0
     }
     machine walk(
@@ -837,16 +837,15 @@ public machine find_top_level(
         delim_match: @[u32],
         i: u64,
         end: u64,
-        rem: u64,
         target: u8,
         paren: u64,
         bracket: u64,
         brace: u64
     ) -> u64
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length {
+        transition i < end && i < tokens.length {
             true -> {
                 let k: u8 = tokens[i].kind;
                 let flat: bool = paren == 0 && bracket == 0 && brace == 0;
@@ -859,20 +858,13 @@ public machine find_top_level(
                             _ -> 0
                         };
                         transition {
-                            skip1 > i && skip1 <= end -> {
-                                let next_rem: u64 = end - skip1;
-                                transition next_rem < rem {
-                                    true -> walk(tokens, delim_match, skip1, end, next_rem, target, 0, 0, 0),
-                                    _ -> 0
-                                }
-                            },
+                            skip1 > i && skip1 <= end && end - skip1 < end - i -> walk(tokens, delim_match, skip1, end, target, 0, 0, 0),
                             k == |st|::FK_LPAREN ->
                                 walk(
                                     tokens,
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     match paren < 1024 {
                                         true -> paren + 1,
@@ -887,7 +879,6 @@ public machine find_top_level(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     match paren > 0 {
                                         true -> paren - 1,
@@ -902,7 +893,6 @@ public machine find_top_level(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     paren,
                                     match bracket < 1024 {
@@ -917,7 +907,6 @@ public machine find_top_level(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     paren,
                                     match bracket > 0 {
@@ -932,7 +921,6 @@ public machine find_top_level(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     paren,
                                     bracket,
@@ -947,7 +935,6 @@ public machine find_top_level(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     target,
                                     paren,
                                     bracket,
@@ -956,7 +943,7 @@ public machine find_top_level(
                                         _ -> 0
                                     }
                                 ),
-                            _ -> walk(tokens, delim_match, i + 1, end, rem - 1, target, paren, bracket, brace)
+                            _ -> walk(tokens, delim_match, i + 1, end, target, paren, bracket, brace)
                         }
                     }
                 }
@@ -977,7 +964,7 @@ public machine has_top_level_ident(
     name: @[u8]
 ) -> bool {
     transition start < end {
-        true -> walk(src, tokens, delim_match, start, end, end - start, name, 0, 0, 0),
+        true -> walk(src, tokens, delim_match, start, end, name, 0, 0, 0),
         _ -> false
     }
     machine walk(
@@ -986,16 +973,15 @@ public machine has_top_level_ident(
         delim_match: @[u32],
         i: u64,
         end: u64,
-        rem: u64,
         name: @[u8],
         paren: u64,
         bracket: u64,
         brace: u64
     ) -> bool
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length {
+        transition i < end && i < tokens.length {
             true -> {
                 let tok: |st|::CodeToken = tokens[i];
                 let k: u8 = tok.kind;
@@ -1009,13 +995,7 @@ public machine has_top_level_ident(
                             _ -> 0
                         };
                         transition {
-                            skip1 > i && skip1 <= end -> {
-                                let next_rem: u64 = end - skip1;
-                                transition next_rem < rem {
-                                    true -> walk(src, tokens, delim_match, skip1, end, next_rem, name, 0, 0, 0),
-                                    _ -> false
-                                }
-                            },
+                            skip1 > i && skip1 <= end && end - skip1 < end - i -> walk(src, tokens, delim_match, skip1, end, name, 0, 0, 0),
                             k == |st|::FK_LPAREN ->
                                 walk(
                                     src,
@@ -1023,7 +1003,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     match paren < 1024 {
                                         true -> paren + 1,
@@ -1039,7 +1018,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     match paren > 0 {
                                         true -> paren - 1,
@@ -1055,7 +1033,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     paren,
                                     match bracket < 1024 {
@@ -1071,7 +1048,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     paren,
                                     match bracket > 0 {
@@ -1087,7 +1063,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     paren,
                                     bracket,
@@ -1103,7 +1078,6 @@ public machine has_top_level_ident(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     name,
                                     paren,
                                     bracket,
@@ -1112,7 +1086,7 @@ public machine has_top_level_ident(
                                         _ -> 0
                                     }
                                 ),
-                            _ -> walk(src, tokens, delim_match, i + 1, end, rem - 1, name, paren, bracket, brace)
+                            _ -> walk(src, tokens, delim_match, i + 1, end, name, paren, bracket, brace)
                         }
                     }
                 }
@@ -1130,7 +1104,7 @@ public machine find_decl_body_or_semi(
     end: u64
 ) -> u64 {
     transition start < end {
-        true -> walk(tokens, delim_match, start, end, end - start, 0, 0, 0),
+        true -> walk(tokens, delim_match, start, end, 0, 0, 0),
         _ -> 0
     }
     machine walk(
@@ -1138,15 +1112,14 @@ public machine find_decl_body_or_semi(
         delim_match: @[u32],
         i: u64,
         end: u64,
-        rem: u64,
         paren: u64,
         bracket: u64,
         brace: u64
     ) -> u64
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length {
+        transition i < end && i < tokens.length {
             true -> {
                 let k: u8 = tokens[i].kind;
                 let flat: bool = paren == 0 && bracket == 0 && brace == 0;
@@ -1159,20 +1132,13 @@ public machine find_decl_body_or_semi(
                             _ -> 0
                         };
                         transition {
-                            skip1 > i && skip1 <= end -> {
-                                let next_rem: u64 = end - skip1;
-                                transition next_rem < rem {
-                                    true -> walk(tokens, delim_match, skip1, end, next_rem, 0, 0, 0),
-                                    _ -> 0
-                                }
-                            },
+                            skip1 > i && skip1 <= end && end - skip1 < end - i -> walk(tokens, delim_match, skip1, end, 0, 0, 0),
                             k == |st|::FK_LPAREN ->
                                 walk(
                                     tokens,
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     match paren < 1024 {
                                         true -> paren + 1,
                                         _ -> paren
@@ -1186,7 +1152,6 @@ public machine find_decl_body_or_semi(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     match paren > 0 {
                                         true -> paren - 1,
                                         _ -> 0
@@ -1200,7 +1165,6 @@ public machine find_decl_body_or_semi(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     match bracket < 1024 {
                                         true -> bracket + 1,
@@ -1214,7 +1178,6 @@ public machine find_decl_body_or_semi(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     match bracket > 0 {
                                         true -> bracket - 1,
@@ -1228,7 +1191,6 @@ public machine find_decl_body_or_semi(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     bracket,
                                     match brace < 1024 {
@@ -1242,7 +1204,6 @@ public machine find_decl_body_or_semi(
                                     delim_match,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     bracket,
                                     match brace > 0 {
@@ -1250,7 +1211,7 @@ public machine find_decl_body_or_semi(
                                         _ -> 0
                                     }
                                 ),
-                            _ -> walk(tokens, delim_match, i + 1, end, rem - 1, paren, bracket, brace)
+                            _ -> walk(tokens, delim_match, i + 1, end, paren, bracket, brace)
                         }
                     }
                 }
@@ -1340,7 +1301,7 @@ public machine find_statement_end(
     end: u64
 ) -> StmtEnd {
     transition start < end {
-        true -> walk(src, tokens, delim_match, start, start, end, end - start, 0, 0, 0),
+        true -> walk(src, tokens, delim_match, start, start, end, 0, 0, 0),
         _ -> StmtEnd { stmt_end: end, semi: 0 }
     }
     machine walk(
@@ -1350,15 +1311,14 @@ public machine find_statement_end(
         start: u64,
         i: u64,
         end: u64,
-        rem: u64,
         paren: u64,
         bracket: u64,
         brace: u64
     ) -> StmtEnd
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length {
+        transition i < end && i < tokens.length {
             true -> {
                 let k: u8 = tokens[i].kind;
                 let flat: bool = paren == 0 && bracket == 0 && brace == 0;
@@ -1373,13 +1333,7 @@ public machine find_statement_end(
                             _ -> 0
                         };
                         transition {
-                            skip1 > i && skip1 <= end -> {
-                                let next_rem: u64 = end - skip1;
-                                transition next_rem < rem {
-                                    true -> walk(src, tokens, delim_match, start, skip1, end, next_rem, 0, 0, 0),
-                                    _ -> StmtEnd { stmt_end: end, semi: 0 }
-                                }
-                            },
+                            skip1 > i && skip1 <= end && end - skip1 < end - i -> walk(src, tokens, delim_match, start, skip1, end, 0, 0, 0),
                             k == |st|::FK_LPAREN ->
                                 walk(
                                     src,
@@ -1388,7 +1342,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     match paren < 1024 {
                                         true -> paren + 1,
                                         _ -> paren
@@ -1404,7 +1357,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     match paren > 0 {
                                         true -> paren - 1,
                                         _ -> 0
@@ -1420,7 +1372,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     match bracket < 1024 {
                                         true -> bracket + 1,
@@ -1436,7 +1387,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     match bracket > 0 {
                                         true -> bracket - 1,
@@ -1452,7 +1402,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     bracket,
                                     match brace < 1024 {
@@ -1468,7 +1417,6 @@ public machine find_statement_end(
                                     start,
                                     i + 1,
                                     end,
-                                    rem - 1,
                                     paren,
                                     bracket,
                                     match brace > 0 {
@@ -1476,7 +1424,7 @@ public machine find_statement_end(
                                         _ -> 0
                                     }
                                 ),
-                            _ -> walk(src, tokens, delim_match, start, i + 1, end, rem - 1, paren, bracket, brace)
+                            _ -> walk(src, tokens, delim_match, start, i + 1, end, paren, bracket, brace)
                         }
                     }
                 }
@@ -1494,7 +1442,7 @@ public machine scan_machine_name_and_generics(
     end: u64
 ) -> u64 {
     transition start < end {
-        true -> walk(src, tokens, generic_close, start, end, end - start),
+        true -> walk(src, tokens, generic_close, start, end),
         _ -> start
     }
     machine walk(
@@ -1502,13 +1450,12 @@ public machine scan_machine_name_and_generics(
         tokens: @[|st|::CodeToken],
         generic_close: @[u32],
         i: u64,
-        end: u64,
-        rem: u64
+        end: u64
     ) -> u64
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length && i < generic_close.length {
+        transition i < end && i < tokens.length && i < generic_close.length {
             true -> {
                 let tok: |st|::CodeToken = tokens[i];
                 let k: u8 = tok.kind;
@@ -1516,19 +1463,13 @@ public machine scan_machine_name_and_generics(
                 transition {
                     k == |st|::FK_LPAREN || k == |st|::FK_LBRACE || k == |st|::FK_SEMI || k == |st|::FK_ARROW -> i,
                     k == |st|::FK_LT && gc > i -> {
-                        transition gc <= end {
-                            true -> {
-                                let next_rem: u64 = end - gc;
-                                transition next_rem < rem {
-                                    true -> walk(src, tokens, generic_close, gc, end, next_rem),
-                                    _ -> gc
-                                }
-                            },
+                        transition gc <= end && end - gc < end - i {
+                            true -> walk(src, tokens, generic_close, gc, end),
                             _ -> gc
                         }
                     },
                     k == |st|::FK_IDENT && is_machine_clause_keyword(src, tok.start as u64, tok.len as u64) -> i,
-                    _ -> walk(src, tokens, generic_close, i + 1, end, rem - 1)
+                    _ -> walk(src, tokens, generic_close, i + 1, end)
                 }
             },
             _ -> i
@@ -2008,7 +1949,7 @@ public machine split_comma_list(
     let base: u64 = $top;
     transition start >= end {
         true -> SplitSpan { base: base, len: 0, ok: true },
-        _ -> walk(tokens, delim_match, generic_close, start, start, end, end - start, 0, 0, 0, 0, scratch, top, base)
+        _ -> walk(tokens, delim_match, generic_close, start, start, end, 0, 0, 0, 0, scratch, top, base)
     }
 
     machine finish_list(
@@ -2036,7 +1977,6 @@ public machine split_comma_list(
         cur: u64,
         i: u64,
         end: u64,
-        rem: u64,
         paren: u64,
         bracket: u64,
         brace: u64,
@@ -2045,10 +1985,10 @@ public machine split_comma_list(
         top: @mutable u64,
         base: u64
     ) -> SplitSpan
-        requires i <= end, rem == end - i
-        terminates by rem
+        requires i <= end
+        terminates by end - i
     {
-        transition rem > 0 && i < end && i < tokens.length && i < generic_close.length {
+        transition i < end && i < tokens.length && i < generic_close.length {
             true -> {
                 let k: u8 = tokens[i].kind;
                 let flat: bool = paren == 0 && bracket == 0 && brace == 0 && angle == 0;
@@ -2059,7 +1999,7 @@ public machine split_comma_list(
                             _ -> true
                         };
                         transition ok {
-                            true -> walk(tokens, delim_match, generic_close, i + 1, i + 1, end, rem - 1, 0, 0, 0, 0, scratch, top, base),
+                            true -> walk(tokens, delim_match, generic_close, i + 1, i + 1, end, 0, 0, 0, 0, scratch, top, base),
                             _ -> SplitSpan { base: base, len: 0, ok: false }
                         }
                     },
@@ -2069,14 +2009,8 @@ public machine split_comma_list(
                             true -> find_matching_delim(delim_match, i, end),
                             _ -> 0
                         };
-                        transition skip1 > i && skip1 <= end {
-                            true -> {
-                                let next_rem: u64 = end - skip1;
-                                transition next_rem < rem {
-                                    true -> walk(tokens, delim_match, generic_close, cur, skip1, end, next_rem, 0, 0, 0, 0, scratch, top, base),
-                                    _ -> finish_list(cur, end, scratch, top, base)
-                                }
-                            },
+                        transition skip1 > i && skip1 <= end && end - skip1 < end - i {
+                            true -> walk(tokens, delim_match, generic_close, cur, skip1, end, 0, 0, 0, 0, scratch, top, base),
                             _ -> {
                                 let is_gen: bool = generic_close[i] != 0;
                                 let np: u64 = match {
@@ -2099,7 +2033,7 @@ public machine split_comma_list(
                                     k == |st|::FK_GT && is_gen && angle > 0 -> angle - 1,
                                     _ -> angle
                                 };
-                                walk(tokens, delim_match, generic_close, cur, i + 1, end, rem - 1, np, nbk, nbr, na, scratch, top, base)
+                                walk(tokens, delim_match, generic_close, cur, i + 1, end, np, nbk, nbr, na, scratch, top, base)
                             }
                         }
                     }
@@ -2120,7 +2054,7 @@ public machine split_transition_arms(
 ) -> SplitSpan {
     let base: u64 = $top;
     transition start < end {
-        true -> walk(tokens, delim_match, start, end, end - start, scratch, top, base),
+        true -> walk(tokens, delim_match, start, end, scratch, top, base),
         _ -> SplitSpan { base: base, len: 0, ok: true }
     }
 
@@ -2141,13 +2075,12 @@ public machine split_transition_arms(
         delim_match: @[u32],
         pos: u64,
         end: u64,
-        rem: u64,
         scratch: @mutable [ListItem],
         top: @mutable u64,
         base: u64
     ) -> SplitSpan
-        requires pos <= end, rem == end - pos
-        terminates by rem
+        requires pos <= end
+        terminates by end - pos
     {
         transition pos < end {
             true -> {
@@ -2178,9 +2111,8 @@ public machine split_transition_arms(
                                             true -> rbrace + 2,
                                             _ -> rbrace + 1
                                         };
-                                        let next_rem: u64 = end - next_pos;
-                                        transition next_rem < rem {
-                                            true -> walk(tokens, delim_match, next_pos, end, next_rem, scratch, top, base),
+                                        transition next_pos <= end && end - next_pos < end - pos {
+                                            true -> walk(tokens, delim_match, next_pos, end, scratch, top, base),
                                             _ -> done(top, base, true)
                                         }
                                     },
@@ -2196,9 +2128,8 @@ public machine split_transition_arms(
                                         transition ok {
                                             true -> {
                                                 let next_pos: u64 = comma + 1;
-                                                let next_rem: u64 = end - next_pos;
-                                                transition next_rem < rem {
-                                                    true -> walk(tokens, delim_match, next_pos, end, next_rem, scratch, top, base),
+                                                transition next_pos <= end && end - next_pos < end - pos {
+                                                    true -> walk(tokens, delim_match, next_pos, end, scratch, top, base),
                                                     _ -> done(top, base, true)
                                                 }
                                             },
@@ -2246,16 +2177,17 @@ public machine measure_inline_width(
     }
     machine sum_inline(
         comments: @[|st|::Comment],
-        c_start: u64,
-        rem: u64,
+        c_idx: u64,
+        c_end: u64,
         acc: u64
     ) -> u64
-        terminates by rem
+        requires c_idx <= c_end
+        terminates by c_end - c_idx
     {
-        transition rem > 0 && c_start < comments.length {
+        transition c_idx < c_end && c_idx < comments.length {
             true -> {
-                let nacc: u64 = add_sat(acc, add_sat(comments[c_start].len as u64, 2));
-                sum_inline(comments, c_start + 1, rem - 1, nacc)
+                let nacc: u64 = add_sat(acc, add_sat(comments[c_idx].len as u64, 2));
+                sum_inline(comments, c_idx + 1, c_end, nacc)
             },
             _ -> acc
         }
@@ -2282,7 +2214,8 @@ public machine measure_inline_width(
                 };
                 let tok: |st|::CodeToken = tokens[i];
                 let w1: u64 = add_sat(acc, sp);
-                let w2: u64 = sum_inline(comments, tok.inline_start as u64, tok.inline_len as u64, w1);
+                let c_start: u64 = tok.inline_start as u64;
+                let w2: u64 = sum_inline(comments, c_start, c_start + (tok.inline_len as u64), w1);
                 let w3: u64 = add_sat(w2, tok.len as u64);
                 walk(src, tokens, tok_cnt, comments, generic_close, start, i + 1, end, w3)
             },
