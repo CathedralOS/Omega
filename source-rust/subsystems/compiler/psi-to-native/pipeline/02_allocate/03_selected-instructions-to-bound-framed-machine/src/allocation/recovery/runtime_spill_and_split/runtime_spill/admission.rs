@@ -57,21 +57,43 @@ pub(crate) struct Reload {
 
 impl Reload {
     pub(crate) fn into_streams(self) -> (Vec<VirtualRegister>, Vec<SelectedInstruction>) {
-        (
-            [
-                self.address_register,
-                self.carrier_register,
-                Some(self.reload_register),
-                self.address_scratch,
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            [self.address, Some(self.load), self.convert]
-                .into_iter()
-                .flatten()
-                .collect(),
-        )
+        let reg_cap = 1
+            + usize::from(self.address_register.is_some())
+            + usize::from(self.carrier_register.is_some())
+            + usize::from(self.address_scratch.is_some());
+        let mut regs = Vec::with_capacity(reg_cap);
+        if let Some(reg) = self.address_register {
+            regs.push(reg);
+        }
+        if let Some(reg) = self.carrier_register {
+            regs.push(reg);
+        }
+        regs.push(self.reload_register);
+        if let Some(reg) = self.address_scratch {
+            regs.push(reg);
+        }
+        let inst_cap =
+            1 + usize::from(self.address.is_some()) + usize::from(self.convert.is_some());
+        let mut insts = Vec::with_capacity(inst_cap);
+        if let Some(inst) = self.address {
+            insts.push(inst);
+        }
+        insts.push(self.load);
+        if let Some(inst) = self.convert {
+            insts.push(inst);
+        }
+        (regs, insts)
+    }
+}
+
+#[inline]
+fn operand_pair(
+    first: VirtualRegisterId,
+    second: Option<VirtualRegisterId>,
+) -> ([VirtualRegisterId; 2], usize) {
+    match second {
+        Some(second) => ([first, second], 2),
+        None => ([first, first], 1),
     }
 }
 
@@ -140,53 +162,47 @@ pub(crate) fn reload(
     let restated_operand = conversion.map_or(loaded_operand, |conversion| {
         conversion.from_bits.operands[1].operand
     });
-    let (load_kind, load_vregs): (SelectedInstructionKind, Vec<VirtualRegisterId>) =
-        if direct_frame_load {
-            match admitted.width {
-                SpillWidth::Word if admitted.direct_float_frame => (
-                    SelectedInstructionKind::LoadFloat64Frame {
-                        slot: frame(slot),
-                        byte_offset: 0,
-                    },
-                    std::iter::once(loaded)
-                        .chain(address_scratch.as_ref().map(|register| register.id))
-                        .collect(),
-                ),
-                SpillWidth::Word => (
-                    SelectedInstructionKind::Load64Frame {
-                        slot: frame(slot),
-                        byte_offset: 0,
-                    },
-                    vec![loaded],
-                ),
-                SpillWidth::Packed128 => (
-                    SelectedInstructionKind::PackedLoad128Frame {
-                        slot: frame(slot),
-                        byte_offset: 0,
-                    },
-                    std::iter::once(loaded)
-                        .chain(address_scratch.as_ref().map(|register| register.id))
-                        .collect(),
-                ),
-                SpillWidth::Packed256 => {
-                    unreachable!("Packed256 does not use direct_frame_load")
-                }
-            }
-        } else {
-            let addr_reg = address_register.expect("non-direct reload allocates address register");
-            (
-                match admitted.width {
-                    SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
-                    SpillWidth::Packed128 => {
-                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
-                    }
-                    SpillWidth::Packed256 => {
-                        SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
-                    }
+    let (load_kind, (load_vregs, load_vreg_len)): (
+        SelectedInstructionKind,
+        ([VirtualRegisterId; 2], usize),
+    ) = if direct_frame_load {
+        match admitted.width {
+            SpillWidth::Word if admitted.direct_float_frame => (
+                SelectedInstructionKind::LoadFloat64Frame {
+                    slot: frame(slot),
+                    byte_offset: 0,
                 },
-                vec![addr_reg, loaded],
-            )
-        };
+                operand_pair(loaded, address_scratch.as_ref().map(|register| register.id)),
+            ),
+            SpillWidth::Word => (
+                SelectedInstructionKind::Load64Frame {
+                    slot: frame(slot),
+                    byte_offset: 0,
+                },
+                ([loaded, loaded], 1),
+            ),
+            SpillWidth::Packed128 => (
+                SelectedInstructionKind::PackedLoad128Frame {
+                    slot: frame(slot),
+                    byte_offset: 0,
+                },
+                operand_pair(loaded, address_scratch.as_ref().map(|register| register.id)),
+            ),
+            SpillWidth::Packed256 => {
+                unreachable!("Packed256 does not use direct_frame_load")
+            }
+        }
+    } else {
+        let addr_reg = address_register.expect("non-direct reload allocates address register");
+        (
+            match admitted.width {
+                SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
+                SpillWidth::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                SpillWidth::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            },
+            ([addr_reg, loaded], 2),
+        )
+    };
     Ok(Reload {
         address_register: address_register.map(|id| VirtualRegister {
             id,
@@ -232,7 +248,7 @@ pub(crate) fn reload(
             load_instruction,
             load_kind,
             admitted.load,
-            &load_vregs,
+            &load_vregs[..load_vreg_len],
         ),
         convert: conversion.map(|conversion| {
             crate::allocation::rewrites::instruction(
@@ -258,17 +274,30 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) fn into_streams(self) -> (Vec<VirtualRegister>, Vec<SelectedInstruction>) {
-        (
-            self.carrier_register
-                .into_iter()
-                .chain(self.address_scratch)
-                .chain(self.address_register)
-                .collect(),
-            [self.convert, self.address, Some(self.store)]
-                .into_iter()
-                .flatten()
-                .collect(),
-        )
+        let reg_cap = usize::from(self.carrier_register.is_some())
+            + usize::from(self.address_scratch.is_some())
+            + usize::from(self.address_register.is_some());
+        let mut regs = Vec::with_capacity(reg_cap);
+        if let Some(reg) = self.carrier_register {
+            regs.push(reg);
+        }
+        if let Some(reg) = self.address_scratch {
+            regs.push(reg);
+        }
+        if let Some(reg) = self.address_register {
+            regs.push(reg);
+        }
+        let inst_cap =
+            1 + usize::from(self.convert.is_some()) + usize::from(self.address.is_some());
+        let mut insts = Vec::with_capacity(inst_cap);
+        if let Some(inst) = self.convert {
+            insts.push(inst);
+        }
+        if let Some(inst) = self.address {
+            insts.push(inst);
+        }
+        insts.push(self.store);
+        (regs, insts)
     }
 }
 
@@ -300,9 +329,8 @@ pub(crate) fn store(
                     })
                 })
                 .transpose()?;
-            let store_registers = std::iter::once(stored)
-                .chain(address_scratch.as_ref().map(|register| register.id))
-                .collect::<Vec<_>>();
+            let (store_registers, store_reg_len) =
+                operand_pair(stored, address_scratch.as_ref().map(|register| register.id));
             return Ok(Store {
                 carrier_register: None,
                 address_scratch,
@@ -316,7 +344,7 @@ pub(crate) fn store(
                         byte_offset: 0,
                     },
                     admitted.store,
-                    &store_registers,
+                    &store_registers[..store_reg_len],
                 ),
             });
         }
@@ -390,9 +418,8 @@ pub(crate) fn store(
                 })
             })
             .transpose()?;
-        let store_registers = std::iter::once(stored)
-            .chain(address_scratch.as_ref().map(|register| register.id))
-            .collect::<Vec<_>>();
+        let (store_registers, store_reg_len) =
+            operand_pair(stored, address_scratch.as_ref().map(|register| register.id));
         return Ok(Store {
             carrier_register: None,
             address_scratch,
@@ -406,7 +433,7 @@ pub(crate) fn store(
                     byte_offset: 0,
                 },
                 admitted.store,
-                &store_registers,
+                &store_registers[..store_reg_len],
             ),
         });
     }
@@ -441,9 +468,10 @@ pub(crate) fn store(
             })
         })
         .transpose()?;
-    let store_registers = std::iter::once(stored_register)
-        .chain(address_scratch.as_ref().map(|register| register.id))
-        .collect::<Vec<_>>();
+    let (store_registers, store_reg_len) = operand_pair(
+        stored_register,
+        address_scratch.as_ref().map(|register| register.id),
+    );
     Ok(Store {
         carrier_register: carrier_id.map(|id| VirtualRegister {
             id,
@@ -475,11 +503,107 @@ pub(crate) fn store(
                 byte_offset: 0,
             },
             admitted.store,
-            &store_registers,
+            &store_registers[..store_reg_len],
         ),
     })
 }
 
 pub(crate) fn frame(slot: LocalStorageSlotId) -> FrameStorageSlotId {
     FrameStorageSlotId::Local(slot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::SelectedInstructionProvenance;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    fn mk_vreg(id: u32) -> VirtualRegister {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }
+    }
+
+    fn mk_inst(id: u32) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn operand_pair_and_into_streams_preserve_exact_order_and_capacity() {
+        let (pair1, len1) = operand_pair(VirtualRegisterId(3), None);
+        assert_eq!(&pair1[..len1], &[VirtualRegisterId(3)]);
+        let (pair2, len2) = operand_pair(VirtualRegisterId(3), Some(VirtualRegisterId(9)));
+        assert_eq!(
+            &pair2[..len2],
+            &[VirtualRegisterId(3), VirtualRegisterId(9)]
+        );
+
+        let reload = Reload {
+            address_register: Some(mk_vreg(1)),
+            address_scratch: Some(mk_vreg(4)),
+            carrier_register: Some(mk_vreg(2)),
+            reload_register: mk_vreg(3),
+            address: Some(mk_inst(10)),
+            load: mk_inst(11),
+            convert: Some(mk_inst(12)),
+        };
+        let (r_regs, r_insts) = reload.into_streams();
+        assert_eq!(
+            r_regs.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![
+                VirtualRegisterId(1),
+                VirtualRegisterId(2),
+                VirtualRegisterId(3),
+                VirtualRegisterId(4),
+            ]
+        );
+        assert_eq!(r_regs.capacity(), 4);
+        assert_eq!(
+            r_insts.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![
+                SelectedInstructionId(10),
+                SelectedInstructionId(11),
+                SelectedInstructionId(12),
+            ]
+        );
+        assert_eq!(r_insts.capacity(), 3);
+
+        let store = Store {
+            carrier_register: Some(mk_vreg(5)),
+            address_scratch: None,
+            address_register: Some(mk_vreg(6)),
+            convert: Some(mk_inst(20)),
+            address: None,
+            store: mk_inst(21),
+        };
+        let (s_regs, s_insts) = store.into_streams();
+        assert_eq!(
+            s_regs.iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![VirtualRegisterId(5), VirtualRegisterId(6)]
+        );
+        assert_eq!(s_regs.capacity(), 2);
+        assert_eq!(
+            s_insts.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![SelectedInstructionId(20), SelectedInstructionId(21)]
+        );
+        assert_eq!(s_insts.capacity(), 2);
+    }
 }
