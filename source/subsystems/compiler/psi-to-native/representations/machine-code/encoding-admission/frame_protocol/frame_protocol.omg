@@ -1,0 +1,372 @@
+public const STATUS_OK: u64 = 0u64;
+public const ERR_ROOT_MISMATCH: u64 = 1u64;
+public const ERR_UNSUPPORTED_POLICY: u64 = 2u64;
+public const ERR_UNSUPPORTED_TARGET: u64 = 3u64;
+public const ERR_NON_CANONICAL_ENCODING: u64 = 4u64;
+public const ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY: u64 = 5u64;
+public const ERR_BYTE_ARENA_OVERFLOW: u64 = 6u64;
+
+public const POLICY_CANONICAL_FIXED_FRAME_V1: u64 = 1u64;
+
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+public const ARCH_WASM32: u64 = 3u64;
+
+public const OBJ_ELF: u64 = 1u64;
+public const OBJ_MACHO: u64 = 2u64;
+public const OBJ_COFF: u64 = 3u64;
+
+public const CODEC_NONE: u64 = 0u64;
+public const CODEC_X86_64: u64 = 1u64;
+public const CODEC_AARCH64: u64 = 2u64;
+
+public const CUSTODY_NONE: u64 = 0u64;
+public const CUSTODY_CALLER_ACTIVATION_STACK: u64 = 1u64;
+public const CUSTODY_LINK_REGISTER: u64 = 2u64;
+
+public data ByteSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data StepSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data ProtocolRoots [copy] {
+    frame_plan_matches: bool;
+    candidate_env: u64;
+    expected_env: u64;
+    candidate_phys: u64;
+    expected_phys: u64;
+    candidate_target_arch: u64;
+    candidate_target_obj: u64;
+    expected_target_arch: u64;
+    expected_target_obj: u64;
+    frame_target_arch: u64;
+    frame_target_obj: u64;
+    frame_env: u64;
+    frame_phys: u64;
+    policy: u64;
+}
+
+public data FunctionProtocolRow [copy] {
+    machine: u64;
+    frame_machine: u64;
+    has_committed_extent: bool;
+    return_address_custody: u64;
+    prologue: ByteSpan;
+    epilogue: ByteSpan;
+    prologue_steps: StepSpan;
+    epilogue_steps: StepSpan;
+    expected_prologue_start: u64;
+    expected_prologue_len: u64;
+    expected_epilogue_start: u64;
+    expected_epilogue_len: u64;
+    expected_psteps_start: u64;
+    expected_psteps_len: u64;
+    expected_esteps_start: u64;
+    expected_esteps_len: u64;
+}
+
+public data SpanAdvance [copy] {
+    status: u64;
+    next_cursor: u64;
+}
+
+public machine frame_protocol_codec_for_target(
+    architecture: u64,
+    object_format: u64
+) -> u64 {
+    match object_format == OBJ_ELF || object_format == OBJ_MACHO || object_format == OBJ_COFF {
+        false -> CODEC_NONE,
+        true ->
+            match architecture == ARCH_X86_64 {
+                true -> CODEC_X86_64,
+                false ->
+                    match architecture == ARCH_AARCH64 {
+                        true -> CODEC_AARCH64,
+                        false -> CODEC_NONE
+                    }
+            }
+    }
+}
+
+public machine expected_continuation_custody(
+    codec: u64
+) -> u64 {
+    match codec == CODEC_X86_64 {
+        true -> CUSTODY_CALLER_ACTIVATION_STACK,
+        false ->
+            match codec == CODEC_AARCH64 {
+                true -> CUSTODY_LINK_REGISTER,
+                false -> CUSTODY_NONE
+            }
+    }
+}
+
+machine bytes_equal_loop(
+    arena: @[u8],
+    arena_start: u64,
+    expected: @[u8],
+    exp_start: u64,
+    len: u64,
+    pos: u64
+) -> bool
+    requires pos <= len
+    terminates by len - pos
+{
+    match pos >= len {
+        true -> true,
+        false ->
+            match pos <= 0xffffffffffffffffu64 - arena_start {
+                false -> false,
+                true ->
+                    match pos <= 0xffffffffffffffffu64 - exp_start {
+                        false -> false,
+                        true -> {
+                            let a_idx: u64 = arena_start + pos;
+                            let e_idx: u64 = exp_start + pos;
+                            match a_idx < arena.length {
+                                false -> false,
+                                true ->
+                                    match e_idx < expected.length {
+                                        false -> false,
+                                        true ->
+                                            match arena[a_idx] == expected[e_idx] {
+                                                false -> false,
+                                                true -> bytes_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine steps_equal_loop(
+    arena: @[u64],
+    arena_start: u64,
+    expected: @[u64],
+    exp_start: u64,
+    len: u64,
+    pos: u64
+) -> bool
+    requires pos <= len
+    terminates by len - pos
+{
+    match pos >= len {
+        true -> true,
+        false ->
+            match pos <= 0xffffffffffffffffu64 - arena_start {
+                false -> false,
+                true ->
+                    match pos <= 0xffffffffffffffffu64 - exp_start {
+                        false -> false,
+                        true -> {
+                            let a_idx: u64 = arena_start + pos;
+                            let e_idx: u64 = exp_start + pos;
+                            match a_idx < arena.length {
+                                false -> false,
+                                true ->
+                                    match e_idx < expected.length {
+                                        false -> false,
+                                        true ->
+                                            match arena[a_idx] == expected[e_idx] {
+                                                false -> false,
+                                                true -> steps_equal_loop(arena, arena_start, expected, exp_start, len, pos + 1u64)
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine validate_byte_span(
+    arena: @[u8],
+    cursor: u64,
+    span: ByteSpan,
+    expected_pool: @[u8],
+    exp_start: u64,
+    exp_len: u64
+) -> SpanAdvance {
+    match exp_len > 0xffffffffffffffffu64 - cursor {
+        true -> SpanAdvance { status: ERR_BYTE_ARENA_OVERFLOW, next_cursor: cursor },
+        false -> {
+            let end: u64 = cursor + exp_len;
+            match span.offset != cursor || span.length != exp_len || end > arena.length {
+                true -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
+                false ->
+                    match bytes_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                        true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
+                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_step_span(
+    arena: @[u64],
+    cursor: u64,
+    span: StepSpan,
+    expected_pool: @[u64],
+    exp_start: u64,
+    exp_len: u64
+) -> SpanAdvance {
+    match exp_len > 0xffffffffffffffffu64 - cursor {
+        true -> SpanAdvance { status: ERR_BYTE_ARENA_OVERFLOW, next_cursor: cursor },
+        false -> {
+            let end: u64 = cursor + exp_len;
+            match span.offset != cursor || span.length != exp_len || end > arena.length {
+                true -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor },
+                false ->
+                    match steps_equal_loop(arena, cursor, expected_pool, exp_start, exp_len, 0u64) {
+                        true -> SpanAdvance { status: STATUS_OK, next_cursor: end },
+                        false -> SpanAdvance { status: ERR_NON_CANONICAL_ENCODING, next_cursor: cursor }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_functions_loop(
+    rows: @[FunctionProtocolRow],
+    byte_arena: @[u8],
+    expected_bytes: @[u8],
+    step_arena: @[u64],
+    expected_steps: @[u64],
+    expected_custody: u64,
+    idx: u64,
+    byte_cursor: u64,
+    step_cursor: u64
+) -> u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true ->
+            match byte_cursor == byte_arena.length && step_cursor == step_arena.length {
+                true -> STATUS_OK,
+                false -> ERR_NON_CANONICAL_ENCODING
+            },
+        false -> {
+            let row: FunctionProtocolRow = rows[idx];
+            match row.machine != row.frame_machine || !row.has_committed_extent {
+                true -> ERR_NON_CANONICAL_ENCODING,
+                false ->
+                    match row.return_address_custody != expected_custody {
+                        true -> ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY,
+                        false -> {
+                            let p_bytes: SpanAdvance = validate_byte_span(
+                                byte_arena,
+                                byte_cursor,
+                                row.prologue,
+                                expected_bytes,
+                                row.expected_prologue_start,
+                                row.expected_prologue_len
+                            );
+                            match p_bytes.status != STATUS_OK {
+                                true -> p_bytes.status,
+                                false -> {
+                                    let e_bytes: SpanAdvance = validate_byte_span(
+                                        byte_arena,
+                                        p_bytes.next_cursor,
+                                        row.epilogue,
+                                        expected_bytes,
+                                        row.expected_epilogue_start,
+                                        row.expected_epilogue_len
+                                    );
+                                    match e_bytes.status != STATUS_OK {
+                                        true -> e_bytes.status,
+                                        false -> {
+                                            let p_steps: SpanAdvance = validate_step_span(
+                                                step_arena,
+                                                step_cursor,
+                                                row.prologue_steps,
+                                                expected_steps,
+                                                row.expected_psteps_start,
+                                                row.expected_psteps_len
+                                            );
+                                            match p_steps.status != STATUS_OK {
+                                                true -> p_steps.status,
+                                                false -> {
+                                                    let e_steps: SpanAdvance = validate_step_span(
+                                                        step_arena,
+                                                        p_steps.next_cursor,
+                                                        row.epilogue_steps,
+                                                        expected_steps,
+                                                        row.expected_esteps_start,
+                                                        row.expected_esteps_len
+                                                    );
+                                                    match e_steps.status != STATUS_OK {
+                                                        true -> e_steps.status,
+                                                        false ->
+                                                            validate_functions_loop(
+                                                                rows,
+                                                                byte_arena,
+                                                                expected_bytes,
+                                                                step_arena,
+                                                                expected_steps,
+                                                                expected_custody,
+                                                                idx + 1u64,
+                                                                e_bytes.next_cursor,
+                                                                e_steps.next_cursor
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_target_frame_protocol_encoding(
+    roots: ProtocolRoots,
+    frame_function_count: u64,
+    rows: @[FunctionProtocolRow],
+    byte_arena: @[u8],
+    expected_bytes: @[u8],
+    step_arena: @[u64],
+    expected_steps: @[u64]
+) -> u64 {
+    let top_roots_ok: bool = roots.frame_plan_matches && roots.candidate_env == roots.expected_env && roots.candidate_phys == roots.expected_phys
+        && roots.candidate_target_arch == roots.expected_target_arch && roots.candidate_target_obj == roots.expected_target_obj;
+    match top_roots_ok {
+        false -> ERR_ROOT_MISMATCH,
+        true ->
+            match roots.policy != POLICY_CANONICAL_FIXED_FRAME_V1 {
+                true -> ERR_UNSUPPORTED_POLICY,
+                false -> {
+                    let frame_roots_ok: bool = roots.frame_target_arch == roots.expected_target_arch && roots.frame_target_obj == roots.expected_target_obj
+                        && roots.frame_env == roots.expected_env && roots.frame_phys == roots.expected_phys;
+                    match frame_roots_ok {
+                        false -> ERR_ROOT_MISMATCH,
+                        true ->
+                            match rows.length != frame_function_count {
+                                true -> ERR_NON_CANONICAL_ENCODING,
+                                false -> {
+                                    let codec: u64 = frame_protocol_codec_for_target(roots.expected_target_arch, roots.expected_target_obj);
+                                    let custody: u64 = expected_continuation_custody(codec);
+                                    match codec == CODEC_NONE || custody == CUSTODY_NONE {
+                                        true -> ERR_UNSUPPORTED_TARGET,
+                                        false ->
+                                            validate_functions_loop(rows, byte_arena, expected_bytes, step_arena, expected_steps, custody, 0u64, 0u64, 0u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
