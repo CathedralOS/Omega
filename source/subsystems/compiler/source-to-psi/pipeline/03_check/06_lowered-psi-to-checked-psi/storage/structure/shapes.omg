@@ -1,0 +1,583 @@
+// Stage 06 storage shape resolution, root-type dispatch, and referent-prefix
+// extraction for backing access.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/structure/shapes.rs using flat CSR field/case tables and
+// caller-owned prefix buffers (zero heap allocation).
+
+public const REFUSAL_NONE: u64 = 0u64;
+public const REFUSAL_FOREIGN_IDENTITY: u64 = 1u64;
+
+public const ROOT_OP_RESULT: u64 = 0u64;
+public const ROOT_BYTE_LITERAL: u64 = 1u64;
+public const ROOT_PARAMETER: u64 = 2u64;
+public const ROOT_RESULT: u64 = 3u64;
+public const ROOT_BLOCK_PARAMETER: u64 = 4u64;
+public const ROOT_TRIVIAL_AFFINE_LOCAL: u64 = 5u64;
+public const ROOT_PROVIDER_ATTACHMENT: u64 = 6u64;
+
+public const TYPE_RECORD: u64 = 0u64;
+public const TYPE_SUM: u64 = 1u64;
+public const TYPE_FIXED_ARRAY: u64 = 2u64;
+public const TYPE_ELEMENT_VIEW: u64 = 3u64;
+public const TYPE_REFERENCE: u64 = 4u64;
+public const TYPE_PRIMITIVE_SCALAR: u64 = 5u64;
+public const TYPE_ATOMIC_CELL: u64 = 6u64;
+public const TYPE_BYTE_VIEW: u64 = 7u64;
+
+public const FIELD_SCALAR: u64 = 0u64;
+public const FIELD_ATOMIC: u64 = 1u64;
+public const FIELD_STRUCTURAL: u64 = 2u64;
+public const FIELD_VIEW: u64 = 3u64;
+public const FIELD_FORBIDDEN_BYTES: u64 = 4u64;
+public const FIELD_ERASED_NON_SCALAR: u64 = 5u64;
+
+public const SHAPE_TYPED: u64 = 0u64;
+public const SHAPE_SCALAR: u64 = 1u64;
+public const SHAPE_ATOMIC: u64 = 2u64;
+public const SHAPE_VIEW: u64 = 3u64;
+public const SHAPE_PAYLOAD: u64 = 4u64;
+public const SHAPE_ARRAY_WINDOW: u64 = 5u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIXED_INDEX: u64 = 2u64;
+public const SEG_RUNTIME_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+public const SEG_ARRAY_WINDOW: u64 = 5u64;
+public const SEG_REPR_VIEW: u64 = 6u64;
+
+public data StructuralPlaceDecl [copy] {
+    place_id: u64;
+    kind: u64;
+    structural_type: u64;
+    producer_or_block: u64;
+    position: u64;
+}
+
+public data StructuralParamDecl [copy] {
+    place_id: u64;
+    block_id: u64;
+    position: u64;
+    structural_type: u64;
+    access: u64;
+}
+
+public data StructuralTypeDecl [copy] {
+    type_id: u64;
+    shape_kind: u64;
+    // Scalar/atomic/element/referent target type ID
+    target_id: u64;
+    has_literal_length: bool;
+    literal_length: u64;
+    fields_off: u64;
+    fields_len: u64;
+    cases_off: u64;
+    cases_len: u64;
+}
+
+public data StructuralFieldDecl [copy] {
+    field_id: u64;
+    field_kind: u64;
+    target_id: u64;
+}
+
+public data StructuralCaseDecl [copy] {
+    case_id: u64;
+    fields_off: u64;
+    fields_len: u64;
+}
+
+public data PathSegment [copy] {
+    kind: u64;
+    primary: u64;
+    secondary: u64;
+}
+
+public data ShapeValue [copy] {
+    valid: bool;
+    refusal_code: u64;
+    kind: u64;
+    // type_id for TYPED/ARRAY_WINDOW, scalar_id for SCALAR, atomic_id for ATOMIC,
+    // case_index (1-based) for PAYLOAD
+    id: u64;
+}
+
+public data RootTypeResult [copy] {
+    valid: bool;
+    refusal_code: u64;
+    type_id: u64;
+}
+
+public machine shape_err(
+) -> ShapeValue {
+    ShapeValue {
+        valid: false,
+        refusal_code: REFUSAL_FOREIGN_IDENTITY,
+        kind: 0u64,
+        id: 0u64
+    }
+}
+
+public machine root_type_err(
+) -> RootTypeResult {
+    RootTypeResult {
+        valid: false,
+        refusal_code: REFUSAL_FOREIGN_IDENTITY,
+        type_id: 0u64
+    }
+}
+
+public data TypeDeclLookup [copy] {
+    found: bool;
+    decl: StructuralTypeDecl;
+}
+
+public machine empty_type_decl(
+) -> StructuralTypeDecl {
+    StructuralTypeDecl {
+        type_id: 0u64,
+        shape_kind: 0u64,
+        target_id: 0u64,
+        has_literal_length: false,
+        literal_length: 0u64,
+        fields_off: 0u64,
+        fields_len: 0u64,
+        cases_off: 0u64,
+        cases_len: 0u64
+    }
+}
+
+// Dense O(1) lookup verifying structural type `id` sits at 1-based position `id - 1`.
+public machine lookup_declaration(
+    types: @[StructuralTypeDecl],
+    type_id: u64
+) -> TypeDeclLookup {
+    match type_id > 0u64 && type_id - 1u64 < types.length {
+        false -> TypeDeclLookup { found: false, decl: empty_type_decl() },
+        true -> {
+            let td: StructuralTypeDecl = types[type_id - 1u64];
+            match td.type_id == type_id {
+                true -> TypeDeclLookup { found: true, decl: td },
+                false -> TypeDeclLookup { found: false, decl: empty_type_decl() }
+            }
+        }
+    }
+}
+
+machine find_param_step(
+    params: @[StructuralParamDecl],
+    block_id: u64,
+    position: u64,
+    place_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < params.length {
+        false -> params.length,
+        true -> {
+            let p: StructuralParamDecl = params[idx];
+            match p.block_id == block_id && p.position == position && p.place_id == place_id {
+                true -> idx,
+                false -> find_param_step(params, block_id, position, place_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Resolves a root place's declared `StructuralTypeId` across all 7 place kinds.
+public machine resolve_root_type(
+    places: @[StructuralPlaceDecl],
+    params: @[StructuralParamDecl],
+    has_result: bool,
+    result_place: u64,
+    result_type: u64,
+    root_place: u64
+) -> RootTypeResult
+    terminates?
+{
+    match root_place > 0u64 && root_place - 1u64 < places.length {
+        false -> root_type_err(),
+        true -> {
+            let decl: StructuralPlaceDecl = places[root_place - 1u64];
+            match decl.place_id == root_place {
+                false -> root_type_err(),
+                true ->
+                    match decl.kind == ROOT_OP_RESULT || decl.kind == ROOT_BYTE_LITERAL || decl.kind == ROOT_TRIVIAL_AFFINE_LOCAL {
+                        true -> RootTypeResult {
+                                valid: true,
+                                refusal_code: REFUSAL_NONE,
+                                type_id: decl.structural_type
+                            },
+                        false ->
+                            match decl.kind == ROOT_PARAMETER {
+                                true -> {
+                                    let idx: u64 = find_param_step(params, 0u64, decl.position, root_place, 0u64);
+                                    match idx < params.length {
+                                        true -> RootTypeResult {
+                                                valid: true,
+                                                refusal_code: REFUSAL_NONE,
+                                                type_id: params[idx].structural_type
+                                            },
+                                        false -> root_type_err()
+                                    }
+                                },
+                                false ->
+                                    match decl.kind == ROOT_RESULT {
+                                        true ->
+                                            match has_result && result_place == root_place {
+                                                true -> RootTypeResult {
+                                                        valid: true,
+                                                        refusal_code: REFUSAL_NONE,
+                                                        type_id: result_type
+                                                    },
+                                                false -> root_type_err()
+                                            },
+                                        false ->
+                                            match decl.kind == ROOT_BLOCK_PARAMETER {
+                                                true -> {
+                                                    let idx: u64 = find_param_step(params, decl.producer_or_block, decl.position, root_place, 0u64);
+                                                    match idx < params.length {
+                                                        true -> RootTypeResult {
+                                                                valid: true,
+                                                                refusal_code: REFUSAL_NONE,
+                                                                type_id: params[idx].structural_type
+                                                            },
+                                                        false -> root_type_err()
+                                                    }
+                                                },
+                                                false -> root_type_err()
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine shape_for_type(
+    types: @[StructuralTypeDecl],
+    type_id: u64
+) -> ShapeValue {
+    let lk: TypeDeclLookup = lookup_declaration(types, type_id);
+    match lk.found {
+        false -> shape_err(),
+        true -> {
+            let td: StructuralTypeDecl = lk.decl;
+            match td.shape_kind == TYPE_ATOMIC_CELL {
+                true -> ShapeValue {
+                        valid: true,
+                        refusal_code: REFUSAL_NONE,
+                        kind: SHAPE_ATOMIC,
+                        id: td.target_id
+                    },
+                false ->
+                    match td.shape_kind == TYPE_PRIMITIVE_SCALAR {
+                        true -> ShapeValue {
+                                valid: true,
+                                refusal_code: REFUSAL_NONE,
+                                kind: SHAPE_SCALAR,
+                                id: td.target_id
+                            },
+                        false -> ShapeValue {
+                                valid: true,
+                                refusal_code: REFUSAL_NONE,
+                                kind: SHAPE_TYPED,
+                                id: type_id
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_field_in_range_step(
+    fields: @[StructuralFieldDecl],
+    off: u64,
+    len: u64,
+    step: u64,
+    field_id: u64
+) -> u64
+    terminates?
+{
+    match step < len && off <= fields.length && step < fields.length - off {
+        false -> fields.length,
+        true ->
+            match fields[off + step].field_id == field_id {
+                true -> off + step,
+                false -> find_field_in_range_step(fields, off, len, step + 1u64, field_id)
+            }
+    }
+}
+
+machine find_case_in_range_step(
+    cases: @[StructuralCaseDecl],
+    off: u64,
+    len: u64,
+    step: u64,
+    case_id: u64
+) -> u64
+    terminates?
+{
+    match step < len && off <= cases.length && step < cases.length - off {
+        false -> cases.length,
+        true ->
+            match cases[off + step].case_id == case_id {
+                true -> off + step,
+                false -> find_case_in_range_step(cases, off, len, step + 1u64, case_id)
+            }
+    }
+}
+
+machine resolve_field_decl_shape(
+    fields: @[StructuralFieldDecl],
+    off: u64,
+    len: u64,
+    field_id: u64
+) -> ShapeValue
+    terminates?
+{
+    let idx: u64 = find_field_in_range_step(fields, off, len, 0u64, field_id);
+    match idx < fields.length {
+        false -> shape_err(),
+        true -> {
+            let f: StructuralFieldDecl = fields[idx];
+            match f.field_kind == FIELD_SCALAR {
+                true -> ShapeValue {
+                        valid: true,
+                        refusal_code: REFUSAL_NONE,
+                        kind: SHAPE_SCALAR,
+                        id: f.target_id
+                    },
+                false ->
+                    match f.field_kind == FIELD_ATOMIC {
+                        true -> ShapeValue {
+                                valid: true,
+                                refusal_code: REFUSAL_NONE,
+                                kind: SHAPE_ATOMIC,
+                                id: f.target_id
+                            },
+                        false ->
+                            match f.field_kind == FIELD_STRUCTURAL {
+                                true -> ShapeValue {
+                                        valid: true,
+                                        refusal_code: REFUSAL_NONE,
+                                        kind: SHAPE_TYPED,
+                                        id: f.target_id
+                                    },
+                                false ->
+                                    match f.field_kind == FIELD_VIEW {
+                                        true -> ShapeValue {
+                                                valid: true,
+                                                refusal_code: REFUSAL_NONE,
+                                                kind: SHAPE_VIEW,
+                                                id: f.target_id
+                                            },
+                                        false -> shape_err()
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine step_segment(
+    types: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    cur: ShapeValue,
+    seg: PathSegment
+) -> ShapeValue
+    terminates?
+{
+    match !cur.valid {
+        true -> shape_err(),
+        false ->
+            match seg.kind == SEG_REPR_VIEW {
+                true ->
+                    match cur.kind == SHAPE_TYPED || cur.kind == SHAPE_SCALAR || cur.kind == SHAPE_ARRAY_WINDOW {
+                        true -> shape_for_type(types, seg.primary),
+                        false -> shape_err()
+                    },
+                false ->
+                    match cur.kind == SHAPE_PAYLOAD {
+                        true ->
+                            match seg.kind == SEG_FIELD && cur.id < cases.length {
+                                true -> {
+                                    let c: StructuralCaseDecl = cases[cur.id];
+                                    resolve_field_decl_shape(fields, c.fields_off, c.fields_len, seg.primary)
+                                },
+                                false -> shape_err()
+                            },
+                        false -> {
+                            let lk: TypeDeclLookup = lookup_declaration(types, cur.id);
+                            match cur.kind == SHAPE_TYPED && lk.found {
+                                false -> shape_err(),
+                                true -> {
+                                    let td: StructuralTypeDecl = lk.decl;
+                                    match seg.kind == SEG_FIELD {
+                                        true ->
+                                            match td.shape_kind == TYPE_RECORD {
+                                                true -> resolve_field_decl_shape(fields, td.fields_off, td.fields_len, seg.primary),
+                                                false -> shape_err()
+                                            },
+                                        false ->
+                                            match seg.kind == SEG_CASE {
+                                                true ->
+                                                    match td.shape_kind == TYPE_SUM {
+                                                        false -> shape_err(),
+                                                        true -> {
+                                                            let c_idx: u64 = find_case_in_range_step(cases, td.cases_off, td.cases_len, 0u64, seg.primary);
+                                                            match c_idx < cases.length {
+                                                                true -> ShapeValue {
+                                                                        valid: true,
+                                                                        refusal_code: REFUSAL_NONE,
+                                                                        kind: SHAPE_PAYLOAD,
+                                                                        id: c_idx
+                                                                    },
+                                                                false -> shape_err()
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match seg.kind == SEG_FIXED_INDEX {
+                                                        true ->
+                                                            match td.shape_kind == TYPE_FIXED_ARRAY {
+                                                                false -> shape_err(),
+                                                                true ->
+                                                                    match !td.has_literal_length || seg.primary < td.literal_length {
+                                                                        true -> shape_for_type(types, td.target_id),
+                                                                        false -> shape_err()
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match seg.kind == SEG_RUNTIME_INDEX {
+                                                                true ->
+                                                                    match td.shape_kind == TYPE_FIXED_ARRAY || td.shape_kind == TYPE_ELEMENT_VIEW {
+                                                                        true -> shape_for_type(types, td.target_id),
+                                                                        false -> shape_err()
+                                                                    },
+                                                                false ->
+                                                                    match seg.kind == SEG_REFERENT {
+                                                                        true ->
+                                                                            match td.shape_kind == TYPE_REFERENCE {
+                                                                                true -> shape_for_type(types, td.target_id),
+                                                                                false -> shape_err()
+                                                                            },
+                                                                        false ->
+                                                                            match seg.kind == SEG_ARRAY_WINDOW {
+                                                                                true ->
+                                                                                    match td.shape_kind == TYPE_FIXED_ARRAY && td.has_literal_length
+                                                                                            && seg.primary <= td.literal_length && seg.secondary <= td.literal_length - seg.primary {
+                                                                                        true ->
+                                                                                            ShapeValue {
+                                                                                                valid: true,
+                                                                                                refusal_code: REFUSAL_NONE,
+                                                                                                kind: SHAPE_ARRAY_WINDOW,
+                                                                                                id: td.target_id
+                                                                                            },
+                                                                                        false -> shape_err()
+                                                                                    },
+                                                                                false -> shape_err()
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine resolve_shape_step(
+    types: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    cur: ShapeValue,
+    segments: @[PathSegment],
+    seg_off: u64,
+    seg_len: u64,
+    step: u64
+) -> ShapeValue
+    terminates?
+{
+    match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
+        false -> cur,
+        true -> {
+            let next: ShapeValue = step_segment(types, fields, cases, cur, segments[seg_off + step]);
+            match next.valid {
+                false -> shape_err(),
+                true -> resolve_shape_step(types, fields, cases, next, segments, seg_off, seg_len, step + 1u64)
+            }
+        }
+    }
+}
+
+// Resolves the exact shape at `(root_place, segments[seg_off..seg_off+seg_len])`.
+public machine resolve_shape(
+    places: @[StructuralPlaceDecl],
+    params: @[StructuralParamDecl],
+    has_result: bool,
+    result_place: u64,
+    result_type: u64,
+    types: @[StructuralTypeDecl],
+    fields: @[StructuralFieldDecl],
+    cases: @[StructuralCaseDecl],
+    root_place: u64,
+    segments: @[PathSegment],
+    seg_off: u64,
+    seg_len: u64
+) -> ShapeValue
+    terminates?
+{
+    let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
+    match rt.valid {
+        false -> shape_err(),
+        true -> {
+            let init: ShapeValue = shape_for_type(types, rt.type_id);
+            resolve_shape_step(types, fields, cases, init, segments, seg_off, seg_len, 0u64)
+        }
+    }
+}
+
+// Records every `SEG_REFERENT` prefix length for `backing_access` without allocating per-prefix slices.
+machine collect_referent_prefixes_step(
+    segments: @[PathSegment],
+    seg_off: u64,
+    seg_len: u64,
+    step: u64,
+    out_prefix_lens: @mutable [u64],
+    written: u64
+) -> u64
+    terminates?
+{
+    match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
+        false -> written,
+        true ->
+            match segments[seg_off + step].kind == SEG_REFERENT && written < out_prefix_lens.length {
+                true -> {
+                    out_prefix_lens[written] = step;
+                    collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written + 1u64)
+                },
+                false -> collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written)
+            }
+    }
+}
+
+public machine collect_backing_pointer_prefixes(
+    segments: @[PathSegment],
+    seg_off: u64,
+    seg_len: u64,
+    out_prefix_lens: @mutable [u64]
+) -> u64
+    terminates?
+{
+    collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
+}

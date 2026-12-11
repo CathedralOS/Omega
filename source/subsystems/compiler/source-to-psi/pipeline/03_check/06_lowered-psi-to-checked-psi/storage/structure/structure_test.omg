@@ -1,0 +1,482 @@
+// Verification suite for Stage 06 storage structure (`shapes` and `contents`).
+
+use shapes.omg as sh;
+use contents.omg as ct;
+
+public trait Stage06StorageStructureTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Root-type resolution across place kinds and multi-segment shape walking.
+public machine test_root_type_and_segment_shape_resolution()
+    satisfies Stage06StorageStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    // Types:
+    // 1 = Record { field 1 -> Structural(2), field 2 -> Scalar(10) }
+    // 2 = Reference -> FixedArray(3)
+    // 3 = FixedArray(len=4) of Sum(4)
+    // 4 = Sum { case 100 -> field 1 -> Scalar(20) }
+    // 5 = PrimitiveScalar(30)
+    let types: [|sh|::StructuralTypeDecl; 5] = [
+        |sh|::StructuralTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sh|::TYPE_RECORD,
+            target_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 2u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sh|::TYPE_REFERENCE,
+            target_id: 3u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 3u64,
+            shape_kind: |sh|::TYPE_FIXED_ARRAY,
+            target_id: 4u64,
+            has_literal_length: true,
+            literal_length: 4u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 4u64,
+            shape_kind: |sh|::TYPE_SUM,
+            target_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 1u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 5u64,
+            shape_kind: |sh|::TYPE_PRIMITIVE_SCALAR,
+            target_id: 30u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        }
+    ];
+    let fields: [|sh|::StructuralFieldDecl; 3] = [
+        |sh|::StructuralFieldDecl {
+            field_id: 1u64,
+            field_kind: |sh|::FIELD_STRUCTURAL,
+            target_id: 2u64
+        },
+        |sh|::StructuralFieldDecl {
+            field_id: 2u64,
+            field_kind: |sh|::FIELD_SCALAR,
+            target_id: 10u64
+        },
+        |sh|::StructuralFieldDecl {
+            field_id: 1u64,
+            field_kind: |sh|::FIELD_SCALAR,
+            target_id: 20u64
+        }
+    ];
+    let cases: [|sh|::StructuralCaseDecl; 1] = [|sh|::StructuralCaseDecl { case_id: 100u64, fields_off: 2u64, fields_len: 1u64 }];
+    let places: [|sh|::StructuralPlaceDecl; 3] = [
+        |sh|::StructuralPlaceDecl {
+            place_id: 1u64,
+            kind: |sh|::ROOT_PARAMETER,
+            structural_type: 0u64,
+            producer_or_block: 0u64,
+            position: 0u64
+        },
+        |sh|::StructuralPlaceDecl {
+            place_id: 2u64,
+            kind: |sh|::ROOT_RESULT,
+            structural_type: 0u64,
+            producer_or_block: 0u64,
+            position: 0u64
+        },
+        |sh|::StructuralPlaceDecl {
+            place_id: 3u64,
+            kind: |sh|::ROOT_PROVIDER_ATTACHMENT,
+            structural_type: 1u64,
+            producer_or_block: 0u64,
+            position: 0u64
+        }
+    ];
+    let params: [|sh|::StructuralParamDecl; 1] = [|sh|::StructuralParamDecl { place_id: 1u64, block_id: 0u64, position: 0u64, structural_type: 1u64, access: |ct|::ACCESS_SHARED_BORROW }];
+
+    // Path: root(1).field(1).referent.fixed_index(2).case(100).field(1) -> Scalar(20)
+    let segs: [|sh|::PathSegment; 5] = [
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_REFERENT, primary: 0u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIXED_INDEX, primary: 2u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_CASE, primary: 100u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 }
+    ];
+    let resolved: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        true,
+        2u64,
+        5u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @segs[..],
+        0u64,
+        5u64
+    );
+    assert_true(resolved.valid && resolved.kind == |sh|::SHAPE_SCALAR && resolved.id == 20u64);
+
+    // Primitive result root resolves directly to Scalar(30).
+    let res_shape: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        true,
+        2u64,
+        5u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        2u64,
+        @segs[..],
+        0u64,
+        0u64
+    );
+    assert_true(res_shape.valid && res_shape.kind == |sh|::SHAPE_SCALAR && res_shape.id == 30u64);
+
+    // ProviderAttachment root fails closed with ForeignIdentity.
+    let prov_rt: |sh|::RootTypeResult = |sh|::resolve_root_type(@places[..], @params[..], true, 2u64, 5u64, 3u64);
+    assert_true(!prov_rt.valid && prov_rt.refusal_code == |sh|::REFUSAL_FOREIGN_IDENTITY);
+}
+
+// Test 2: Out-of-bounds array index / undeclared sum case refusal and referent prefix collection.
+public machine test_backing_pointer_prefixes_and_invalid_segments()
+    satisfies Stage06StorageStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|sh|::StructuralTypeDecl; 2] = [
+        |sh|::StructuralTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sh|::TYPE_FIXED_ARRAY,
+            target_id: 2u64,
+            has_literal_length: true,
+            literal_length: 4u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sh|::TYPE_SUM,
+            target_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 1u64
+        }
+    ];
+    let fields: [|sh|::StructuralFieldDecl; 1] = [|sh|::StructuralFieldDecl { field_id: 1u64, field_kind: |sh|::FIELD_SCALAR, target_id: 10u64 }];
+    let cases: [|sh|::StructuralCaseDecl; 1] = [|sh|::StructuralCaseDecl { case_id: 7u64, fields_off: 0u64, fields_len: 1u64 }];
+    let places: [|sh|::StructuralPlaceDecl; 1] = [|sh|::StructuralPlaceDecl { place_id: 1u64, kind: |sh|::ROOT_OP_RESULT, structural_type: 1u64, producer_or_block: 10u64, position: 0u64 }];
+    let params: [|sh|::StructuralParamDecl; 1] = [|sh|::StructuralParamDecl { place_id: 0u64, block_id: 0u64, position: 0u64, structural_type: 0u64, access: 0u64 }];
+
+    // Out-of-bounds fixed index (4 >= literal_length 4) -> ForeignIdentity.
+    let oob_segs: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_FIXED_INDEX, primary: 4u64, secondary: 0u64 }];
+    let oob: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        false,
+        0u64,
+        0u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @oob_segs[..],
+        0u64,
+        1u64
+    );
+    assert_true(!oob.valid && oob.refusal_code == |sh|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Undeclared sum case (99 != 7) -> ForeignIdentity.
+    let bad_case_segs: [|sh|::PathSegment; 2] = [
+        |sh|::PathSegment { kind: |sh|::SEG_FIXED_INDEX, primary: 1u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_CASE, primary: 99u64, secondary: 0u64 }
+    ];
+    let bad_case: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        false,
+        0u64,
+        0u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @bad_case_segs[..],
+        0u64,
+        2u64
+    );
+    assert_true(!bad_case.valid);
+
+    // Referent prefix collection: positions 1 and 3 in [Field, Referent, Field, Referent, Field].
+    let ref_segs: [|sh|::PathSegment; 5] = [
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_REFERENT, primary: 0u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 2u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_REFERENT, primary: 0u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 3u64, secondary: 0u64 }
+    ];
+    mutable prefixes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p_count: u64 = |sh|::collect_backing_pointer_prefixes(@ref_segs[..], 0u64, 5u64, @mutable prefixes[..]);
+    assert_true(p_count == 2u64 && prefixes[0u64] == 1u64 && prefixes[1u64] == 3u64);
+}
+
+// Test 3: Post-call content boundary authentication (result, unique mutable borrow, overlap/shared refusal).
+public machine test_call_content_boundary_authentication()
+    satisfies Stage06StorageStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    let types: [|sh|::StructuralTypeDecl; 2] = [
+        |sh|::StructuralTypeDecl {
+            type_id: 1u64,
+            shape_kind: |sh|::TYPE_RECORD,
+            target_id: 0u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        },
+        |sh|::StructuralTypeDecl {
+            type_id: 2u64,
+            shape_kind: |sh|::TYPE_PRIMITIVE_SCALAR,
+            target_id: 10u64,
+            has_literal_length: false,
+            literal_length: 0u64,
+            fields_off: 0u64,
+            fields_len: 0u64,
+            cases_off: 0u64,
+            cases_len: 0u64
+        }
+    ];
+    let places: [|sh|::StructuralPlaceDecl; 2] = [
+        |sh|::StructuralPlaceDecl {
+            place_id: 1u64,
+            kind: |sh|::ROOT_OP_RESULT,
+            structural_type: 1u64,
+            producer_or_block: 42u64,
+            position: 0u64
+        },
+        |sh|::StructuralPlaceDecl {
+            place_id: 2u64,
+            kind: |sh|::ROOT_PARAMETER,
+            structural_type: 1u64,
+            producer_or_block: 0u64,
+            position: 0u64
+        }
+    ];
+    // Pool: [0..2] = leaf [Field(1), Field(2)], [2..3] = arg prefix [Field(1)]
+    let segs: [|sh|::PathSegment; 3] = [
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 2u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 }
+    ];
+    let good_args: [|ct|::CallBoundaryArg; 2] = [
+        |ct|::CallBoundaryArg {
+            formal_access: |ct|::ACCESS_SHARED_BORROW,
+            actual_access: |ct|::ACCESS_SHARED_BORROW,
+            formal_type: 1u64,
+            actual_root: 2u64,
+            actual_seg_off: 2u64,
+            actual_seg_len: 1u64,
+            captured_shape_kind: |sh|::SHAPE_TYPED,
+            captured_type_id: 1u64,
+            has_nominal_match: false,
+            has_byte_array_presentation: false
+        },
+        |ct|::CallBoundaryArg {
+            formal_access: |ct|::ACCESS_MUTABLE_BORROW,
+            actual_access: |ct|::ACCESS_MUTABLE_BORROW,
+            formal_type: 1u64,
+            actual_root: 2u64,
+            actual_seg_off: 2u64,
+            actual_seg_len: 1u64,
+            captured_shape_kind: |sh|::SHAPE_TYPED,
+            captured_type_id: 1u64,
+            has_nominal_match: false,
+            has_byte_array_presentation: false
+        }
+    ];
+
+    // 1. Structural OperationResult leaf matches call result directly.
+    let r_res: |ct|::CallBoundaryResult = |ct|::call_content_boundary(
+        @places[..],
+        @types[..],
+        @segs[..],
+        42u64,
+        2u64,
+        @good_args[..],
+        true,
+        1u64,
+        1u64,
+        1u64,
+        0u64,
+        2u64
+    );
+    assert_true(r_res.valid && r_res.boundary_kind == |ct|::BOUNDARY_RESULT && r_res.owner_root == 1u64);
+
+    // 2. Leaf under unique mutable-borrowed arg matches BOUNDARY_BORROW_ARG (shared arg ignored).
+    let r_mut: |ct|::CallBoundaryResult = |ct|::call_content_boundary(
+        @places[..],
+        @types[..],
+        @segs[..],
+        42u64,
+        2u64,
+        @good_args[..],
+        false,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64
+    );
+    assert_true(r_mut.valid && r_mut.boundary_kind == |ct|::BOUNDARY_BORROW_ARG && r_mut.owner_seg_len == 1u64);
+
+    // 3. Two overlapping exclusive borrows refuse with ForeignIdentity.
+    let overlap_args: [|ct|::CallBoundaryArg; 2] = [good_args[1u64], good_args[1u64]];
+    let r_dup: |ct|::CallBoundaryResult = |ct|::call_content_boundary(
+        @places[..],
+        @types[..],
+        @segs[..],
+        42u64,
+        2u64,
+        @overlap_args[..],
+        false,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        2u64
+    );
+    assert_true(!r_dup.valid && r_dup.refusal_code == |sh|::REFUSAL_FOREIGN_IDENTITY);
+}
+
+// Test 4: Entry scalar content & sum-case snapshot authentication rules.
+public machine test_entry_content_and_case_snapshot_authentication()
+    satisfies Stage06StorageStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    let segs_ok: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 }];
+    let segs_dyn: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_RUNTIME_INDEX, primary: 0u64, secondary: 0u64 }];
+    let scalar_shape: |sh|::ShapeValue = |sh|::ShapeValue {
+        valid: true,
+        refusal_code: |sh|::REFUSAL_NONE,
+        kind: |sh|::SHAPE_SCALAR,
+        id: 10u64
+    };
+
+    // Readable block parameter without provider referent records block entry observation.
+    let bp_ok: |ct|::SnapshotAuthResult = |ct|::authenticate_entry_content_snapshot(
+        |sh|::ROOT_BLOCK_PARAMETER,
+        |ct|::ACCESS_SHARED_BORROW,
+        false,
+        @segs_ok[..],
+        0u64,
+        1u64,
+        scalar_shape,
+        10u64
+    );
+    assert_true(bp_ok.valid && bp_ok.record_block_entry);
+
+    // Behind provider referent -> valid, but does NOT record block-entry observation.
+    let bp_prov: |ct|::SnapshotAuthResult = |ct|::authenticate_entry_content_snapshot(
+        |sh|::ROOT_BLOCK_PARAMETER,
+        |ct|::ACCESS_SHARED_BORROW,
+        true,
+        @segs_ok[..],
+        0u64,
+        1u64,
+        scalar_shape,
+        10u64
+    );
+    assert_true(bp_prov.valid && !bp_prov.record_block_entry);
+
+    // WriteOnlyBorrow block parameter or runtime-index entry segment -> refused!
+    let bp_wo: |ct|::SnapshotAuthResult = |ct|::authenticate_entry_content_snapshot(
+        |sh|::ROOT_BLOCK_PARAMETER,
+        |ct|::ACCESS_WRITE_ONLY_BORROW,
+        false,
+        @segs_ok[..],
+        0u64,
+        1u64,
+        scalar_shape,
+        10u64
+    );
+    assert_true(!bp_wo.valid);
+    let dyn_bad: |ct|::SnapshotAuthResult = |ct|::authenticate_entry_content_snapshot(
+        |sh|::ROOT_PARAMETER,
+        |ct|::ACCESS_OWNED,
+        false,
+        @segs_dyn[..],
+        0u64,
+        1u64,
+        scalar_shape,
+        10u64
+    );
+    assert_true(!dyn_bad.valid);
+
+    // Sum case snapshot: allowed for entry Parameter, rejected for entry BlockParameter!
+    let types: [|sh|::StructuralTypeDecl; 1] = [|sh|::StructuralTypeDecl { type_id: 1u64, shape_kind: |sh|::TYPE_SUM, target_id: 0u64, has_literal_length: false, literal_length: 0u64, fields_off: 0u64, fields_len: 0u64, cases_off: 0u64, cases_len: 1u64 }];
+    let cases: [|sh|::StructuralCaseDecl; 1] = [|sh|::StructuralCaseDecl { case_id: 5u64, fields_off: 0u64, fields_len: 0u64 }];
+    let sum_shape: |sh|::ShapeValue = |sh|::ShapeValue {
+        valid: true,
+        refusal_code: |sh|::REFUSAL_NONE,
+        kind: |sh|::SHAPE_TYPED,
+        id: 1u64
+    };
+    assert_true(|ct|::authenticate_case_snapshot(true, false, |sh|::ROOT_PARAMETER, false, sum_shape, @types[..], @cases[..], 5u64));
+    assert_true(!|ct|::authenticate_case_snapshot(true, false, |sh|::ROOT_BLOCK_PARAMETER, false, sum_shape, @types[..], @cases[..], 5u64));
+    assert_true(|ct|::authenticate_case_snapshot(true, true, |sh|::ROOT_OP_RESULT, true, sum_shape, @types[..], @cases[..], 5u64));
+    assert_true(!|ct|::authenticate_case_snapshot(true, false, |sh|::ROOT_PARAMETER, false, sum_shape, @types[..], @cases[..], 9u64));
+}
