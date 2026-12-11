@@ -2,8 +2,7 @@ use post_allocation_manifest.omg as pm;
 
 public trait PostAllocationManifestTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_manifest_distinct_views_and_spill_status()
     satisfies PostAllocationManifestTests::run
     crashes? Trap
-    terminates?
 {
     let roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
         legality_selected_id: 10u64,
@@ -62,7 +60,6 @@ public machine test_manifest_distinct_views_and_spill_status()
 public machine test_manifest_root_mismatch_and_transition_rejection()
     satisfies PostAllocationManifestTests::run
     crashes? Trap
-    terminates?
 {
     let bad_roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
         legality_selected_id: 10u64,
@@ -105,7 +102,6 @@ public machine test_manifest_root_mismatch_and_transition_rejection()
 public machine test_flat_use_reloads_resolution()
     satisfies PostAllocationManifestTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|pm|::UseReloadEntry; 4] = [
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },

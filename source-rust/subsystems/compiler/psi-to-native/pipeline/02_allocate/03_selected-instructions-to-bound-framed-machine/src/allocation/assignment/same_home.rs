@@ -36,25 +36,26 @@ impl SameHomeComponents {
         }
         let max_id = registers.last().map_or(0, |reg| reg.0 as usize + 1);
         let mut root_by_id = vec![u32::MAX; max_id];
-        let mut counts = vec![0u32; registers.len()];
+        let register_count = registers.len();
+        let mut member_offsets = vec![0u32; register_count + 1];
         for position in 0..roots.len() {
-            let r = root(&roots, position);
-            roots[position] = r;
-            root_by_id[registers[position].0 as usize] = r as u32;
-            counts[r] += 1;
+            let root_index = root(&roots, position);
+            roots[position] = root_index;
+            root_by_id[registers[position].0 as usize] = root_index as u32;
+            member_offsets[root_index + 1] += 1;
         }
-        let mut member_offsets = vec![0u32; registers.len() + 1];
-        for i in 0..registers.len() {
-            member_offsets[i + 1] = member_offsets[i] + counts[i];
+        for member_index in 0..register_count {
+            member_offsets[member_index + 1] += member_offsets[member_index];
         }
-        let mut cursors = member_offsets.clone();
-        let mut member_targets = vec![VirtualRegisterId(0); registers.len()];
+        let mut member_targets = vec![VirtualRegisterId(0); register_count];
         for (position, &reg) in registers.iter().enumerate() {
-            let r = roots[position];
-            let cursor = &mut cursors[r];
-            member_targets[*cursor as usize] = reg;
-            *cursor += 1;
+            let root_index = roots[position];
+            let write_pos = member_offsets[root_index] as usize;
+            member_targets[write_pos] = reg;
+            member_offsets[root_index] += 1;
         }
+        member_offsets.copy_within(0..register_count, 1);
+        member_offsets[0] = 0;
         Self {
             registers,
             root_by_id,

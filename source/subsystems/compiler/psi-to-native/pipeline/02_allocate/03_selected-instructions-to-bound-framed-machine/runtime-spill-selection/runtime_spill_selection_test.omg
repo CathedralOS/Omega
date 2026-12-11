@@ -2,8 +2,7 @@ use runtime_spill_selection.omg as sel;
 
 public trait RuntimeSpillSelectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_spill_candidate_ranking_and_capped_density()
     satisfies RuntimeSpillSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Direct non-zero-relief cold value beats indirect, zero-relief, and hot loop values.
     let c0_indirect: |sel|::SpillCandidate = |sel|::SpillCandidate {
@@ -103,7 +101,6 @@ public machine test_spill_candidate_ranking_and_capped_density()
 public machine test_cold_headroom_selection_and_remat_classification()
     satisfies RuntimeSpillSelectionTests::run
     crashes? Trap
-    terminates?
 {
     let c0: |sel|::SpillCandidate = |sel|::SpillCandidate {
         reg_id: 0u32,
@@ -179,7 +176,6 @@ public machine test_cold_headroom_selection_and_remat_classification()
 public machine test_dense_attempt_progression_and_roster_removal()
     satisfies RuntimeSpillSelectionTests::run
     crashes? Trap
-    terminates?
 {
     mutable attempted: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 2u32) == |sel|::ACTION_TRY_STANDARD);

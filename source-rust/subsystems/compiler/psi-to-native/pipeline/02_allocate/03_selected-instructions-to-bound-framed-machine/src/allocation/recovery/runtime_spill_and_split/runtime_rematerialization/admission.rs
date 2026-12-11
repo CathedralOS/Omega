@@ -81,18 +81,21 @@ impl BatchAdmitContext {
                 op_writes.push((op, access.place, idx as u32));
             }
         }
-        for i in 0..max_inst {
-            inst_offsets[i + 1] += inst_offsets[i];
+        for inst_index in 0..max_inst {
+            inst_offsets[inst_index + 1] += inst_offsets[inst_index];
         }
-        let mut cursors = inst_offsets[..max_inst].to_vec();
         let mut inst_accesses = vec![0u32; function.memory_accesses.len()];
-        for (idx, access) in function.memory_accesses.iter().enumerate() {
+        for (access_index, access) in function.memory_accesses.iter().enumerate() {
             let slot = access.instruction.0 as usize;
-            let pos = cursors[slot] as usize;
-            inst_accesses[pos] = idx as u32;
-            cursors[slot] += 1;
+            let write_pos = inst_offsets[slot] as usize;
+            inst_accesses[write_pos] = access_index as u32;
+            inst_offsets[slot] += 1;
         }
-        op_writes.sort_unstable_by_key(|&(op, place, _)| (op, place));
+        inst_offsets.copy_within(0..max_inst, 1);
+        inst_offsets[0] = 0;
+        if !op_writes.is_sorted_by_key(|&(op, place, _)| (op, place)) {
+            op_writes.sort_unstable_by_key(|&(op, place, _)| (op, place));
+        }
 
         Some(Self {
             inst_offsets,

@@ -2,8 +2,7 @@ use preservation_compute.omg as pc;
 
 public trait PreservationComputeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_ordinary_and_hardware_entry_traversal()
     satisfies PreservationComputeTests::run
     crashes? Trap
-    terminates?
 {
     // Two functions:
     //   fn 0 (ordinary): 1 block, 1 instruction with 2 operands (Use v0, Def v1 -> view 10 writing units 3 & 140),
@@ -211,7 +209,6 @@ public machine test_ordinary_and_hardware_entry_traversal()
 public machine test_duplicate_home_and_budget_rejection()
     satisfies PreservationComputeTests::run
     crashes? Trap
-    terminates?
 {
     let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 1u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 2u64 }];
     let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
@@ -305,7 +302,6 @@ public machine test_duplicate_home_and_budget_rejection()
 public machine test_policy_and_root_validation()
     satisfies PreservationComputeTests::run
     crashes? Trap
-    terminates?
 {
     let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 0u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 0u64 }];
     let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];

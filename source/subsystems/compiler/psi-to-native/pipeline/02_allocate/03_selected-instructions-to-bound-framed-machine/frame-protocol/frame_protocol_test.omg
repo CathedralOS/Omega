@@ -5,8 +5,7 @@ use physical_stack_demand.omg as sd;
 
 public trait FrameProtocolTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(

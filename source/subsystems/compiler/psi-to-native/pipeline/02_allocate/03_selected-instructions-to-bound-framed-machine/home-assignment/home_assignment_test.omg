@@ -2,8 +2,7 @@ use placement.omg as pl;
 
 public trait HomeAssignmentTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_packed_selection_tree_mrv_degree_and_key_updates()
     satisfies HomeAssignmentTests::run
     crashes? Trap
-    terminates?
 {
     // Domain 0: viable=3, deg=2, fp=10
     // Domain 1: viable=2, deg=1, fp=5
@@ -61,7 +59,6 @@ public machine test_packed_selection_tree_mrv_degree_and_key_updates()
 public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
     satisfies HomeAssignmentTests::run
     crashes? Trap
-    terminates?
 {
     // Domain 0: viable {view 0, view 1} (mask 0b11 = 3), interferes with 1 & 2 (deg 2, picked before 2!).
     // Domain 1: viable {view 0, view 2} (mask 0b101 = 5), interferes with 0 & 2 (deg 2).
@@ -101,7 +98,6 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
 public machine test_assign_homes_affinity_coalescing_and_preservation_order()
     satisfies HomeAssignmentTests::run
     crashes? Trap
-    terminates?
 {
     // View 0 is callee-saved (bit 0 = 1u64); views 1 and 2 are caller-saved.
     // Domain 0: viable {0, 2} (mask 5), fp=0 -> must prefer caller-saved view 2 over fresh callee-saved view 0!

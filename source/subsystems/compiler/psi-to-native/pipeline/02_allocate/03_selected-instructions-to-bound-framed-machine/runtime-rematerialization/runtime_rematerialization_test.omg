@@ -5,8 +5,7 @@ use rewrite.omg as rw;
 
 public trait Stage03RuntimeRematerializationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -166,7 +165,6 @@ machine mk_plain_inst(
 machine test_single_pure_constant_and_fixed_view_reuse()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
@@ -294,7 +292,6 @@ machine test_single_pure_constant_and_fixed_view_reuse()
 machine test_local_frame_address_clobber_short_circuit_and_edge_address()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
@@ -444,7 +441,6 @@ machine test_local_frame_address_clobber_short_circuit_and_edge_address()
 machine test_local_batch_with_headroom_and_csr_index()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let vregs: [|adm|::VirtualRegInfo; 3] = [
         |adm|::VirtualRegInfo {
@@ -651,7 +647,6 @@ machine test_local_batch_with_headroom_and_csr_index()
 machine test_admission_rejections_and_budget()
     satisfies Stage03RuntimeRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let base_vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,

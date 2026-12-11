@@ -2,8 +2,7 @@ use runtime_spill_spans.omg as sp;
 
 public trait RuntimeSpillSpansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_surviving_home_and_unit_write_crossing_spans()
     satisfies RuntimeSpillSpansTests::run
     crashes? Trap
-    terminates?
 {
     // Three allocatable views covering units 0, 1, 2 (mask 0b111 = 7).
     let views: [|sp|::AllocatableViewRow; 3] = [
@@ -101,7 +99,6 @@ public machine test_surviving_home_and_unit_write_crossing_spans()
 public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
     satisfies RuntimeSpillSpansTests::run
     crashes? Trap
-    terminates?
 {
     // 13 bytes decomposes into 8 + 4 + 1.
     require_ok(|sp|::next_chunk_width(13u32, 0u32) == 8u8);
@@ -174,7 +171,6 @@ public machine test_structural_chunk_load_decomposition_and_dedicated_reload()
 public machine test_structural_copy_bytes_and_mismatch_rejection()
     satisfies RuntimeSpillSpansTests::run
     crashes? Trap
-    terminates?
 {
     let copy_ok: [|sp|::ChunkLoadRecord; 1] = [|sp|::ChunkLoadRecord { edge_id: 2u32, place_id: 7u32, inst_pos: 10u64, byte_offset: 8u32, byte_count: 32u32, load_kind: |sp|::LOAD_KIND_COPY_BYTES, pinned: true, uses_victim_addr: true }];
     let no_closes: [u64; 1] = [0u64];

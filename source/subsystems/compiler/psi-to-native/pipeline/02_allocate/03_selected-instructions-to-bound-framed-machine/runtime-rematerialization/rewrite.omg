@@ -78,7 +78,8 @@ machine find_reuse_step(
     target_view: u64,
     idx: u64
 ) -> ReuseLookup
-    terminates?
+    requires idx <= reuse_count
+    terminates by reuse_count - idx
 {
     match idx < reuse_count && idx < reuse_views.length && idx < reuse_vregs.length {
         false -> ReuseLookup { found: false, vreg: 0u64 },
@@ -103,7 +104,8 @@ machine rewrite_inst_ops_step(
     offset: u64,
     st: SingleState
 ) -> SingleState
-    terminates?
+    requires offset <= op_len
+    terminates by op_len - offset
 {
     match offset < op_len {
         false -> st,
@@ -219,7 +221,8 @@ machine rewrite_block_insts_step(
     idx: u64,
     st: SingleState
 ) -> SingleState
-    terminates?
+    requires idx <= insts.length
+    terminates by insts.length - idx
 {
     match idx < insts.length {
         false -> st,
@@ -269,7 +272,8 @@ machine rewrite_term_ops_step(
     offset: u64,
     st: SingleState
 ) -> SingleState
-    terminates?
+    requires offset <= term_len
+    terminates by term_len - offset
 {
     match offset < term_len {
         false -> st,
@@ -428,7 +432,8 @@ machine rewrite_succ_bindings_step(
     idx: u64,
     st: SingleState
 ) -> SingleState
-    terminates?
+    requires idx <= succ_bindings.length
+    terminates by succ_bindings.length - idx
 {
     match idx < succ_bindings.length {
         false -> st,
@@ -505,9 +510,7 @@ public machine rewrite_block_single(
     out_copies: @mutable [EmittedCopy],
     reuse_views: @mutable [u64],
     reuse_vregs: @mutable [u64]
-) -> RewriteSummary
-    terminates?
-{
+) -> RewriteSummary {
     let init: SingleState = SingleState {
         emitted: 0u64,
         rewritten_ops: 0u64,
@@ -560,7 +563,8 @@ machine clear_bools_step(
     buf: @mutable [bool],
     idx: u64
 )
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     match idx < buf.length {
         false -> {
@@ -578,7 +582,8 @@ machine mark_affected_blocks_step(
     affected: @mutable [bool],
     idx: u64
 )
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     match idx < count && idx < use_blocks.length {
         false -> {
@@ -625,7 +630,8 @@ machine admit_batch_list_step(
     idx: u64,
     st: BatchAdmitState
 ) -> BatchAdmitState
-    terminates?
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
 {
     let keep_going: bool = idx < candidates.length && (!is_headroom || st.headroom < max_headroom);
     match keep_going {
@@ -732,7 +738,8 @@ machine rewrite_batch_ops_step(
     offset: u64,
     st: BatchRewriteState
 ) -> BatchRewriteState
-    terminates?
+    requires offset <= inst.operand_len
+    terminates by inst.operand_len - offset
 {
     match offset < inst.operand_len {
         false -> st,
@@ -802,7 +809,8 @@ machine rewrite_batch_insts_step(
     idx: u64,
     st: BatchRewriteState
 ) -> BatchRewriteState
-    terminates?
+    requires idx <= insts.length
+    terminates by insts.length - idx
 {
     match idx < insts.length {
         false -> st,
@@ -845,9 +853,7 @@ public machine rematerialize_local_batch_with_headroom(
     affected_blocks: @mutable [bool],
     scratch_use_blocks: @mutable [u64],
     out_copies: @mutable [EmittedCopy]
-) -> BatchRewriteSummary
-    terminates?
-{
+) -> BatchRewriteSummary {
     clear_bools_step(by_reg_admitted, 0u64);
     clear_bools_step(affected_blocks, 0u64);
 

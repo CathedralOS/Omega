@@ -103,7 +103,8 @@ machine clear_words_step(
     count: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     match idx < count && idx < words.length {
         true -> {
@@ -122,7 +123,8 @@ machine check_dense_ids_step(
     idx: u64,
     total_seen: u64
 ) -> bool
-    terminates?
+    requires idx <= ids.length
+    terminates by ids.length - idx
 {
     match idx < ids.length {
         false -> total_seen == expected_count,
@@ -158,9 +160,7 @@ public machine validate_dense_instruction_ids(
     ids: @[u64],
     expected_count: u64,
     seen_words: @mutable [u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     let needed_words: u64 = match expected_count == 0u64 {
         true -> 0u64,
         false -> ((expected_count - 1u64) >> 6u64) + 1u64
@@ -202,7 +202,8 @@ machine check_future_uses_ordered_step(
     block_id: u64,
     pressure_point: u64
 ) -> bool
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= uses.length && step < uses.length - off {
         false -> true,
@@ -228,7 +229,8 @@ machine has_prior_def_step(
     pressure_point: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= occs.length
+    terminates by occs.length - idx
 {
     match idx < occs.length {
         false -> false,
@@ -251,7 +253,8 @@ machine count_matching_operands_step(
     found_count: u64,
     matched_idx: u64
 ) -> u64
-    terminates?
+    requires idx <= operands.length
+    terminates by operands.length - idx
 {
     match idx < operands.length {
         false ->
@@ -278,7 +281,8 @@ machine verify_future_use_operands_step(
     victim_vreg: u64,
     victim_class: u64
 ) -> bool
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= uses.length && step < uses.length - off {
         false -> true,
@@ -322,9 +326,7 @@ public machine derive_candidate_action(
     def_occurrences: @[DefOccurrenceRow],
     function_instr_count: u64,
     function_vreg_count: u64
-) -> DerivedAction
-    terminates?
-{
+) -> DerivedAction {
     match !candidate.is_active_resident || !candidate.is_imm_u64 {
         true -> action_with_outcome(OUTCOME_SKIP),
         false -> {
@@ -399,7 +401,8 @@ machine accumulate_work_step(
     rewritten: u64,
     val_steps: u64
 ) -> WorkUsage
-    terminates?
+    requires idx <= stats.length
+    terminates by stats.length - idx
 {
     match idx < stats.length {
         false ->
@@ -444,9 +447,7 @@ public machine compute_work_usage_and_admit(
     stats: @[FunctionWorkStats],
     max_validation_steps: u64,
     max_commits: u64
-) -> WorkUsage
-    terminates?
-{
+) -> WorkUsage {
     let u: WorkUsage = accumulate_work_step(stats, 0u64, 0u64, 0u64, 0u64);
     match u.status != OUTCOME_ACTION {
         true -> u,

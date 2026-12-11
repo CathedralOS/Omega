@@ -39,7 +39,8 @@ machine find_body_instr_step(
     instr_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= body_len
+    terminates by body_len - idx
 {
     match idx < body_len && idx < body.length {
         false -> body_len,
@@ -59,9 +60,7 @@ machine rewrite_one_use(
     fresh_vreg: u64,
     target_instr_id: u64,
     target_operand_slot: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let pos: u64 = find_body_instr_step(body, body_len, target_instr_id, 0u64);
     match pos < body_len && pos < body.length {
         true -> {
@@ -119,7 +118,8 @@ machine rewrite_all_uses_step(
     victim_vreg: u64,
     fresh_vreg: u64
 ) -> bool
-    terminates?
+    requires step <= len
+    terminates by len - step
 {
     match step < len && off <= future_uses.length && step < future_uses.length - off {
         false -> true,
@@ -140,7 +140,8 @@ machine shift_settlements_step(
     insertion_index: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= settlements.length
+    terminates by settlements.length - idx
 {
     match idx < settlements.length {
         true -> {
@@ -167,7 +168,7 @@ machine shift_body_right_step(
     insert_at: u64,
     cur: u64
 )
-    terminates?
+    terminates by cur
 {
     match cur > insert_at && cur < body.length {
         true -> {
@@ -187,9 +188,7 @@ public machine apply_rematerialization_action(
     body_len: u64,
     terminator: @mutable [BlockInstructionRow],
     settlements: @mutable [BoundarySettlementRow]
-) -> ApplyResult
-    terminates?
-{
+) -> ApplyResult {
     match action.outcome != |cs|::OUTCOME_ACTION || action.rewrites_len == 0u64 || action.rewrites_off >= future_uses.length {
         true -> ApplyResult {
                 status: APPLY_ERR_DECISION_MISMATCH,

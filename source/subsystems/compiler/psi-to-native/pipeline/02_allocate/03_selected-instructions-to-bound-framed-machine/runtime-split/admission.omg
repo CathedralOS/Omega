@@ -128,7 +128,8 @@ machine find_def_operand_step(
     vreg: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= operands.length
+    terminates by operands.length - idx
 {
     match idx < operands.length {
         false -> operands.length,
@@ -151,7 +152,8 @@ machine count_instr_naming_step(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= operands.length
+    terminates by operands.length - idx
 {
     match idx < operands.length {
         false -> acc,
@@ -172,7 +174,8 @@ machine names_structurally_step(
     vreg: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= refs.length
+    terminates by refs.length - idx
 {
     match idx < refs.length {
         false -> false,
@@ -190,7 +193,8 @@ machine record_use_block_step(
     block_idx: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     match idx < len && idx < use_blocks.length {
         true ->
@@ -225,7 +229,8 @@ machine scan_operand_uses_step(
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    terminates?
+    requires idx <= operands.length
+    terminates by operands.length - idx
 {
     match idx < operands.length {
         false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
@@ -260,7 +265,8 @@ machine scan_edge_uses_step(
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    terminates?
+    requires idx <= edges.length
+    terminates by edges.length - idx
 {
     match idx < edges.length {
         false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
@@ -294,7 +300,8 @@ machine verify_dominated_uses_step(
     num_blocks: u64,
     dom_matrix: @[bool]
 ) -> bool
-    terminates?
+    requires idx <= use_blocks_len
+    terminates by use_blocks_len - idx
 {
     match idx < use_blocks_len && idx < use_blocks.length {
         false -> true,
@@ -302,7 +309,7 @@ machine verify_dominated_uses_step(
             let ub: u64 = use_blocks[idx];
             let dom_ok: bool = match def_block < num_blocks && ub < num_blocks && num_blocks <= 1024u64 {
                 true -> {
-                    let pos: u64 = def_block * num_blocks + ub;
+                    let pos: u64 = sat_add_u64(def_block * num_blocks, ub);
                     pos < dom_matrix.length && dom_matrix[pos]
                 },
                 false -> false
@@ -329,9 +336,7 @@ public machine admit_def_split(
     next_instr_id: u64,
     next_vreg_id: u64,
     out_use_blocks: @mutable [u64]
-) -> SplitAdmissionResult
-    terminates?
-{
+) -> SplitAdmissionResult {
     let payload_ok: bool = match victim.scalar_kind == SCALAR_CALLABLE || victim.scalar_kind == SCALAR_BOOL {
         true -> copy_row_supports_class(copy_i64, victim.reg_class),
         false ->

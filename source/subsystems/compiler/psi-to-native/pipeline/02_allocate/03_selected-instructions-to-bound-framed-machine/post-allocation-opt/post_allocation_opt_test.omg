@@ -2,8 +2,7 @@ use unit_liveness.omg as ul;
 
 public trait PostAllocationOptTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_extra_units_and_frame_address_preserve_clobbers()
     satisfies PostAllocationOptTests::run
     crashes? Trap
-    terminates?
 {
     let flags_bit: u64 = 1u64;
     let gpr_bit: u64 = 2u64;
@@ -60,7 +58,6 @@ public machine test_extra_units_and_frame_address_preserve_clobbers()
 public machine test_worklist_liveness_propagates_through_transparent_and_stops_at_kill()
     satisfies PostAllocationOptTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: 0 (Transparent) -> 1 (Kills) -> 2 (Transparent) -> 3 (Reads)
     //      0 (Transparent) -> 4 (Transparent) -> 3 (Reads)
@@ -93,7 +90,6 @@ public machine test_worklist_liveness_propagates_through_transparent_and_stops_a
 public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
     satisfies PostAllocationOptTests::run
     crashes? Trap
-    terminates?
 {
     // Loop: 0 (Transparent) -> 1 (Transparent) -> 2 (Kills) -> 1 (back-edge), 2 -> 3 (Transparent exit)
     // No block reads FLAGS => all live_in are false!

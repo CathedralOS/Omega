@@ -109,21 +109,23 @@ impl BlockDominance {
         for (order, &block) in postorder.iter().rev().enumerate() {
             rank[block as usize] = order as u32;
         }
-        for i in 0..block_count {
-            pred_offsets[i + 1] += pred_offsets[i];
+        for block_index in 0..block_count {
+            pred_offsets[block_index + 1] += pred_offsets[block_index];
         }
-        let mut pred_cursors = pred_offsets[..block_count].to_vec();
         let mut pred_edges = vec![0u32; pred_offsets[block_count] as usize];
         for &block in &postorder {
             for &succ in &successors[block as usize] {
                 if succ == NO_BLOCK {
                     break;
                 }
-                let c = &mut pred_cursors[succ as usize];
-                pred_edges[*c as usize] = block;
-                *c += 1;
+                let succ_index = succ as usize;
+                let write_pos = pred_offsets[succ_index] as usize;
+                pred_edges[write_pos] = block;
+                pred_offsets[succ_index] += 1;
             }
         }
+        pred_offsets.copy_within(0..block_count, 1);
+        pred_offsets[0] = 0;
         let mut immediate = vec![NO_BLOCK; block_count];
         immediate[entry] = entry as u32;
         let intersect = |immediate: &[u32], mut left: u32, mut right: u32| {

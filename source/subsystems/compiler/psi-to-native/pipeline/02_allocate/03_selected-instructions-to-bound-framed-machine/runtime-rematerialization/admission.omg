@@ -210,7 +210,8 @@ machine zero_slice_step(
     limit: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= limit
+    terminates by limit - idx
 {
     match idx < limit && idx < buf.length {
         false -> {
@@ -230,7 +231,8 @@ machine count_accesses_step(
     idx: u64,
     op_write_count: u64
 ) -> u64
-    terminates?
+    requires idx <= accesses.length
+    terminates by accesses.length - idx
 {
     match idx < accesses.length {
         false -> op_write_count,
@@ -267,7 +269,8 @@ machine prefix_sum_step(
     cursors: @mutable [u64],
     idx: u64
 )
-    terminates?
+    requires idx <= max_inst
+    terminates by max_inst - idx
 {
     match idx < max_inst && idx + 1u64 < inst_offsets.length && idx < cursors.length {
         false -> {
@@ -288,7 +291,8 @@ machine scatter_accesses_step(
     inst_accesses: @mutable [u64],
     idx: u64
 )
-    terminates?
+    requires idx <= accesses.length
+    terminates by accesses.length - idx
 {
     match idx < accesses.length {
         false -> {
@@ -327,9 +331,7 @@ public machine build_batch_admit_index(
     budget_limit: u64,
     first_instruction: u64,
     first_register: u64
-) -> BatchAdmitMeta
-    terminates?
-{
+) -> BatchAdmitMeta {
     zero_slice_step(inst_offsets, sat_add_u64(max_inst, 1u64), 0u64);
     let op_write_count: u64 = count_accesses_step(accesses, max_inst, inst_offsets, op_write_indices, 0u64, 0u64);
     prefix_sum_step(max_inst, inst_offsets, cursors, 0u64);
@@ -349,7 +351,8 @@ machine find_inst_index_step(
     inst_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= insts.length
+    terminates by insts.length - idx
 {
     match idx < insts.length {
         false -> insts.length,
@@ -388,7 +391,8 @@ machine has_tied_partner_step(
     target_operand: u64,
     offset: u64
 ) -> bool
-    terminates?
+    requires offset <= len
+    terminates by len - offset
 {
     match offset < len {
         false -> false,
@@ -417,7 +421,8 @@ machine find_op_write_step(
     idx: u64,
     acc: WriteSearchResult
 ) -> WriteSearchResult
-    terminates?
+    requires idx <= op_write_count
+    terminates by op_write_count - idx
 {
     match idx < op_write_count && idx < op_write_indices.length {
         false -> acc,
@@ -452,7 +457,8 @@ machine check_frame_accesses_step(
     end_cursor: u64,
     state: AccessCheckState
 ) -> AccessCheckState
-    terminates?
+    requires cursor <= end_cursor
+    terminates by end_cursor - cursor
 {
     match state.ok && cursor < end_cursor && cursor < inst_accesses.length {
         false -> state,
@@ -562,7 +568,8 @@ machine scan_term_operands_step(
     offset: u64,
     state: BlockScanState
 ) -> BlockScanState
-    terminates?
+    requires offset <= t_len
+    terminates by t_len - offset
 {
     match state.ok && offset < t_len {
         false -> state,
@@ -623,7 +630,8 @@ machine scan_succ_bindings_step(
     idx: u64,
     state: SuccScanState
 ) -> SuccScanState
-    terminates?
+    requires idx <= succ_bindings.length
+    terminates by succ_bindings.length - idx
 {
     match state.ok && idx < succ_bindings.length {
         false -> state,
@@ -753,7 +761,8 @@ machine scan_inst_operands_step(
     offset: u64,
     state: BlockScanState
 ) -> BlockScanState
-    terminates?
+    requires offset <= inst.operand_len
+    terminates by inst.operand_len - offset
 {
     match state.ok && offset < inst.operand_len {
         false -> state,
@@ -935,7 +944,8 @@ machine scan_block_insts_step(
     idx: u64,
     state: BlockScanState
 ) -> BlockScanState
-    terminates?
+    requires idx <= insts.length
+    terminates by insts.length - idx
 {
     match state.ok && idx < insts.length {
         false -> state,
@@ -995,7 +1005,8 @@ machine scan_blocks_step(
     out_use_blocks: @mutable [u64],
     state: BlockScanState
 ) -> BlockScanState
-    terminates?
+    requires block_idx <= block_count
+    terminates by block_count - block_idx
 {
     match state.ok && block_idx < block_count {
         false -> state,
@@ -1116,7 +1127,8 @@ machine check_dominance_step(
     use_block_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= use_block_count
+    terminates by use_block_count - idx
 {
     match idx < use_block_count && idx < use_blocks.length {
         false -> true,
@@ -1181,9 +1193,7 @@ public machine admit_candidate(
     dom_matrix: @[bool],
     local_batch: bool,
     out_use_blocks: @mutable [u64]
-) -> AdmissionResult
-    terminates?
-{
+) -> AdmissionResult {
     let origin_ok: bool = vreg.origin_kind == ORIGIN_INST_RESULT || vreg.origin_kind == ORIGIN_INST_SCRATCH || vreg.origin_kind == ORIGIN_ABI_TRANSPORT;
     let def_idx: u64 = find_inst_index_step(insts, vreg.def_inst, 0u64);
     match !origin_ok || vreg.has_entry_fixed_view || def_idx >= insts.length {
@@ -1215,21 +1225,28 @@ public machine admit_candidate(
                         false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                         true ->
                             match vreg.def_inst < meta.max_inst && vreg.def_inst + 1u64 < inst_offsets.length {
-                                true ->
-                                    check_frame_accesses_step(
-                                        vreg,
-                                        def_inst,
-                                        insts,
-                                        operands,
-                                        accesses,
-                                        inst_accesses,
-                                        op_write_indices,
-                                        meta.op_write_count,
-                                        local_batch,
-                                        inst_offsets[vreg.def_inst],
-                                        inst_offsets[vreg.def_inst + 1u64],
-                                        AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
-                                    ),
+                                true -> {
+                                    let start_cursor: u64 = inst_offsets[vreg.def_inst];
+                                    let end_cursor: u64 = inst_offsets[vreg.def_inst + 1u64];
+                                    match start_cursor <= end_cursor {
+                                        true ->
+                                            check_frame_accesses_step(
+                                                vreg,
+                                                def_inst,
+                                                insts,
+                                                operands,
+                                                accesses,
+                                                inst_accesses,
+                                                op_write_indices,
+                                                meta.op_write_count,
+                                                local_batch,
+                                                start_cursor,
+                                                end_cursor,
+                                                AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
+                                            ),
+                                        false -> AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
+                                    }
+                                },
                                 false -> AccessCheckState { ok: true, has_initializer: false, initializer_inst: 0u64 }
                             }
                     },

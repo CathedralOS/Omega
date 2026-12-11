@@ -49,7 +49,6 @@ impl PreparedAffinities {
                 entries: Vec::new(),
             };
         }
-        let mut cursors = offsets[..domain_count].to_vec();
         let mut entries = vec![
             DomainAffinity {
                 partner: VirtualRegisterId(0),
@@ -61,24 +60,26 @@ impl PreparedAffinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
             if let Some(source_domain) = source_domain {
-                let sc = &mut cursors[source_domain];
-                entries[*sc as usize] = DomainAffinity {
+                let write_pos = offsets[source_domain] as usize;
+                entries[write_pos] = DomainAffinity {
                     partner: affinity.destination,
                     partner_domain: destination_domain,
                 };
-                *sc += 1;
+                offsets[source_domain] += 1;
             }
             if let Some(destination_domain) = destination_domain
                 && Some(destination_domain) != source_domain
             {
-                let dc = &mut cursors[destination_domain];
-                entries[*dc as usize] = DomainAffinity {
+                let write_pos = offsets[destination_domain] as usize;
+                entries[write_pos] = DomainAffinity {
                     partner: affinity.source,
                     partner_domain: source_domain,
                 };
-                *dc += 1;
+                offsets[destination_domain] += 1;
             }
         }
+        offsets.copy_within(0..domain_count, 1);
+        offsets[0] = 0;
         Self { offsets, entries }
     }
 
