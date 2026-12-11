@@ -1,0 +1,295 @@
+// Two-pointer O(E + D) dependency edge enqueueing and supplied-method call closure.
+// Mirrors source-rust/.../typed-trees/expressions/references/selection.rs.
+
+public data EdgeEnqueueCounts [copy] {
+    declarations_len: u64;
+    pending_len: u64;
+}
+
+machine enqueue_all_pending_loop(
+    edges: @[u64],
+    edge_idx: u64,
+    edges_end: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires edge_idx <= edges_end
+    requires edges_end <= edges.length
+    requires pending_len <= pending.length
+    terminates by edges_end - edge_idx
+{
+    match edge_idx < edges_end {
+        true -> {
+            let edge: u64 = edges[edge_idx];
+            match edge == 0u64 {
+                true -> enqueue_all_pending_loop(edges, edge_idx + 1u64, edges_end, pending, pending_len),
+                false ->
+                    match pending_len < pending.length {
+                        true -> {
+                            pending[pending_len] = edge;
+                            enqueue_all_pending_loop(edges, edge_idx + 1u64, edges_end, pending, pending_len + 1u64)
+                        },
+                        false -> pending_len
+                    }
+            }
+        },
+        false -> pending_len
+    }
+}
+
+machine enqueue_edges_two_pointer_loop(
+    edges: @[u64],
+    edge_idx: u64,
+    edges_end: u64,
+    only_described: @[u64],
+    desc_idx: u64,
+    desc_end: u64,
+    declarations: @mutable [u64],
+    decl_len: u64,
+    pending: @mutable [u64],
+    pending_len: u64,
+    fuel: u64
+) -> EdgeEnqueueCounts
+    requires edge_idx <= edges_end
+    requires edges_end <= edges.length
+    requires desc_idx <= desc_end
+    requires desc_end <= only_described.length
+    requires decl_len <= declarations.length
+    requires pending_len <= pending.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> EdgeEnqueueCounts { declarations_len: decl_len, pending_len: pending_len },
+        false ->
+            match edge_idx < edges_end {
+                false -> EdgeEnqueueCounts { declarations_len: decl_len, pending_len: pending_len },
+                true -> {
+                    let edge: u64 = edges[edge_idx];
+                    match edge == 0u64 {
+                        true ->
+                            enqueue_edges_two_pointer_loop(
+                                edges,
+                                edge_idx + 1u64,
+                                edges_end,
+                                only_described,
+                                desc_idx,
+                                desc_end,
+                                declarations,
+                                decl_len,
+                                pending,
+                                pending_len,
+                                fuel - 1u64
+                            ),
+                        false ->
+                            match desc_idx < desc_end {
+                                false ->
+                                    match pending_len < pending.length {
+                                        true -> {
+                                            pending[pending_len] = edge;
+                                            enqueue_edges_two_pointer_loop(
+                                                edges,
+                                                edge_idx + 1u64,
+                                                edges_end,
+                                                only_described,
+                                                desc_idx,
+                                                desc_end,
+                                                declarations,
+                                                decl_len,
+                                                pending,
+                                                pending_len + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> EdgeEnqueueCounts { declarations_len: decl_len, pending_len: pending_len }
+                                    },
+                                true -> {
+                                    let desc: u64 = only_described[desc_idx];
+                                    match desc < edge {
+                                        true ->
+                                            enqueue_edges_two_pointer_loop(
+                                                edges,
+                                                edge_idx,
+                                                edges_end,
+                                                only_described,
+                                                desc_idx + 1u64,
+                                                desc_end,
+                                                declarations,
+                                                decl_len,
+                                                pending,
+                                                pending_len,
+                                                fuel - 1u64
+                                            ),
+                                        false ->
+                                            match desc == edge {
+                                                true ->
+                                                    match decl_len < declarations.length {
+                                                        true -> {
+                                                            declarations[decl_len] = edge;
+                                                            enqueue_edges_two_pointer_loop(
+                                                                edges,
+                                                                edge_idx + 1u64,
+                                                                edges_end,
+                                                                only_described,
+                                                                desc_idx + 1u64,
+                                                                desc_end,
+                                                                declarations,
+                                                                decl_len + 1u64,
+                                                                pending,
+                                                                pending_len,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> EdgeEnqueueCounts { declarations_len: decl_len, pending_len: pending_len }
+                                                    },
+                                                false ->
+                                                    match pending_len < pending.length {
+                                                        true -> {
+                                                            pending[pending_len] = edge;
+                                                            enqueue_edges_two_pointer_loop(
+                                                                edges,
+                                                                edge_idx + 1u64,
+                                                                edges_end,
+                                                                only_described,
+                                                                desc_idx,
+                                                                desc_end,
+                                                                declarations,
+                                                                decl_len,
+                                                                pending,
+                                                                pending_len + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> EdgeEnqueueCounts { declarations_len: decl_len, pending_len: pending_len }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine enqueue_dependency_edges(
+    edges: @[u64],
+    edges_start: u64,
+    edges_end: u64,
+    only_described: @[u64],
+    desc_start: u64,
+    desc_end: u64,
+    declarations: @mutable [u64],
+    decl_len: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> EdgeEnqueueCounts
+    requires edges_start <= edges_end
+    requires edges_end <= edges.length
+    requires desc_start <= desc_end
+    requires desc_end <= only_described.length
+    requires decl_len <= declarations.length
+    requires pending_len <= pending.length
+    requires edges_end <= 1000000u64
+    requires desc_end <= 1000000u64
+{
+    match desc_start == desc_end {
+        true -> EdgeEnqueueCounts {
+                declarations_len: decl_len,
+                pending_len: enqueue_all_pending_loop(edges, edges_start, edges_end, pending, pending_len)
+            },
+        false ->
+            enqueue_edges_two_pointer_loop(
+                edges,
+                edges_start,
+                edges_end,
+                only_described,
+                desc_start,
+                desc_end,
+                declarations,
+                decl_len,
+                pending,
+                pending_len,
+                edges_end + desc_end + 1u64
+            )
+    }
+}
+
+machine lower_bound_call_req_loop(
+    call_reqs: @[u64],
+    low: u64,
+    high: u64,
+    target: u64,
+    fuel: u64
+) -> u64
+    requires low <= high
+    requires high <= call_reqs.length
+    terminates by fuel
+{
+    match fuel == 0u64 || low >= high {
+        true -> low,
+        false -> {
+            let diff: u64 = high - low;
+            let mid: u64 = low + diff / 2u64;
+            match call_reqs[mid] < target {
+                true -> lower_bound_call_req_loop(call_reqs, mid + 1u64, high, target, fuel - 1u64),
+                false -> lower_bound_call_req_loop(call_reqs, low, mid, target, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine enqueue_matching_calls_loop(
+    call_reqs: @[u64],
+    call_instances: @[u64],
+    idx: u64,
+    call_count: u64,
+    symbol: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires idx <= call_count
+    requires call_count <= call_reqs.length
+    requires call_count <= call_instances.length
+    requires pending_len <= pending.length
+    terminates by call_count - idx
+{
+    match idx < call_count {
+        false -> pending_len,
+        true ->
+            match call_reqs[idx] == symbol {
+                false -> pending_len,
+                true ->
+                    match pending_len < pending.length {
+                        true -> {
+                            pending[pending_len] = call_instances[idx];
+                            enqueue_matching_calls_loop(call_reqs, call_instances, idx + 1u64, call_count, symbol, pending, pending_len + 1u64)
+                        },
+                        false -> pending_len
+                    }
+            }
+    }
+}
+
+public machine enqueue_supplied_calls_for_symbol(
+    call_reqs: @[u64],
+    call_instances: @[u64],
+    call_count: u64,
+    symbol: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires call_count <= call_reqs.length
+    requires call_count <= call_instances.length
+    requires pending_len <= pending.length
+{
+    match call_count == 0u64 {
+        true -> pending_len,
+        false -> {
+            let start: u64 = lower_bound_call_req_loop(call_reqs, 0u64, call_count, symbol, call_count);
+            match start <= call_count {
+                true -> enqueue_matching_calls_loop(call_reqs, call_instances, start, call_count, symbol, pending, pending_len),
+                false -> pending_len
+            }
+        }
+    }
+}

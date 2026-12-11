@@ -108,16 +108,18 @@ pub(super) fn visit_machine_with_sidecars(
                         visit_symbol(retained, enclosing.symbol);
                     }
                 }
-                for (_, selected) in
-                    program
-                        .data_implementation_applications
-                        .iter()
-                        .filter(|(_, selected)| {
-                            selected.supplying_application == capture.supplying_application
-                                && selected.application == capture.conformance_application
-                        })
-                {
-                    visit_type_reference(program, retained, selected.source_application);
+                if !program.data_implementation_applications.is_empty() {
+                    for (_, selected) in
+                        program
+                            .data_implementation_applications
+                            .iter()
+                            .filter(|(_, selected)| {
+                                selected.supplying_application == capture.supplying_application
+                                    && selected.application == capture.conformance_application
+                            })
+                    {
+                        visit_type_reference(program, retained, selected.source_application);
+                    }
                 }
                 visit_symbol(retained, capture.conformance_application.declaration);
                 visit_static_machine_bindings(program, retained, capture.binding_application());
@@ -264,6 +266,9 @@ pub(super) fn visit_constant_evaluation_entries(
     retained: &mut impl TypedReferences,
     owner: SymbolHandle,
 ) {
+    if program.constant_recipes.is_empty() || program.constant_expression_contexts.is_empty() {
+        return;
+    }
     for (_, recipe) in program.constant_recipes.iter() {
         for context in program
             .constant_expression_contexts

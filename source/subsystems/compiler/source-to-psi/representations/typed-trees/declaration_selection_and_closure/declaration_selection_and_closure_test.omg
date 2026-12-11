@@ -1,0 +1,174 @@
+use declaration_selection.omg as sel;
+use computation_closure.omg as clo;
+
+public trait DeclarationSelectionAndClosureTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declaration_selection_complement_set_algebra()
+    satisfies DeclarationSelectionAndClosureTests::run
+    crashes? Trap
+{
+    let k1: u64 = |sel|::pack_symbol_key(1u64, 1u64);
+    let k2: u64 = |sel|::pack_symbol_key(2u64, 1u64);
+    let k3: u64 = |sel|::pack_symbol_key(3u64, 1u64);
+    let k4: u64 = |sel|::pack_symbol_key(4u64, 1u64);
+    let k5: u64 = |sel|::pack_symbol_key(5u64, 1u64);
+
+    let set_a: [u64; 3] = [k1, k2, k4];
+    let set_b: [u64; 3] = [k2, k3, k4];
+    let empty_set: [u64; 1] = [0u64];
+    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // DeclarationSelection::all() is excluded=true with 0 symbols
+    require_true(|sel|::selection_contains(true, @empty_set[..], 0u64, k1));
+    require_true(|sel|::selection_contains(false, @set_a[..], 3u64, k2));
+    require_true(!|sel|::selection_contains(false, @set_a[..], 3u64, k3));
+    require_true(!|sel|::selection_contains(true, @set_a[..], 3u64, k2));
+    require_true(|sel|::selection_contains(true, @set_a[..], 3u64, k3));
+
+    // intersect(explicit A, explicit B) -> {k2, k4}
+    let r_ee: |sel|::SelectionResult = |sel|::selection_intersect(false, @set_a[..], 3u64, false, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!r_ee.excluded);
+    require_true(r_ee.len == 2u64);
+    require_true(out[0u64] == k2);
+    require_true(out[1u64] == k4);
+
+    // intersect(excluded A, excluded B) -> excluded (A U B) = excluded {k1, k2, k3, k4}
+    let r_xx: |sel|::SelectionResult = |sel|::selection_intersect(true, @set_a[..], 3u64, true, @set_b[..], 3u64, @mutable out[..]);
+    require_true(r_xx.excluded);
+    require_true(r_xx.len == 4u64);
+    require_true(out[0u64] == k1);
+    require_true(out[1u64] == k2);
+    require_true(out[2u64] == k3);
+    require_true(out[3u64] == k4);
+    require_true(|sel|::selection_contains(r_xx.excluded, @out[..], 4u64, k5));
+    require_true(!|sel|::selection_contains(r_xx.excluded, @out[..], 4u64, k3));
+
+    // intersect(excluded A, explicit B) -> explicit (B \ A) = {k3}
+    let r_xe: |sel|::SelectionResult = |sel|::selection_intersect(true, @set_a[..], 3u64, false, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!r_xe.excluded);
+    require_true(r_xe.len == 1u64);
+    require_true(out[0u64] == k3);
+
+    // intersect(explicit A, excluded B) -> explicit (A \ B) = {k1}
+    let r_ex: |sel|::SelectionResult = |sel|::selection_intersect(false, @set_a[..], 3u64, true, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!r_ex.excluded);
+    require_true(r_ex.len == 1u64);
+    require_true(out[0u64] == k1);
+
+    // excluding(excluded A, excluded B) -> explicit (B \ A) = {k3}
+    let e_xx: |sel|::SelectionResult = |sel|::selection_excluding(true, @set_a[..], 3u64, true, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!e_xx.excluded);
+    require_true(e_xx.len == 1u64);
+    require_true(out[0u64] == k3);
+
+    // excluding(explicit A, excluded B) -> explicit (A ^ B) = {k2, k4}
+    let e_ex: |sel|::SelectionResult = |sel|::selection_excluding(false, @set_a[..], 3u64, true, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!e_ex.excluded);
+    require_true(e_ex.len == 2u64);
+    require_true(out[0u64] == k2);
+    require_true(out[1u64] == k4);
+
+    // excluding(excluded A, explicit B) -> excluded (A U B) = excluded {k1, k2, k3, k4}
+    let e_xe: |sel|::SelectionResult = |sel|::selection_excluding(true, @set_a[..], 3u64, false, @set_b[..], 3u64, @mutable out[..]);
+    require_true(e_xe.excluded);
+    require_true(e_xe.len == 4u64);
+
+    // excluding(explicit A, explicit B) -> explicit (A \ B) = {k1}
+    let e_ee: |sel|::SelectionResult = |sel|::selection_excluding(false, @set_a[..], 3u64, false, @set_b[..], 3u64, @mutable out[..]);
+    require_true(!e_ee.excluded);
+    require_true(e_ee.len == 1u64);
+    require_true(out[0u64] == k1);
+
+    // Empty fast paths
+    let empty_u: u64 = |sel|::sorted_symbol_union(@empty_set[..], 0u64, @set_a[..], 3u64, @mutable out[..]);
+    require_true(empty_u == 3u64);
+    let empty_i: u64 = |sel|::sorted_symbol_intersection(@set_a[..], 3u64, @empty_set[..], 0u64, @mutable out[..]);
+    require_true(empty_i == 0u64);
+    let empty_d: u64 = |sel|::sorted_symbol_difference(@set_a[..], 3u64, @empty_set[..], 0u64, @mutable out[..]);
+    require_true(empty_d == 3u64);
+}
+
+public machine test_computation_closure_two_pointer_described_and_supplied_calls()
+    satisfies DeclarationSelectionAndClosureTests::run
+    crashes? Trap
+{
+    let s1: u64 = |sel|::pack_symbol_key(1u64, 1u64);
+    let s2: u64 = |sel|::pack_symbol_key(2u64, 1u64);
+    let s3: u64 = |sel|::pack_symbol_key(3u64, 1u64);
+    let s4: u64 = |sel|::pack_symbol_key(4u64, 1u64);
+    let s5: u64 = |sel|::pack_symbol_key(5u64, 1u64);
+    let s6: u64 = |sel|::pack_symbol_key(6u64, 1u64);
+
+    // Sorted edges with one invalid (0) entry; s2 and s4 are metadata-only described deps
+    let edges: [u64; 5] = [0u64, s1, s2, s3, s4];
+    let only_described: [u64; 3] = [s2, s4, s5];
+    mutable declarations: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let c1: |clo|::EdgeEnqueueCounts = |clo|::enqueue_dependency_edges(
+        @edges[..],
+        0u64,
+        5u64,
+        @only_described[..],
+        0u64,
+        3u64,
+        @mutable declarations[..],
+        0u64,
+        @mutable pending[..],
+        0u64
+    );
+    require_true(c1.declarations_len == 2u64);
+    require_true(declarations[0u64] == s2);
+    require_true(declarations[1u64] == s4);
+    require_true(c1.pending_len == 2u64);
+    require_true(pending[0u64] == s1);
+    require_true(pending[1u64] == s3);
+
+    // Empty only_described fast path routes all valid edges straight to pending
+    let c2: |clo|::EdgeEnqueueCounts = |clo|::enqueue_dependency_edges(
+        @edges[..],
+        0u64,
+        5u64,
+        @only_described[..],
+        0u64,
+        0u64,
+        @mutable declarations[..],
+        0u64,
+        @mutable pending[..],
+        0u64
+    );
+    require_true(c2.declarations_len == 0u64);
+    require_true(c2.pending_len == 4u64);
+    require_true(pending[0u64] == s1);
+    require_true(pending[3u64] == s4);
+
+    // Supplied generic method call expansion via lower-bound partition_point
+    let call_reqs: [u64; 4] = [s1, s2, s2, s4];
+    let call_instances: [u64; 4] = [s3, s5, s6, s1];
+    let after_s2: u64 = |clo|::enqueue_supplied_calls_for_symbol(@call_reqs[..], @call_instances[..], 4u64, s2, @mutable pending[..], 0u64);
+    require_true(after_s2 == 2u64);
+    require_true(pending[0u64] == s5);
+    require_true(pending[1u64] == s6);
+
+    // Absent requirement pushes nothing
+    let after_s3: u64 = |clo|::enqueue_supplied_calls_for_symbol(@call_reqs[..], @call_instances[..], 4u64, s3, @mutable pending[..], 2u64);
+    require_true(after_s3 == 2u64);
+}

@@ -1,0 +1,408 @@
+// Complement-flag DeclarationSelection and two-pointer sorted symbol set algebra.
+// Mirrors source-rust/.../typed-trees/expressions/references/selection.rs.
+
+public data SelectionResult [copy] {
+    excluded: bool;
+    len: u64;
+}
+
+public machine pack_symbol_key(
+    arena_index: u64,
+    generation: u64
+) -> u64
+    requires arena_index <= 4294967295u64
+    requires generation <= 4294967295u64
+{
+    arena_index * 4294967296u64 + generation
+}
+
+machine binary_search_key_loop(
+    keys: @[u64],
+    low: u64,
+    high: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires low <= high
+    requires high <= keys.length
+    terminates by fuel
+{
+    match fuel == 0u64 || low >= high {
+        true -> false,
+        false -> {
+            let diff: u64 = high - low;
+            let mid: u64 = low + diff / 2u64;
+            let value: u64 = keys[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> binary_search_key_loop(keys, mid + 1u64, high, target, fuel - 1u64),
+                        false -> binary_search_key_loop(keys, low, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine sorted_keys_contains(
+    keys: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= keys.length
+{
+    match len == 0u64 {
+        true -> false,
+        false -> binary_search_key_loop(keys, 0u64, len, target, len)
+    }
+}
+
+public machine selection_contains(
+    excluded: bool,
+    keys: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= keys.length
+{
+    let present: bool = sorted_keys_contains(keys, len, target);
+    present != excluded
+}
+
+machine copy_tail_loop(
+    src: @[u64],
+    src_idx: u64,
+    src_len: u64,
+    dst: @mutable [u64],
+    dst_idx: u64
+) -> u64
+    requires src_idx <= src_len
+    requires src_len <= src.length
+    requires dst_idx <= dst.length
+    terminates by src_len - src_idx
+{
+    match src_idx < src_len {
+        true ->
+            match dst_idx < dst.length {
+                true -> {
+                    dst[dst_idx] = src[src_idx];
+                    copy_tail_loop(src, src_idx + 1u64, src_len, dst, dst_idx + 1u64)
+                },
+                false -> dst_idx
+            },
+        false -> dst_idx
+    }
+}
+
+machine sorted_union_loop(
+    left: @[u64],
+    left_idx: u64,
+    left_len: u64,
+    right: @[u64],
+    right_idx: u64,
+    right_len: u64,
+    out: @mutable [u64],
+    out_idx: u64,
+    fuel: u64
+) -> u64
+    requires left_idx <= left_len
+    requires left_len <= left.length
+    requires right_idx <= right_len
+    requires right_len <= right.length
+    requires out_idx <= out.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> out_idx,
+        false ->
+            match left_idx < left_len && right_idx < right_len {
+                true ->
+                    match out_idx < out.length {
+                        false -> out_idx,
+                        true -> {
+                            let l: u64 = left[left_idx];
+                            let r: u64 = right[right_idx];
+                            match l < r {
+                                true -> {
+                                    out[out_idx] = l;
+                                    sorted_union_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64, fuel - 1u64)
+                                },
+                                false ->
+                                    match l > r {
+                                        true -> {
+                                            out[out_idx] = r;
+                                            sorted_union_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx + 1u64, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            out[out_idx] = l;
+                                            sorted_union_loop(
+                                                left,
+                                                left_idx + 1u64,
+                                                left_len,
+                                                right,
+                                                right_idx + 1u64,
+                                                right_len,
+                                                out,
+                                                out_idx + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    },
+                false -> {
+                    let after_left: u64 = copy_tail_loop(left, left_idx, left_len, out, out_idx);
+                    match after_left <= out.length {
+                        true -> copy_tail_loop(right, right_idx, right_len, out, after_left),
+                        false -> after_left
+                    }
+                }
+            }
+    }
+}
+
+public machine sorted_symbol_union(
+    left: @[u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64,
+    out: @mutable [u64]
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_len <= 1000000u64
+    requires right_len <= 1000000u64
+{
+    match left_len == 0u64 {
+        true -> copy_tail_loop(right, 0u64, right_len, out, 0u64),
+        false ->
+            match right_len == 0u64 {
+                true -> copy_tail_loop(left, 0u64, left_len, out, 0u64),
+                false -> sorted_union_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+            }
+    }
+}
+
+machine sorted_intersection_loop(
+    left: @[u64],
+    left_idx: u64,
+    left_len: u64,
+    right: @[u64],
+    right_idx: u64,
+    right_len: u64,
+    out: @mutable [u64],
+    out_idx: u64,
+    fuel: u64
+) -> u64
+    requires left_idx <= left_len
+    requires left_len <= left.length
+    requires right_idx <= right_len
+    requires right_len <= right.length
+    requires out_idx <= out.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> out_idx,
+        false ->
+            match left_idx < left_len && right_idx < right_len {
+                true -> {
+                    let l: u64 = left[left_idx];
+                    let r: u64 = right[right_idx];
+                    match l < r {
+                        true -> sorted_intersection_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx, fuel - 1u64),
+                        false ->
+                            match l > r {
+                                true -> sorted_intersection_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64),
+                                false ->
+                                    match out_idx < out.length {
+                                        true -> {
+                                            out[out_idx] = l;
+                                            sorted_intersection_loop(
+                                                left,
+                                                left_idx + 1u64,
+                                                left_len,
+                                                right,
+                                                right_idx + 1u64,
+                                                right_len,
+                                                out,
+                                                out_idx + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> out_idx
+                                    }
+                            }
+                    }
+                },
+                false -> out_idx
+            }
+    }
+}
+
+public machine sorted_symbol_intersection(
+    left: @[u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64,
+    out: @mutable [u64]
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_len <= 1000000u64
+    requires right_len <= 1000000u64
+{
+    match left_len == 0u64 || right_len == 0u64 {
+        true -> 0u64,
+        false -> sorted_intersection_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+    }
+}
+
+machine sorted_difference_loop(
+    left: @[u64],
+    left_idx: u64,
+    left_len: u64,
+    right: @[u64],
+    right_idx: u64,
+    right_len: u64,
+    out: @mutable [u64],
+    out_idx: u64,
+    fuel: u64
+) -> u64
+    requires left_idx <= left_len
+    requires left_len <= left.length
+    requires right_idx <= right_len
+    requires right_len <= right.length
+    requires out_idx <= out.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> out_idx,
+        false ->
+            match left_idx < left_len && right_idx < right_len {
+                true -> {
+                    let l: u64 = left[left_idx];
+                    let r: u64 = right[right_idx];
+                    match l < r {
+                        true ->
+                            match out_idx < out.length {
+                                true -> {
+                                    out[out_idx] = l;
+                                    sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64, fuel - 1u64)
+                                },
+                                false -> out_idx
+                            },
+                        false ->
+                            match l > r {
+                                true -> sorted_difference_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64),
+                                false -> sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> copy_tail_loop(left, left_idx, left_len, out, out_idx)
+            }
+    }
+}
+
+public machine sorted_symbol_difference(
+    left: @[u64],
+    left_len: u64,
+    right: @[u64],
+    right_len: u64,
+    out: @mutable [u64]
+) -> u64
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_len <= 1000000u64
+    requires right_len <= 1000000u64
+{
+    match left_len == 0u64 {
+        true -> 0u64,
+        false ->
+            match right_len == 0u64 {
+                true -> copy_tail_loop(left, 0u64, left_len, out, 0u64),
+                false -> sorted_difference_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+            }
+    }
+}
+
+public machine selection_intersect(
+    left_excluded: bool,
+    left: @[u64],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[u64],
+    right_len: u64,
+    out: @mutable [u64]
+) -> SelectionResult
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_len <= 1000000u64
+    requires right_len <= 1000000u64
+{
+    match left_excluded {
+        true ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: true,
+                        len: sorted_symbol_union(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(right, right_len, left, left_len, out)
+                    }
+            },
+        false ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_intersection(left, left_len, right, right_len, out)
+                    }
+            }
+    }
+}
+
+public machine selection_excluding(
+    left_excluded: bool,
+    left: @[u64],
+    left_len: u64,
+    right_excluded: bool,
+    right: @[u64],
+    right_len: u64,
+    out: @mutable [u64]
+) -> SelectionResult
+    requires left_len <= left.length
+    requires right_len <= right.length
+    requires left_len <= 1000000u64
+    requires right_len <= 1000000u64
+{
+    match left_excluded {
+        true ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(right, right_len, left, left_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: true,
+                        len: sorted_symbol_union(left, left_len, right, right_len, out)
+                    }
+            },
+        false ->
+            match right_excluded {
+                true -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_intersection(left, left_len, right, right_len, out)
+                    },
+                false -> SelectionResult {
+                        excluded: false,
+                        len: sorted_symbol_difference(left, left_len, right, right_len, out)
+                    }
+            }
+    }
+}

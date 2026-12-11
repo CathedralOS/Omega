@@ -1,0 +1,8 @@
+use declaration_selection_and_closure_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_declaration_selection_and_closure" };
+    _ = builder.tests.group::<|tests|::DeclarationSelectionAndClosureTests::run>();
+}
