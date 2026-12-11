@@ -344,7 +344,9 @@ completion for every issued shard through an atomic barrier before recovering
 the loans and returning. This ordering makes each shard's writes visible to the
 caller after dispatch.
 
-The barrier uses `cpu_pause()` while spinning. The atomic publication and
+The barrier uses `cpu_pause()` while spinning. After bounded polling, the
+coordinator may park on the batch completion word until the last worker
+wakes it. The atomic publication and
 observation establish synchronization. The pause instruction only supplies a
 processor hint. The pool can retain its workers between dispatches while each
 dispatch uses the original backing storage directly.

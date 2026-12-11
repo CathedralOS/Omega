@@ -773,6 +773,7 @@ define_abstract_operations! {
         psi_operation: OperationId,
         result: OperationResult,
         address: ValueId,
+        element_count: Option<ValueId>,
     },
     UpgradeMutability {
         psi_operation: OperationId,

@@ -17,6 +17,7 @@ pub enum StructuralEffectObservation {
     },
     NativeReferenceEstablished {
         address: ValueId,
+        element_count: Option<ValueId>,
         destination: PlaceId,
     },
     ReferenceMutabilityUpgraded {
@@ -262,10 +263,17 @@ pub fn structural_effect_leaf_observation(
     let schema = row.schema;
     validate_structural_effect_result(operation, tag, schema)?;
     let observation = match (schema.action, &operation.kind) {
-        (StructuralEffectAction::BorrowAt, OperationKind::BorrowAt { address }) => {
+        (
+            StructuralEffectAction::BorrowAt,
+            OperationKind::BorrowAt {
+                address,
+                element_count,
+            },
+        ) => {
             let result = native_borrow_result(operation, tag, schema)?;
             StructuralEffectObservation::NativeReferenceEstablished {
                 address: *address,
+                element_count: *element_count,
                 destination: result,
             }
         }

@@ -707,13 +707,25 @@ impl<'b> Walk<'b> {
                 self.inhabitation,
                 expression.result,
             )),
+            ExpressionKind::NativeBorrow {
+                operand,
+                element_count,
+                ..
+            } => {
+                if !self.expression(machine, operand)? {
+                    return Ok(false);
+                }
+                match element_count {
+                    Some(count) => self.expression(machine, count),
+                    None => Ok(true),
+                }
+            }
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
             | ExpressionKind::BitwiseNot(operand)
             | ExpressionKind::IntegerBitOp { operand, .. }
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)
-            | ExpressionKind::NativeBorrow { operand, .. }
             | ExpressionKind::EstablishActivationClaim {
                 committed: operand, ..
             }

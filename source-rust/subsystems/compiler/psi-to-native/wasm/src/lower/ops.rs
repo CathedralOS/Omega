@@ -1292,9 +1292,36 @@ pub(super) fn lower_operation(
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::BorrowAt {
-            result, address, ..
+            result,
+            address,
+            element_count,
+            ..
         } => {
             ctx.place_types.insert(result.place, result.structural_type);
+            if let Some(count) = element_count {
+                ctx.push_value_as_i64(*address, out);
+                crate::wasm::memory64::emit_checked_u64_to_addr(
+                    ctx.is_memory64,
+                    ctx.tmp_i64_b,
+                    out,
+                );
+                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+                ctx.push_value_as_i64(*count, out);
+                crate::wasm::memory64::emit_checked_u64_to_addr(
+                    ctx.is_memory64,
+                    ctx.tmp_i64_b,
+                    out,
+                );
+                out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+
+                ctx.record_place_ptr(result.place, out);
+                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
+                emit_addr_store(0, ctx.is_memory64, out);
+                ctx.record_place_ptr(result.place, out);
+                out.push(Instruction::LocalGet(ctx.tmp_addr_b));
+                emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+                return Ok(());
+            }
             let addr_loc = ctx.ensure_value_as_type(*address, ctx.addr_ty, out);
             ctx.record_place_ptr(result.place, out);
             out.push(Instruction::LocalGet(addr_loc));

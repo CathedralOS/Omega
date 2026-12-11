@@ -377,12 +377,24 @@ pub fn required_authority(
         OperationKind::UpgradeMutability { .. } => {
             Ok(Some(("upgrade_mutability", &[BorrowMutabilityUpgrade])))
         }
-        OperationKind::BorrowAt { .. } => {
+        OperationKind::BorrowAt { element_count, .. } => {
             let result = operation
                 .result
                 .as_structural()
                 .and_then(|result| module.structural_type(result.structural_type))
                 .ok_or("native address borrow has no reference result")?;
+            if element_count.is_some() {
+                return match result.shape.native_slice_access() {
+                    Some(StructuralAccess::SharedBorrow) => {
+                        Ok(Some(("borrow_slice_at", &[RawMemoryRead])))
+                    }
+                    Some(StructuralAccess::MutableBorrow) => Ok(Some((
+                        "borrow_slice_mut_at",
+                        &[RawMemoryRead, RawMemoryWrite],
+                    ))),
+                    _ => Err("native slice borrow has invalid result access"),
+                };
+            }
             match result.shape {
                 StructuralTypeShape::Reference {
                     access: StructuralAccess::SharedBorrow,

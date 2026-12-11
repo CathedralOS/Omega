@@ -247,26 +247,32 @@ pub(crate) fn native_address<'row>(
 ) -> Option<(
     &'row terminal_psi::StructuralOperationResult,
     semantic_vocabulary::ValueId,
+    Option<semantic_vocabulary::ValueId>,
     Option<runtime_abi::ScalarStorageCodec>,
 )> {
     let LegalizedScalarInstructionKind::BorrowAt {
         result,
         address,
+        element_count,
         shape,
     } = &row.kind
     else {
         return None;
     };
     let geometry = function.geometry();
-    let StructuralTypeShape::Reference { referent, access } =
-        geometry.declaration(result.structural_type).ok()?.shape
-    else {
-        return None;
+    let destination = &geometry.declaration(result.structural_type).ok()?.shape;
+    let referent = match (element_count, destination) {
+        (Some(_), destination) if destination.native_slice_access().is_some() => None,
+        (
+            None,
+            StructuralTypeShape::Reference {
+                referent,
+                access: StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow,
+            },
+        ) => Some(*referent),
+        _ => return None,
     };
-    if !matches!(
-        access,
-        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-    ) || result.multiplicity != StructuralMultiplicity::Affine
+    if result.multiplicity != StructuralMultiplicity::Affine
         || !result.qualification_establishments.is_empty()
         || !result.claims.is_empty()
         || row.result.is_some()
@@ -277,11 +283,11 @@ pub(crate) fn native_address<'row>(
     {
         return None;
     }
-    let codec = match scalar_storage_type(referent, geometry) {
+    let codec = match referent.and_then(|referent| scalar_storage_type(referent, geometry)) {
         Some(scalar) => Some(runtime_abi::ScalarStorageCodec::from_scalar(scalar)?),
         None => None,
     };
-    Some((result, *address, codec))
+    Some((result, *address, *element_count, codec))
 }
 
 pub(crate) fn establishment(

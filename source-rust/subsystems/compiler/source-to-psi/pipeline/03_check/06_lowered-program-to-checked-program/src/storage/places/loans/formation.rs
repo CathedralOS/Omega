@@ -24,8 +24,20 @@ impl<'a> Storage<'a> {
         at: DescriptorPosition,
         concerns: Construct,
     ) -> Checked<Formation> {
-        if let OperationKind::BorrowAt { address } = operation.kind {
-            return self.raw_address_formation(references, tables, result, address, at.0, concerns);
+        if let OperationKind::BorrowAt {
+            address,
+            element_count,
+        } = operation.kind
+        {
+            return self.raw_address_formation(
+                references,
+                tables,
+                result,
+                address,
+                element_count,
+                at.0,
+                concerns,
+            );
         }
         let upgrades_shared = matches!(operation.kind, OperationKind::UpgradeMutability { .. });
         let upgraded;
@@ -425,18 +437,30 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         result: &terminal_psi::StructuralOperationResult,
         address: semantic_vocabulary::ValueId,
+        element_count: Option<semantic_vocabulary::ValueId>,
         block: semantic_vocabulary::BlockId,
         concerns: Construct,
     ) -> Checked<Formation> {
-        let StructuralTypeShape::Reference {
-            access: declared,
-            referent,
-        } = self.declaration(result.structural_type, concerns)?.shape
-        else {
-            return Err(self.foreign(
-                concerns,
-                "native address formation must produce a reference",
-            ));
+        let shape = &self.declaration(result.structural_type, concerns)?.shape;
+        let (declared, referent) = match (element_count, shape) {
+            (None, StructuralTypeShape::Reference { access, referent }) => {
+                (*access, Some(*referent))
+            }
+            (Some(_), shape) => (
+                shape.native_slice_access().ok_or_else(|| {
+                    self.foreign(
+                        concerns,
+                        "native slice formation must produce a borrowed slice",
+                    )
+                })?,
+                None,
+            ),
+            _ => {
+                return Err(self.foreign(
+                    concerns,
+                    "native address formation must produce a reference",
+                ));
+            }
         };
         let access = match declared {
             StructuralAccess::SharedBorrow => ReferenceAccess::Shared,
@@ -448,11 +472,27 @@ impl<'a> Storage<'a> {
                 ));
             }
         };
-        if !tables.values.get(address).is_some_and(|row| {
-            matches!(row.scalar_type,
-                semantic_vocabulary::ScalarType::Integer(i) if i.is_address())
-        }) {
-            return Err(self.foreign(concerns, "native borrow requires an address operand"));
+        let scalar_integer = |value| {
+            tables
+                .values
+                .get(value)
+                .and_then(|row| row.scalar_type.as_integer())
+        };
+        let unsigned_count =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is a supported integer type");
+        let operands_valid = match element_count {
+            Some(count) => {
+                scalar_integer(address) == Some(unsigned_count)
+                    && scalar_integer(count) == Some(unsigned_count)
+            }
+            None => scalar_integer(address).is_some_and(|integer| integer.is_address()),
+        };
+        if !operands_valid {
+            return Err(self.foreign(
+                concerns,
+                "native borrow has invalid address or count operands",
+            ));
         }
         let descriptor = self.stored_at(result.place, &[], concerns)?;
         let captured = self
@@ -463,7 +503,7 @@ impl<'a> Storage<'a> {
                     "native address formation has no captured result row",
                 )
             })?;
-        let raw = self.native_address_loan_region(
+        let backing = self.native_address_backing(
             references,
             address,
             block,
@@ -474,22 +514,78 @@ impl<'a> Storage<'a> {
         Ok(Formation {
             captured,
             access,
-            lineage: raw,
+            lineage: LoanRegion::Storage(backing),
             expected_lender: Some(Lender::NativeAddress),
             parent: None,
             from: None,
             permitted: true,
         })
     }
-    fn native_address_loan_region(
+    pub(in crate::storage::places) fn local_native_slice_backing(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        origin: &terminal_semantics::descriptor_results::DescriptorCallOrigin,
+        concerns: Construct,
+    ) -> Checked<Option<Backing>> {
+        use terminal_semantics::descriptor_results::DescriptorCallOrigin;
+        let DescriptorCallOrigin::NativeAddress {
+            machine,
+            operation,
+            place,
+            carrier,
+            projection,
+            ..
+        } = origin
+        else {
+            return Ok(None);
+        };
+        if *machine != self.machine
+            || self
+                .declaration(*carrier, concerns)?
+                .shape
+                .native_slice_access()
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let (block, after) =
+            self.graph
+                .locate(terminal_check_tables::ProgramPoint::AfterOperation(
+                    *operation,
+                ))?;
+        let formation = after
+            .checked_sub(1)
+            .and_then(|before| self.block(block).ok()?.operations.get(before))
+            .filter(|formation| formation.id == *operation)
+            .ok_or_else(|| self.foreign(concerns, "native slice lost its formation"))?;
+        let OperationKind::BorrowAt {
+            address,
+            element_count: Some(_),
+        } = formation.kind
+        else {
+            return Err(self.foreign(concerns, "view payload has no native slice formation"));
+        };
+        if !formation
+            .result
+            .structural()
+            .is_some_and(|result| result.place == *place && result.structural_type == *carrier)
+        {
+            return Err(self.foreign(concerns, "native slice formation changed its descriptor"));
+        }
+        let descriptor = self.stored_at(*place, &[], concerns)?;
+        self.native_address_backing(references, address, block, &descriptor, None, concerns)
+            .map(|backing| Some(backing.with_window_projection(projection.clone())))
+    }
+
+    fn native_address_backing(
         &self,
         references: &mut DescriptorAnalysis<'a>,
         address: semantic_vocabulary::ValueId,
         block: semantic_vocabulary::BlockId,
         descriptor: &Lineage,
-        referent: semantic_vocabulary::StructuralTypeId,
+        referent: Option<semantic_vocabulary::StructuralTypeId>,
         concerns: Construct,
-    ) -> Checked<LoanRegion> {
+    ) -> Checked<Backing> {
         let origin = terminal_semantics::storage::native_borrows::address_origin(
             self.module,
             self.lowered,
@@ -529,7 +625,7 @@ impl<'a> Storage<'a> {
                 self.root_type(source.place, concerns)?,
                 &source.path,
             )
-            .is_some_and(|ty| ty.id == referent);
+            .is_some_and(|ty| Some(ty.id) == referent);
             let place = self.argument(source, concerns)?;
             match self.storage_loan_region(references, &place, at, concerns)? {
                 LoanRegion::Storage(backing) | LoanRegion::ProviderAndStorage(_, backing) => {
@@ -544,8 +640,7 @@ impl<'a> Storage<'a> {
                 }
             }
         }
-        let backing = Backing::native_address(address, descriptor, sources, exact);
-        Ok(LoanRegion::Storage(backing))
+        Ok(Backing::native_address(address, descriptor, sources, exact))
     }
 
     fn access_correspondence_refusal(&self, concerns: Construct, reason: &str) -> Refusal {

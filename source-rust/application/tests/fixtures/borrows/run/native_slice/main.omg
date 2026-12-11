@@ -1,0 +1,50 @@
+machine observe_length(
+    elements: @[u64]
+) -> u64
+    reaches none
+{
+    elements.length
+}
+
+machine copy_first(
+    input_address: u64,
+    output_address: u64,
+    element_count: u64
+)
+    reaches |native|::RawMemoryRead + |native|::RawMemoryWrite
+{
+    let input: @[u64] = |native|::borrow_slice_at::<u64>(input_address, element_count);
+    let output: @mutable [u64] = |native|::borrow_slice_mut_at::<u64>(output_address, element_count);
+    transition input.length > 0u64 && output.length > 0u64 {
+        true -> {
+            output[0u64] = input[0u64];
+        },
+        false -> {
+        }
+    }
+}
+
+machine main()
+    reaches |native|::RawMemoryRead + |native|::RawMemoryWrite
+    crashes? Trap
+{
+    let input: [u64; 2] = [71u64, 13u64];
+    mutable output: [u64; 2] = [0u64, 41u64];
+    let input_address: u64 = address_of(@input[0u64]) as u64;
+    let output_address: u64 = address_of(@output[0u64]) as u64;
+    let local_view: @[u64] = |native|::borrow_slice_at::<u64>(input_address, 2u64);
+    let length: u64 = observe_length(local_view);
+    copy_first(input_address, output_address, length);
+    transition length == 2u64 && output[0u64] == 71u64 && output[1u64] == 41u64 {
+        true -> {
+        },
+        false -> fail()
+    }
+
+    machine fail()
+        reaches none
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}

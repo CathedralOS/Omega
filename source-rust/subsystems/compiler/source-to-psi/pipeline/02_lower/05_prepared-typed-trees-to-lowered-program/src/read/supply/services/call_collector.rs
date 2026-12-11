@@ -487,10 +487,16 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             });
         }
         E::NativeBorrow {
-            services, operand, ..
+            services,
+            operand,
+            element_count,
+            ..
         } => {
             union_services(&mut calls.services, services);
             collect_expression(operand, calls);
+            if let Some(count) = element_count {
+                collect_expression(count, calls);
+            }
         }
         E::EstablishActivationClaim {
             committed: operand, ..

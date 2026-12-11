@@ -54,13 +54,15 @@ impl<'a> Replay<'a> {
                 if owner.place_types.get(place) != Some(carrier) {
                     return Err("native reference formation lost its typed descriptor");
                 }
-                let StructuralTypeShape::Reference { referent, .. } = self
+                let declaration = self
                     .type_index
                     .find(*carrier)
-                    .ok_or("native reference type is absent")?
-                    .shape
-                else {
-                    return Err("native formation does not have reference type");
+                    .ok_or("native reference type is absent")?;
+                let referent = match &declaration.shape {
+                    StructuralTypeShape::Reference { referent, .. } => *referent,
+                    // A slice's element projections start at the bounded view.
+                    shape if shape.native_slice_access().is_some() => *carrier,
+                    _ => return Err("native formation does not have reference type"),
                 };
                 let path = projection
                     .validate_captured_storage_address(|at| owner.flow.contains_key(&at))?

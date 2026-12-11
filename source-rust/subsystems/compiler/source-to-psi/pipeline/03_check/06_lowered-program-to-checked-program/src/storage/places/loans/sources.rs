@@ -407,9 +407,27 @@ impl<'a> super::super::Storage<'a> {
                 });
         }
         let mut parts = Vec::with_capacity(origins.len());
-        let mut exact = true;
-        let mut has_provider = false;
+        let mut remaining = Vec::new();
         for origin in origins {
+            if let DescriptorSourceOrigin::Backing(native) = &origin
+                && let Some(backing) =
+                    self.local_native_slice_backing(references, native, concerns)?
+            {
+                parts.push(backing);
+            } else {
+                remaining.push(origin);
+            }
+        }
+        let mut exact = parts.is_empty();
+        let mut has_provider = false;
+        for origin in remaining {
+            if let DescriptorSourceOrigin::Backing(bound) = &origin
+                && parts
+                    .iter()
+                    .any(|part| part.covers_native_address_bound(bound))
+            {
+                continue;
+            }
             let next = match &origin {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                     source,
@@ -469,8 +487,8 @@ impl<'a> super::super::Storage<'a> {
                     Backing::direct(raw.clone())
                 }
                 DescriptorSourceOrigin::Backing(
-                    DescriptorCallOrigin::AccessFormation { place, .. }
-                    | DescriptorCallOrigin::NativeAddress { place, .. },
+                    DescriptorCallOrigin::NativeAddress { place, .. }
+                    | DescriptorCallOrigin::AccessFormation { place, .. },
                 ) => {
                     exact = false;
                     self.backing(

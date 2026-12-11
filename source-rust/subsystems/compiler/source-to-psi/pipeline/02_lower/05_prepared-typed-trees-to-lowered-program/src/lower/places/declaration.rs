@@ -1084,6 +1084,16 @@ fn expression_homes<'b>(
             }
             expression_homes(place, slots, homes);
         }
+        ExpressionKind::NativeBorrow {
+            operand,
+            element_count,
+            ..
+        } => {
+            expression_homes(operand, slots, homes);
+            if let Some(count) = element_count {
+                expression_homes(count, slots, homes);
+            }
+        }
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
@@ -1092,7 +1102,6 @@ fn expression_homes<'b>(
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. }
-        | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..
         }

@@ -2493,7 +2493,16 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 remap_val(index, map);
                 remap_val(length, map);
             }
-            Kind::BorrowAt { address, .. } => remap_val(address, map),
+            Kind::BorrowAt {
+                address,
+                element_count,
+                ..
+            } => {
+                remap_val(address, map);
+                if let Some(count) = element_count {
+                    remap_val(count, map);
+                }
+            }
             Kind::EstablishAccessReference {
                 source, indices, ..
             }

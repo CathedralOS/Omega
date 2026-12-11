@@ -93,10 +93,10 @@ impl Analysis<'_> {
     }
 
     fn operation(&mut self, operation: &Operation) -> Option<()> {
+        if super::inert_unit_operation(self.module, operation) {
+            return Some(());
+        }
         if let Some(call) = operation.declared_invocation() {
-            if super::inert_unit_call(self.module, operation) {
-                return Some(());
-            }
             self.scalar_types.as_ref()?;
             let result = operation.result.scalar()?;
             let args = call

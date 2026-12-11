@@ -247,7 +247,10 @@ pub(super) fn lower(
                 path: source.path.clone(),
             })
         }
-        OperationKind::BorrowAt { address } => {
+        OperationKind::BorrowAt {
+            address,
+            element_count,
+        } => {
             let result = operation
                 .result
                 .structural()
@@ -257,6 +260,7 @@ pub(super) fn lower(
                 psi_operation: operation.id,
                 result,
                 address: *address,
+                element_count: *element_count,
             })
         }
         OperationKind::UpgradeMutability { source } => {

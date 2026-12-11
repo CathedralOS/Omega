@@ -1363,6 +1363,8 @@ fn sealed_native_borrow_headers_require_the_exact_typed_declaration_and_unsafe_r
         ("borrow_at", NativeBorrow::SharedAt),
         ("borrow_mutable_at", NativeBorrow::MutableAt),
         ("upgrade_mutability", NativeBorrow::Upgrade),
+        ("borrow_slice_at", NativeBorrow::SharedSliceAt),
+        ("borrow_slice_mut_at", NativeBorrow::MutableSliceAt),
     ]
     .map(|(name, operation)| {
         let machine = program

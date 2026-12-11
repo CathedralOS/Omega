@@ -745,7 +745,11 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
             .collect(),
         O::EstablishStructuralArray { .. } => Vec::new(),
         O::EstablishScalarArray { elements, .. } => elements.clone(),
-        O::BorrowAt { address, .. } => vec![*address],
+        O::BorrowAt {
+            address,
+            element_count,
+            ..
+        } => std::iter::once(*address).chain(*element_count).collect(),
         O::UpgradeMutability { .. } => Vec::new(),
         O::EstablishReference { storage, .. } => {
             storage.iter().map(|view| view.byte_offset).collect()

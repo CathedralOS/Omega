@@ -33,6 +33,13 @@ pub enum RootPurpose {
 #[derive(Debug, Clone)]
 pub struct PreparedCompilation {
     pub root_purpose: RootPurpose,
+    /// Exact fused Build provider bodies available to synchronization checking.
+    /// Other providers remain pending until their installation is verified.
+    pub synchronization_providers: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        semantic_vocabulary::MachineId,
+    )>,
+
     pub closure: Checked<Elaboration>,
     /// Every refusal reading met after the one `closure` holds, in the order
     /// it met them: declarations first, then bodies by `MachineId`. Each is

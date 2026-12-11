@@ -494,10 +494,27 @@ impl<'source> PreparedClosure<'source> {
             .mutable_stubs
             .is_some_and(|used| used.into_inner());
         mathematics.identities = crate::identity_tables::of_forms(&forms);
+        let mut synchronization_providers = Vec::new();
+        if let Ok(program) = &closure {
+            for candidate in &program.provider_candidate_intents {
+                let Some(requirement) = program.boundaries.get(candidate.boundary) else {
+                    continue;
+                };
+                let key = (requirement.arena_index(), requirement.generation());
+                if let Some(Some(selected)) = selected_boundary_providers.get(&key)
+                    && program.machines.get(candidate.candidate) == Some(selected)
+                {
+                    synchronization_providers.push((candidate.boundary, candidate.candidate));
+                }
+            }
+        }
+        synchronization_providers.sort_unstable();
+        synchronization_providers.dedup();
         LoweredCompilationWithSource {
             source,
             program: TerminalCompilation::Prepared(PreparedCompilation {
                 root_purpose,
+                synchronization_providers,
                 closure,
                 further,
                 arrivals,

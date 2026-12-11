@@ -26,6 +26,7 @@ The [representations](representations/) own source data shared across stages, in
 
 The Rust frontend accepts a known-size referent for `borrow_at` and
 `borrow_mutable_at`. A fixed array such as `[u8; 4]` supplies its extent
-through the type. A bare address supplies no element count for `[u8]`.
+through the type. The slice forms supply a separate element count for a bounded
+borrow. A bare address supplies no element count for `[u8]`.
 An existing shared slice carries its bounds, so `upgrade_mutability::<[u8]>`
 can retain them when it produces a mutable slice.

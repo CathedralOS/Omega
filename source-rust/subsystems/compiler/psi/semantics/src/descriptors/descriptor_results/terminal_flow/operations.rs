@@ -166,7 +166,7 @@ impl FlowAdapter<'_> {
                     },
                 ));
             }
-            OperationKind::BorrowAt { address } => {
+            OperationKind::BorrowAt { address, .. } => {
                 let origin = crate::storage::native_borrows::address_origin(
                     self.module,
                     self.machine,

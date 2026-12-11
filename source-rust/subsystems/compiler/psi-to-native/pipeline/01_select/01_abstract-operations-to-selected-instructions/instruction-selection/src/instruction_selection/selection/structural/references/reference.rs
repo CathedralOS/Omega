@@ -121,10 +121,22 @@ pub(crate) fn borrow_at(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let (result, address, codec) =
+    let (result, address, element_count, codec) =
         crate::instruction_selection::selection::reference_input::native_address(source, row)
             .ok_or_else(invalid)?;
     let (_, value, _, address_type) = builder.resolve(address).ok_or_else(invalid)?;
+    if let Some(count) = element_count {
+        let (_, count_register, _, count_type) = builder.resolve(count).ok_or_else(invalid)?;
+        let is_u64 = |scalar| {
+            matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
+            if !integer.is_address() && integer.bits() == 64
+                && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned)
+        };
+        if !is_u64(address_type) || !is_u64(count_type) {
+            return Err(invalid());
+        }
+        return write_descriptor(builder, row, result, value, Some(count_register));
+    }
     if !matches!(address_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.is_address() && integer.bits() == 64)
     {
         return Err(invalid());

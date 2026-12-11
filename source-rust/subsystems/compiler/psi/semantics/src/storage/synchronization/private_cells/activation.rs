@@ -300,15 +300,21 @@ impl<'m> Frame<'m> {
                 source, region: terminal_psi::ElementViewRegion::WholeCollection, ..
             ) => {
                 let backing = memory.locate(bindings, source.place, &source.path)?;
-                let end = super::super::spin::fixed_extent(
-                    module,
-                    self.machine.structural_place_type(source.place)?,
-                    &source.path,
-                )?;
-                let view = Stored::View(Views::new(backing, 0..end));
-                bindings
-                    .places
-                    .insert(op.result.structural()?.place, memory.allocate(view));
+                let view = match memory.get(&backing) {
+                    Stored::View(view) => view,
+                    _ => {
+                        let end = super::super::spin::fixed_extent(
+                            module,
+                            self.machine.structural_place_type(source.place)?,
+                            &source.path,
+                        )?;
+                        Views::new(backing, 0..end)
+                    }
+                };
+                bindings.places.insert(
+                    op.result.structural()?.place,
+                    memory.allocate(Stored::View(view)),
+                );
             }
             OperationKind::ByteSequenceSubslice {
                 source, start, end, ..
@@ -342,6 +348,23 @@ impl<'m> Frame<'m> {
                 {
                     memory.set(&slot, Stored::Unknown);
                 }
+            }
+            OperationKind::EstablishScalarArray { elements } => {
+                let array = memory.allocate(Stored::Unknown);
+                for (element_index, element) in elements.iter().enumerate() {
+                    let index = u64::try_from(element_index).ok()?;
+                    let location = memory
+                        .project(array.clone(), &[StructuralPathSegment::FixedIndex(index)])?;
+                    memory.set(&location, bindings.contents(element));
+                }
+                bindings.places.insert(op.result.structural()?.place, array);
+            }
+            OperationKind::IeeeFloatConstant { .. } | OperationKind::StorageAddress { .. } => {
+                // These observations establish scalars without changing the backing
+                // storage. Their bits do not establish a predicate about atomic cells.
+                let result = op.result.scalar()?;
+                let value = memory.observation(result.scalar_type, false);
+                bindings.bind_fact(result.id, value);
             }
             OperationKind::EstablishRecord { .. }
             | OperationKind::EstablishScalarCase { .. }
@@ -430,6 +453,12 @@ impl<'m> Frame<'m> {
                 )?;
                 let moved = memory.allocate(memory.get(&location));
                 bindings.places.insert(op.result.structural()?.place, moved);
+            }
+            OperationKind::RegisterAccess {
+                event: terminal_psi::RegisterAccessEvent::CpuPause,
+                ..
+            } => {
+                // The processor hint does not change the state a retry observes.
             }
             OperationKind::RegisterAccess {
                 event: terminal_psi::RegisterAccessEvent::InterruptControl { .. },

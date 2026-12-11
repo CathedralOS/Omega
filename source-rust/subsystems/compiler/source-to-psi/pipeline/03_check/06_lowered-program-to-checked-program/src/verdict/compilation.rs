@@ -165,7 +165,10 @@ fn judge_compilation_with_activity_and_policy(
                 Ok(examined) => conclude(
                     examined,
                     AppliedContracts::Undecided,
-                    JudgmentSubject::SelectedClosure(prepared.root_purpose),
+                    JudgmentSubject::SelectedClosure(
+                        prepared.root_purpose,
+                        &prepared.synchronization_providers,
+                    ),
                     &mut further,
                 ),
                 Err(decided) => decided,

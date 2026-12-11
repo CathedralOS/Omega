@@ -32,7 +32,8 @@ public machine test_operation_prefix_and_opcode_catalog()
     assert_true(!|bw|::is_assigned_operation_tag(0u8));
     assert_true(!|bw|::is_assigned_operation_tag(71u8));
     assert_true(!|bw|::is_assigned_operation_tag(72u8));
-    assert_true(!|bw|::is_assigned_operation_tag(158u8));
+    assert_true(|bw|::is_assigned_operation_tag(|bw|::OP_BORROW_AT_BOUNDED_SLICE));
+    assert_true(!|bw|::is_assigned_operation_tag(159u8));
 
     // OperationRow prefix with static reach binding and required contract round-trips.
     let pref: |bw|::OperationPrefix = |bw|::OperationPrefix {

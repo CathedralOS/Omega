@@ -1265,13 +1265,22 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}
+        ExpressionKind::NativeBorrow {
+            operand,
+            element_count,
+            ..
+        } => {
+            expression(operand, false, sites);
+            if let Some(count) = element_count {
+                expression(count, false, sites);
+            }
+        }
         ExpressionKind::OwnedTemporary { value: operand, .. }
         | ExpressionKind::Not(operand)
         | ExpressionKind::BitwiseNot(operand)
         | ExpressionKind::IntegerBitOp { operand, .. }
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
-        | ExpressionKind::NativeBorrow { operand, .. }
         | ExpressionKind::EstablishActivationClaim {
             committed: operand, ..
         }

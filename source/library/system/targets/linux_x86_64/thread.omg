@@ -1,5 +1,7 @@
+use worker_pool.omg as pool;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use strip_pool_state.omg as strip_state;
-use thread.omg as thread;
+use thread.omg;
 use worker_pool_state.omg as pool_state;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
@@ -9,60 +11,118 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // POSIX start_routine: void *(*start_routine)(void *).
 public boundary trait LinuxThreadEntry {
-    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
-    reaches |core_wait|::WaitWake
-    blocks?
-    terminates?
-    crashes? Trap crashes? Abort;
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort;
 }
 
 public LinuxWorkerPoolEntry satisfies LinuxThreadEntry {
-    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
-    reaches |core_wait|::WaitWake
-    blocks?
-    terminates?
-    crashes? Trap crashes? Abort {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
         blocks? |pool_state|::worker_pool_run_loop(pool);
         0u64
     }
 }
 
 public LinuxTaskWorkerEntry satisfies LinuxThreadEntry {
-    machine run(pool: @|pool_state|::WorkerPoolState) -> u64
-    reaches |core_wait|::WaitWake
-    blocks?
-    terminates?
-    crashes? Trap crashes? Abort {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
         blocks? |pool_state|::worker_pool_run_task_loop(pool);
         0u64
     }
 }
 
+public boundary trait LinuxFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort;
+}
+
+public LinuxFloatSliceWorkerEntry satisfies LinuxFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+    {
+        blocks? |pool|::worker_pool_run_float_slice_loop(pool);
+        0u64
+    }
+}
+
 boundary trait LinuxThreadIo {
+    machine pthread_create_slice_worker<const Entry: LinuxFloatSliceThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
     machine pthread_create<const Entry: LinuxThreadEntry::run>(
         thread_out: @mutable u64,
         attributes: u64,
         native callback start_routine from Entry,
         argument: @|pool_state|::WorkerPoolState
     ) -> i32
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort;
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
 
-    machine pthread_join(handle: u64, retval: u64) -> i32
-    reaches |core_wait|::WaitWake
-    blocks?
-    crashes? Trap crashes? Abort;
+    machine pthread_join(
+        handle: u64,
+        retval: u64
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort;
 
     // Linux `_SC_NPROCESSORS_ONLN` is 84.
-    machine sysconf(name: i32) -> i64
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort;
+    machine sysconf(
+        name: i32
+    ) -> i64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
 }
 
 public LinuxThreadHost satisfies |thread|::ThreadHost {
-    machine logical_cpu_count() -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort {
+    machine logical_cpu_count(
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
         let raw: i64 = LinuxThreadIo::sysconf(84i32);
         transition raw > 0i64 {
             true -> raw as u64,
@@ -70,58 +130,89 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
         }
     }
 
-    machine spawn_worker(pool: @|pool_state|::WorkerPoolState) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort {
+    machine spawn_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
         mutable handle: u64 = 0u64;
-        let rc: i32 = LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>(
-            @mutable handle,
-            0u64,
-            pool
-        );
+        let rc: i32 = LinuxThreadIo::pthread_create::<LinuxWorkerPoolEntry::run>(@mutable handle, 0u64, pool);
         transition rc == 0i32 {
             true -> handle,
             false -> 0u64
         }
     }
 
-    machine join_worker(handle: u64)
-    reaches |core_wait|::WaitWake
-    blocks?
-    crashes? Trap crashes? Abort {
+    machine join_worker(
+        handle: u64
+    )
+        reaches |core_wait|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort
+    {
         transition handle == 0u64 {
             true -> noop(),
             false -> blocks? do_join(handle)
         }
 
-        machine do_join(handle: u64)
-        reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap crashes? Abort {
+        machine do_join(
+            handle: u64
+        )
+            reaches |core_wait|::WaitWake
+            blocks?
+            crashes? Trap
+            crashes? Abort
+        {
             let _rc: i32 = blocks? LinuxThreadIo::pthread_join(handle, 0u64);
         }
 
-        machine noop() reaches none {}
+        machine noop()
+            reaches none
+        {
+        }
     }
 
-    machine set_high_priority_hint() -> bool
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort {
+    machine set_high_priority_hint(
+    ) -> bool
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
         true
     }
 }
 
 public LinuxTaskThreadHost satisfies |thread|::TaskThreadHost {
-    machine spawn_task_worker(pool: @|pool_state|::WorkerPoolState) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort {
+    machine spawn_task_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
         mutable handle: u64 = 0u64;
-        let rc: i32 = LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(
-            @mutable handle,
-            0u64,
-            pool
-        );
+        let rc: i32 = LinuxThreadIo::pthread_create::<LinuxTaskWorkerEntry::run>(@mutable handle, 0u64, pool);
         transition rc == 0i32 {
+            true -> handle,
+            false -> 0u64
+        }
+    }
+}
+
+public LinuxFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
+    machine spawn_slice_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
+        mutable handle: u64 = 0u64;
+        let create_status: i32 = LinuxThreadIo::pthread_create_slice_worker::<LinuxFloatSliceWorkerEntry::run>(@mutable handle, 0u64, pool);
+        transition create_status == 0i32 {
             true -> handle,
             false -> 0u64
         }
@@ -129,15 +220,20 @@ public LinuxTaskThreadHost satisfies |thread|::TaskThreadHost {
 }
 
 public boundary trait LinuxStripThreadEntry {
-    machine run(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
-    reaches none
-    terminates?;
+    machine run(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u64
+        reaches none
+        terminates?;
 }
 
 public LinuxStripWorkerEntry satisfies LinuxStripThreadEntry {
-    machine run(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
-    reaches none
-    terminates? {
+    machine run(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u64
+        reaches none
+        terminates?
+    {
         |strip_state|::run_strip_worker(slot);
         0u64
     }
@@ -150,20 +246,21 @@ boundary trait LinuxStripThreadIo {
         native callback start_routine from Entry,
         argument: @mutable |strip_state|::StripWorkerSlot
     ) -> i32
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort;
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
 }
 
 public LinuxStripThreadHost satisfies |thread|::StripThreadHost {
-    machine spawn_strip_worker(slot: @mutable |strip_state|::StripWorkerSlot) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap crashes? Abort {
+    machine spawn_strip_worker(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort
+    {
         mutable handle: u64 = 0u64;
-        let rc: i32 = LinuxStripThreadIo::pthread_create_strip::<LinuxStripWorkerEntry::run>(
-            @mutable handle,
-            0u64,
-            slot
-        );
+        let rc: i32 = LinuxStripThreadIo::pthread_create_strip::<LinuxStripWorkerEntry::run>(@mutable handle, 0u64, slot);
         transition rc == 0i32 {
             true -> handle,
             false -> 0u64

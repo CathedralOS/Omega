@@ -340,8 +340,11 @@ fn located_discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Che
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum JudgmentSubject {
-    SelectedClosure(RootPurpose),
+pub(super) enum JudgmentSubject<'selection> {
+    SelectedClosure(
+        RootPurpose,
+        &'selection [(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    ),
     GenericFormOrWitness,
 }
 
@@ -350,7 +353,7 @@ pub(super) enum JudgmentSubject {
 pub(super) fn conclude(
     examined: Examined,
     applied: AppliedContracts,
-    subject: JudgmentSubject,
+    subject: JudgmentSubject<'_>,
     further: &mut Vec<Refusal>,
 ) -> Checked<RouteVerdict> {
     let Examined {
@@ -614,8 +617,20 @@ pub(super) fn conclude(
             exceeded,
         });
     }
-    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose) = subject {
+    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose, providers) =
+        subject
+    {
         let boundary = |slot| {
+            use terminal_semantics::synchronization::SelectedCall;
+            let first = providers.partition_point(|(boundary, _)| *boundary < slot);
+            if let Some((boundary, candidate)) = providers.get(first)
+                && *boundary == slot
+                && providers
+                    .get(first + 1)
+                    .is_none_or(|(next, _)| *next != slot)
+            {
+                return Some(SelectedCall::Local(*candidate));
+            }
             elaboration
                 .module
                 .boundary_machine(slot)
@@ -623,7 +638,7 @@ pub(super) fn conclude(
                 .is_some_and(|decl| {
                     decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
                 })
-                .then_some(terminal_semantics::synchronization::SelectedCall::PendingProvider)
+                .then_some(SelectedCall::PendingProvider)
         };
         if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
         {
@@ -810,7 +825,7 @@ pub(super) fn conclude(
     // Only published closures carry operation proof seals. Generic check forms
     // and conformance proofs are never published (`publication/publication.rs`
     // keeps only their elaboration and proof results for advisories).
-    let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
+    let seals = if matches!(subject, JudgmentSubject::SelectedClosure(..))
         && elaboration.generic_binders.is_empty()
     {
         if !discharged.seals.is_empty() {

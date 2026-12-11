@@ -409,6 +409,16 @@ impl FrameTypeMap {
                     *first = self.structural_type(*first);
                 }
             }
+            ExpressionKind::NativeBorrow {
+                operand,
+                element_count,
+                ..
+            } => {
+                self.rebind_expression(operand);
+                if let Some(count) = element_count {
+                    self.rebind_expression(count);
+                }
+            }
             ExpressionKind::CollectionMeasure { base, .. }
             | ExpressionKind::ByteSequencePredicate { base, .. }
             | ExpressionKind::CollectionFixedArray { base, .. }
@@ -420,7 +430,6 @@ impl FrameTypeMap {
             | ExpressionKind::Cast(base)
             | ExpressionKind::Requalify(base)
             | ExpressionKind::Referent(base)
-            | ExpressionKind::NativeBorrow { operand: base, .. }
             | ExpressionKind::EstablishActivationClaim {
                 committed: base, ..
             }

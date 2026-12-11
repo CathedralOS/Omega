@@ -668,3 +668,62 @@ fn cpu_topology_pe_cores_and_qos_hint_build_across_hosted_targets_and_run_on_hos
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
+    let scratch = TempDir::new("omega_scoped_slice_dispatch");
+    let application = scratch.path().join("app");
+    let destination = scratch.path().join("out");
+    fs::create_dir(&application).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/synchronization/positive/scoped_slice_dispatch");
+    for name in ["build.omg", "main.omg"] {
+        fs::copy(fixture.join(name), application.join(name)).unwrap();
+    }
+    let comparison = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(&application)
+        .env(
+            "OMEGA_LIBRARY_ROOT",
+            workspace_root().join("source/library"),
+        )
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+        .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+        .stdin(Stdio::null())
+        .args([
+            "build",
+            "--compare-tests",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+        ])
+        .arg(&destination)
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&comparison.stdout),
+        String::from_utf8_lossy(&comparison.stderr)
+    );
+    assert!(comparison.status.success(), "{report}");
+    for name in ["one_shard", "two_shards", "four_shards"] {
+        let label = format!("test `{name}` in group");
+        assert!(
+            report
+                .lines()
+                .any(|line| line.contains(&label) && line.contains("native/Psi comparison agrees")),
+            "{report}"
+        );
+    }
+    let execution = Command::new("timeout")
+        .arg("15s")
+        .arg(destination.join("omega-program"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        execution.status.success(),
+        "resident GEMV dispatch failed: {execution:?}"
+    );
+}

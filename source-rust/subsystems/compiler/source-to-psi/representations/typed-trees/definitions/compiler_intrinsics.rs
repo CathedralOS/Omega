@@ -132,10 +132,20 @@ fn native_borrow_header(program: &TypedTrees, machine: &Machine, operation: Nati
     let Some(entry) = public_runtime_entry(program, machine, None) else {
         return false;
     };
-    let Some([formal]) = schema_span(|s| program.state_parameters.span(s), entry.parameters)
-        .and_then(|rows| rows.as_array())
+    let Some(formals) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
     else {
         return false;
+    };
+    let (formal, element_count) = if operation.is_slice() {
+        let Some([formal, element_count]) = formals.as_array() else {
+            return false;
+        };
+        (formal, Some(element_count))
+    } else {
+        let Some([formal]) = formals.as_array() else {
+            return false;
+        };
+        (formal, None)
     };
     let Some([parameter]) = schema_span(
         |s| program.data_type_parameters.span(s),
@@ -166,11 +176,22 @@ fn native_borrow_header(program: &TypedTrees, machine: &Machine, operation: Nati
             && matches!(table.type_reference(reference),
             TypeReferenceNode::Reference { access, referee, lifetime: None } if *access == expected
              && table.contains_type_reference(*referee)
-             && matches!(table.type_reference(*referee), TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol))
+             && {
+                 let referent = match table.type_reference(*referee) {
+                     TypeReferenceNode::Slice { element_type } if operation.is_slice()
+                         && table.contains_type_reference(*element_type) =>
+                         Some(table.type_reference(*element_type)),
+                     referent if !operation.is_slice() => Some(referent),
+                     _ => None,
+                 };
+                 matches!(referent, Some(TypeReferenceNode::Named { symbol, .. }) if *symbol == parameter.symbol)
+             })
     };
     let (access, reaches): (_, &[UnsafeAtom]) = match operation {
-        NativeBorrow::SharedAt => (ReferenceAccess::Shared, &[UnsafeAtom::RawMemoryRead]),
-        NativeBorrow::MutableAt => (
+        NativeBorrow::SharedAt | NativeBorrow::SharedSliceAt => {
+            (ReferenceAccess::Shared, &[UnsafeAtom::RawMemoryRead])
+        }
+        NativeBorrow::MutableAt | NativeBorrow::MutableSliceAt => (
             ReferenceAccess::Mutable,
             &[UnsafeAtom::RawMemoryRead, UnsafeAtom::RawMemoryWrite],
         ),
@@ -199,6 +220,20 @@ fn native_borrow_header(program: &TypedTrees, machine: &Machine, operation: Nati
         && match operation {
             NativeBorrow::Upgrade => {
                 reference_to_parameter(formal.type_reference, ReferenceAccess::Shared)
+            }
+            NativeBorrow::SharedSliceAt | NativeBorrow::MutableSliceAt => {
+                let is_u64 = |reference| {
+                    table.contains_type_reference(reference)
+                        && matches!(table.type_reference(reference), TypeReferenceNode::Named { symbol, .. }
+                            if program.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::U64))
+                };
+                is_u64(formal.type_reference)
+                    && element_count.is_some_and(|count| {
+                        !count.is_const
+                            && !count.is_mutable
+                            && count.relevance == language_core::BindingRelevance::Relevant
+                            && is_u64(count.type_reference)
+                    })
             }
             NativeBorrow::SharedAt | NativeBorrow::MutableAt => {
                 table.contains_type_reference(formal.type_reference)

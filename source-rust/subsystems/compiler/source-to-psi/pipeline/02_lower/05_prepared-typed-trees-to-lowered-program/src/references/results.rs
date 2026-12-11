@@ -1283,7 +1283,7 @@ fn publish_parents(
                         };
                         Some((source.place, path, access))
                     }
-                    Op::BorrowAt { .. } => {
+                    Op::BorrowAt { element_count, .. } => {
                         let result = operation.result.as_structural().ok_or_else(|| {
                             identity(machine.id, "native reference has no result descriptor")
                         })?;
@@ -1296,13 +1296,16 @@ fn publish_parents(
                                         "native reference result has no structural type",
                                     )
                                 })?;
-                        let terminal_psi::StructuralTypeShape::Reference { access, .. } = ty.shape
-                        else {
-                            return Err(identity(
-                                machine.id,
-                                "native borrow result is not a reference",
-                            ));
-                        };
+                        let access = match (element_count, &ty.shape) {
+                            (None, terminal_psi::StructuralTypeShape::Reference { access, .. }) => {
+                                Some(*access)
+                            }
+                            (Some(_), shape) => shape.native_slice_access(),
+                            _ => None,
+                        }
+                        .ok_or_else(|| {
+                            identity(machine.id, "native borrow has an invalid descriptor shape")
+                        })?;
                         Some((
                             result.place,
                             Vec::new(),
