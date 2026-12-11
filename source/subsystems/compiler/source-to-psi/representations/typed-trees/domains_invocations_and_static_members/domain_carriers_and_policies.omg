@@ -1,0 +1,189 @@
+/*
+    Pure-Omega port of typed-trees `definitions/declarations/domain.rs`:
+    - `DomainAccessPolicy` / `DomainIssuance` / predicate theory & access retention predicates
+    - iterative `Constrained` / `LayoutStorage` carrier peeling and integer-width matching
+    - lazy `domain_subject_reference` validation (expression/kind guards before applied lookup).
+*/
+
+public const PLAN_UNEVALUATED: u8 = 0u8;
+public const PLAN_CHECKED: u8 = 1u8;
+public const PLAN_UNJUDGED: u8 = 2u8;
+
+public const ISSUANCE_UNRESTRICTED: u8 = 0u8;
+public const ISSUANCE_ONLY: u8 = 1u8;
+public const ISSUANCE_PLANNED: u8 = 2u8;
+
+public const SIGN_UNSIGNED: u8 = 0u8;
+public const SIGN_SIGNED: u8 = 1u8;
+
+public const NODE_OTHER: u8 = 0u8;
+public const NODE_CONSTRAINED: u8 = 1u8;
+public const NODE_LAYOUT_STORAGE: u8 = 2u8;
+public const NODE_NAMED_INT: u8 = 3u8;
+public const NODE_GENERIC_INT_FAMILY: u8 = 4u8;
+
+public data DomainPolicySummary [copy] {
+    has_policy: bool;
+    judgment_kind: u8;
+    requires_backing: bool;
+    reach_service_count: u64;
+    issuance_is_only: bool;
+    has_operation_rules: bool;
+}
+
+public data DomainTheorySummary [copy] {
+    predicate_present: bool;
+    fact_count: u64;
+    operator_count: u64;
+    has_alias: bool;
+    has_classification: bool;
+    has_semantic_roles: bool;
+    has_cleanup: bool;
+    content_projection_count: u64;
+    policy: DomainPolicySummary;
+}
+
+public data CarrierTypeNode [copy] {
+    kind: u8;
+    inner_ref: u64;
+    int_sign: u8;
+    int_width: u64;
+    lifetime_count: u64;
+    arg_count: u64;
+}
+
+public data SubjectCheckResult [copy] {
+    matched: bool;
+    checked_applied_theory: bool;
+}
+
+/*
+    Mirrors `DomainDefinition::issuance`:
+    - no policy -> Unrestricted
+    - Checked without backing or boundary reach -> Only or Unrestricted
+    - otherwise -> Planned.
+*/
+public machine domain_issuance_kind(
+    policy: DomainPolicySummary
+) -> u8 {
+    match policy.has_policy {
+        false -> ISSUANCE_UNRESTRICTED,
+        true ->
+            match policy.judgment_kind == PLAN_CHECKED && !policy.requires_backing && policy.reach_service_count == 0u64 {
+                false -> ISSUANCE_PLANNED,
+                true ->
+                    match policy.issuance_is_only {
+                        true -> ISSUANCE_ONLY,
+                        false -> ISSUANCE_UNRESTRICTED
+                    }
+            }
+    }
+}
+
+public machine domain_has_complete_predicate_theory(
+    summary: DomainTheorySummary
+) -> bool {
+    (!summary.predicate_present || summary.fact_count > 0u64) && summary.operator_count == 0u64 && !summary.has_alias && !summary.has_classification
+        && !summary.has_semantic_roles && !summary.has_cleanup
+}
+
+public machine domain_has_complete_empty_theory(
+    summary: DomainTheorySummary
+) -> bool {
+    domain_has_complete_predicate_theory(summary) && !summary.predicate_present && summary.fact_count == 0u64
+}
+
+public machine domain_requires_result_membership(
+    summary: DomainTheorySummary
+) -> bool {
+    summary.content_projection_count > 0u64 || summary.policy.has_policy || domain_issuance_kind(summary.policy) != ISSUANCE_UNRESTRICTED
+}
+
+public machine domain_requires_access_retention(
+    policy: DomainPolicySummary
+) -> bool {
+    match policy.has_policy {
+        false -> false,
+        true ->
+            match policy.judgment_kind == PLAN_CHECKED {
+                true -> policy.has_operation_rules,
+                false -> true
+            }
+    }
+}
+
+/*
+    Mirrors iterative `Constrained` + `LayoutStorage` peeling in
+    `carrier_matches_integer_width` and `extract_integer_width_argument`.
+*/
+machine peel_carrier_loop(
+    nodes: @[CarrierTypeNode],
+    cur_idx: u64,
+    budget: u64
+) -> u64
+    terminates by budget
+{
+    match budget == 0u64 || cur_idx >= nodes.length {
+        true -> cur_idx,
+        false -> {
+            let node: CarrierTypeNode = nodes[cur_idx];
+            match node.kind == NODE_CONSTRAINED || node.kind == NODE_LAYOUT_STORAGE {
+                false -> cur_idx,
+                true ->
+                    match node.inner_ref != cur_idx && node.inner_ref < nodes.length {
+                        false -> cur_idx,
+                        true -> peel_carrier_loop(nodes, node.inner_ref, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine carrier_matches_integer_width(
+    nodes: @[CarrierTypeNode],
+    carrier_idx: u64,
+    expected_sign: u8
+) -> bool {
+    match carrier_idx < nodes.length {
+        false -> false,
+        true -> {
+            let base_idx: u64 = peel_carrier_loop(nodes, carrier_idx, nodes.length);
+            match base_idx < nodes.length {
+                false -> false,
+                true -> {
+                    let base: CarrierTypeNode = nodes[base_idx];
+                    match base.kind == NODE_NAMED_INT {
+                        true -> base.int_sign == expected_sign,
+                        false -> base.kind == NODE_GENERIC_INT_FAMILY && base.lifetime_count == 0u64 && base.int_sign == expected_sign && base.arg_count == 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors optimized `domain_subject_reference`:
+    checks cheap expression Name path and subject SymbolKind::Parameter first,
+    consulting `applied_subject_matches` only when `subject_parent != domain_symbol`.
+*/
+public machine check_domain_subject_reference(
+    domain_symbol: u64,
+    subject_symbol: u64,
+    subject_is_param: bool,
+    subject_parent: u64,
+    expr_is_single_name_matching_subject: bool,
+    applied_subject_matches: bool
+) -> SubjectCheckResult {
+    match subject_symbol == 0u64 || !expr_is_single_name_matching_subject || !subject_is_param {
+        true -> SubjectCheckResult { matched: false, checked_applied_theory: false },
+        false ->
+            match subject_parent == domain_symbol {
+                true -> SubjectCheckResult { matched: true, checked_applied_theory: false },
+                false -> SubjectCheckResult {
+                        matched: applied_subject_matches,
+                        checked_applied_theory: true
+                    }
+            }
+    }
+}

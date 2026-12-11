@@ -1,0 +1,184 @@
+use domain_carriers_and_policies.omg as dom;
+use invocations_and_static_members.omg as inv;
+
+public trait DomainsInvocationsAndStaticMembersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_domain_carriers_and_policies()
+    satisfies DomainsInvocationsAndStaticMembersTests::run
+    crashes? Trap
+{
+    // Issuance, theory completeness, and access retention rules.
+    let no_policy: |dom|::DomainPolicySummary = |dom|::DomainPolicySummary {
+        has_policy: false,
+        judgment_kind: |dom|::PLAN_UNEVALUATED,
+        requires_backing: false,
+        reach_service_count: 0u64,
+        issuance_is_only: false,
+        has_operation_rules: false
+    };
+    let uneval_policy: |dom|::DomainPolicySummary = |dom|::DomainPolicySummary {
+        has_policy: true,
+        judgment_kind: |dom|::PLAN_UNEVALUATED,
+        requires_backing: false,
+        reach_service_count: 0u64,
+        issuance_is_only: false,
+        has_operation_rules: false
+    };
+    let checked_only_policy: |dom|::DomainPolicySummary = |dom|::DomainPolicySummary {
+        has_policy: true,
+        judgment_kind: |dom|::PLAN_CHECKED,
+        requires_backing: false,
+        reach_service_count: 0u64,
+        issuance_is_only: true,
+        has_operation_rules: false
+    };
+    require_true(|dom|::domain_issuance_kind(no_policy) == |dom|::ISSUANCE_UNRESTRICTED);
+    require_true(|dom|::domain_issuance_kind(uneval_policy) == |dom|::ISSUANCE_PLANNED);
+    require_true(|dom|::domain_issuance_kind(checked_only_policy) == |dom|::ISSUANCE_ONLY);
+    require_true(|dom|::domain_requires_access_retention(uneval_policy));
+    require_true(!|dom|::domain_requires_access_retention(checked_only_policy));
+
+    let empty_theory: |dom|::DomainTheorySummary = |dom|::DomainTheorySummary {
+        predicate_present: false,
+        fact_count: 0u64,
+        operator_count: 0u64,
+        has_alias: false,
+        has_classification: false,
+        has_semantic_roles: false,
+        has_cleanup: false,
+        content_projection_count: 0u64,
+        policy: uneval_policy
+    };
+    require_true(|dom|::domain_has_complete_empty_theory(empty_theory));
+    require_true(|dom|::domain_requires_result_membership(empty_theory));
+
+    // Iterative carrier peeling: Constrained -> LayoutStorage -> NamedInt(Unsigned).
+    let nodes: [|dom|::CarrierTypeNode; 3] = [
+        |dom|::CarrierTypeNode {
+            kind: |dom|::NODE_CONSTRAINED,
+            inner_ref: 1u64,
+            int_sign: 0u8,
+            int_width: 0u64,
+            lifetime_count: 0u64,
+            arg_count: 0u64
+        },
+        |dom|::CarrierTypeNode {
+            kind: |dom|::NODE_LAYOUT_STORAGE,
+            inner_ref: 2u64,
+            int_sign: 0u8,
+            int_width: 0u64,
+            lifetime_count: 0u64,
+            arg_count: 0u64
+        },
+        |dom|::CarrierTypeNode {
+            kind: |dom|::NODE_NAMED_INT,
+            inner_ref: 0u64,
+            int_sign: |dom|::SIGN_UNSIGNED,
+            int_width: 32u64,
+            lifetime_count: 0u64,
+            arg_count: 0u64
+        }
+    ];
+    require_true(|dom|::carrier_matches_integer_width(@nodes[..], 0u64, |dom|::SIGN_UNSIGNED));
+    require_true(!|dom|::carrier_matches_integer_width(@nodes[..], 0u64, |dom|::SIGN_SIGNED));
+
+    // Lazy subject check: direct parent skips applied theory; mismatching expr skips applied theory; foreign parent checks applied theory.
+    let direct: |dom|::SubjectCheckResult = |dom|::check_domain_subject_reference(10u64, 20u64, true, 10u64, true, false);
+    require_true(direct.matched && !direct.checked_applied_theory);
+
+    let non_name: |dom|::SubjectCheckResult = |dom|::check_domain_subject_reference(10u64, 20u64, true, 99u64, false, true);
+    require_true(!non_name.matched && !non_name.checked_applied_theory);
+
+    let applied: |dom|::SubjectCheckResult = |dom|::check_domain_subject_reference(10u64, 20u64, true, 99u64, true, true);
+    require_true(applied.matched && applied.checked_applied_theory);
+}
+
+public machine test_invocations_and_static_members()
+    satisfies DomainsInvocationsAndStaticMembersTests::run
+    crashes? Trap
+{
+    let params: [u64; 2] = [100u64, 200u64];
+    let empty_target: |inv|::ResolvedInvocationTarget = |inv|::ResolvedInvocationTarget { tag: 0u8, key: 0u64 };
+    mutable out: [|inv|::ResolvedInvocationTarget; 4] = [empty_target, empty_target, empty_target, empty_target];
+
+    // Empty declarations fast path.
+    let empty_decls: [|inv|::AuthoredInvocationRow; 0] = [];
+    let r_empty: |inv|::InvocationResolveSummary = |inv|::resolve_declared_invocations(@empty_decls[..], @params[..], @mutable out[..]);
+    require_true(r_empty.ok && r_empty.count == 0u64);
+
+    // Dedup + canonical sort: AppliedService(5), Service(50), Param(1), duplicate Service(50).
+    let decls: [|inv|::AuthoredInvocationRow; 4] = [
+        |inv|::AuthoredInvocationRow {
+            kind: |inv|::INV_APPLIED_SERVICE,
+            ordinal_or_id: 5u64,
+            symbol_id: 0u64,
+            target_exists: true
+        },
+        |inv|::AuthoredInvocationRow {
+            kind: |inv|::INV_SERVICE,
+            ordinal_or_id: 0u64,
+            symbol_id: 50u64,
+            target_exists: true
+        },
+        |inv|::AuthoredInvocationRow {
+            kind: |inv|::INV_PARAMETER,
+            ordinal_or_id: 1u64,
+            symbol_id: 200u64,
+            target_exists: true
+        },
+        |inv|::AuthoredInvocationRow {
+            kind: |inv|::INV_SERVICE,
+            ordinal_or_id: 0u64,
+            symbol_id: 50u64,
+            target_exists: true
+        }
+    ];
+    let r_ok: |inv|::InvocationResolveSummary = |inv|::resolve_declared_invocations(@decls[..], @params[..], @mutable out[..]);
+    require_true(r_ok.ok && r_ok.count == 3u64);
+    require_true(out[0u64].tag == |inv|::TGT_PARAM && out[0u64].key == 1u64);
+    require_true(out[1u64].tag == |inv|::TGT_SERVICE && out[1u64].key == 50u64);
+    require_true(out[2u64].tag == |inv|::TGT_APPLIED_SERVICE && out[2u64].key == 5u64);
+
+    // Unresolved declaration refuses fail-closed.
+    let bad_decls: [|inv|::AuthoredInvocationRow; 1] = [|inv|::AuthoredInvocationRow { kind: |inv|::INV_UNRESOLVED, ordinal_or_id: 0u64, symbol_id: 0u64, target_exists: false }];
+    let r_bad: |inv|::InvocationResolveSummary = |inv|::resolve_declared_invocations(@bad_decls[..], @params[..], @mutable out[..]);
+    require_true(!r_bad.ok);
+
+    // In-place static member remapping visits each record exactly once.
+    mutable records: [|inv|::StaticMemberRecord; 2] = [
+        |inv|::StaticMemberRecord {
+            symbol_id: 10u64,
+            has_member_handle: true,
+            member_handle: 3u64,
+            remap_visits: 0u64
+        },
+        |inv|::StaticMemberRecord {
+            symbol_id: 20u64,
+            has_member_handle: false,
+            member_handle: 0u64,
+            remap_visits: 0u64
+        }
+    ];
+    let sym_map: [|inv|::SymbolMapPair; 1] = [|inv|::SymbolMapPair { from_sym: 10u64, to_sym: 99u64 }];
+    |inv|::remap_static_members_in_place(@mutable records[..], @sym_map[..], 100u64);
+    require_true(records[0u64].symbol_id == 99u64 && records[0u64].member_handle == 103u64 && records[0u64].remap_visits == 1u64);
+    require_true(records[1u64].symbol_id == 20u64 && records[1u64].member_handle == 0u64 && records[1u64].remap_visits == 1u64);
+}
