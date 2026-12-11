@@ -767,6 +767,7 @@ machine lower_contract_arith_sub(
         _ -> lhs
     }
     machine emit_arith_op(
+        prog: @|pops|::ProgramArena,
         acc: |lcor|::ExprResult,
         rhs: |lcor|::ExprResult,
         k: u16,
@@ -775,7 +776,12 @@ machine lower_contract_arith_sub(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let is_m: bool = |fir|::is_math_num_type(acc.type_id);
+        let left: u16 = |fir|::strip_domains(prog, acc.type_id);
+        let right: u16 = |fir|::strip_domains(prog, rhs.type_id);
+        let lm: u64 = operand_policy(prog, ir, acc.val_id);
+        let rm: u64 = operand_policy(prog, ir, rhs.val_id);
+        let mask: u64 = lm | rm;
+        let is_m: bool = |fir|::is_math_num_type(left);
         let op: u8 = match is_m {
             true -> |fir|::OP_MATH_BINOP,
             _ ->
@@ -814,19 +820,36 @@ machine lower_contract_arith_sub(
                                 }
                         }
                 },
-            _ -> 0
+            _ -> |fir|::policy_mode_from_mask(mask)
         };
-        let out_ty: u16 = match is_m && k == |lex|::TOK_SLASH {
-            true -> |fir|::TY_RAT,
-            _ -> acc.type_id
+        let out_ty: u16 = match {
+            is_m && k == |lex|::TOK_SLASH -> |fir|::TY_RAT,
+            is_m || mask == 0 -> left,
+            _ -> |fir|::lookup_qual_type(prog, left, mask)
         };
-        let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && rhs.type_id == acc.type_id {
+        let vid: u64 = match (!is_m || imm > 0) && rhs.val_id > 0 && left == right && out_ty != |fir|::TY_NONE && !|arena|::has_policy_conflict(mask) {
             true -> |lcor|::emit_val_inst_local(op, out_ty, acc.val_id, rhs.val_id, imm, pos, ir),
             _ -> 0
         };
         transition vid > 0 {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: out_ty, next_tok: rhs.next_tok },
+            true -> |lcor|::ExprResult {
+                    val_id: vid,
+                    type_id: |fir|::strip_domains(prog, out_ty),
+                    next_tok: rhs.next_tok
+                },
             _ -> |lcor|::err_expr_d(ir, 114, pos)
+        }
+    }
+    machine operand_policy(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        value: u64
+    ) -> u64
+        terminates?
+    {
+        match value > 0 && value < |fir|::MAX_VALS {
+            true -> (|fir|::type_domain_mask(prog, ir.vals[value].type_id) & 7u64),
+            _ -> 0
         }
     }
     machine walk_mul(
@@ -845,7 +868,7 @@ machine lower_contract_arith_sub(
     {
         let k: u16 = |lcor|::ctok_kind(ts, acc.next_tok);
         let precedence: u64 = arithmetic_precedence(k);
-        transition precedence == 2 && acc.next_tok < 4094 && |lcor|::is_int_type(acc.type_id) {
+        transition precedence == 2 && acc.next_tok < 4094 && |lcor|::is_int_type_p(prog, acc.type_id) {
             true -> step_mul(src, prog, ts, acc, k, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> acc
         }
@@ -867,8 +890,20 @@ machine lower_contract_arith_sub(
         terminates?
     {
         let pos: u64 = |lcor|::ctok_abs_start(ts, acc.next_tok, base);
-        let rhs: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, acc.next_tok + 1, base, acc.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
-        let next_acc: |lcor|::ExprResult = emit_arith_op(acc, rhs, k, pos, ir);
+        let rhs: |lcor|::ExprResult = lower_contract_atom(
+            src,
+            prog,
+            ts,
+            acc.next_tok + 1,
+            base,
+            |fir|::strip_domains(prog, acc.type_id),
+            subst_did,
+            subst_ca,
+            res_vid,
+            rval_sub,
+            ir
+        );
+        let next_acc: |lcor|::ExprResult = emit_arith_op(prog, acc, rhs, k, pos, ir);
         transition next_acc.val_id > 0 {
             true -> walk_mul(src, prog, ts, next_acc, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> next_acc
@@ -890,7 +925,7 @@ machine lower_contract_arith_sub(
     {
         let k: u16 = |lcor|::ctok_kind(ts, acc.next_tok);
         let precedence: u64 = arithmetic_precedence(k);
-        transition precedence > 0 && acc.next_tok < 4094 && |lcor|::is_int_type(acc.type_id) {
+        transition precedence > 0 && acc.next_tok < 4094 && |lcor|::is_int_type_p(prog, acc.type_id) {
             true -> step(src, prog, ts, acc, k, precedence, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> acc
         }
@@ -913,12 +948,24 @@ machine lower_contract_arith_sub(
         terminates?
     {
         let pos: u64 = |lcor|::ctok_abs_start(ts, acc.next_tok, base);
-        let atom: |lcor|::ExprResult = lower_contract_atom(src, prog, ts, acc.next_tok + 1, base, acc.type_id, subst_did, subst_ca, res_vid, rval_sub, ir);
+        let atom: |lcor|::ExprResult = lower_contract_atom(
+            src,
+            prog,
+            ts,
+            acc.next_tok + 1,
+            base,
+            |fir|::strip_domains(prog, acc.type_id),
+            subst_did,
+            subst_ca,
+            res_vid,
+            rval_sub,
+            ir
+        );
         let rhs: |lcor|::ExprResult = match atom.val_id > 0 && precedence == 1 {
             true -> walk_mul(src, prog, ts, atom, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> atom
         };
-        let next_acc: |lcor|::ExprResult = emit_arith_op(acc, rhs, k, pos, ir);
+        let next_acc: |lcor|::ExprResult = emit_arith_op(prog, acc, rhs, k, pos, ir);
         transition next_acc.val_id > 0 {
             true -> walk(src, prog, ts, next_acc, base, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> next_acc
