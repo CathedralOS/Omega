@@ -162,27 +162,37 @@ impl TerminalInstance<'_, '_> {
             .discard
             .as_ref()
             .expect("only a discarded instance reports discard custody");
-        let mut outstanding = TerminalOutstandingCustody {
-            provider_operations: usize::from(custody.abandoned.is_some()),
-            retained_bytes: custody.retained_bytes,
-            charge_refusal: custody.charge_refusal.clone(),
-            provider_refusal: custody.provider_refusal.clone(),
-        };
+        let mut provider_operations = usize::from(custody.abandoned.is_some());
+        let mut retained_bytes = custody.retained_bytes;
+        let has_local_charge_refusal = custody.charge_refusal.is_some();
+        let has_local_provider_refusal = custody.provider_refusal.is_some();
+        let mut nested_charge_refusal: Option<String> = None;
+        let mut nested_provider_refusal: Option<String> = None;
         for component in self.components.values_mut() {
             if let Some(TerminalDiscardStatus::Outstanding(nested)) = component.discard_pending() {
-                outstanding.provider_operations += nested.provider_operations;
-                outstanding.retained_bytes = outstanding
-                    .retained_bytes
-                    .saturating_add(nested.retained_bytes);
-                outstanding.charge_refusal = outstanding.charge_refusal.or(nested.charge_refusal);
-                outstanding.provider_refusal =
-                    outstanding.provider_refusal.or(nested.provider_refusal);
+                provider_operations += nested.provider_operations;
+                retained_bytes = retained_bytes.saturating_add(nested.retained_bytes);
+                if !has_local_charge_refusal && nested_charge_refusal.is_none() {
+                    nested_charge_refusal = nested.charge_refusal;
+                }
+                if !has_local_provider_refusal && nested_provider_refusal.is_none() {
+                    nested_provider_refusal = nested.provider_refusal;
+                }
             }
         }
-        if outstanding.provider_operations == 0 {
+        if provider_operations == 0 {
             TerminalDiscardStatus::Settled
         } else {
-            TerminalDiscardStatus::Outstanding(outstanding)
+            let custody = self
+                .discard
+                .as_ref()
+                .expect("only a discarded instance reports discard custody");
+            TerminalDiscardStatus::Outstanding(TerminalOutstandingCustody {
+                provider_operations,
+                retained_bytes,
+                charge_refusal: custody.charge_refusal.clone().or(nested_charge_refusal),
+                provider_refusal: custody.provider_refusal.clone().or(nested_provider_refusal),
+            })
         }
     }
 }
