@@ -1,0 +1,8 @@
+use shifted_alu_fusion_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "shifted_alu_fusion" };
+    _ = builder.tests.group::<|tests|::ShiftedAluFusionTests::run>();
+}

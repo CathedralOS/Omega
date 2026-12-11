@@ -247,176 +247,199 @@ pub(crate) fn fuse_shifted_alu(
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut any_fused = false;
 
+    const NO_POS: u32 = u32::MAX;
+    let mut eligible_shift_pos = vec![NO_POS; vreg_count];
+    let mut last_write_pos = vec![NO_POS; vreg_count];
+    let mut touched_shifts: Vec<usize> = Vec::new();
+    let mut touched_writes: Vec<usize> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
+
     for block in function.blocks.iter_mut() {
         let len = block.instructions.len();
         if len < 2 {
             continue;
         }
-        let mut deleted = vec![false; len];
+        deleted.clear();
+        deleted.resize(len, false);
         let mut block_changed = false;
+        let mut last_call_barrier_pos: Option<usize> = None;
 
-        for k in 1..len {
-            if deleted[k] {
-                continue;
-            }
-            let (op, commutative, o0, o1, dst_op) = {
-                let cand = &block.instructions[k];
-                let Some((op, commutative)) = alu_kind(cand.kind) else {
-                    continue;
-                };
-                if cand.operands.len() != 3
-                    || !cand.implicit_uses.is_empty()
-                    || !cand.implicit_defs.is_empty()
-                    || cand.clobbers != clobbers
-                    || mem_inst_ids.binary_search(&cand.id).is_ok()
-                {
-                    continue;
-                }
-                let (o0, o1, o2) = (cand.operands[0], cand.operands[1], cand.operands[2]);
-                if o0.access != RegisterOperandAccess::Use
-                    || o1.access != RegisterOperandAccess::Use
-                    || o2.access != RegisterOperandAccess::Def
-                    || o0.fixed_view.is_some()
-                    || o1.fixed_view.is_some()
-                    || o2.fixed_view.is_some()
-                    || o0.tied_to.is_some()
-                    || o1.tied_to.is_some()
-                    || o2.tied_to.is_some()
-                    || !is_expected_class
-                        .get(o0.virtual_register.0 as usize)
-                        .copied()
-                        .unwrap_or(false)
-                    || !is_expected_class
-                        .get(o1.virtual_register.0 as usize)
-                        .copied()
-                        .unwrap_or(false)
-                    || !is_expected_class
-                        .get(o2.virtual_register.0 as usize)
-                        .copied()
-                        .unwrap_or(false)
-                {
-                    continue;
-                }
-                (op, commutative, o0, o1, o2)
-            };
-
-            // Try RHS first (required for non-commutative Subtract); try LHS for commutative ops.
-            let candidates: [(SelectedOperand, SelectedOperand); 2] = [(o1, o0), (o0, o1)];
-            let limit = if commutative { 2 } else { 1 };
-            for &(sh_op, other_op) in &candidates[..limit] {
-                let sh_reg = sh_op.virtual_register;
-                let sh_idx = sh_reg.0 as usize;
-                if sh_idx >= vreg_count
-                    || defs[sh_idx] != 1
-                    || uses[sh_idx] != 1
-                    || pinned_or_tied[sh_idx]
-                {
-                    continue;
-                }
-
-                // Locate the single-use immediate shift earlier in this block.
-                let mut found: Option<(usize, ShiftDirection, u8, SelectedOperand, bool)> = None;
-                for p in (0..k).rev() {
-                    if deleted[p] {
-                        continue;
-                    }
-                    let inst = &block.instructions[p];
-                    if inst.operands.len() == 2
-                        && inst.operands[1].access == RegisterOperandAccess::Def
-                        && inst.operands[1].virtual_register == sh_reg
-                    {
-                        if let Some((dir, shift)) = shift_kind(inst.kind)
-                            && inst.implicit_uses.is_empty()
-                            && inst.implicit_defs.is_empty()
-                            && inst.clobbers.is_empty()
-                            && inst.provenance.edges.is_empty()
-                            && inst.operands[0].access == RegisterOperandAccess::Use
-                            && inst.operands[0].fixed_view.is_none()
-                            && inst.operands[0].tied_to.is_none()
-                            && inst.operands[1].fixed_view.is_none()
-                            && inst.operands[1].tied_to.is_none()
-                            && is_expected_class
-                                .get(inst.operands[0].virtual_register.0 as usize)
+        for k in 0..len {
+            if !deleted[k] && k > 0 {
+                let alu_candidate = {
+                    let cand = &block.instructions[k];
+                    alu_kind(cand.kind).and_then(|(op, commutative)| {
+                        if cand.operands.len() != 3
+                            || !cand.implicit_uses.is_empty()
+                            || !cand.implicit_defs.is_empty()
+                            || cand.clobbers != clobbers
+                            || mem_inst_ids.binary_search(&cand.id).is_ok()
+                        {
+                            return None;
+                        }
+                        let (o0, o1, o2) = (cand.operands[0], cand.operands[1], cand.operands[2]);
+                        if o0.access != RegisterOperandAccess::Use
+                            || o1.access != RegisterOperandAccess::Use
+                            || o2.access != RegisterOperandAccess::Def
+                            || o0.fixed_view.is_some()
+                            || o1.fixed_view.is_some()
+                            || o2.fixed_view.is_some()
+                            || o0.tied_to.is_some()
+                            || o1.tied_to.is_some()
+                            || o2.tied_to.is_some()
+                            || !is_expected_class
+                                .get(o0.virtual_register.0 as usize)
                                 .copied()
                                 .unwrap_or(false)
-                            && mem_inst_ids.binary_search(&inst.id).is_err()
+                            || !is_expected_class
+                                .get(o1.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                            || !is_expected_class
+                                .get(o2.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
                         {
-                            let has_work_or_obl = !inst.provenance.work.is_empty()
-                                || !inst.provenance.obligations.is_empty();
-                            found = Some((p, dir, shift, inst.operands[0], has_work_or_obl));
+                            return None;
                         }
-                        break;
-                    }
-                }
-                let Some((sh_pos, dir, shift, src_op, sh_has_work_or_obl)) = found else {
-                    continue;
+                        Some((op, commutative, o0, o1, o2))
+                    })
                 };
 
-                let src_reg = src_op.virtual_register;
-                let mut blocked = false;
-                for m in (sh_pos + 1)..k {
-                    if deleted[m] {
-                        continue;
-                    }
-                    let mid = &block.instructions[m];
-                    let writes_src = mid.operands.iter().any(|op| {
-                        matches!(
-                            op.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) && op.virtual_register == src_reg
-                    });
-                    if writes_src {
-                        blocked = true;
-                        break;
-                    }
-                    let is_call_barrier = mid.kind.call_target().is_some()
-                        || matches!(
-                            mid.kind,
-                            SelectedInstructionKind::NormalizedForeignCall { .. }
-                                | SelectedInstructionKind::AtomicFence
-                                | SelectedInstructionKind::Crash
-                        );
-                    if sh_has_work_or_obl && is_call_barrier {
-                        blocked = true;
-                        break;
-                    }
-                }
-                if blocked {
-                    continue;
-                }
+                if let Some((op, commutative, o0, o1, dst_op)) = alu_candidate {
+                    // Try RHS first (required for non-commutative Subtract); try LHS for commutative ops.
+                    let candidates: [(SelectedOperand, SelectedOperand); 2] = [(o1, o0), (o0, o1)];
+                    let limit = if commutative { 2 } else { 1 };
+                    for &(sh_op, other_op) in &candidates[..limit] {
+                        let sh_reg = sh_op.virtual_register;
+                        let sh_idx = sh_reg.0 as usize;
+                        if sh_idx >= vreg_count
+                            || defs[sh_idx] != 1
+                            || uses[sh_idx] != 1
+                            || pinned_or_tied[sh_idx]
+                        {
+                            continue;
+                        }
+                        let raw_pos = eligible_shift_pos[sh_idx];
+                        if raw_pos == NO_POS {
+                            continue;
+                        }
+                        let sh_pos = raw_pos as usize;
+                        if deleted[sh_pos] {
+                            continue;
+                        }
+                        let (dir, shift, src_op, sh_has_work_or_obl) = {
+                            let sh_inst = &block.instructions[sh_pos];
+                            let Some((dir, shift)) = shift_kind(sh_inst.kind) else {
+                                continue;
+                            };
+                            let has_work_or_obl = !sh_inst.provenance.work.is_empty()
+                                || !sh_inst.provenance.obligations.is_empty();
+                            (dir, shift, sh_inst.operands[0], has_work_or_obl)
+                        };
 
-                let sh_prov = block.instructions[sh_pos].provenance.clone().into_data();
-                let dst_inst = &mut block.instructions[k];
-                dst_inst.kind = SelectedInstructionKind::ShiftedAluI64 {
-                    op,
-                    shift_kind: dir,
-                    shift,
-                };
-                dst_inst.constraint = add_key;
-                dst_inst.operands = vec![
-                    SelectedOperand {
-                        operand: 0,
-                        ..other_op
-                    },
-                    SelectedOperand {
-                        operand: 1,
-                        ..src_op
-                    },
-                    SelectedOperand {
-                        operand: 2,
-                        ..dst_op
-                    },
-                ];
-                dst_inst.implicit_uses = implicit_uses.clone();
-                dst_inst.implicit_defs = implicit_defs.clone();
-                dst_inst.clobbers = clobbers.clone();
-                merge_provenance(&mut dst_inst.provenance, sh_prov);
-                deleted[sh_pos] = true;
-                uses[sh_idx] = 0;
-                block_changed = true;
-                any_fused = true;
-                break;
+                        let src_idx = src_op.virtual_register.0 as usize;
+                        let src_clobbered = src_idx < vreg_count
+                            && last_write_pos[src_idx] != NO_POS
+                            && (last_write_pos[src_idx] as usize) > sh_pos;
+                        let barrier_blocked = sh_has_work_or_obl
+                            && last_call_barrier_pos.is_some_and(|pos| pos > sh_pos);
+                        if src_clobbered || barrier_blocked {
+                            continue;
+                        }
+
+                        let sh_prov = block.instructions[sh_pos].provenance.clone().into_data();
+                        let dst_inst = &mut block.instructions[k];
+                        dst_inst.kind = SelectedInstructionKind::ShiftedAluI64 {
+                            op,
+                            shift_kind: dir,
+                            shift,
+                        };
+                        dst_inst.constraint = add_key;
+                        dst_inst.operands[0] = SelectedOperand {
+                            operand: 0,
+                            ..other_op
+                        };
+                        dst_inst.operands[1] = SelectedOperand {
+                            operand: 1,
+                            ..src_op
+                        };
+                        dst_inst.operands[2] = SelectedOperand {
+                            operand: 2,
+                            ..dst_op
+                        };
+                        dst_inst.implicit_uses = implicit_uses.clone();
+                        dst_inst.implicit_defs = implicit_defs.clone();
+                        dst_inst.clobbers = clobbers.clone();
+                        merge_provenance(&mut dst_inst.provenance, sh_prov);
+                        deleted[sh_pos] = true;
+                        uses[sh_idx] = 0;
+                        eligible_shift_pos[sh_idx] = NO_POS;
+                        block_changed = true;
+                        any_fused = true;
+                        break;
+                    }
+                }
             }
+
+            let inst = &block.instructions[k];
+            if inst.operands.len() == 2
+                && inst.operands[1].access == RegisterOperandAccess::Def
+                && shift_kind(inst.kind).is_some()
+                && inst.implicit_uses.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.clobbers.is_empty()
+                && inst.provenance.edges.is_empty()
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.operands[1].fixed_view.is_none()
+                && inst.operands[1].tied_to.is_none()
+                && is_expected_class
+                    .get(inst.operands[0].virtual_register.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+                && mem_inst_ids.binary_search(&inst.id).is_err()
+            {
+                let def_idx = inst.operands[1].virtual_register.0 as usize;
+                if def_idx < vreg_count {
+                    if eligible_shift_pos[def_idx] == NO_POS {
+                        touched_shifts.push(def_idx);
+                    }
+                    eligible_shift_pos[def_idx] = k as u32;
+                }
+            }
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    let idx = op.virtual_register.0 as usize;
+                    if idx < vreg_count {
+                        if last_write_pos[idx] == NO_POS {
+                            touched_writes.push(idx);
+                        }
+                        last_write_pos[idx] = k as u32;
+                    }
+                }
+            }
+            if inst.kind.call_target().is_some()
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                        | SelectedInstructionKind::AtomicFence
+                        | SelectedInstructionKind::Crash
+                )
+            {
+                last_call_barrier_pos = Some(k);
+            }
+        }
+
+        for idx in touched_shifts.drain(..) {
+            eligible_shift_pos[idx] = NO_POS;
+        }
+        for idx in touched_writes.drain(..) {
+            last_write_pos[idx] = NO_POS;
         }
 
         if block_changed {
@@ -443,12 +466,14 @@ pub(crate) fn fuse_shifted_alu(
 
     if any_fused {
         if !settlement_remaps.is_empty() {
+            settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
             for settlement in &mut contracts.boundary_settlements {
-                if let Some((_, prefix)) = settlement_remaps
-                    .iter()
-                    .find(|(block_id, _)| *block_id == settlement.block)
-                    && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+                if let Ok(pos) = settlement_remaps
+                    .binary_search_by_key(&settlement.block, |(block_id, _)| *block_id)
+                    && let Some(&mapped) = settlement_remaps[pos]
+                        .1
+                        .get(settlement.instruction_index as usize)
                 {
                     settlement.instruction_index = mapped;
                 }

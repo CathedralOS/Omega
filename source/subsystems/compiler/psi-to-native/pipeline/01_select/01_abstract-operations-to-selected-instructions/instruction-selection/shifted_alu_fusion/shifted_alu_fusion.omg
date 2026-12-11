@@ -1,0 +1,507 @@
+// 1:1 port of instruction-selection `selection/transport/shifted_alu_fusion.rs`:
+// Fuse same-block single-use 64-bit immediate shifts into following 64-bit ALU
+// instructions on AArch64 (`add`/`sub`/`and`/`orr`/`eor rd, rn, rm, lsl/lsr/asr #shift`),
+// using O(N) single-pass per-block def/write/barrier tracking and prefix-sum
+// boundary settlement remapping.
+
+public const INST_OTHER: u64 = 0u64;
+public const INST_WRAPPING_ADD_I64: u64 = 1u64;
+public const INST_EXACT_ADD_I64: u64 = 2u64;
+public const INST_BYTE_VIEW_ADDRESS: u64 = 3u64;
+public const INST_WRAPPING_SUB_I64: u64 = 4u64;
+public const INST_EXACT_SUB_I64: u64 = 5u64;
+public const INST_BITWISE_AND_I64: u64 = 6u64;
+public const INST_BITWISE_OR_I64: u64 = 7u64;
+public const INST_BITWISE_XOR_I64: u64 = 8u64;
+public const INST_SHIFT_LEFT_I64_IMM: u64 = 9u64;
+public const INST_SHIFT_RIGHT_U64_IMM: u64 = 10u64;
+public const INST_SHIFT_RIGHT_I64_IMM: u64 = 11u64;
+public const INST_CALL_BARRIER: u64 = 12u64;
+public const INST_SHIFTED_ALU_I64: u64 = 13u64;
+
+public const ALU_NONE: u64 = 0u64;
+public const ALU_ADD: u64 = 1u64;
+public const ALU_SUBTRACT: u64 = 2u64;
+public const ALU_BITWISE_AND: u64 = 3u64;
+public const ALU_BITWISE_OR: u64 = 4u64;
+public const ALU_BITWISE_XOR: u64 = 5u64;
+
+public const SHIFT_NONE: u64 = 0u64;
+public const SHIFT_LEFT: u64 = 1u64;
+public const SHIFT_RIGHT_UNSIGNED: u64 = 2u64;
+public const SHIFT_RIGHT_SIGNED: u64 = 3u64;
+
+public const NO_POS: u64 = 18446744073709551615u64;
+
+public data AluClassification [copy] {
+    op: u64;
+    commutative: bool;
+}
+
+public data ShiftClassification [copy] {
+    dir: u64;
+    amount: u64;
+}
+
+public data SelectedInstRow [copy] {
+    kind: u64;
+    alu_op: u64;
+    shift_dir: u64;
+    shift_amount: u64;
+    op0: u64;
+    op1: u64;
+    dst: u64;
+    has_op0: bool;
+    has_op1: bool;
+    has_dst: bool;
+    has_implicit_or_fixed: bool;
+    is_mem_access: bool;
+    has_edges: bool;
+    has_work_or_obl: bool;
+    expected_class: bool;
+}
+
+public data FusionSummary [copy] {
+    new_len: u64;
+    fused_count: u64;
+}
+
+public machine classify_alu_kind(
+    kind: u64
+) -> AluClassification {
+    match kind == INST_WRAPPING_ADD_I64 || kind == INST_EXACT_ADD_I64 || kind == INST_BYTE_VIEW_ADDRESS {
+        true -> AluClassification { op: ALU_ADD, commutative: true },
+        false ->
+            match kind == INST_WRAPPING_SUB_I64 || kind == INST_EXACT_SUB_I64 {
+                true -> AluClassification { op: ALU_SUBTRACT, commutative: false },
+                false ->
+                    match kind == INST_BITWISE_AND_I64 {
+                        true -> AluClassification { op: ALU_BITWISE_AND, commutative: true },
+                        false ->
+                            match kind == INST_BITWISE_OR_I64 {
+                                true -> AluClassification { op: ALU_BITWISE_OR, commutative: true },
+                                false ->
+                                    match kind == INST_BITWISE_XOR_I64 {
+                                        true -> AluClassification { op: ALU_BITWISE_XOR, commutative: true },
+                                        false -> AluClassification { op: ALU_NONE, commutative: false }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine classify_shift_kind(
+    kind: u64,
+    amount: u64
+) -> ShiftClassification {
+    match amount >= 64u64 {
+        true -> ShiftClassification { dir: SHIFT_NONE, amount: 0u64 },
+        false ->
+            match kind == INST_SHIFT_LEFT_I64_IMM {
+                true -> ShiftClassification { dir: SHIFT_LEFT, amount: amount },
+                false ->
+                    match kind == INST_SHIFT_RIGHT_U64_IMM {
+                        true -> ShiftClassification { dir: SHIFT_RIGHT_UNSIGNED, amount: amount },
+                        false ->
+                            match kind == INST_SHIFT_RIGHT_I64_IMM {
+                                true -> ShiftClassification { dir: SHIFT_RIGHT_SIGNED, amount: amount },
+                                false -> ShiftClassification { dir: SHIFT_NONE, amount: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+machine zero_u64_loop(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx >= buf.length {
+        true -> {
+        },
+        false -> {
+            buf[idx] = val;
+            zero_u64_loop(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine zero_bool_loop(
+    buf: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx >= buf.length {
+        true -> {
+        },
+        false -> {
+            buf[idx] = val;
+            zero_bool_loop(buf, val, idx + 1u64)
+        }
+    }
+}
+
+machine inc_u64_sat(
+    buf: @mutable [u64],
+    reg: u64
+) {
+    match reg < buf.length {
+        false -> {
+        },
+        true ->
+            match buf[reg] < 1000000u64 {
+                true -> {
+                    buf[reg] = buf[reg] + 1u64;
+                },
+                false -> {
+                }
+            }
+    }
+}
+
+machine count_defs_uses_loop(
+    insts: @[SelectedInstRow],
+    len: u64,
+    idx: u64,
+    defs: @mutable [u64],
+    uses: @mutable [u64],
+    pinned: @mutable [bool]
+)
+    requires len <= insts.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            let inst: SelectedInstRow = insts[idx];
+            match inst.has_op0 {
+                true -> {
+                    inc_u64_sat(uses, inst.op0);
+                    match inst.has_implicit_or_fixed && inst.op0 < pinned.length {
+                        true -> {
+                            pinned[inst.op0] = true;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            match inst.has_op1 {
+                true -> {
+                    inc_u64_sat(uses, inst.op1);
+                    match inst.has_implicit_or_fixed && inst.op1 < pinned.length {
+                        true -> {
+                            pinned[inst.op1] = true;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            match inst.has_dst {
+                true -> {
+                    inc_u64_sat(defs, inst.dst);
+                    match inst.has_implicit_or_fixed && inst.dst < pinned.length {
+                        true -> {
+                            pinned[inst.dst] = true;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            count_defs_uses_loop(insts, len, idx + 1u64, defs, uses, pinned)
+        }
+    }
+}
+
+machine add_extra_uses_loop(
+    extra_uses: @[u64],
+    idx: u64,
+    uses: @mutable [u64]
+)
+    requires idx <= extra_uses.length
+    terminates by extra_uses.length - idx
+{
+    match idx >= extra_uses.length {
+        true -> {
+        },
+        false -> {
+            inc_u64_sat(uses, extra_uses[idx]);
+            add_extra_uses_loop(extra_uses, idx + 1u64, uses)
+        }
+    }
+}
+
+machine try_fuse_operand(
+    insts: @mutable [SelectedInstRow],
+    k: u64,
+    alu_op: u64,
+    sh_reg: u64,
+    other_reg: u64,
+    dst_reg: u64,
+    defs: @[u64],
+    uses: @mutable [u64],
+    pinned: @[bool],
+    eligible_shift_pos: @mutable [u64],
+    last_write_pos: @[u64],
+    last_barrier: u64,
+    deleted: @mutable [bool]
+) -> bool
+    requires k < insts.length && k < deleted.length
+{
+    match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
+        false -> false,
+        true ->
+            match defs[sh_reg] != 1u64 || uses[sh_reg] != 1u64 || pinned[sh_reg] {
+                true -> false,
+                false -> {
+                    let sh_pos: u64 = eligible_shift_pos[sh_reg];
+                    match sh_pos == NO_POS || sh_pos >= k || sh_pos >= insts.length || sh_pos >= deleted.length {
+                        true -> false,
+                        false ->
+                            match deleted[sh_pos] {
+                                true -> false,
+                                false -> {
+                                    let sh_inst: SelectedInstRow = insts[sh_pos];
+                                    let src_reg: u64 = sh_inst.op0;
+                                    let src_clobbered: bool = match src_reg < last_write_pos.length {
+                                        true -> last_write_pos[src_reg] != NO_POS && last_write_pos[src_reg] > sh_pos,
+                                        false -> true
+                                    };
+                                    let barrier_blocked: bool = sh_inst.has_work_or_obl && last_barrier != NO_POS && last_barrier > sh_pos;
+                                    match src_clobbered || barrier_blocked {
+                                        true -> false,
+                                        false -> {
+                                            let sh_cls: ShiftClassification = classify_shift_kind(sh_inst.kind, sh_inst.shift_amount);
+                                            match sh_cls.dir == SHIFT_NONE {
+                                                true -> false,
+                                                false -> {
+                                                    let cur: SelectedInstRow = insts[k];
+                                                    insts[k] = SelectedInstRow {
+                                                        kind: INST_SHIFTED_ALU_I64,
+                                                        alu_op: alu_op,
+                                                        shift_dir: sh_cls.dir,
+                                                        shift_amount: sh_cls.amount,
+                                                        op0: other_reg,
+                                                        op1: src_reg,
+                                                        dst: dst_reg,
+                                                        has_op0: true,
+                                                        has_op1: true,
+                                                        has_dst: true,
+                                                        has_implicit_or_fixed: false,
+                                                        is_mem_access: false,
+                                                        has_edges: cur.has_edges,
+                                                        has_work_or_obl: cur.has_work_or_obl || sh_inst.has_work_or_obl,
+                                                        expected_class: true
+                                                    };
+                                                    deleted[sh_pos] = true;
+                                                    uses[sh_reg] = 0u64;
+                                                    eligible_shift_pos[sh_reg] = NO_POS;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine fuse_block_loop(
+    insts: @mutable [SelectedInstRow],
+    len: u64,
+    k: u64,
+    defs: @[u64],
+    uses: @mutable [u64],
+    pinned: @[bool],
+    eligible_shift_pos: @mutable [u64],
+    last_write_pos: @mutable [u64],
+    last_barrier: u64,
+    deleted: @mutable [bool],
+    fused_count: u64
+) -> u64
+    requires len <= insts.length && len <= deleted.length && k <= len
+    terminates by len - k
+{
+    match k >= len {
+        true -> fused_count,
+        false -> {
+            let cur: SelectedInstRow = insts[k];
+            let alu: AluClassification = classify_alu_kind(cur.kind);
+            let can_alu: bool = alu.op != ALU_NONE && cur.has_op0 && cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed && !cur.is_mem_access
+                && cur.expected_class;
+            let did_fuse: bool = match can_alu {
+                false -> false,
+                true ->
+                    match try_fuse_operand(
+                            insts,
+                            k,
+                            alu.op,
+                            cur.op1,
+                            cur.op0,
+                            cur.dst,
+                            defs,
+                            uses,
+                            pinned,
+                            eligible_shift_pos,
+                            last_write_pos,
+                            last_barrier,
+                            deleted
+                        ) {
+                        true -> true,
+                        false ->
+                            match alu.commutative {
+                                false -> false,
+                                true ->
+                                    try_fuse_operand(
+                                        insts,
+                                        k,
+                                        alu.op,
+                                        cur.op0,
+                                        cur.op1,
+                                        cur.dst,
+                                        defs,
+                                        uses,
+                                        pinned,
+                                        eligible_shift_pos,
+                                        last_write_pos,
+                                        last_barrier,
+                                        deleted
+                                    )
+                            }
+                    }
+            };
+            let next_fused: u64 = match did_fuse && fused_count < 1000000u64 {
+                true -> fused_count + 1u64,
+                false -> fused_count
+            };
+            let sh_cls: ShiftClassification = classify_shift_kind(cur.kind, cur.shift_amount);
+            let is_eligible_shift: bool = sh_cls.dir != SHIFT_NONE && cur.has_op0 && !cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed
+                && !cur.is_mem_access && !cur.has_edges && cur.expected_class;
+            match is_eligible_shift && cur.dst < eligible_shift_pos.length {
+                true -> {
+                    eligible_shift_pos[cur.dst] = k;
+                },
+                false -> {
+                }
+            };
+            match cur.has_dst && cur.dst < last_write_pos.length {
+                true -> {
+                    last_write_pos[cur.dst] = k;
+                },
+                false -> {
+                }
+            };
+            let next_barrier: u64 = match cur.kind == INST_CALL_BARRIER {
+                true -> k,
+                false -> last_barrier
+            };
+            fuse_block_loop(insts, len, k + 1u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, next_barrier, deleted, next_fused)
+        }
+    }
+}
+
+machine build_settlement_prefix_loop(
+    deleted: @[bool],
+    len: u64,
+    idx: u64,
+    kept: u64,
+    prefix: @mutable [u64]
+)
+    requires len <= deleted.length && len < prefix.length && idx <= len && kept <= idx
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+            prefix[idx] = kept;
+        },
+        false -> {
+            prefix[idx] = kept;
+            let next_kept: u64 = match deleted[idx] {
+                true -> kept,
+                false -> kept + 1u64
+            };
+            build_settlement_prefix_loop(deleted, len, idx + 1u64, next_kept, prefix)
+        }
+    }
+}
+
+machine compact_insts_loop(
+    insts: @mutable [SelectedInstRow],
+    deleted: @[bool],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= insts.length && len <= deleted.length && read_idx <= len && write_idx <= read_idx
+    terminates by len - read_idx
+{
+    match read_idx >= len {
+        true -> write_idx,
+        false ->
+            match deleted[read_idx] {
+                true -> compact_insts_loop(insts, deleted, len, read_idx + 1u64, write_idx),
+                false -> {
+                    insts[write_idx] = insts[read_idx];
+                    compact_insts_loop(insts, deleted, len, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+    }
+}
+
+public machine fuse_shifted_alu_block(
+    has_multiply_add_i64: bool,
+    insts: @mutable [SelectedInstRow],
+    len: u64,
+    extra_uses: @[u64],
+    defs: @mutable [u64],
+    uses: @mutable [u64],
+    pinned: @mutable [bool],
+    eligible_shift_pos: @mutable [u64],
+    last_write_pos: @mutable [u64],
+    deleted: @mutable [bool],
+    settlement_prefix: @mutable [u64]
+) -> FusionSummary
+    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length
+{
+    match !has_multiply_add_i64 || len < 2u64 {
+        true -> {
+            zero_bool_loop(deleted, false, 0u64);
+            build_settlement_prefix_loop(deleted, len, 0u64, 0u64, settlement_prefix);
+            FusionSummary { new_len: len, fused_count: 0u64 }
+        },
+        false -> {
+            zero_u64_loop(defs, 0u64, 0u64);
+            zero_u64_loop(uses, 0u64, 0u64);
+            zero_bool_loop(pinned, false, 0u64);
+            zero_u64_loop(eligible_shift_pos, NO_POS, 0u64);
+            zero_u64_loop(last_write_pos, NO_POS, 0u64);
+            zero_bool_loop(deleted, false, 0u64);
+            count_defs_uses_loop(insts, len, 0u64, defs, uses, pinned);
+            add_extra_uses_loop(extra_uses, 0u64, uses);
+            let fused: u64 = fuse_block_loop(insts, len, 0u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, NO_POS, deleted, 0u64);
+            build_settlement_prefix_loop(deleted, len, 0u64, 0u64, settlement_prefix);
+            let new_len: u64 = compact_insts_loop(insts, deleted, len, 0u64, 0u64);
+            FusionSummary { new_len: new_len, fused_count: fused }
+        }
+    }
+}
