@@ -1,7 +1,7 @@
 //! Replay the per-construction type substitution and the scope of each
 //! subsequent opening. The operational record and the descriptor in it keep
 //! the same representation throughout.
-use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasher, Hash};
 
 use semantic_vocabulary::{
     CallableContractId, MachineId, OperationId, ScalarType, StructuralFieldId, StructuralTypeId,
@@ -49,7 +49,95 @@ pub fn hidden_reference_referent(
 }
 
 type Site = (MachineId, OperationId);
-type HashIndexMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
+
+struct HashIndexMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K, V> Default for HashIndexMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for HashIndexMap<K, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(self.slots.iter().flatten().map(|(k, v)| (k, v)))
+            .finish()
+    }
+}
+
+impl<K: Eq + Hash, V> HashIndexMap<K, V> {
+    fn with_capacity(cap: usize) -> Self {
+        if cap == 0 {
+            return Self::default();
+        }
+        let slots_len = ((cap * 10) / 7 + 1).next_power_of_two().max(8);
+        let mut slots = Vec::with_capacity(slots_len);
+        slots.resize_with(slots_len, || None);
+        Self { slots, len: 0 }
+    }
+
+    fn hash_key(key: &K) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[idx] {
+            if existing == key {
+                return Some(value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn contains_key(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+            if existing == &key {
+                return Some(std::mem::replace(existing_value, value));
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, value));
+        self.len += 1;
+        None
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Projected {
@@ -630,10 +718,8 @@ pub(crate) fn check_package_sites_indexed(
         }
     }
     let mut binders = witnesses::WitnessBinders::from_catalog(catalog)?;
-    let mut projected =
-        ProjectedOrigins::with_capacity_and_hasher(catalog.sites.len(), arena::BuildIndexHasher);
-    let mut events =
-        HashIndexMap::with_capacity_and_hasher(catalog.sites.len(), arena::BuildIndexHasher);
+    let mut projected = ProjectedOrigins::with_capacity(catalog.sites.len());
+    let mut events = HashIndexMap::with_capacity(catalog.sites.len());
     for site in &catalog.sites {
         let machine = module
             .machine(site.machine)

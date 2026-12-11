@@ -1,7 +1,6 @@
 use semantic_vocabulary::{
     ClaimId, MachineId, OperationId, PlaceId, StructuralCaseId, StructuralTypeId,
 };
-use std::collections::BTreeSet;
 use terminal_psi::StructuralResultClaimBinding;
 use terminal_psi::{
     OperationKind as O, StructuralAccess, StructuralArgument, StructuralPathSegment as P,
@@ -586,7 +585,7 @@ pub(crate) fn validate_flow(
     locals.sort_unstable();
     locals.dedup();
     let mut work = vec![(entry, State::default())];
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<(semantic_vocabulary::BlockId, State)> = Vec::new();
     let mut maximum = 0;
     let mut observations: Vec<_> = blocks
         .iter()
@@ -613,8 +612,9 @@ pub(crate) fn validate_flow(
     observations.sort_unstable_by_key(|(value, _)| *value);
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
-        if !seen.insert((block, state.clone())) {
-            continue;
+        match seen.binary_search_by(|(b, s)| b.cmp(&block).then_with(|| s.cmp(&state))) {
+            Ok(_) => continue,
+            Err(pos) => seen.insert(pos, (block, state.clone())),
         }
         let block = blocks
             .iter()

@@ -1,10 +1,83 @@
 //! Bind symbolic code inputs through actual invocations reached from entry.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use std::hash::{BuildHasher, Hash};
 
 use arena::BuildIndexHasher;
 
 use super::*;
+
+struct FlatQueryMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K: Eq + Hash, V> FlatQueryMap<K, V> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        for slot in &mut self.slots {
+            *slot = None;
+        }
+        self.len = 0;
+    }
+
+    fn hash_key(key: &K) -> usize {
+        BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[idx] {
+            if existing == key {
+                return Some(value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+            if existing == &key {
+                *existing_value = value;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, value));
+        self.len += 1;
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
 
 /// Admitted callback/interrupt entries bound to their exact registrar occurrence.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +146,7 @@ struct ReachedSolver<'a, 'program> {
     roots_mask: Vec<bool>,
     machine_queue: VecDeque<MachineId>,
     inputs: Vec<(CallableFormalInput, CallableValuePossibilities)>,
-    queries: HashMap<CallableValueQuery, CallableValuePossibilities, BuildIndexHasher>,
+    queries: FlatQueryMap<CallableValueQuery, CallableValuePossibilities>,
     bound_roots: &'a CallableInvocationRoots,
 }
 
@@ -508,7 +581,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         roots_mask: vec![false; body_count],
         machine_queue: VecDeque::new(),
         inputs: Vec::new(),
-        queries: HashMap::with_hasher(BuildIndexHasher),
+        queries: FlatQueryMap::new(),
         bound_roots,
     };
     for root in roots {

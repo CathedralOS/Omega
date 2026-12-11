@@ -291,41 +291,39 @@ mod tests {
         let mut roots = vec![ProofDeclarationId(1)];
         let machines = walk(&roots);
         let declarations = invocation_declarations(&scope, &roots, &machines);
-        let mut reached = std::collections::BTreeSet::new();
+        let mut reached = Vec::new();
         demand
             .include_module(|id| {
-                reached.insert(id);
+                reached.push(id);
             })
             .unwrap();
         demand
             .include_invocation(&machines, &declarations, |id| {
-                reached.insert(id);
+                reached.push(id);
             })
             .unwrap();
-        assert_eq!(
-            reached.into_iter().collect::<Vec<_>>(),
-            [2, 4, 7, 8].map(application)
-        );
+        reached.sort_unstable();
+        reached.dedup();
+        assert_eq!(reached, [2, 4, 7, 8].map(application));
 
         roots.extend([ProofDeclarationId(2), ProofDeclarationId(3)]);
         let machines = walk(&roots);
         assert_eq!(machines, [ProofDeclarationId(3)]);
         let declarations = invocation_declarations(&scope, &roots, &machines);
-        let mut reached = std::collections::BTreeSet::new();
+        let mut reached = Vec::new();
         demand
             .include_invocation(&machines, &declarations, |id| {
-                reached.insert(id);
+                reached.push(id);
             })
             .unwrap();
         demand
             .include_application(application(7), |id| {
-                reached.insert(id);
+                reached.push(id);
             })
             .unwrap();
-        assert_eq!(
-            reached.into_iter().collect::<Vec<_>>(),
-            [3, 7, 9].map(application)
-        );
+        reached.sort_unstable();
+        reached.dedup();
+        assert_eq!(reached, [3, 7, 9].map(application));
         demand
             .include_application(application(7), |_| panic!("condition revisited"))
             .unwrap();

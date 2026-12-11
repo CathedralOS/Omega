@@ -114,8 +114,7 @@ pub(crate) fn folded_nominal_types_match(
     if caller_rows.is_empty() {
         return false;
     }
-    let mut visited = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
-    visited.insert(from);
+    let mut visited = vec![from];
     let mut pending = vec![from];
     while let Some(current) = pending.pop() {
         for &(row, callee, arguments) in &caller_rows {
@@ -128,7 +127,8 @@ pub(crate) fn folded_nominal_types_match(
             if row.expected == to {
                 return true;
             }
-            if visited.insert(row.expected) {
+            if let Err(pos) = visited.binary_search(&row.expected) {
+                visited.insert(pos, row.expected);
                 pending.push(row.expected);
             }
         }
@@ -400,10 +400,11 @@ fn dependent_argument_matches(
         return false;
     }
     let mut pending = vec![(actual, expected)];
-    let mut visited = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    let mut visited = Vec::new();
     while let Some((actual, expected)) = pending.pop() {
-        if !visited.insert((actual, expected)) {
-            continue;
+        match visited.binary_search(&(actual, expected)) {
+            Ok(_) => continue,
+            Err(pos) => visited.insert(pos, (actual, expected)),
         }
         let identical = actual == expected;
         let (Some(actual), Some(expected)) = (
