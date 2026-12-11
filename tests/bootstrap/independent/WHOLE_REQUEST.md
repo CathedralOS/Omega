@@ -77,6 +77,22 @@ which exited 42 on the Linux seed and the Alpha reference. An unselected boolean
 result in a `u8` match was rejected. A reached named arm containing a local
 statement reported Incomplete at its opening brace.
 
+The third seed-origin run used the unchanged 357-unit packet and the compiler
+sources at `19de5311cd9f`. The complete 6,581,621-byte Epsilon constructor
+had SHA-256 `b2f9b4af6e6c855177760e8992e1bc7931a383d8aca111603833a844ff93aabf`.
+The native publisher produced a 75,247,046-byte Linux executable with SHA-256
+`9e109ba412a4f567240ed8515e2d43a47ec3c522c691abff9bf5fbdebf0006dc`.
+Generation one passed the earlier WASI file and advanced 86 source ordinals.
+It returned guest status 3 (resource failure) at arena byte 3,116,192, wire
+byte 3,123,508. This is byte 9,836 of Product unit 315,
+`source/library/core/math/math.omg`, at line 317, column 60 of the
+`clamp_f32` signature. The file's SHA-256 was
+`ab713f0231538b1e7c60ff371ad20440263a2922fe04cebb6458f785155d127d`.
+The process used 1,743 CPU seconds and 2,946 seconds elapsed, with a peak
+resident set of 1,992,531,968 bytes. Its nine-byte result had SHA-256
+`c843fa133505aa0c18cab580e634a6646d770231b9eea2c6409cd16419e1597c`.
+The cold chain still needs a first-generation tape from this packet.
+
 A later scalar constructor executed the field-to-local-to-local return and two
 payload arms using the same local name independently. Their 419- and 785-byte
 tapes each exited 42 under the Linux seed and the Alpha reference. The ordinary
