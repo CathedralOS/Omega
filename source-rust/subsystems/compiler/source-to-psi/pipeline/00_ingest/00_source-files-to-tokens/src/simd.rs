@@ -1815,26 +1815,26 @@ mod aarch64_impl {
 
                         let mut rem_slash = slash_mask & !in_comment;
                         while rem_slash != 0 {
-                            let p = rem_slash.trailing_zeros() as usize;
-                            if p < 63 && ((slash_mask >> (p + 1)) & 1) != 0 {
-                                comment_starts |= 1u64 << p;
-                                let after_nl = nl_mask & (u64::MAX << (p + 1));
+                            let slash_offset = rem_slash.trailing_zeros() as usize;
+                            if slash_offset < 63 && ((slash_mask >> (slash_offset + 1)) & 1) != 0 {
+                                comment_starts |= 1u64 << slash_offset;
+                                let after_nl = nl_mask & (u64::MAX << (slash_offset + 1));
                                 if after_nl == 0 {
-                                    in_comment |= u64::MAX << p;
+                                    in_comment |= u64::MAX << slash_offset;
                                     in_lc = u64::MAX;
                                     break;
                                 } else {
                                     let end = after_nl.trailing_zeros() as usize;
-                                    in_comment |= ((1u64 << end) - 1) & (u64::MAX << p);
+                                    in_comment |= ((1u64 << end) - 1) & (u64::MAX << slash_offset);
                                     rem_slash &= u64::MAX << end;
                                 }
-                            } else if p == 63 {
+                            } else if slash_offset == 63 {
                                 comment_starts |= 1u64 << 63;
                                 in_comment |= 1u64 << 63;
                                 next_prev_slash = 1;
                                 break;
                             } else {
-                                let next_b = *bytes_ptr.add(chunk_start + p + 1);
+                                let next_b = *bytes_ptr.add(chunk_start + slash_offset + 1);
                                 if next_b == b'*' {
                                     bail = true;
                                     break;

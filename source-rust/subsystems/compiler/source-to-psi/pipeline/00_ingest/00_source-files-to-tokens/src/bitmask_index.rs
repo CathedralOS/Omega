@@ -1128,34 +1128,40 @@ fn fixup_mm_pairs(
     pending_end: &mut usize,
 ) {
     while pm != 0 {
-        let p = pm.trailing_zeros() as usize;
-        let abs = chunk_start + p;
-        let w16 = u16::from_le_bytes([bytes[abs], bytes[abs + 1]]);
-        let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
-        let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
+        let punctuation_offset = pm.trailing_zeros() as usize;
+        let punctuation_byte_index = chunk_start + punctuation_offset;
+        let punctuation_word = u16::from_le_bytes([
+            bytes[punctuation_byte_index],
+            bytes[punctuation_byte_index + 1],
+        ]);
+        let kw = KEYWORD_HASH_TABLE[fast_multi_slot(punctuation_word, 2)];
+        let is_op2 = (kw.len == 2) & ((kw.word as u16) == punctuation_word);
         if is_op2 {
-            *starts &= !(1u64 << (p + 1));
-            pm &= !(1u64 << (p + 1));
-        } else if w16 == u16::from_le_bytes(*b"..") {
-            *starts &= !(1u64 << (p + 1));
-            pm &= !(1u64 << (p + 1));
-            if bytes.get(abs + 2) == Some(&b'=') {
-                if p + 2 < 64 {
-                    *starts &= !(1u64 << (p + 2));
-                    pm &= !(1u64 << (p + 2));
+            *starts &= !(1u64 << (punctuation_offset + 1));
+            pm &= !(1u64 << (punctuation_offset + 1));
+        } else if punctuation_word == u16::from_le_bytes(*b"..") {
+            *starts &= !(1u64 << (punctuation_offset + 1));
+            pm &= !(1u64 << (punctuation_offset + 1));
+            if bytes.get(punctuation_byte_index + 2) == Some(&b'=') {
+                if punctuation_offset + 2 < 64 {
+                    *starts &= !(1u64 << (punctuation_offset + 2));
+                    pm &= !(1u64 << (punctuation_offset + 2));
                 } else {
-                    *pending_end = abs + 3;
+                    *pending_end = punctuation_byte_index + 3;
                 }
             }
-        } else if w16 == u16::from_le_bytes(*b"<<") {
-            *starts &= !(1u64 << (p + 1));
-            pm &= !(1u64 << (p + 1));
-            if matches!(bytes.get(abs + 2), Some(b'%' | b'|' | b'!')) {
-                if p + 2 < 64 {
-                    *starts &= !(1u64 << (p + 2));
-                    pm &= !(1u64 << (p + 2));
+        } else if punctuation_word == u16::from_le_bytes(*b"<<") {
+            *starts &= !(1u64 << (punctuation_offset + 1));
+            pm &= !(1u64 << (punctuation_offset + 1));
+            if matches!(
+                bytes.get(punctuation_byte_index + 2),
+                Some(b'%' | b'|' | b'!')
+            ) {
+                if punctuation_offset + 2 < 64 {
+                    *starts &= !(1u64 << (punctuation_offset + 2));
+                    pm &= !(1u64 << (punctuation_offset + 2));
                 } else {
-                    *pending_end = abs + 3;
+                    *pending_end = punctuation_byte_index + 3;
                 }
             }
         }

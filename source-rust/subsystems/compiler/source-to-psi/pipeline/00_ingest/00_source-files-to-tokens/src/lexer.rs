@@ -1470,22 +1470,23 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
     // `<=`, `>=`, `&&`, `||`, `+=`, `-=`, etc.) branchlessly into `starts` so they
     // flow through the fast loop without fragmenting the chunk.
     if maybe_pair != 0 {
-        let mut pm = maybe_pair;
-        while pm != 0 {
-            let p = pm.trailing_zeros() as usize;
-            let w16 = simd::load_u16_le(window, p);
-            let kw = KEYWORD_HASH_TABLE[fast_multi_slot(w16, 2)];
-            let is_op2 = (kw.len == 2) & ((kw.word as u16) == w16);
-            let c0 = w16 as u8;
-            let is_single = !is_op2 & (c0 != b'.') & (c0 != b'<');
-            let op2_bit = (is_op2 as u64) << p;
-            let single_bit = (is_single as u64) << p;
-            let skip_next =
-                is_op2 | (w16 == u16::from_le_bytes(*b"<<")) | (w16 == u16::from_le_bytes(*b".."));
+        let mut pending_pairs = maybe_pair;
+        while pending_pairs != 0 {
+            let punctuation_offset = pending_pairs.trailing_zeros() as usize;
+            let punctuation_word = simd::load_u16_le(window, punctuation_offset);
+            let kw = KEYWORD_HASH_TABLE[fast_multi_slot(punctuation_word, 2)];
+            let is_op2 = (kw.len == 2) & ((kw.word as u16) == punctuation_word);
+            let first_byte = punctuation_word as u8;
+            let is_single = !is_op2 & (first_byte != b'.') & (first_byte != b'<');
+            let op2_bit = (is_op2 as u64) << punctuation_offset;
+            let single_bit = (is_single as u64) << punctuation_offset;
+            let skip_next = is_op2
+                | (punctuation_word == u16::from_le_bytes(*b"<<"))
+                | (punctuation_word == u16::from_le_bytes(*b".."));
             starts &= !(op2_bit << 1);
             bad &= !(op2_bit | (op2_bit << 1) | single_bit);
-            pm &= !((skip_next as u64) << (p + 1));
-            pm &= pm - 1;
+            pending_pairs &= !((skip_next as u64) << (punctuation_offset + 1));
+            pending_pairs &= pending_pairs - 1;
         }
     }
 
