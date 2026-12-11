@@ -919,7 +919,9 @@ pub(super) fn list_directory(
             };
             out.push((name, wtype));
         }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        if out.len() > 1 && !out.is_sorted_by(|left, right| left.0 <= right.0) {
+            out.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         return Ok(out);
     }
 
@@ -955,7 +957,9 @@ pub(super) fn list_directory(
                 )
             })
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        if out.len() > 1 && !out.is_sorted_by(|left, right| left.0 <= right.0) {
+            out.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         return Ok(out);
     }
 

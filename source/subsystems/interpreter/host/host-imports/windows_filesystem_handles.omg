@@ -273,3 +273,86 @@ public machine validate_wide_path_terminated(
         false -> false
     }
 }
+
+// Monotonic O(N + M) sorted UTF-16 code-unit extraction
+// (mirrors `windows/mapped.rs` sorted-values lockstep cursor).
+
+public data SortedUtf16Entry [copy] {
+    element_index: u64;
+    code_unit: u16;
+}
+
+machine advance_sorted_utf16_cursor(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    cursor_index: u64,
+    target_element_index: u64
+) -> u64
+    requires entry_count <= sorted_entries.length
+    requires cursor_index <= entry_count
+    ensures result <= entry_count
+    terminates by entry_count - cursor_index
+{
+    match cursor_index < entry_count {
+        false -> cursor_index,
+        true ->
+            match sorted_entries[cursor_index].element_index < target_element_index {
+                true -> advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index + 1u64, target_element_index),
+                false -> cursor_index
+            }
+    }
+}
+
+machine extract_sorted_utf16_units_loop(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    cursor_index: u64,
+    expected_element_index: u64,
+    unit_count: u64,
+    output_units: @mutable [u16]
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires cursor_index <= entry_count
+    requires unit_count <= output_units.length
+    requires expected_element_index <= unit_count
+    terminates by unit_count - expected_element_index
+{
+    match expected_element_index < unit_count {
+        false -> true,
+        true -> {
+            let matched_index: u64 = advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index, expected_element_index);
+            match matched_index < entry_count {
+                false -> false,
+                true -> {
+                    let entry: SortedUtf16Entry = sorted_entries[matched_index];
+                    match entry.element_index == expected_element_index {
+                        false -> false,
+                        true -> {
+                            output_units[expected_element_index] = entry.code_unit;
+                            extract_sorted_utf16_units_loop(
+                                sorted_entries,
+                                entry_count,
+                                matched_index + 1u64,
+                                expected_element_index + 1u64,
+                                unit_count,
+                                output_units
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_sorted_utf16_units(
+    sorted_entries: @[SortedUtf16Entry],
+    entry_count: u64,
+    unit_count: u64,
+    output_units: @mutable [u16]
+) -> bool
+    requires entry_count <= sorted_entries.length
+    requires unit_count <= output_units.length
+{
+    extract_sorted_utf16_units_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
+}

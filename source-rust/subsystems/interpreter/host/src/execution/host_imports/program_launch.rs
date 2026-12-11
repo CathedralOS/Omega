@@ -79,6 +79,24 @@ impl RuntimeProgramLaunchTable {
 
     pub fn insert(&mut self, grant: RuntimeProgramGrant) -> Result<(), String> {
         validate_logical_program_path(&grant.logical_path)?;
+        if let Some(last) = self.grants.last() {
+            match last.logical_path.cmp(&grant.logical_path) {
+                std::cmp::Ordering::Less => {
+                    self.grants.push(grant);
+                    return Ok(());
+                }
+                std::cmp::Ordering::Equal => {
+                    return Err(format!(
+                        "duplicate program grant for `{}`",
+                        grant.logical_path
+                    ));
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            self.grants.push(grant);
+            return Ok(());
+        }
         match self
             .grants
             .binary_search_by(|existing| existing.logical_path.cmp(&grant.logical_path))
@@ -179,8 +197,12 @@ impl RuntimeProgramGrant {
                 format!("program `{logical_path}` has an invalid logical resource path: {why}")
             })?;
         }
-        read_paths.sort_unstable();
-        write_paths.sort_unstable();
+        if !read_paths.is_sorted() {
+            read_paths.sort_unstable();
+        }
+        if !write_paths.is_sorted() {
+            write_paths.sort_unstable();
+        }
         if read_paths.windows(2).any(|p| p[0] == p[1])
             || write_paths.windows(2).any(|p| p[0] == p[1])
         {

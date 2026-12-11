@@ -1049,6 +1049,19 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
     require_true(|wfh|::validate_wide_path_terminated(@wide_ok[..]));
     require_true(!|wfh|::validate_wide_path_terminated(@wide_no_nul[..]));
     require_true(!|wfh|::validate_wide_path_terminated(@wide_odd[..]));
+
+    // Monotonic sorted UTF-16 code-unit extraction.
+    let utf16_entries: [|wfh|::SortedUtf16Entry; 4] = [
+        |wfh|::SortedUtf16Entry { element_index: 0u64, code_unit: 97u16 },
+        |wfh|::SortedUtf16Entry { element_index: 1u64, code_unit: 98u16 },
+        |wfh|::SortedUtf16Entry { element_index: 2u64, code_unit: 99u16 },
+        |wfh|::SortedUtf16Entry { element_index: 5u64, code_unit: 122u16 }
+    ];
+    mutable extracted_units: [u16; 3] = [0u16, 0u16, 0u16];
+    require_true(|wfh|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 3u64, @mutable extracted_units[..]));
+    require_true(extracted_units[0u64] == 97u16 && extracted_units[1u64] == 98u16 && extracted_units[2u64] == 99u16);
+    mutable missing_units: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
+    require_true(!|wfh|::extract_sorted_utf16_units(@utf16_entries[..], 4u64, 4u64, @mutable missing_units[..]));
 }
 
 public machine test_linux_static_elf_stack_and_owned_provider_lookup()
