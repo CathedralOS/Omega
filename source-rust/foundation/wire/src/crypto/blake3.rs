@@ -62,9 +62,9 @@ impl Hash {
     pub fn to_hex(&self) -> HexDigest {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut bytes = [0u8; 64];
-        for (i, &b) in self.0.iter().enumerate() {
-            bytes[i * 2] = HEX[(b >> 4) as usize];
-            bytes[i * 2 + 1] = HEX[(b & 0x0f) as usize];
+        for (byte_index, &digest_byte) in self.0.iter().enumerate() {
+            bytes[byte_index * 2] = HEX[(digest_byte >> 4) as usize];
+            bytes[byte_index * 2 + 1] = HEX[(digest_byte & 0x0f) as usize];
         }
         HexDigest { bytes }
     }
@@ -486,21 +486,21 @@ fn first_8(words: &[u32; 16]) -> [u32; 8] {
 
 #[inline(always)]
 fn words_from_le_bytes_64(bytes: &[u8; 64]) -> [u32; 16] {
-    let mut out = [0u32; 16];
-    let (chunks, _) = bytes.as_chunks::<4>();
-    for (dst, src) in out.iter_mut().zip(chunks) {
-        *dst = u32::from_le_bytes(*src);
+    let mut words = [0u32; 16];
+    let (word_byte_chunks, _) = bytes.as_chunks::<4>();
+    for (word, word_bytes) in words.iter_mut().zip(word_byte_chunks) {
+        *word = u32::from_le_bytes(*word_bytes);
     }
-    out
+    words
 }
 
 #[inline(always)]
 fn le_bytes_from_words_8(words: &[u32; 8]) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
-        *dst = word.to_le_bytes();
+    let mut digest_bytes = [0u8; 32];
+    for (word_bytes, &word) in digest_bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *word_bytes = word.to_le_bytes();
     }
-    out
+    digest_bytes
 }
 
 #[inline(always)]
