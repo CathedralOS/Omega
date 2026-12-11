@@ -224,25 +224,26 @@ pub(crate) fn incoming_view_query_indexed(
                         }
                         DescriptorContentsStep::Element { .. } => true,
                     });
-            let prefix_before_element: Vec<_> = query
-                .steps
-                .iter()
-                .map_while(|step| match step {
-                    DescriptorContentsStep::Address(segment) => Some(*segment),
-                    DescriptorContentsStep::Element { .. } => None,
-                })
-                .collect();
-            let valid_shape =
-                borrowed_query_descriptor_shape(type_index, parameter.structural_type, &query)
+            if !address_steps_inline {
+                return Err("the view's original borrowed field cannot be identified");
+            }
+            borrowed_query_descriptor_shape(type_index, parameter.structural_type, &query).is_some()
+                || (allows_reference_steps && {
+                    let prefix_before_element: Vec<_> = query
+                        .steps
+                        .iter()
+                        .map_while(|step| match step {
+                            DescriptorContentsStep::Address(segment) => Some(*segment),
+                            DescriptorContentsStep::Element { .. } => None,
+                        })
+                        .collect();
+                    borrowed_descriptor_shape(
+                        type_index,
+                        parameter.structural_type,
+                        &prefix_before_element,
+                    )
                     .is_some()
-                    || (allows_reference_steps
-                        && borrowed_descriptor_shape(
-                            type_index,
-                            parameter.structural_type,
-                            &prefix_before_element,
-                        )
-                        .is_some());
-            address_steps_inline && valid_shape
+                })
         };
         if !valid {
             return Err("the view's original borrowed field cannot be identified");
@@ -404,33 +405,31 @@ pub(crate) fn provider_loan_access_indexed(
     descriptor: &crate::descriptor_lifetimes::DescriptorLocation,
     origins: &[crate::descriptor_results::DescriptorSourceOrigin],
 ) -> Result<Option<StructuralAccess>, &'static str> {
-    if origins.is_empty()
-        || !origins.iter().all(|origin| {
-            matches!(
-                origin,
-                crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
-            )
-        })
-    {
+    if origins.is_empty() {
         return Ok(None);
     }
-    if origins.iter().any(|origin| {
-        matches!(origin,
-        crate::descriptor_results::DescriptorSourceOrigin::Provider(provider)
-            if provider.invocations.is_empty())
-    }) {
+    let mut empty_invocations = false;
+    let mut bad_projection = false;
+    for origin in origins {
+        let crate::descriptor_results::DescriptorSourceOrigin::Provider(provider) = origin else {
+            return Ok(None);
+        };
+        if provider.invocations.is_empty() {
+            empty_invocations = true;
+        } else if !bad_projection
+            && (provider.projection.indirect
+                || !provider
+                    .projection
+                    .original_descriptor_path()
+                    .is_some_and(|path| path.is_empty()))
+        {
+            bad_projection = true;
+        }
+    }
+    if empty_invocations {
         return Err("provider view has no establishing invocation");
     }
-    if origins.iter().any(|origin| {
-        let crate::descriptor_results::DescriptorSourceOrigin::Provider(provider) = origin else {
-            return false;
-        };
-        provider.projection.indirect
-            || !provider
-                .projection
-                .original_descriptor_path()
-                .is_some_and(|path| path.is_empty())
-    }) {
+    if bad_projection {
         return Err("a view inside provider storage needs its own original borrow");
     }
     let root = machine
@@ -439,21 +438,36 @@ pub(crate) fn provider_loan_access_indexed(
     let mut path = type_index
         .descriptor_path(root, &descriptor.path)
         .ok_or("provider borrow has no exact descriptor path")?;
-    let reference_access =
-        crate::runtime_structural_path_tip(type_index, root, &path).and_then(|row| {
-            match row.shape {
-                StructuralTypeShape::Reference { access, .. }
-                    if access != StructuralAccess::Owned =>
-                {
-                    Some(access)
-                }
-                _ => None,
+    let tip = crate::runtime_structural_path_tip(type_index, root, &path);
+    let reference_access = tip.and_then(|row| match row.shape {
+        StructuralTypeShape::Reference { access, .. } if access != StructuralAccess::Owned => {
+            Some(access)
+        }
+        _ => None,
+    });
+    let view_shape = if let Some(tip) = tip {
+        match &tip.shape {
+            StructuralTypeShape::ByteSequence(carrier) => {
+                let shape = StructuralTypeShape::ByteSequence(*carrier);
+                shape.is_borrowed_byte_carrier().then_some(shape)
             }
-        });
+            StructuralTypeShape::ElementView { element, access } => {
+                Some(StructuralTypeShape::ElementView {
+                    element: *element,
+                    access: *access,
+                })
+            }
+            _ => None,
+        }
+    } else {
+        crate::runtime_structural_field(type_index, root, &path)
+            .and_then(|field| field.field_type.byte_sequence_carrier())
+            .map(StructuralTypeShape::ByteSequence)
+            .filter(StructuralTypeShape::is_borrowed_byte_carrier)
+    };
     if reference_access.is_some() {
         path.push(StructuralPathSegment::Referent);
     }
-    let view_shape = borrowed_descriptor_shape(type_index, root, &descriptor.path);
     let view_access = view_shape.as_ref().and_then(|shape| match shape {
         StructuralTypeShape::ElementView { access, .. } => *access,
         StructuralTypeShape::ByteSequence(
@@ -519,24 +533,25 @@ pub(crate) fn provider_loan_access_indexed(
                         )
                 )
             });
-            let shared_inputs = provider
-                .lifetime_dependencies
-                .iter()
-                .all(|debt| debt.access == StructuralAccess::SharedBorrow);
             // Only a result that is itself the reference reborrows the input;
             // a reference stored inside a returned record still needs its
             // exact payload region.
-            let reborrows_writable_input = path.is_empty()
-                && provider.lifetime_dependencies.iter().all(|debt| {
-                    debt.access == StructuralAccess::SharedBorrow
-                        || access.admits_referent(debt.access)
-                })
-                && boundary.scalar_ensures.is_empty()
-                && boundary.membership_ensures.is_empty()
-                && boundary.normal_qualifications.is_empty()
-                && boundary.content_guarantees.is_empty()
-                && boundary.reference_outputs.is_empty();
-            (is_access_view || shared_inputs || reborrows_writable_input)
+            let allowed_debts = is_access_view
+                || provider
+                    .lifetime_dependencies
+                    .iter()
+                    .all(|debt| debt.access == StructuralAccess::SharedBorrow)
+                || (path.is_empty()
+                    && boundary.scalar_ensures.is_empty()
+                    && boundary.membership_ensures.is_empty()
+                    && boundary.normal_qualifications.is_empty()
+                    && boundary.content_guarantees.is_empty()
+                    && boundary.reference_outputs.is_empty()
+                    && provider.lifetime_dependencies.iter().all(|debt| {
+                        debt.access == StructuralAccess::SharedBorrow
+                            || access.admits_referent(debt.access)
+                    }));
+            allowed_debts
                 && crate::runtime_structural_path_tip(type_index, result.structural_type, path)
                     .is_some_and(|row| {
                         matches!(
@@ -794,36 +809,35 @@ fn borrowed_loan_sources_with_resolve<'a>(
         if may_resolve {
             saved_candidates.push((identity, lifetime));
         }
-        // An input a provider-returned view keeps borrowed is retained for
-        // the result's use, but the provider lends the bytes: that
-        // lifetime authorizes no carrier anywhere and is never a view's
-        // immediate loan occurrence.
-        if lifetime
-            .authorized
-            .values()
-            .all(std::collections::BTreeSet::is_empty)
-        {
-            continue;
-        }
         let authorized = lifetime
             .authorized
             .get(&at)
             .is_some_and(|names| names.contains(descriptor));
-        if lifetime
-            .surviving
-            .get(&at)
-            .is_some_and(|names| names.contains(descriptor))
-            && !authorized
-        {
+        if !authorized {
+            if !lifetime
+                .surviving
+                .get(&at)
+                .is_some_and(|names| names.contains(descriptor))
+            {
+                continue;
+            }
+            // An input a provider-returned view keeps borrowed is retained for
+            // the result's use, but the provider lends the bytes: that
+            // lifetime authorizes no carrier anywhere and is never a view's
+            // immediate loan occurrence.
+            if lifetime
+                .authorized
+                .values()
+                .all(std::collections::BTreeSet::is_empty)
+            {
+                continue;
+            }
             if !lifetime.live.contains(&at) {
                 return Err(
                     "reference descriptor has an unresolved surviving immediate loan occurrence",
                 );
             }
             joined.push((identity, lifetime));
-            continue;
-        }
-        if !authorized {
             continue;
         }
         if let Some(first) = parent {
@@ -974,44 +988,45 @@ fn borrowed_loan_sources_with_resolve<'a>(
     // which the attempt that established it holds
     // (resources/activation_storage.md, "Custody"). A borrow through such a
     // claim borrows from that owner.
-    if view
-        && machine
-            .structural_place_type(descriptor.root)
-            .and_then(|root| {
-                let type_index = analysis.type_index();
-                let path = type_index.descriptor_path(root, &descriptor.path)?;
-                crate::runtime_structural_path_tip(type_index, root, &path)
-            })
-            .is_some_and(|ty| {
-                ty.owns_linear_claim
-                    && ty.shape
-                        == StructuralTypeShape::ByteSequence(
-                            terminal_psi::ByteSequenceCarrier::BorrowedView {
-                                access: Some(StructuralAccess::MutableBorrow),
-                            },
-                        )
-            })
+    if matches!(
+        view_shape,
+        Some(StructuralTypeShape::ByteSequence(
+            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }
+        ))
+    ) && machine
+        .structural_place_type(descriptor.root)
+        .and_then(|root| {
+            let type_index = analysis.type_index();
+            let path = type_index.descriptor_path(root, &descriptor.path)?;
+            crate::runtime_structural_path_tip(type_index, root, &path)
+        })
+        .is_some_and(|ty| ty.owns_linear_claim)
         && analysis
             .source_origins(machine.id, at, descriptor)
             .is_some_and(|origins| {
-                !origins.is_empty()
+                if origins.is_empty() {
+                    return false;
+                }
+                let claim_places: Vec<_> = machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.operations)
+                    .filter(|operation| {
+                        matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                        )
+                    })
+                    .filter_map(|operation| operation.result.structural().map(|r| r.place))
+                    .collect();
+                !claim_places.is_empty()
                     && origins.iter().all(|origin| match origin {
                         crate::descriptor_results::DescriptorCallOrigin::Argument {
                             source,
                             ..
-                        } => machine
-                            .blocks
-                            .iter()
-                            .flat_map(|block| &block.operations)
-                            .any(|operation| {
-                                matches!(
-                                    operation.kind,
-                                    terminal_psi::OperationKind::EstablishActivationClaim { .. }
-                                ) && operation
-                                    .result
-                                    .structural()
-                                    .is_some_and(|result| result.place == *source)
-                            }),
+                        } => claim_places.contains(source),
                         _ => false,
                     })
             })
@@ -1091,30 +1106,43 @@ fn borrowed_loan_sources_with_resolve<'a>(
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }
-    let (provider_origins, backing_origins): (Vec<_>, Vec<_>) =
-        origins.iter().cloned().partition(|origin| {
-            matches!(
-                origin,
-                crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
-            )
-        });
-    if !provider_origins.is_empty()
-        && !backing_origins.is_empty()
-        && provider_loan_access_indexed(module, type_index, machine, descriptor, &provider_origins)?
+    if origins.iter().any(|origin| {
+        matches!(
+            origin,
+            crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
+        )
+    }) {
+        let (provider_origins, backing_origins): (Vec<_>, Vec<_>) =
+            origins.iter().cloned().partition(|origin| {
+                matches!(
+                    origin,
+                    crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
+                )
+            });
+        if !provider_origins.is_empty()
+            && !backing_origins.is_empty()
+            && provider_loan_access_indexed(
+                module,
+                type_index,
+                machine,
+                descriptor,
+                &provider_origins,
+            )?
             .is_some()
-        && let Some((referent, access, family)) =
-            transported_input_reference(type_index, machine, descriptor, &backing_origins)
-        && input_storage_admits(
-            module,
-            type_index,
-            machine,
-            analysis.nominal_calls(),
-            &family,
-            Ok(referent),
-            access,
-        )?
-    {
-        return Ok(BorrowedLoanSources::Incoming(family));
+            && let Some((referent, access, family)) =
+                transported_input_reference(type_index, machine, descriptor, &backing_origins)
+            && input_storage_admits(
+                module,
+                type_index,
+                machine,
+                analysis.nominal_calls(),
+                &family,
+                Ok(referent),
+                access,
+            )?
+        {
+            return Ok(BorrowedLoanSources::Incoming(family));
+        }
     }
     verify_incoming_descriptor_origins(type_index, machine, view, &origins)?;
     // None denotes this verified caller-owned resource, not a failed
