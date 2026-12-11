@@ -118,13 +118,22 @@ impl NormalReturn {
         if self.events.len() <= 1 {
             return;
         }
-        let mut later = std::collections::BTreeSet::new();
+        let mut later = Vec::new();
         self.events.reverse();
         self.events.retain(|effect| match effect {
-            Effect::Write(write) => write
-                .subject
-                .fixed_path()
-                .is_none_or(|path| later.insert((write.subject.parameter, path))),
+            Effect::Write(write) => write.subject.fixed_path().is_none_or(|path| {
+                match later.binary_search_by(|(param, existing): &(usize, Vec<_>)| {
+                    param
+                        .cmp(&write.subject.parameter)
+                        .then_with(|| existing.cmp(&path))
+                }) {
+                    Ok(_) => false,
+                    Err(index) => {
+                        later.insert(index, (write.subject.parameter, path));
+                        true
+                    }
+                }
+            }),
             Effect::Wait(_) | Effect::Acquire(_) | Effect::Observe { .. } => {
                 later.clear();
                 true

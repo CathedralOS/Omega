@@ -5,13 +5,11 @@ use super::{Observation, SpinCondition};
 use crate::synchronization::Scalar;
 use crate::synchronization::{progress::ScalarFact, spin::Operand};
 use semantic_vocabulary::{IntegerValue, ScalarType};
-use std::collections::HashMap;
-use std::hash::Hash;
 
 type Test = (usize, SpinCondition, IntegerValue);
 
 pub(super) struct StableWords<K> {
-    by_home: HashMap<(K, ScalarType, Option<IntegerValue>), usize>,
+    keys: Vec<(K, ScalarType, Option<IntegerValue>)>,
     // Keep evaluation in the order the observations occur in the body.
     tests: Vec<(ScalarType, Vec<Test>)>,
 }
@@ -19,13 +17,13 @@ pub(super) struct StableWords<K> {
 impl<K> Default for StableWords<K> {
     fn default() -> Self {
         Self {
-            by_home: HashMap::new(),
+            keys: Vec::new(),
             tests: Vec::new(),
         }
     }
 }
 
-impl<K: Eq + Hash> StableWords<K> {
+impl<K: Eq> StableWords<K> {
     pub(super) fn is_empty(&self) -> bool {
         self.tests.is_empty()
     }
@@ -46,11 +44,19 @@ impl<K: Eq + Hash> StableWords<K> {
             Some(_) => return,
             None => None,
         };
-        let index = self.by_home.entry((home, ty, mask)).or_insert_with(|| {
+        let index = if let Some(existing) =
+            self.keys
+                .iter()
+                .position(|(k, existing_ty, existing_mask)| {
+                    *k == home && *existing_ty == ty && *existing_mask == mask
+                }) {
+            existing
+        } else {
+            self.keys.push((home, ty, mask));
             self.tests.push((ty, Vec::new()));
             self.tests.len() - 1
-        });
-        self.tests[*index].1.push((node, condition, pivot));
+        };
+        self.tests[index].1.push((node, condition, pivot));
     }
 
     /// Vary one storage location at a time, keeping all other unknowns

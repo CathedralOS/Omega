@@ -7,7 +7,6 @@ use super::activation::Frame;
 use super::storage::Storage;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// Reaching a common successor from every arm restores its predecessor's
@@ -177,8 +176,9 @@ pub(super) struct Frontier<'m> {
     linear: Option<Execution<'m>>,
     linear_steps: usize,
     ranks: Facts<MachineId, Facts<BlockId, usize>>,
-    pending: BTreeMap<Coordinate, Execution<'m>>,
-    visited: BTreeSet<Coordinate>,
+    /// Sorted descending by `Coordinate` so popping the smallest coordinate is O(1).
+    pending: Vec<(Coordinate, Execution<'m>)>,
+    visited: Vec<Coordinate>,
 }
 
 impl<'m> Frontier<'m> {
@@ -221,14 +221,15 @@ impl<'m> Frontier<'m> {
             });
         }
         let key = Coordinate(coordinates, path.memory.step_alternatives.clone());
-        if self.visited.contains(&key) {
+        if self.visited.binary_search(&key).is_ok() {
             return Err(path);
         }
-        match self.pending.entry(key) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(path);
-            }
-            std::collections::btree_map::Entry::Occupied(mut slot) => slot.get_mut().join(path),
+        match self
+            .pending
+            .binary_search_by(|(existing, _)| key.cmp(existing))
+        {
+            Ok(index) => self.pending[index].1.join(path),
+            Err(index) => self.pending.insert(index, (key, path)),
         }
         Ok(())
     }
@@ -237,8 +238,10 @@ impl<'m> Frontier<'m> {
         if self.linear.is_some() {
             return self.linear.take();
         }
-        let (key, path) = self.pending.pop_first()?;
-        self.visited.insert(key);
+        let (key, path) = self.pending.pop()?;
+        if let Err(index) = self.visited.binary_search(&key) {
+            self.visited.insert(index, key);
+        }
         Some(path)
     }
 }

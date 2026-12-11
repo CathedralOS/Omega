@@ -1,0 +1,458 @@
+/*
+Semantics/private-cell-control-and-effects/flat_sync_tables.omg:
+1:1 Omega port of the flat synchronization tables in:
+- `storage/synchronization/private_cells/control.rs::Frontier` (descending-sorted
+  `pending` for O(1) `pop_first` + sorted `visited` cycle rejection + join-on-duplicate),
+- `storage/synchronization/spin/observations/predicate/stable_words.rs::StableWords`
+  (hashless `(home, ty, has_mask, mask)` key table preserving first-seen order),
+- `storage/synchronization/spin/observations/observations.rs` (sorted `(block_id, indegree)`
+  topological counter table).
+*/
+
+public const FS_MAX_ROWS: u64 = 16u64;
+
+public const FRONTIER_QUEUED: u8 = 0u8;
+public const FRONTIER_JOINED: u8 = 1u8;
+public const FRONTIER_CYCLE: u8 = 2u8;
+public const FRONTIER_FULL: u8 = 3u8;
+
+public data FrontierEntry [copy] {
+    coord: u64;
+    payload_mask: u64;
+}
+
+public data FrontierPop [copy] {
+    found: bool;
+    coord: u64;
+    payload_mask: u64;
+}
+
+// Mirrors Rust `private_cells/control.rs::Frontier`:
+// `pending[0..pending_len]` is sorted DESCENDING by `coord` so `frontier_pop_first`
+// pops the smallest `coord` at `pending_len - 1` in O(1) with zero shifting.
+public data DescendingFrontier [copy] {
+    pending: [FrontierEntry; 16];
+    pending_len: u64;
+    visited: [u64; 16];
+    visited_len: u64;
+}
+
+machine asc_u64_lower_bound(
+    xs: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> u64
+    requires lo <= xs.length && span <= xs.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < xs.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match xs[mid] < target {
+                        true -> asc_u64_lower_bound(xs, mid + 1u64, span_m1 - half, target),
+                        false -> asc_u64_lower_bound(xs, lo, half, target)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+// Binary search in descending-sorted `entries` (`entries[i].coord > entries[i+1].coord`).
+machine desc_coord_lower_bound(
+    entries: @[FrontierEntry],
+    lo: u64,
+    span: u64,
+    coord: u64
+) -> u64
+    requires lo <= entries.length && span <= entries.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < entries.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match entries[mid].coord > coord {
+                        true -> desc_coord_lower_bound(entries, mid + 1u64, span_m1 - half, coord),
+                        false -> desc_coord_lower_bound(entries, lo, half, coord)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine pending_shift_right(
+    fr: @mutable DescendingFrontier,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FS_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            fr.pending[cur] = fr.pending[cur - 1u64];
+            pending_shift_right(fr, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine visited_shift_right(
+    fr: @mutable DescendingFrontier,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FS_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            fr.visited[cur] = fr.visited[cur - 1u64];
+            visited_shift_right(fr, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine frontier_insert_new_pending(
+    fr: @mutable DescendingFrontier,
+    pos: u64,
+    p_len: u64,
+    coord: u64,
+    payload_mask: u64
+) -> u8
+    requires p_len <= FS_MAX_ROWS
+    reaches none
+{
+    transition p_len < FS_MAX_ROWS && pos <= p_len {
+        true -> {
+            pending_shift_right(fr, pos, p_len);
+            fr.pending[pos] = FrontierEntry { coord: coord, payload_mask: payload_mask };
+            fr.pending_len = p_len + 1u64;
+            FRONTIER_QUEUED
+        },
+        false -> FRONTIER_FULL
+    }
+}
+
+public machine frontier_queue(
+    fr: @mutable DescendingFrontier,
+    coord: u64,
+    payload_mask: u64
+) -> u8
+    reaches none
+{
+    let v_len: u64 = fr.visited_len;
+    let p_len: u64 = fr.pending_len;
+    transition v_len <= FS_MAX_ROWS && p_len <= FS_MAX_ROWS {
+        true -> {
+            let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, coord);
+            let already_visited: bool = match v_pos < v_len {
+                true -> fr.visited[v_pos] == coord,
+                _ -> false
+            };
+            transition already_visited {
+                true -> FRONTIER_CYCLE,
+                false -> {
+                    let p_pos: u64 = desc_coord_lower_bound(@fr.pending[0u64..p_len], 0u64, p_len, coord);
+                    transition p_pos < p_len {
+                        true -> {
+                            transition fr.pending[p_pos].coord == coord {
+                                true -> {
+                                    fr.pending[p_pos].payload_mask = fr.pending[p_pos].payload_mask | payload_mask;
+                                    FRONTIER_JOINED
+                                },
+                                false -> frontier_insert_new_pending(fr, p_pos, p_len, coord, payload_mask)
+                            }
+                        },
+                        false -> frontier_insert_new_pending(fr, p_pos, p_len, coord, payload_mask)
+                    }
+                }
+            }
+        },
+        false -> FRONTIER_FULL
+    }
+}
+
+public machine frontier_pop_first(
+    fr: @mutable DescendingFrontier
+) -> FrontierPop
+    reaches none
+{
+    let p_len: u64 = fr.pending_len;
+    let v_len: u64 = fr.visited_len;
+    transition p_len > 0u64 && p_len <= FS_MAX_ROWS && v_len <= FS_MAX_ROWS {
+        true -> {
+            let last_idx: u64 = p_len - 1u64;
+            let item: FrontierEntry = fr.pending[last_idx];
+            fr.pending_len = last_idx;
+            let v_pos: u64 = asc_u64_lower_bound(@fr.visited[0u64..v_len], 0u64, v_len, item.coord);
+            let exists: bool = match v_pos < v_len {
+                true -> fr.visited[v_pos] == item.coord,
+                _ -> false
+            };
+            match !exists && v_len < FS_MAX_ROWS && v_pos <= v_len {
+                true -> {
+                    visited_shift_right(fr, v_pos, v_len);
+                    fr.visited[v_pos] = item.coord;
+                    fr.visited_len = v_len + 1u64;
+                },
+                false -> {
+                }
+            };
+            FrontierPop {
+                found: true,
+                coord: item.coord,
+                payload_mask: item.payload_mask
+            }
+        },
+        false -> FrontierPop { found: false, coord: 0u64, payload_mask: 0u64 }
+    }
+}
+
+// Mirrors Rust `spin/observations/predicate/stable_words.rs::StableWords`.
+public data StableWordKey [copy] {
+    home_id: u64;
+    scalar_ty: u64;
+    has_mask: bool;
+    mask_val: u64;
+}
+
+public data FlatStableWords [copy] {
+    keys: [StableWordKey; 16];
+    counts: [u64; 16];
+    len: u64;
+}
+
+machine stable_key_eq(
+    a: StableWordKey,
+    b: StableWordKey
+) -> bool
+    reaches none
+{
+    a.home_id == b.home_id && a.scalar_ty == b.scalar_ty && a.has_mask == b.has_mask && a.mask_val == b.mask_val
+}
+
+machine find_stable_key(
+    keys: @[StableWordKey],
+    idx: u64,
+    target: StableWordKey
+) -> u64
+    requires idx <= keys.length
+    reaches none
+    terminates by keys.length - idx
+{
+    match idx < keys.length {
+        false -> keys.length,
+        true ->
+            match stable_key_eq(keys[idx], target) {
+                true -> idx,
+                false -> find_stable_key(keys, idx + 1u64, target)
+            }
+    }
+}
+
+// Records an observation for `key`; returns its dense group index (or FS_MAX_ROWS if full).
+public machine stable_words_record(
+    sw: @mutable FlatStableWords,
+    key: StableWordKey
+) -> u64
+    reaches none
+{
+    let len: u64 = sw.len;
+    transition len <= FS_MAX_ROWS {
+        true -> {
+            let found: u64 = find_stable_key(@sw.keys[0u64..len], 0u64, key);
+            transition found < len {
+                true -> {
+                    let cur: u64 = sw.counts[found];
+                    match cur < 1000000u64 {
+                        true -> {
+                            sw.counts[found] = cur + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    found
+                },
+                false -> {
+                    transition len < FS_MAX_ROWS {
+                        true -> {
+                            sw.keys[len] = key;
+                            sw.counts[len] = 1u64;
+                            sw.len = len + 1u64;
+                            len
+                        },
+                        false -> FS_MAX_ROWS
+                    }
+                }
+            }
+        },
+        false -> FS_MAX_ROWS
+    }
+}
+
+// Mirrors Rust `spin/observations/observations.rs` sorted `(block_id, indegree)` table.
+public data IncomingRow [copy] {
+    block_id: u64;
+    indegree: u64;
+}
+
+public data FlatIncomingTable [copy] {
+    rows: [IncomingRow; 16];
+    len: u64;
+}
+
+machine incoming_lower_bound(
+    rows: @[IncomingRow],
+    lo: u64,
+    span: u64,
+    block_id: u64
+) -> u64
+    requires lo <= rows.length && span <= rows.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < rows.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match rows[mid].block_id < block_id {
+                        true -> incoming_lower_bound(rows, mid + 1u64, span_m1 - half, block_id),
+                        false -> incoming_lower_bound(rows, lo, half, block_id)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine incoming_shift_right(
+    tbl: @mutable FlatIncomingTable,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < FS_MAX_ROWS
+    reaches none
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            tbl.rows[cur] = tbl.rows[cur - 1u64];
+            incoming_shift_right(tbl, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine incoming_insert_new(
+    tbl: @mutable FlatIncomingTable,
+    pos: u64,
+    len: u64,
+    block_id: u64
+) -> bool
+    requires len <= FS_MAX_ROWS
+    reaches none
+{
+    transition len < FS_MAX_ROWS && pos <= len {
+        true -> {
+            incoming_shift_right(tbl, pos, len);
+            tbl.rows[pos] = IncomingRow { block_id: block_id, indegree: 1u64 };
+            tbl.len = len + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+// Increments indegree of `block_id`; returns true iff this is the first incoming edge (push to DFS).
+public machine incoming_add_edge(
+    tbl: @mutable FlatIncomingTable,
+    block_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = tbl.len;
+    transition len <= FS_MAX_ROWS {
+        true -> {
+            let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
+            transition pos < len {
+                true -> {
+                    transition tbl.rows[pos].block_id == block_id {
+                        true -> {
+                            let cur: u64 = tbl.rows[pos].indegree;
+                            let was_zero: bool = cur == 0u64;
+                            match cur < 1000000u64 {
+                                true -> {
+                                    tbl.rows[pos].indegree = cur + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            was_zero
+                        },
+                        false -> incoming_insert_new(tbl, pos, len, block_id)
+                    }
+                },
+                false -> incoming_insert_new(tbl, pos, len, block_id)
+            }
+        },
+        false -> false
+    }
+}
+
+// Decrements indegree of `block_id`; returns true iff indegree reached 0 (ready in Kahn queue).
+public machine incoming_release_edge(
+    tbl: @mutable FlatIncomingTable,
+    block_id: u64
+) -> bool
+    reaches none
+{
+    let len: u64 = tbl.len;
+    transition len <= FS_MAX_ROWS {
+        true -> {
+            let pos: u64 = incoming_lower_bound(@tbl.rows[0u64..len], 0u64, len, block_id);
+            transition pos < len {
+                true -> {
+                    let cur: u64 = tbl.rows[pos].indegree;
+                    transition tbl.rows[pos].block_id == block_id && cur > 0u64 {
+                        true -> {
+                            let next: u64 = cur - 1u64;
+                            tbl.rows[pos].indegree = next;
+                            next == 0u64
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
