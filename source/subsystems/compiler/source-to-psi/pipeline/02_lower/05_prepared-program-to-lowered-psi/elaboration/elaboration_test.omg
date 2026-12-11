@@ -1,0 +1,312 @@
+use storage.omg as sto;
+use program.omg as prg;
+
+public data Trap {}
+
+public trait Stage05ElaborationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_install_storage_plan_outcomes()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    mutable ops: [|sto|::StoreOpSpec; 2];
+    ops[0u64] = |sto|::StoreOpSpec { op_id: 10u64, is_store: true, disposition: |sto|::DISP_INIT };
+    ops[1u64] = |sto|::StoreOpSpec { op_id: 20u64, is_store: false, disposition: |sto|::DISP_INIT };
+
+    mutable edges: [|sto|::EdgeRosterSpan; 1];
+    edges[0u64] = |sto|::EdgeRosterSpan { edge_id: 1u64, action_start: 0u64, action_count: 2u64 };
+    mutable in_actions: [|sto|::CleanupAction; 2];
+    in_actions[0u64] = |sto|::CleanupAction { kind: |sto|::ACTION_DISCARD_ROOT, place_id: 2u64 };
+    in_actions[1u64] = |sto|::CleanupAction { kind: |sto|::ACTION_INVOKE_OWNED, place_id: 5u64 };
+
+    mutable planned_stores: [|sto|::PlannedStoreEntry; 1];
+    planned_stores[0u64] = |sto|::PlannedStoreEntry { op_id: 10u64, disposition: |sto|::DISP_REPLACE_DISCARDABLE };
+    mutable planned_cleanup: [|sto|::PlannedCleanupEdge; 1];
+    planned_cleanup[0u64] = |sto|::PlannedCleanupEdge { edge_id: 1u64, action_start: 0u64, action_count: 1u64 };
+    mutable planned_actions: [|sto|::CleanupAction; 1];
+    planned_actions[0u64] = |sto|::CleanupAction { kind: |sto|::ACTION_RETIRE_HOME, place_id: 9u64 };
+
+    mutable out_edges: [|sto|::EdgeRosterSpan; 1];
+    mutable out_actions: [|sto|::CleanupAction; 8];
+
+    // 1. Empty plan -> OUTCOME_UNCHANGED.
+    let empty_stores: @[|sto|::PlannedStoreEntry] = @planned_stores[0u64..0u64];
+    let empty_cleanup: @[|sto|::PlannedCleanupEdge] = @planned_cleanup[0u64..0u64];
+    let r_empty: |sto|::InstallPlanResult = |sto|::install_storage_plan_outcome(
+        @mutable ops[..],
+        @edges[..],
+        @in_actions[..],
+        0u64,
+        empty_stores,
+        empty_cleanup,
+        @planned_actions[..],
+        @mutable out_edges[..],
+        @mutable out_actions[..]
+    );
+    require_true(r_empty.outcome == |sto|::OUTCOME_UNCHANGED && !r_empty.any_changed);
+
+    // 2. Store disposition update only -> OUTCOME_ANALYSIS_INVARIANT.
+    let r_store: |sto|::InstallPlanResult = |sto|::install_storage_plan_outcome(
+        @mutable ops[..],
+        @edges[..],
+        @in_actions[..],
+        0u64,
+        @planned_stores[..],
+        empty_cleanup,
+        @planned_actions[..],
+        @mutable out_edges[..],
+        @mutable out_actions[..]
+    );
+    require_true(r_store.outcome == |sto|::OUTCOME_ANALYSIS_INVARIANT && r_store.any_changed && !r_store.rosters_changed);
+    require_true(ops[0u64].disposition == |sto|::DISP_REPLACE_DISCARDABLE);
+
+    // 3. Removing DiscardRoot (place 2, mask = 1 << 2 = 4) and adding RetireHome -> OUTCOME_LOCAL_ONLY.
+    let r_local: |sto|::InstallPlanResult = |sto|::install_storage_plan_outcome(
+        @mutable ops[..],
+        @edges[..],
+        @in_actions[..],
+        4u64,
+        empty_stores,
+        @planned_cleanup[..],
+        @planned_actions[..],
+        @mutable out_edges[..],
+        @mutable out_actions[..]
+    );
+    require_true(r_local.outcome == |sto|::OUTCOME_LOCAL_ONLY && r_local.rosters_changed && !r_local.invoke_owned_changed);
+    require_true(r_local.out_action_count == 2u64);
+    require_true(out_actions[0u64].kind == |sto|::ACTION_INVOKE_OWNED && out_actions[0u64].place_id == 5u64);
+    require_true(out_actions[1u64].kind == |sto|::ACTION_RETIRE_HOME && out_actions[1u64].place_id == 9u64);
+
+    // 4. Removing InvokeOwned (place 5, mask = 1 << 5 = 32) -> OUTCOME_AFFECTS_CALLERS!
+    let r_callers: |sto|::InstallPlanResult = |sto|::install_storage_plan_outcome(
+        @mutable ops[..],
+        @edges[..],
+        @in_actions[..],
+        32u64,
+        empty_stores,
+        empty_cleanup,
+        @planned_actions[..],
+        @mutable out_edges[..],
+        @mutable out_actions[..]
+    );
+    require_true(r_callers.outcome == |sto|::OUTCOME_AFFECTS_CALLERS && r_callers.invoke_owned_changed);
+    require_true(r_callers.out_action_count == 1u64 && out_actions[0u64].place_id == 2u64);
+}
+
+public machine test_displaced_store_candidate_filter()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    mutable all_discardable: [|sto|::StructuralTypeFlags; 1];
+    all_discardable[0u64] = |sto|::StructuralTypeFlags {
+        type_id: 1u64,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: false
+    };
+    mutable ops: [|sto|::DisplacedStoreCandidateOp; 4];
+    // Op 1: mutable-borrow store of droppable linear type (id=2) -> CANDIDATE!
+    ops[0u64] = |sto|::DisplacedStoreCandidateOp {
+        op_id: 1u64,
+        is_store: true,
+        destination_place: 10u64,
+        crosses_referent: false,
+        dest_is_mutable_borrow_param: true,
+        value_admitted_replace_discardable: false,
+        value_type_id: 2u64,
+        value_multiplicity: |sto|::MULT_LINEAR
+    };
+    // Op 2: referent store of UN-droppable linear type (id=3) -> SKIPPED so validator rejects it!
+    ops[1u64] = |sto|::DisplacedStoreCandidateOp {
+        op_id: 2u64,
+        is_store: true,
+        destination_place: 11u64,
+        crosses_referent: true,
+        dest_is_mutable_borrow_param: false,
+        value_admitted_replace_discardable: false,
+        value_type_id: 3u64,
+        value_multiplicity: |sto|::MULT_LINEAR
+    };
+    // Op 3: local owned store (neither referent nor mutable borrow) -> SKIPPED!
+    ops[2u64] = |sto|::DisplacedStoreCandidateOp {
+        op_id: 3u64,
+        is_store: true,
+        destination_place: 12u64,
+        crosses_referent: false,
+        dest_is_mutable_borrow_param: false,
+        value_admitted_replace_discardable: false,
+        value_type_id: 2u64,
+        value_multiplicity: |sto|::MULT_AFFINE
+    };
+    // Op 4: referent store of affine non-discardable type (id=3) -> CANDIDATE!
+    ops[3u64] = |sto|::DisplacedStoreCandidateOp {
+        op_id: 4u64,
+        is_store: true,
+        destination_place: 13u64,
+        crosses_referent: true,
+        dest_is_mutable_borrow_param: false,
+        value_admitted_replace_discardable: false,
+        value_type_id: 3u64,
+        value_multiplicity: |sto|::MULT_AFFINE
+    };
+
+    mutable out_ids: [u64; 8];
+    let fast: |sto|::FilterDisplacedResult = |sto|::filter_displaced_store_candidates(@all_discardable[..], @ops[..], @mutable out_ids[..]);
+    require_true(fast.skipped_all_discardable && fast.candidate_count == 0u64);
+
+    mutable mixed_types: [|sto|::StructuralTypeFlags; 2];
+    mixed_types[0u64] = |sto|::StructuralTypeFlags {
+        type_id: 2u64,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: true
+    };
+    mixed_types[1u64] = |sto|::StructuralTypeFlags {
+        type_id: 3u64,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: false
+    };
+    let filtered: |sto|::FilterDisplacedResult = |sto|::filter_displaced_store_candidates(@mixed_types[..], @ops[..], @mutable out_ids[..]);
+    require_true(!filtered.skipped_all_discardable);
+    require_true(filtered.candidate_count == 2u64);
+    require_true(out_ids[0u64] == 1u64 && out_ids[1u64] == 4u64);
+}
+
+public machine test_requirement_validation_and_fast_paths()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    mutable bodies: [|prg|::BodySummarySpec; 3];
+    bodies[0u64] = |prg|::BodySummarySpec { machine_id: 1u64, statement_count: 0u64 };
+    bodies[1u64] = |prg|::BodySummarySpec { machine_id: 2u64, statement_count: 0u64 };
+    bodies[2u64] = |prg|::BodySummarySpec { machine_id: 3u64, statement_count: 4u64 };
+
+    mutable valid_reqs: [u64; 2];
+    valid_reqs[0u64] = 2u64;
+    valid_reqs[1u64] = 1u64;
+    let r_ok: |prg|::ValidateReqsResult = |prg|::validate_requirements(@valid_reqs[..], @bodies[..]);
+    require_true(r_ok.status == |prg|::REQ_OK);
+
+    mutable dup_reqs: [u64; 2];
+    dup_reqs[0u64] = 2u64;
+    dup_reqs[1u64] = 2u64;
+    let r_dup: |prg|::ValidateReqsResult = |prg|::validate_requirements(@dup_reqs[..], @bodies[..]);
+    require_true(r_dup.status == |prg|::REQ_ERR_DUPLICATE);
+
+    mutable body_reqs: [u64; 1];
+    body_reqs[0u64] = 3u64;
+    let r_body: |prg|::ValidateReqsResult = |prg|::validate_requirements(@body_reqs[..], @bodies[..]);
+    require_true(r_body.status == |prg|::REQ_ERR_NON_EMPTY_BODY && r_body.offending_machine == 3u64);
+}
+
+public machine test_forwarded_callback_relation_remapping()
+    satisfies Stage05ElaborationTests::run
+    crashes? Trap
+{
+    // Relations: requirement machine 10 -> decl 100, selected machine 20 -> decl 200.
+    mutable relations: [|prg|::CallbackRelationEntry; 2];
+    relations[0u64] = |prg|::CallbackRelationEntry { machine_id: 10u64, decl_id: 100u64 };
+    relations[1u64] = |prg|::CallbackRelationEntry { machine_id: 20u64, decl_id: 200u64 };
+
+    mutable args: [|prg|::ForwardArgSpec; 1];
+    args[0u64] = |prg|::ForwardArgSpec { requirement: 10u64, selected: 20u64 };
+
+    // Two ensures clauses for callee 5:
+    //   Clause 0 (root node 0): Implication(UnaryWrapper(DeclIdentity[decl 100]), DeclIdentity[decl 100, decl 999]) -> 2 remaps!
+    //   Clause 1 (root node 4): DeclIdentity[decl 888] -> zero-copy skipped!
+    mutable app_decls: [u64; 4];
+    app_decls[0u64] = 100u64;
+    app_decls[1u64] = 100u64;
+    app_decls[2u64] = 999u64;
+    app_decls[3u64] = 888u64;
+
+    mutable nodes: [|prg|::PropNode; 5];
+    nodes[0u64] = |prg|::PropNode {
+        kind: |prg|::PROP_IMPLICATION,
+        start: 0u64,
+        count: 0u64,
+        left: 1u64,
+        right: 3u64
+    };
+    nodes[1u64] = |prg|::PropNode {
+        kind: |prg|::PROP_UNARY_WRAPPER,
+        start: 0u64,
+        count: 0u64,
+        left: 2u64,
+        right: 0u64
+    };
+    nodes[2u64] = |prg|::PropNode {
+        kind: |prg|::PROP_DECL_IDENTITY,
+        start: 0u64,
+        count: 1u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[3u64] = |prg|::PropNode {
+        kind: |prg|::PROP_DECL_IDENTITY,
+        start: 1u64,
+        count: 2u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[4u64] = |prg|::PropNode {
+        kind: |prg|::PROP_DECL_IDENTITY,
+        start: 3u64,
+        count: 1u64,
+        left: 0u64,
+        right: 0u64
+    };
+    mutable children: [u64; 1];
+
+    mutable ensures_roots: [u64; 2];
+    ensures_roots[0u64] = 0u64;
+    ensures_roots[1u64] = 4u64;
+
+    mutable apps: [|prg|::StaticReachApplicationSpec; 1];
+    apps[0u64] = |prg|::StaticReachApplicationSpec {
+        caller: 1u64,
+        callee: 5u64,
+        site_id: 77u64,
+        arg_start: 0u64,
+        arg_count: 1u64,
+        ensures_start: 0u64,
+        ensures_count: 2u64
+    };
+
+    mutable out_applied: [|prg|::AppliedOperationOut; 4];
+    let res: |prg|::PublishForwardedResult = |prg|::publish_forwarded_callback_relations(
+        @relations[..],
+        @apps[..],
+        @args[..],
+        @ensures_roots[..],
+        @nodes[..],
+        @children[..],
+        @mutable app_decls[..],
+        @mutable out_applied[..]
+    );
+    require_true(res.applied_count == 1u64);
+    require_true(res.skipped_unmatched_clauses == 1u64);
+    require_true(out_applied[0u64].caller == 1u64 && out_applied[0u64].callee == 5u64 && out_applied[0u64].site_id == 77u64);
+    require_true(out_applied[0u64].remapped_count == 2u64);
+    require_true(app_decls[0u64] == 200u64 && app_decls[1u64] == 200u64);
+    require_true(app_decls[2u64] == 999u64 && app_decls[3u64] == 888u64);
+}
