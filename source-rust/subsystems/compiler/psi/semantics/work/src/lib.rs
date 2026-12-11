@@ -304,7 +304,7 @@ impl WorkAttributionMap {
                     self.operations[index] = row;
                     self.populated += 1;
                     true
-                } else if self.sparse_ops.last().is_some_and(|(last, _)| *last < id) {
+                } else if self.sparse_ops.last().is_none_or(|(last, _)| *last < id) {
                     self.sparse_ops.push((id, row));
                     self.populated += 1;
                     true
@@ -335,7 +335,7 @@ impl WorkAttributionMap {
                     self.edges[index] = row;
                     self.populated += 1;
                     true
-                } else if self.sparse_edges.last().is_some_and(|(last, _)| *last < id) {
+                } else if self.sparse_edges.last().is_none_or(|(last, _)| *last < id) {
                     self.sparse_edges.push((id, row));
                     self.populated += 1;
                     true
@@ -643,29 +643,38 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         index: usize,
         units: u64,
     ) -> Result<(), WorkMeterError> {
-        if let Some(slot) = slots.get(index).copied().filter(|s| s.executions > 0) {
-            let executions = slot
-                .executions
-                .checked_add(1)
-                .ok_or(WorkMeterError::AccountingOverflow(site))?;
-            let attributed_units = slot
-                .units
-                .checked_add(units)
-                .ok_or(WorkMeterError::AccountingOverflow(site))?;
-            payment
-                .pay(units)
-                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-            slots[index] = WorkAttribution {
-                executions,
-                units: attributed_units,
-            };
+        if let Some(slot) = slots.get_mut(index) {
+            if slot.executions > 0 {
+                let executions = slot
+                    .executions
+                    .checked_add(1)
+                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                let attributed_units = slot
+                    .units
+                    .checked_add(units)
+                    .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                payment
+                    .pay(units)
+                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                *slot = WorkAttribution {
+                    executions,
+                    units: attributed_units,
+                };
+            } else {
+                payment
+                    .pay(units)
+                    .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                *slot = WorkAttribution {
+                    executions: 1,
+                    units,
+                };
+                *populated += 1;
+            }
         } else {
             payment
                 .pay(units)
                 .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-            if index >= slots.len() {
-                slots.resize(index + 1, WorkAttribution::default());
-            }
+            slots.resize(index + 1, WorkAttribution::default());
             slots[index] = WorkAttribution {
                 executions: 1,
                 units,
@@ -684,9 +693,59 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         id: Id,
         units: u64,
     ) -> Result<(), WorkMeterError> {
+        if let Some((last_id, last_slot)) = entries.last_mut() {
+            match (*last_id).cmp(&id) {
+                std::cmp::Ordering::Equal => {
+                    let executions = last_slot
+                        .executions
+                        .checked_add(1)
+                        .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                    let attributed_units = last_slot
+                        .units
+                        .checked_add(units)
+                        .ok_or(WorkMeterError::AccountingOverflow(site))?;
+                    payment
+                        .pay(units)
+                        .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    *last_slot = WorkAttribution {
+                        executions,
+                        units: attributed_units,
+                    };
+                    return Ok(());
+                }
+                std::cmp::Ordering::Less => {
+                    payment
+                        .pay(units)
+                        .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+                    entries.push((
+                        id,
+                        WorkAttribution {
+                            executions: 1,
+                            units,
+                        },
+                    ));
+                    *populated += 1;
+                    return Ok(());
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
+            payment
+                .pay(units)
+                .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
+            entries.push((
+                id,
+                WorkAttribution {
+                    executions: 1,
+                    units,
+                },
+            ));
+            *populated += 1;
+            return Ok(());
+        }
         match entries.binary_search_by_key(&id, |(candidate, _)| *candidate) {
             Ok(index) => {
-                let slot = entries[index].1;
+                let slot = &mut entries[index].1;
                 let executions = slot
                     .executions
                     .checked_add(1)
@@ -698,7 +757,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 payment
                     .pay(units)
                     .map_err(|reason| WorkMeterError::PaymentRefused { site, reason })?;
-                entries[index].1 = WorkAttribution {
+                *slot = WorkAttribution {
                     executions,
                     units: attributed_units,
                 };

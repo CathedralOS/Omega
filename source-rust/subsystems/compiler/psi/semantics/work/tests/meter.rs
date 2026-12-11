@@ -446,6 +446,54 @@ fn dense_and_sparse_sites_preserve_canonical_order_and_record_round_trip() {
     assert_eq!(&decoded, meter.usage());
 }
 
+#[test]
+fn dense_gap_and_sparse_tail_fast_paths_preserve_counts() {
+    let mut op_dense_hi = operation();
+    op_dense_hi.id = operation_id(12);
+    let mut op_dense_gap = operation();
+    op_dense_gap.id = operation_id(4);
+    let mut op_sparse_first = operation();
+    op_sparse_first.id = operation_id(80_000);
+    let mut op_sparse_tail = operation();
+    op_sparse_tail.id = operation_id(120_000);
+
+    let mut meter = WorkMeter::unbounded();
+    // Allocate dense slot 12 first, then backfill unpopulated slot 4, then hit slot 4 again.
+    meter.charge_operation(&op_dense_hi).unwrap();
+    meter.charge_operation(&op_dense_gap).unwrap();
+    meter.charge_operation(&op_dense_gap).unwrap();
+    // Populate sparse ascending and hit the sparse tail twice.
+    meter.charge_operation(&op_sparse_first).unwrap();
+    meter.charge_operation(&op_sparse_tail).unwrap();
+    meter.charge_operation(&op_sparse_tail).unwrap();
+
+    assert_eq!(meter.usage().attribution().len(), 4);
+    assert_eq!(meter.usage().total_units(), 6);
+    assert_eq!(
+        meter
+            .usage()
+            .at(WorkChargeSite::Operation(operation_id(4)))
+            .unwrap()
+            .executions(),
+        2
+    );
+    assert_eq!(
+        meter
+            .usage()
+            .at(WorkChargeSite::Operation(operation_id(120_000)))
+            .unwrap()
+            .executions(),
+        2
+    );
+
+    let encoded = record_storage::encode(meter.usage(), record_storage::RecordLimits::default())
+        .expect("encode WorkUsage");
+    let decoded: terminal_work::WorkUsage =
+        record_storage::decode(&encoded, record_storage::RecordLimits::default())
+            .expect("decode WorkUsage");
+    assert_eq!(&decoded, meter.usage());
+}
+
 fn operation() -> Operation {
     let scalar_type = ScalarType::Integer(
         IntegerType::new(IntegerSign::Signed, 32).expect("valid test integer type"),
