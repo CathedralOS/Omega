@@ -41,19 +41,19 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
         let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
         let (mut left_index, mut right_index) = (0usize, 0usize);
         while left_index < self.0.len() && right_index < other.0.len() {
-            let left = self.0[left_index];
-            let right = other.0[right_index];
-            match left.cmp(&right) {
+            let left_identity = self.0[left_index];
+            let right_identity = other.0[right_index];
+            match left_identity.cmp(&right_identity) {
                 Ordering::Less => {
-                    merged.push(left);
+                    merged.push(left_identity);
                     left_index += 1;
                 }
                 Ordering::Greater => {
-                    merged.push(right);
+                    merged.push(right_identity);
                     right_index += 1;
                 }
                 Ordering::Equal => {
-                    merged.push(left);
+                    merged.push(left_identity);
                     left_index += 1;
                     right_index += 1;
                 }
@@ -73,11 +73,11 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
             return false;
         }
         let mut superset_index = 0usize;
-        for &needed in &required.0 {
-            while superset_index < self.0.len() && self.0[superset_index] < needed {
+        for &required_identity in &required.0 {
+            while superset_index < self.0.len() && self.0[superset_index] < required_identity {
                 superset_index += 1;
             }
-            if superset_index == self.0.len() || self.0[superset_index] != needed {
+            if superset_index == self.0.len() || self.0[superset_index] != required_identity {
                 return false;
             }
             superset_index += 1;
@@ -97,16 +97,19 @@ mod tests {
 
     #[test]
     fn sorted_vec_normalized_set_preserves_order_union_and_subset() {
-        let a = NormalizedIdentitySet::from_normalized_identities([9u32, 3, 9, 1, 5]);
-        let b = NormalizedIdentitySet::from_normalized_identities([7u32, 3, 11, 5]);
-        assert_eq!(a.identities().collect::<Vec<_>>(), vec![1, 3, 5, 9]);
-        let u = a.union(&b);
-        assert_eq!(u.identities().collect::<Vec<_>>(), vec![1, 3, 5, 7, 9, 11]);
-        assert!(u.contains(&a));
-        assert!(u.contains(&b));
-        assert!(!a.contains(&b));
-        assert!(a.contains(&NormalizedIdentitySet::none()));
-        assert_eq!(a.union(&NormalizedIdentitySet::none()), a);
-        assert_eq!(NormalizedIdentitySet::none().union(&b), b);
+        let left_set = NormalizedIdentitySet::from_normalized_identities([9u32, 3, 9, 1, 5]);
+        let right_set = NormalizedIdentitySet::from_normalized_identities([7u32, 3, 11, 5]);
+        assert_eq!(left_set.identities().collect::<Vec<_>>(), vec![1, 3, 5, 9]);
+        let union = left_set.union(&right_set);
+        assert_eq!(
+            union.identities().collect::<Vec<_>>(),
+            vec![1, 3, 5, 7, 9, 11]
+        );
+        assert!(union.contains(&left_set));
+        assert!(union.contains(&right_set));
+        assert!(!left_set.contains(&right_set));
+        assert!(left_set.contains(&NormalizedIdentitySet::none()));
+        assert_eq!(left_set.union(&NormalizedIdentitySet::none()), left_set);
+        assert_eq!(NormalizedIdentitySet::none().union(&right_set), right_set);
     }
 }
