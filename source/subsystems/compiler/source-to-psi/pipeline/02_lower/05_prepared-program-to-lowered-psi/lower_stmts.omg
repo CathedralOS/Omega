@@ -7160,7 +7160,7 @@ public machine lower_index_assign(
     ) -> u64
         terminates?
     {
-        let captured: |lcor|::ExprResult = |lcst|::lower_subslice_element_loan(
+        let captured: |lcor|::ExprResult = |llfp|::lower_subslice_element_loan(
             program,
             slice_place,
             index_value,
