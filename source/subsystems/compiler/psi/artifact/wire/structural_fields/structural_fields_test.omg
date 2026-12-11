@@ -1,0 +1,166 @@
+use structural_fields.omg as sf;
+
+public trait StructuralFieldsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_primitive_and_scalar_field_stores()
+    satisfies StructuralFieldsTests::run
+    crashes? Trap
+{
+    require_true(|sf|::validate_structural_case_membership(true, true, true) == |sf|::ERR_OK);
+    require_true(|sf|::validate_structural_case_membership(true, true, false) == |sf|::ERR_CASE_MEMBERSHIP_RESULT);
+
+    let wo_ok: |sf|::WriteOnlyPrimitiveSpec = |sf|::WriteOnlyPrimitiveSpec {
+        is_unit_result: true,
+        projected: true,
+        is_param: true,
+        param_access: |sf|::ACCESS_OWNED,
+        param_multiplicity: |sf|::MULT_AFFINE,
+        param_decl_matches: true,
+        has_entry_claims: false,
+        has_valid_local: false,
+        has_primitive_root: true,
+        expected_scalar_type: 64u64,
+        restriction_ok: true,
+        has_restriction: true,
+        has_range_obligation: true,
+        has_source_ssa: true,
+        source_scalar_type: 64u64,
+        preserves_memberships: true
+    };
+    let wo_bad_type: |sf|::WriteOnlyPrimitiveSpec = |sf|::WriteOnlyPrimitiveSpec {
+        is_unit_result: true,
+        projected: true,
+        is_param: true,
+        param_access: |sf|::ACCESS_OWNED,
+        param_multiplicity: |sf|::MULT_AFFINE,
+        param_decl_matches: true,
+        has_entry_claims: false,
+        has_valid_local: false,
+        has_primitive_root: true,
+        expected_scalar_type: 64u64,
+        restriction_ok: true,
+        has_restriction: true,
+        has_range_obligation: true,
+        has_source_ssa: true,
+        source_scalar_type: 32u64,
+        preserves_memberships: true
+    };
+    require_true(|sf|::validate_write_only_primitive_store(wo_ok) == |sf|::ERR_OK);
+    require_true(|sf|::validate_write_only_primitive_store(wo_bad_type) == |sf|::ERR_WO_STORE_TYPE_MISMATCH);
+
+    require_true(|sf|::validate_structural_scalar_field_store(true, true, |sf|::FIELD_SCALAR, false, 32u64, false, 0u64, true, 32u64) == |sf|::ERR_OK);
+    require_true(|sf|::validate_structural_scalar_field_store(true, true, |sf|::FIELD_EVIDENCE_SCALAR, true, 32u64, true, 64u64, true, 64u64) == |sf|::ERR_OK);
+    require_true(|sf|::validate_structural_scalar_field_store(true, true, |sf|::FIELD_EVIDENCE_SCALAR, false, 32u64, false, 0u64, true, 32u64) == |sf|::ERR_SCALAR_STORE_FIELD);
+}
+
+public machine test_move_store_and_observe_structural_fields()
+    satisfies StructuralFieldsTests::run
+    crashes? Trap
+{
+    require_true(|sf|::validate_move_structural_field(true, true, 10u64, 10u64, false, 0u64) == |sf|::ERR_OK);
+    require_true(|sf|::validate_move_structural_field(true, true, 20u64, 10u64, true, 20u64) == |sf|::ERR_OK);
+    require_true(|sf|::validate_move_structural_field(true, true, 30u64, 10u64, true, 20u64) == |sf|::ERR_MOVE_FIELD_TYPE);
+
+    // Empty-membership fast path succeeds without requiring non-empty restoration
+    let store_fast: |sf|::StoreStructuralFieldSpec = |sf|::StoreStructuralFieldSpec {
+        is_unit_result: true,
+        disposition: |sf|::DISP_REPLACE_DISCARDABLE,
+        value_is_whole_owned_admitted: true,
+        has_owned_root: true,
+        owned_root_discardable: true,
+        has_window_root: false,
+        declared_field_type: 10u64,
+        has_override_type: false,
+        override_field_type: 0u64,
+        value_type: 10u64,
+        dest_has_memberships_decl: true,
+        dest_memberships_empty: true,
+        dest_restorable_ok: false,
+        value_has_memberships_decl: true,
+        value_restores_all: false
+    };
+    let store_nondiscardable: |sf|::StoreStructuralFieldSpec = |sf|::StoreStructuralFieldSpec {
+        is_unit_result: true,
+        disposition: |sf|::DISP_REPLACE_DISCARDABLE,
+        value_is_whole_owned_admitted: true,
+        has_owned_root: true,
+        owned_root_discardable: false,
+        has_window_root: false,
+        declared_field_type: 10u64,
+        has_override_type: false,
+        override_field_type: 0u64,
+        value_type: 10u64,
+        dest_has_memberships_decl: true,
+        dest_memberships_empty: true,
+        dest_restorable_ok: true,
+        value_has_memberships_decl: true,
+        value_restores_all: true
+    };
+    require_true(|sf|::validate_store_structural_field(store_fast) == |sf|::ERR_OK);
+    require_true(|sf|::validate_store_structural_field(store_nondiscardable) == |sf|::ERR_STORE_FIELD_DISCARD_OWNED);
+
+    // Atomic field observation requires Owned or MutableBorrow backing access
+    require_true(|sf|::validate_scalar_structural_field(
+        true,
+        true,
+        false,
+        true,
+        false,
+        |sf|::MULT_AFFINE,
+        true,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        false,
+        true,
+        true,
+        |sf|::ACCESS_MUTABLE_BORROW,
+        true
+    ) == |sf|::ERR_OK);
+    require_true(|sf|::validate_scalar_structural_field(
+        true,
+        true,
+        false,
+        true,
+        false,
+        |sf|::MULT_AFFINE,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        true,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        true
+    ) == |sf|::ERR_OBS_PARAM_CUSTODY);
+    require_true(|sf|::validate_scalar_structural_field(
+        true,
+        true,
+        true,
+        false,
+        false,
+        |sf|::MULT_AFFINE,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false,
+        true,
+        true,
+        |sf|::ACCESS_SHARED_BORROW,
+        false
+    ) == |sf|::ERR_OK);
+}
