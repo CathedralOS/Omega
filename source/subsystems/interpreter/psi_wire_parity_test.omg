@@ -1096,10 +1096,176 @@ machine g10_foreign_fill_retains_guest_borrow(
         let without_worker: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
         let waiting_for_worker: bool = without_worker.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && without_worker.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE
             && without_worker.host_calls == 0;
+        let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+        mutable staged: [u8; 8];
+        let source_home: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
+            m,
+            st,
+            request,
+            st.steps,
+            0,
+            |phost|::PROVIDER_ARGUMENT_BORROW,
+            8,
+            @mutable staged[..]
+        );
+        let oversized_home: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
+            m,
+            st,
+            request,
+            st.steps,
+            0,
+            |phost|::PROVIDER_ARGUMENT_BORROW,
+            16,
+            @mutable staged[..]
+        );
+        let scalar: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
+            m,
+            st,
+            request,
+            st.steps,
+            1,
+            |phost|::PROVIDER_ARGUMENT_SCALAR,
+            4,
+            @mutable staged[..]
+        );
+        let marshalled: bool = source_home.status == |phost|::CHK_HOST_OK && source_home.guest_address == |pw_cod|::add_addr(backing_address, 8)
+            && oversized_home.status == |phost|::CHK_HOST_DENIED && scalar.status == |phost|::CHK_HOST_OK && scalar.guest_address == 0 && staged[0] == 204
+            && staged[1] == 0 && staged[2] == 0 && staged[3] == 0;
+        let request_step: u64 = st.steps;
+        let retained: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 17, 4);
+        let overlapping: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 18, 4);
+        let duplicate: |phost|::ProviderArgument = |phost|::retain_native_provider_argument(m, st, request, request_step, 0, 8, 17, 4);
+        let foreign_release: bool = |phost|::release_native_provider_home(st, 19, 4, source_home.guest_address);
+        let released_first: bool = |phost|::release_native_provider_home(st, 17, 4, source_home.guest_address);
+        let still_retained: bool = |pw_cod|::frame_retained_by_provider(st, 0);
+        let released_second: bool = |phost|::release_native_provider_home(st, 18, 4, source_home.guest_address);
+        let retention_checked: bool = retained.status == |phost|::CHK_HOST_OK && overlapping.status == |phost|::CHK_HOST_OK && duplicate.status == |phost|::CHK_HOST_DENIED
+            && !foreign_release && released_first && still_retained && released_second && !|pw_cod|::frame_retained_by_provider(st, 0);
         |pw_cod|::reset_psi_module(m);
         let admission_cleared: bool = !m.has_native_provider_calls && m.op_native_provider_import[call] == 0;
-        require_true(waiting_for_worker && admission_cleared && neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && oversized.host_err == |phost|::CHK_HOST_DENIED
-            && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
-            && filled.exit_code == 43724 && returned_guest_borrow);
+        require_true(retention_checked && marshalled && waiting_for_worker && admission_cleared && neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED
+            && oversized.host_err == |phost|::CHK_HOST_DENIED && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED
+            && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && filled.exit_code == 43724 && returned_guest_borrow);
+    }
+}
+
+machine native_provider_record_writeback(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    check_state: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+    terminates?
+{
+    reset_clean(program, terminal, check_state, module, 1, |psi|::TY_UNIT);
+    program.decls[1].kind = |arena|::DECL_DATA;
+    program.decls[1].byte_size = 16;
+    module.decl_byte_sizes[1] = 16;
+    module.entry_machine_id = 1;
+    let record_type: u16 = |psi|::TY_DATA_BASE + 1;
+    let destination: u64 = add_v(terminal, |psi|::VAL_OP_RESULT, record_type);
+    let call_operation: u64 = |psi|::push_inst(
+        terminal,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: record_type,
+            dst: destination,
+            arg0: 77,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    let second_arguments: u64 = |psi|::push_call_arg(terminal, destination, 0);
+    let second_call: u64 = |psi|::push_inst(
+        terminal,
+        |psi|::Inst {
+            op: |psi|::OP_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 78,
+            arg1: second_arguments,
+            imm: 1,
+            src_tok: 0
+        },
+        0
+    );
+    let return_operation: u64 = |psi|::push_inst(
+        terminal,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: 0,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
+    _ = |psi|::push_block(terminal, |psi|::Block { first_inst: 1, inst_count: return_operation, term_inst: return_operation }, 0);
+    let appended: bool = |psi_wire|::append_checked_ir_to_psi(program, terminal, check_state, module);
+    transition appended && call_operation > 0 && call_operation < |pw_cod|::PSI_MAX_OPS && second_call > 0 && second_call < |pw_cod|::PSI_MAX_OPS {
+        true -> check_writeback(module, state, call_operation, second_call, destination),
+        _ -> require_true(false)
+    }
+
+    machine check_writeback(
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        call_operation: u64,
+        second_call: u64,
+        destination: u64
+    )
+        requires call_operation < |pw_cod|::PSI_MAX_OPS, second_call < |pw_cod|::PSI_MAX_OPS
+        crashes? Trap
+        terminates?
+    {
+        module.has_native_provider_calls = true;
+        module.op_native_provider_import[call_operation] = 3;
+        module.op_native_provider_import[second_call] = 4;
+        let initialized: bool = |psi_wire|::psi_exec_init_host(module, 100, false, 0, 0, 0, state);
+        let request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+        let request_step: u64 = state.steps;
+        let repeated: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+        let stable_request: bool = repeated.status == request.status && repeated.oidx == request.oidx && state.steps == request_step;
+        let before: u64 = state.frame_mem_end[0] as u64;
+        let short_result: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "short");
+        let refused_without_allocation: bool = short_result == |phost|::CHK_HOST_DENIED && (state.frame_mem_end[0] as u64) == before;
+        let completed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "abcdefghABCDEFGH");
+        let replayed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "ZYXWVUTSzyxwvuts");
+        let second_request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+        mutable observed: [u8; 16];
+        let wrong_size: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
+            module,
+            state,
+            second_request,
+            state.steps,
+            0,
+            |phost|::PROVIDER_ARGUMENT_AGGREGATE,
+            8,
+            @mutable observed[..]
+        );
+        let copied: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
+            module,
+            state,
+            second_request,
+            state.steps,
+            0,
+            |phost|::PROVIDER_ARGUMENT_AGGREGATE,
+            16,
+            @mutable observed[..]
+        );
+        let second_request_step: u64 = state.steps;
+        let second_completed: u8 = |phost|::complete_native_provider_result(module, state, second_request, second_request_step, "");
+        let return_step: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+        require_true(initialized && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && request.cid == 3 && stable_request && refused_without_allocation
+            && completed == |phost|::CHK_HOST_OK && replayed == |phost|::CHK_HOST_DENIED && second_request.cid == 4 && second_completed == |phost|::CHK_HOST_OK
+            && wrong_size.status == |phost|::CHK_HOST_DENIED && copied.status == |phost|::CHK_HOST_OK && copied.guest_address == 0 && observed[0] == 97
+            && observed[7] == 104 && observed[8] == 65 && observed[15] == 72 && |pw_cod|::get_val_agg_size(state, 0, destination) == 16 && return_step.status == |pw_cod|::PSI_OUTCOME_RETURNED);
     }
 }
