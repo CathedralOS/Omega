@@ -61,29 +61,7 @@ impl DeclarationSelection {
         roots: impl IntoIterator<Item = SymbolHandle>,
         supplied_methods: &[(SymbolHandle, SymbolHandle)],
     ) -> Result<Self, &'static str> {
-        let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-        let mut calls = Vec::new();
-        if !supplied_methods.is_empty() {
-            for receipt in program.machine_specializations.iter() {
-                if !supplied_methods
-                    .iter()
-                    .any(|(_, member)| *member == receipt.template)
-                {
-                    continue;
-                }
-                program.specialization_binding_declaration(receipt)?;
-                let application = program
-                    .expression_table
-                    .static_machine_application(receipt.binding_application);
-                if let Some(requirement) =
-                    program.closed_requirement_application(application.registration_operation)
-                    && supplied_methods.contains(&(requirement.template, receipt.template))
-                {
-                    calls.push((requirement.signature.symbol, receipt.instance));
-                }
-            }
-            calls.sort_unstable_by_key(|(requirement, _)| key(*requirement));
-        }
+        let calls = collect_supplied_method_calls(program, supplied_methods)?;
         let mut visited = vec![false; dependencies.len()];
         let mut pending = roots.into_iter().collect::<Vec<_>>();
         let mut declarations = Vec::new();
@@ -101,27 +79,14 @@ impl DeclarationSelection {
                 }
                 declarations.push(symbol);
                 let (edges, only_described) = dependencies.row_at(program, index);
-                for &edge in edges {
-                    if !edge.is_valid() {
-                        continue;
-                    }
-                    if only_described
-                        .binary_search_by_key(&key(edge), |symbol| key(*symbol))
-                        .is_ok()
-                    {
-                        // A declaration only referenced for metadata reflection
-                        // contributes its own identity, not its body or signature.
-                        declarations.push(edge);
-                    } else {
-                        pending.push(edge);
-                    }
-                }
+                enqueue_dependency_edges(edges, only_described, &mut declarations, &mut pending);
             } else {
                 declarations.push(symbol);
             }
             if !calls.is_empty() {
-                let start =
-                    calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+                let start = calls.partition_point(|(requirement, _)| {
+                    constant_key(*requirement) < constant_key(symbol)
+                });
                 pending.extend(
                     calls[start..]
                         .iter()
@@ -135,8 +100,10 @@ impl DeclarationSelection {
 
     pub fn from_symbols(symbols: impl IntoIterator<Item = SymbolHandle>) -> Self {
         let mut symbols = symbols.into_iter().collect::<Vec<_>>();
-        symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-        symbols.dedup();
+        if symbols.len() > 1 {
+            symbols.sort_unstable_by_key(|symbol| constant_key(*symbol));
+            symbols.dedup();
+        }
         Self {
             excluded: false,
             symbols,
@@ -188,9 +155,7 @@ impl DeclarationSelection {
     pub fn include(&mut self, symbol: SymbolHandle) {
         let position = self
             .symbols
-            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |symbol| {
-                (symbol.arena_index(), symbol.generation())
-            });
+            .binary_search_by_key(&constant_key(symbol), |symbol| constant_key(*symbol));
         match (self.excluded, position) {
             (false, Err(position)) => self.symbols.insert(position, symbol),
             (true, Ok(position)) => {
@@ -201,8 +166,89 @@ impl DeclarationSelection {
     }
 }
 
+fn collect_supplied_method_calls(
+    program: &TypedTrees,
+    supplied_methods: &[(SymbolHandle, SymbolHandle)],
+) -> Result<Vec<(SymbolHandle, SymbolHandle)>, &'static str> {
+    if supplied_methods.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut calls = Vec::new();
+    for receipt in program.machine_specializations.iter() {
+        if !supplied_methods
+            .iter()
+            .any(|(_, member)| *member == receipt.template)
+        {
+            continue;
+        }
+        program.specialization_binding_declaration(receipt)?;
+        let application = program
+            .expression_table
+            .static_machine_application(receipt.binding_application);
+        if let Some(requirement) =
+            program.closed_requirement_application(application.registration_operation)
+            && supplied_methods.contains(&(requirement.template, receipt.template))
+        {
+            calls.push((requirement.signature.symbol, receipt.instance));
+        }
+    }
+    if calls.len() > 1 {
+        calls.sort_unstable_by_key(|(requirement, _)| constant_key(*requirement));
+    }
+    Ok(calls)
+}
+
+/// Both `edges` and `only_described` are sorted by `constant_key`.
+/// A single two-pointer sweep separates metadata-only reflection dependencies
+/// (which contribute their own identity without expanding their body) from
+/// executable dependencies in O(E + D), skipping the search entirely when
+/// `only_described` is empty.
+fn enqueue_dependency_edges(
+    edges: &[SymbolHandle],
+    only_described: &[SymbolHandle],
+    declarations: &mut Vec<SymbolHandle>,
+    pending: &mut Vec<SymbolHandle>,
+) {
+    if only_described.is_empty() {
+        for &edge in edges {
+            if edge.is_valid() {
+                pending.push(edge);
+            }
+        }
+        return;
+    }
+    let mut described_cursor = 0usize;
+    for &edge in edges {
+        if !edge.is_valid() {
+            continue;
+        }
+        let edge_key = constant_key(edge);
+        while described_cursor < only_described.len()
+            && constant_key(only_described[described_cursor]) < edge_key
+        {
+            described_cursor += 1;
+        }
+        if described_cursor < only_described.len()
+            && constant_key(only_described[described_cursor]) == edge_key
+        {
+            // A declaration only referenced for metadata reflection
+            // contributes its own identity, not its body or signature.
+            declarations.push(edge);
+            described_cursor += 1;
+        } else {
+            pending.push(edge);
+        }
+    }
+}
+
 fn sorted_symbol_union(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
     use std::cmp::Ordering;
+    if left.is_empty() {
+        return right.to_vec();
+    }
+    if right.is_empty() {
+        return left.to_vec();
+    }
     let mut out = Vec::with_capacity(left.len() + right.len());
     let (mut i, mut j) = (0, 0);
     while i < left.len() && j < right.len() {
@@ -231,6 +277,9 @@ fn sorted_symbol_union(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<Sym
 
 fn sorted_symbol_intersection(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
     use std::cmp::Ordering;
+    if left.is_empty() || right.is_empty() {
+        return Vec::new();
+    }
     let mut out = Vec::with_capacity(left.len().min(right.len()));
     let (mut i, mut j) = (0, 0);
     while i < left.len() && j < right.len() {
@@ -251,6 +300,9 @@ fn sorted_symbol_intersection(left: &[SymbolHandle], right: &[SymbolHandle]) -> 
 
 fn sorted_symbol_difference(left: &[SymbolHandle], right: &[SymbolHandle]) -> Vec<SymbolHandle> {
     use std::cmp::Ordering;
+    if left.is_empty() {
+        return Vec::new();
+    }
     if right.is_empty() {
         return left.to_vec();
     }
@@ -315,22 +367,29 @@ impl ComputationDependencies {
             return;
         }
         self.described_types.clear();
-        let mut described: Vec<_> = self
-            .current
-            .descriptor_symbols
-            .difference(&self.current.symbols)
-            .copied()
-            .collect();
-        if !described.is_empty() {
-            described.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-            self.descriptions_only.push((self.owner, described));
+        let mut dependencies = if self.current.descriptor_symbols.is_empty() {
+            self.current.symbols.iter().copied().collect::<Vec<_>>()
+        } else {
+            let mut described: Vec<_> = self
+                .current
+                .descriptor_symbols
+                .difference(&self.current.symbols)
+                .copied()
+                .collect();
+            let mut dependencies = Vec::with_capacity(self.current.symbols.len() + described.len());
+            dependencies.extend(self.current.symbols.iter().copied());
+            dependencies.extend(described.iter().copied());
+            if !described.is_empty() {
+                if described.len() > 1 {
+                    described.sort_unstable_by_key(|symbol| constant_key(*symbol));
+                }
+                self.descriptions_only.push((self.owner, described));
+            }
+            dependencies
+        };
+        if dependencies.len() > 1 {
+            dependencies.sort_unstable_by_key(|symbol| constant_key(*symbol));
         }
-        let mut dependencies =
-            Vec::with_capacity(self.current.symbols.len() + self.current.descriptor_symbols.len());
-        dependencies.extend(self.current.symbols.iter().copied());
-        dependencies.extend(self.current.descriptor_symbols.iter().copied());
-        dependencies.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-        dependencies.dedup();
         self.rows.push((self.owner, dependencies));
         self.current.clear_reuse();
     }
@@ -464,7 +523,9 @@ pub struct ComputationDependencyRows {
 impl ComputationDependencyRows {
     pub fn of(program: &TypedTrees) -> Self {
         let mut entries = declarations::collect_computation_declaration_units(program);
-        entries.sort_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        if entries.len() > 1 {
+            entries.sort_by_key(|(symbol, _)| constant_key(*symbol));
+        }
         let mut units = Vec::with_capacity(entries.len());
         let mut slots = Vec::with_capacity(entries.len());
         let mut i = 0;
@@ -500,9 +561,7 @@ impl ComputationDependencyRows {
 
     pub fn slot_index(&self, symbol: SymbolHandle) -> Option<usize> {
         self.slots
-            .binary_search_by_key(&(symbol.arena_index(), symbol.generation()), |slot| {
-                (slot.symbol.arena_index(), slot.symbol.generation())
-            })
+            .binary_search_by_key(&constant_key(symbol), |slot| constant_key(slot.symbol))
             .ok()
     }
 
@@ -568,7 +627,6 @@ impl ComputationDependencyRows {
         roots: impl IntoIterator<Item = SymbolHandle>,
         supplied_methods: &[(SymbolHandle, SymbolHandle)],
     ) -> Result<DeclarationSelection, &'static str> {
-        let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
         let mut extra = ComputationDependencies::default();
         let sidecars = MachineSidecarIndex::default();
         for machine in extra_machines {
@@ -577,33 +635,18 @@ impl ComputationDependencyRows {
             }
         }
         extra.finish();
-        extra.rows.sort_unstable_by_key(|(symbol, _)| key(*symbol));
-        extra
-            .descriptions_only
-            .sort_unstable_by_key(|(symbol, _)| key(*symbol));
-
-        let mut calls = Vec::new();
-        if !supplied_methods.is_empty() {
-            for receipt in probe.machine_specializations.iter() {
-                if !supplied_methods
-                    .iter()
-                    .any(|(_, member)| *member == receipt.template)
-                {
-                    continue;
-                }
-                probe.specialization_binding_declaration(receipt)?;
-                let application = probe
-                    .expression_table
-                    .static_machine_application(receipt.binding_application);
-                if let Some(requirement) =
-                    probe.closed_requirement_application(application.registration_operation)
-                    && supplied_methods.contains(&(requirement.template, receipt.template))
-                {
-                    calls.push((requirement.signature.symbol, receipt.instance));
-                }
-            }
-            calls.sort_unstable_by_key(|(requirement, _)| key(*requirement));
+        if extra.rows.len() > 1 {
+            extra
+                .rows
+                .sort_unstable_by_key(|(symbol, _)| constant_key(*symbol));
         }
+        if extra.descriptions_only.len() > 1 {
+            extra
+                .descriptions_only
+                .sort_unstable_by_key(|(symbol, _)| constant_key(*symbol));
+        }
+
+        let calls = collect_supplied_method_calls(probe, supplied_methods)?;
 
         let mut visited_extra = vec![false; extra.rows.len()];
         let mut visited_base = vec![false; self.len()];
@@ -617,57 +660,48 @@ impl ComputationDependencyRows {
             if !probe.symbols.symbols().nodes().is_valid(symbol) {
                 return Err("computation demand lost its owning declaration");
             }
-            if let Ok(index) = extra
-                .rows
-                .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
+            if !extra.rows.is_empty()
+                && let Ok(index) = extra
+                    .rows
+                    .binary_search_by_key(&constant_key(symbol), |(row_symbol, _)| {
+                        constant_key(*row_symbol)
+                    })
             {
                 if std::mem::replace(&mut visited_extra[index], true) {
                     continue;
                 }
                 declarations.push(symbol);
-                let only_described = extra
-                    .descriptions_only
-                    .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
-                    .map(|i| extra.descriptions_only[i].1.as_slice())
-                    .unwrap_or(&[]);
-                for &edge in &extra.rows[index].1 {
-                    if !edge.is_valid() {
-                        continue;
-                    }
-                    if only_described
-                        .binary_search_by_key(&key(edge), |item| key(*item))
-                        .is_ok()
-                    {
-                        declarations.push(edge);
-                    } else {
-                        pending.push(edge);
-                    }
-                }
+                let only_described = if extra.descriptions_only.is_empty() {
+                    &[]
+                } else {
+                    extra
+                        .descriptions_only
+                        .binary_search_by_key(&constant_key(symbol), |(row_symbol, _)| {
+                            constant_key(*row_symbol)
+                        })
+                        .map(|i| extra.descriptions_only[i].1.as_slice())
+                        .unwrap_or(&[])
+                };
+                enqueue_dependency_edges(
+                    &extra.rows[index].1,
+                    only_described,
+                    &mut declarations,
+                    &mut pending,
+                );
             } else if let Some(index) = self.slot_index(symbol) {
                 if std::mem::replace(&mut visited_base[index], true) {
                     continue;
                 }
                 declarations.push(symbol);
                 let (edges, only_described) = self.row_at(probe, index);
-                for &edge in edges {
-                    if !edge.is_valid() {
-                        continue;
-                    }
-                    if only_described
-                        .binary_search_by_key(&key(edge), |item| key(*item))
-                        .is_ok()
-                    {
-                        declarations.push(edge);
-                    } else {
-                        pending.push(edge);
-                    }
-                }
+                enqueue_dependency_edges(edges, only_described, &mut declarations, &mut pending);
             } else {
                 declarations.push(symbol);
             }
             if !calls.is_empty() {
-                let start =
-                    calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+                let start = calls.partition_point(|(requirement, _)| {
+                    constant_key(*requirement) < constant_key(symbol)
+                });
                 pending.extend(
                     calls[start..]
                         .iter()
@@ -711,7 +745,9 @@ pub(super) fn constant_key(symbol: SymbolHandle) -> (u32, u32) {
 
 impl<Include: FnMut(SymbolHandle) -> bool> ConstantUses<Include> {
     pub fn new(mut constants: Vec<SymbolHandle>, include: Include) -> Self {
-        constants.sort_unstable_by_key(|symbol| constant_key(*symbol));
+        if constants.len() > 1 {
+            constants.sort_unstable_by_key(|symbol| constant_key(*symbol));
+        }
         Self {
             constants,
             include,
@@ -728,6 +764,9 @@ impl<Include: FnMut(SymbolHandle) -> bool> ConstantUses<Include> {
 
 impl<Include> Extend<SymbolHandle> for ConstantUses<Include> {
     fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: Symbols) {
+        if self.constants.is_empty() {
+            return;
+        }
         for symbol in symbols {
             if self
                 .constants
