@@ -1,0 +1,184 @@
+use layout_scopes_and_unit_table.omg as driver_tables;
+
+public trait CompilerDriverLayoutScopesAndUnitTableTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_layout_target_profile_collection_and_entry_dedup()
+    satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
+    crashes? Trap
+{
+    let binding_targets: [u64; 2] = [10u64, 20u64];
+    let provider_targets: [u64; 1] = [20u64];
+    let default_targets: [u64; 1] = [30u64];
+    let claimed_targets: [u64; 1] = [10u64];
+    let all_targets: [u64; 3] = [10u64, 20u64, 40u64];
+    let all_has_layout: [bool; 3] = [true, false, true];
+    let checked_targets: [u64; 2] = [30u64, 40u64];
+
+    mutable profiles: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let profile_count: u64 = |driver_tables|::collect_layout_target_profiles(
+        @binding_targets[..],
+        @provider_targets[..],
+        @default_targets[..],
+        @claimed_targets[..],
+        @all_targets[..],
+        @all_has_layout[..],
+        @checked_targets[..],
+        @mutable profiles[..]
+    );
+    require_true(profile_count == 4u64);
+    require_true(profiles[0u64] == 10u64 && profiles[1u64] == 20u64 && profiles[2u64] == 30u64 && profiles[3u64] == 40u64);
+
+    // Fallback when no explicit bindings/providers/defaults/claims selects layout-bearing targets + checked targets.
+    let empty_targets: [u64; 0] = [];
+    mutable fallback_profiles: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let fallback_count: u64 = |driver_tables|::collect_layout_target_profiles(
+        @empty_targets[..],
+        @empty_targets[..],
+        @empty_targets[..],
+        @empty_targets[..],
+        @all_targets[..],
+        @all_has_layout[..],
+        @checked_targets[..],
+        @mutable fallback_profiles[..]
+    );
+    require_true(fallback_count == 3u64);
+    require_true(fallback_profiles[0u64] == 10u64 && fallback_profiles[1u64] == 40u64 && fallback_profiles[2u64] == 30u64);
+
+    // Per-profile entry + schema + claimed native declaration deduplication.
+    let binding_symbols: [u64; 2] = [101u64, 102u64];
+    let binding_has_schema: [bool; 2] = [true, true];
+    let binding_schemas: [u64; 2] = [201u64, 202u64];
+    let claimed_subjects: [u64; 1] = [101u64];
+    let claimed_requirements: [u64; 1] = [301u64];
+    mutable output_symbols: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let symbol_count: u64 = |driver_tables|::collect_profile_entry_declarations(
+        10u64,
+        true,
+        @binding_targets[..],
+        @binding_symbols[..],
+        @binding_has_schema[..],
+        @binding_schemas[..],
+        @claimed_targets[..],
+        @claimed_subjects[..],
+        @claimed_requirements[..],
+        @mutable output_symbols[..]
+    );
+    require_true(symbol_count == 3u64);
+    require_true(output_symbols[0u64] == 101u64 && output_symbols[1u64] == 201u64 && output_symbols[2u64] == 301u64);
+}
+
+public machine test_retained_unit_table_lookup_overwrite_and_eviction()
+    satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
+    crashes? Trap
+{
+    let empty_key: |driver_tables|::RetainedUnitKey = |driver_tables|::RetainedUnitKey {
+        path_id: 0u64,
+        byte_length: 0u64,
+        digest_low: 0u64,
+        origin_tag: 0u8
+    };
+    let empty_entry: |driver_tables|::RetainedUnitEntry = |driver_tables|::RetainedUnitEntry { hash: 0u64, key: empty_key, unit_id: 0u64 };
+    let empty_slot: u32 = |driver_tables|::EMPTY_UNIT_BUCKET;
+
+    mutable entries: [|driver_tables|::RetainedUnitEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable buckets: [u32; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+
+    let key_one: |driver_tables|::RetainedUnitKey = |driver_tables|::RetainedUnitKey {
+        path_id: 1u64,
+        byte_length: 128u64,
+        digest_low: 9001u64,
+        origin_tag: 1u8
+    };
+    let key_two: |driver_tables|::RetainedUnitKey = |driver_tables|::RetainedUnitKey {
+        path_id: 2u64,
+        byte_length: 256u64,
+        digest_low: 9002u64,
+        origin_tag: 1u8
+    };
+    let key_three: |driver_tables|::RetainedUnitKey = |driver_tables|::RetainedUnitKey {
+        path_id: 3u64,
+        byte_length: 512u64,
+        digest_low: 9003u64,
+        origin_tag: 2u8
+    };
+
+    // Empty table fast-path misses immediately.
+    let miss_empty: |driver_tables|::UnitLookupOutcome = |driver_tables|::retained_unit_find(@entries[..], 0u64, @buckets[..], key_one);
+    require_true(!miss_empty.found);
+
+    // Insert two distinct units with max_retained_units = 2.
+    let ins_one: |driver_tables|::UnitInsertOutcome = |driver_tables|::retained_unit_insert(
+        @mutable entries[..],
+        0u64,
+        @mutable buckets[..],
+        2u64,
+        key_one,
+        501u64
+    );
+    let ins_two: |driver_tables|::UnitInsertOutcome = |driver_tables|::retained_unit_insert(
+        @mutable entries[..],
+        ins_one.next_entry_count,
+        @mutable buckets[..],
+        2u64,
+        key_two,
+        502u64
+    );
+    require_true(!ins_one.evicted && ins_one.inserted_new && ins_two.next_entry_count == 2u64);
+
+    let hit_one: |driver_tables|::UnitLookupOutcome = |driver_tables|::retained_unit_find(@entries[..], ins_two.next_entry_count, @buckets[..], key_one);
+    require_true(hit_one.found && hit_one.unit_id == 501u64);
+
+    // Inserting a third unit when at max_retained_units=2 evicts prior entries cleanly.
+    let ins_three: |driver_tables|::UnitInsertOutcome = |driver_tables|::retained_unit_insert(
+        @mutable entries[..],
+        ins_two.next_entry_count,
+        @mutable buckets[..],
+        2u64,
+        key_three,
+        503u64
+    );
+    require_true(ins_three.evicted && ins_three.inserted_new && ins_three.next_entry_count == 1u64);
+
+    let after_evict_old: |driver_tables|::UnitLookupOutcome = |driver_tables|::retained_unit_find(
+        @entries[..],
+        ins_three.next_entry_count,
+        @buckets[..],
+        key_one
+    );
+    let after_evict_new: |driver_tables|::UnitLookupOutcome = |driver_tables|::retained_unit_find(
+        @entries[..],
+        ins_three.next_entry_count,
+        @buckets[..],
+        key_three
+    );
+    require_true(!after_evict_old.found && after_evict_new.found && after_evict_new.unit_id == 503u64);
+}
