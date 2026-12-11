@@ -13,7 +13,7 @@ impl TerminalExecution<'_> {
             PlaceId,
             crate::storage::byte_sequences::binding::ByteSequenceBinding,
         >,
-        access_occurrences: &BTreeMap<
+        access_occurrences: &crate::SortedIdMap<
             terminal_psi::TerminalAccessViewInput,
             crate::boundary::structural_inputs::access_views::AccessViewOccurrence,
         >,

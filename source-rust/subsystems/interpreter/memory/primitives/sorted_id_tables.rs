@@ -33,9 +33,18 @@ impl<K: Ord, V> SortedIdMap<K, V> {
         self.rows.is_empty()
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+    }
+
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
         let index = self.rows.binary_search_by(|(k, _)| k.cmp(key)).ok()?;
         Some(&self.rows[index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let index = self.rows.binary_search_by(|(k, _)| k.cmp(key)).ok()?;
+        Some(&mut self.rows[index].1)
     }
 
     pub(crate) fn contains_key(&self, key: &K) -> bool {
@@ -264,14 +273,20 @@ mod tests {
         assert_eq!(map.insert(2u32, "b"), None);
         assert_eq!(map.insert(2u32, "B"), Some("b"));
         assert_eq!(map.get(&2), Some(&"B"));
-        assert_eq!(*map.or_insert(2, "ignored"), "B");
+        if let Some(value) = map.get_mut(&2) {
+            *value = "B2";
+        }
+        assert_eq!(map.get(&2), Some(&"B2"));
+        assert_eq!(*map.or_insert(2, "ignored"), "B2");
         assert_eq!(*map.or_insert(4, "d"), "d");
         let keys: Vec<_> = map.keys().copied().collect();
         assert_eq!(keys, vec![1, 2, 3, 4]);
-        assert_eq!(map.remove(&2), Some("B"));
+        assert_eq!(map.remove(&2), Some("B2"));
         assert!(!map.contains_key(&2));
         map.retain(|&k, _| k != 3);
         assert_eq!(map.len(), 2);
+        map.clear();
+        assert!(map.is_empty());
 
         let mut extended: SortedIdMap<u32, &str> =
             [(3, "c1"), (1, "a"), (3, "c2")].into_iter().collect();

@@ -19,7 +19,6 @@ use crate::engine::execution::TerminalExecution;
 use crate::storage::runtime_rows::RuntimeRows;
 use semantic_vocabulary::PlaceId;
 use semantic_vocabulary::StructuralTypeId;
-use std::collections::BTreeMap;
 use terminal_psi::OperationResult;
 use terminal_psi::StructuralAccess;
 use terminal_psi::StructuralAffineDiscard;
