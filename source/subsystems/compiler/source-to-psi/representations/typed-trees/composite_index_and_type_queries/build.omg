@@ -1,0 +1,8 @@
+use composite_index_and_type_queries_test.omg as citqt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_composite_index_and_type_queries" };
+    _ = builder.tests.group::<|citqt|::CompositeIndexAndTypeQueriesTests::run>();
+}

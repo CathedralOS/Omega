@@ -1,0 +1,208 @@
+public data TypeRefKind [copy] {
+    case Reference;
+    case Constrained;
+    case FixedArray;
+    case Slice;
+    case Named;
+    case Other;
+}
+
+public data BuiltinAtomKind [copy] {
+    case None;
+    case U8;
+    case OtherNumeric;
+    case Bool;
+    case OtherBuiltin;
+}
+
+public data TypeRefEntry [copy] {
+    kind: TypeRefKind;
+    valid: bool;
+    inner: u32;
+    name_id: u32;
+    atom: BuiltinAtomKind;
+}
+
+public data NamedTypeLookup [copy] {
+    found: bool;
+    name_id: u32;
+}
+
+machine inherits_policy_loop(
+    nodes: @[TypeRefEntry],
+    element: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = element as u64;
+            match slot < nodes.length {
+                false -> false,
+                true -> {
+                    let node: TypeRefEntry = nodes[slot];
+                    match node.valid {
+                        false -> false,
+                        true -> {
+                            let k: TypeRefKind = node.kind;
+                            match k {
+                                TypeRefKind::Constrained -> inherits_policy_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::FixedArray -> true,
+                                TypeRefKind::Slice -> true,
+                                TypeRefKind::Named -> {
+                                    let a: BuiltinAtomKind = node.atom;
+                                    match a {
+                                        BuiltinAtomKind::U8 -> true,
+                                        BuiltinAtomKind::OtherNumeric -> true,
+                                        BuiltinAtomKind::Bool -> false,
+                                        BuiltinAtomKind::OtherBuiltin -> false,
+                                        BuiltinAtomKind::None -> false
+                                    }
+                                },
+                                TypeRefKind::Reference -> false,
+                                TypeRefKind::Other -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine element_inherits_collection_arithmetic_policy(
+    nodes: @[TypeRefEntry],
+    element: u32
+) -> bool {
+    inherits_policy_loop(nodes, element, nodes.length)
+}
+
+machine named_type_loop(
+    nodes: @[TypeRefEntry],
+    handle: u32,
+    remaining: u64
+) -> NamedTypeLookup
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> NamedTypeLookup { found: false, name_id: 0u32 },
+        false -> {
+            let slot: u64 = handle as u64;
+            match slot < nodes.length {
+                false -> NamedTypeLookup { found: false, name_id: 0u32 },
+                true -> {
+                    let node: TypeRefEntry = nodes[slot];
+                    match node.valid {
+                        false -> NamedTypeLookup { found: false, name_id: 0u32 },
+                        true -> {
+                            let k: TypeRefKind = node.kind;
+                            match k {
+                                TypeRefKind::Reference -> named_type_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::Constrained -> named_type_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::Named -> NamedTypeLookup { found: true, name_id: node.name_id },
+                                TypeRefKind::FixedArray -> NamedTypeLookup { found: false, name_id: 0u32 },
+                                TypeRefKind::Slice -> NamedTypeLookup { found: false, name_id: 0u32 },
+                                TypeRefKind::Other -> NamedTypeLookup { found: false, name_id: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine named_type_lookup(
+    nodes: @[TypeRefEntry],
+    handle: u32
+) -> NamedTypeLookup {
+    named_type_loop(nodes, handle, nodes.length)
+}
+
+machine is_u8_loop(
+    nodes: @[TypeRefEntry],
+    handle: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = handle as u64;
+            match slot < nodes.length {
+                false -> false,
+                true -> {
+                    let node: TypeRefEntry = nodes[slot];
+                    match node.valid {
+                        false -> false,
+                        true -> {
+                            let k: TypeRefKind = node.kind;
+                            match k {
+                                TypeRefKind::Constrained -> is_u8_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::Named -> {
+                                    let a: BuiltinAtomKind = node.atom;
+                                    match a {
+                                        BuiltinAtomKind::U8 -> true,
+                                        BuiltinAtomKind::OtherNumeric -> false,
+                                        BuiltinAtomKind::Bool -> false,
+                                        BuiltinAtomKind::OtherBuiltin -> false,
+                                        BuiltinAtomKind::None -> false
+                                    }
+                                },
+                                TypeRefKind::Reference -> false,
+                                TypeRefKind::FixedArray -> false,
+                                TypeRefKind::Slice -> false,
+                                TypeRefKind::Other -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine byte_slice_loop(
+    nodes: @[TypeRefEntry],
+    handle: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let slot: u64 = handle as u64;
+            match slot < nodes.length {
+                false -> false,
+                true -> {
+                    let node: TypeRefEntry = nodes[slot];
+                    match node.valid {
+                        false -> false,
+                        true -> {
+                            let k: TypeRefKind = node.kind;
+                            match k {
+                                TypeRefKind::Reference -> byte_slice_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::Constrained -> byte_slice_loop(nodes, node.inner, remaining - 1u64),
+                                TypeRefKind::Slice -> is_u8_loop(nodes, node.inner, nodes.length),
+                                TypeRefKind::FixedArray -> false,
+                                TypeRefKind::Named -> false,
+                                TypeRefKind::Other -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_borrowed_byte_slice(
+    nodes: @[TypeRefEntry],
+    handle: u32
+) -> bool {
+    byte_slice_loop(nodes, handle, nodes.length)
+}

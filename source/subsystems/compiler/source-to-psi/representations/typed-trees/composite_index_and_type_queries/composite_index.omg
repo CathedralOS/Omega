@@ -1,0 +1,214 @@
+public data CompositeKey [copy] {
+    tag_id: u32;
+    part0: u32;
+    part1: u32;
+    part_count: u32;
+}
+
+public data CompositeEntry [copy] {
+    hash: u64;
+    key: CompositeKey;
+    identity: u32;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    identity: u32;
+}
+
+public data InsertResult [copy] {
+    inserted: bool;
+    entries_len: u64;
+    identity: u32;
+}
+
+public machine fnv1a_mix_u32(
+    hash: u64,
+    value: u32
+) -> u64 {
+    (hash ^ (value as u64)) *% 1099511628211u64
+}
+
+public machine hash_composite_key(
+    key: CompositeKey
+) -> u64 {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = fnv1a_mix_u32(h0, key.tag_id);
+    let h2: u64 = fnv1a_mix_u32(h1, key.part_count);
+    let h3: u64 = fnv1a_mix_u32(h2, key.part0);
+    fnv1a_mix_u32(h3, key.part1)
+}
+
+public machine composite_key_eq(
+    left: CompositeKey,
+    right: CompositeKey
+) -> bool {
+    left.tag_id == right.tag_id && left.part_count == right.part_count && left.part0 == right.part0 && left.part1 == right.part1
+}
+
+public machine needs_rehash(
+    entries_len: u64,
+    buckets_len: u64
+) -> bool
+    requires entries_len <= 4294967295u64 && buckets_len <= 4294967295u64
+{
+    (entries_len + 1u64) * 10u64 > buckets_len * 7u64
+}
+
+machine get_probe_loop(
+    buckets: @[u32],
+    entries: @[CompositeEntry],
+    entries_len: u64,
+    hash: u64,
+    key: CompositeKey,
+    slot: u64,
+    remaining: u64
+) -> LookupResult
+    requires buckets.length > 0u64 && slot < buckets.length && entries_len <= entries.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> LookupResult { found: false, identity: 0u32 },
+        false -> {
+            let entry_idx: u32 = buckets[slot];
+            match entry_idx == 4294967295u32 {
+                true -> LookupResult { found: false, identity: 0u32 },
+                false -> {
+                    let idx_u64: u64 = entry_idx as u64;
+                    match idx_u64 < entries_len {
+                        false -> LookupResult { found: false, identity: 0u32 },
+                        true ->
+                            match idx_u64 < entries.length {
+                                false -> LookupResult { found: false, identity: 0u32 },
+                                true -> {
+                                    let e: CompositeEntry = entries[idx_u64];
+                                    match e.hash == hash && composite_key_eq(e.key, key) {
+                                        true -> LookupResult { found: true, identity: e.identity },
+                                        false -> {
+                                            let next_slot: u64 = match slot + 1u64 < buckets.length {
+                                                true -> slot + 1u64,
+                                                false -> 0u64
+                                            };
+                                            get_probe_loop(buckets, entries, entries_len, hash, key, next_slot, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine composite_get(
+    buckets: @[u32],
+    entries: @[CompositeEntry],
+    entries_len: u64,
+    key: CompositeKey
+) -> LookupResult
+    requires entries_len <= entries.length
+{
+    match buckets.length == 0u64 {
+        true -> LookupResult { found: false, identity: 0u32 },
+        false -> {
+            let hash: u64 = hash_composite_key(key);
+            let start_slot: u64 = hash % buckets.length;
+            get_probe_loop(buckets, entries, entries_len, hash, key, start_slot, buckets.length)
+        }
+    }
+}
+
+machine find_empty_bucket_loop(
+    buckets: @[u32],
+    slot: u64,
+    remaining: u64
+) -> u64
+    requires buckets.length > 0u64 && slot < buckets.length
+    ensures result <= buckets.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> buckets.length,
+        false ->
+            match buckets[slot] == 4294967295u32 {
+                true -> slot,
+                false -> {
+                    let next_slot: u64 = match slot + 1u64 < buckets.length {
+                        true -> slot + 1u64,
+                        false -> 0u64
+                    };
+                    find_empty_bucket_loop(buckets, next_slot, remaining - 1u64)
+                }
+            }
+    }
+}
+
+public machine composite_insert(
+    buckets: @mutable [u32],
+    entries: @mutable [CompositeEntry],
+    entries_len: u64,
+    key: CompositeKey,
+    identity: u32
+) -> InsertResult
+    requires entries_len <= entries.length && entries.length <= 4294967294u64
+    ensures result.entries_len <= entries.length
+{
+    match buckets.length == 0u64 {
+        true -> InsertResult { inserted: false, entries_len: entries_len, identity: 0u32 },
+        false -> {
+            let existing: LookupResult = composite_get(@buckets[..], @entries[..], entries_len, key);
+            match existing.found {
+                true -> InsertResult {
+                        inserted: false,
+                        entries_len: entries_len,
+                        identity: existing.identity
+                    },
+                false ->
+                    match entries_len < entries.length {
+                        false -> InsertResult { inserted: false, entries_len: entries_len, identity: 0u32 },
+                        true -> {
+                            let hash: u64 = hash_composite_key(key);
+                            let start_slot: u64 = hash % buckets.length;
+                            let empty_slot: u64 = find_empty_bucket_loop(@buckets[..], start_slot, buckets.length);
+                            match empty_slot < buckets.length {
+                                false -> InsertResult { inserted: false, entries_len: entries_len, identity: 0u32 },
+                                true -> {
+                                    entries[entries_len] = CompositeEntry { hash: hash, key: key, identity: identity };
+                                    buckets[empty_slot] = entries_len as u32;
+                                    InsertResult {
+                                        inserted: true,
+                                        entries_len: entries_len + 1u64,
+                                        identity: identity
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine fill_empty_buckets_loop(
+    buckets: @mutable [u32],
+    idx: u64
+)
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx < buckets.length {
+        false -> {
+        },
+        true -> {
+            buckets[idx] = 4294967295u32;
+            fill_empty_buckets_loop(buckets, idx + 1u64)
+        }
+    }
+}
+
+public machine init_empty_buckets(
+    buckets: @mutable [u32]
+) {
+    fill_empty_buckets_loop(buckets, 0u64)
+}
