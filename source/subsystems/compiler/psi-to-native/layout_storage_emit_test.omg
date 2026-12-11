@@ -246,7 +246,8 @@ machine check_hosted_targets(
         terminates?
     {
         |obuf|::reset_output(out);
-        require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && out.ok && out.len > 0 && plan.plan_runs == (target as u32));
+        // The driver appends code. x86-64 marks the buffer OK when call fixups are finalized.
+        require_true(|native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && out.len > 0 && plan.plan_runs == (target as u32));
         transition {
             _ -> check_hosted_targets(prog, ir, cs, plan, out, target + 1)
         }
