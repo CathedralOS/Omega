@@ -1,0 +1,281 @@
+public data VariantFactVerdict [copy] {
+    case Holds;
+    case Refuted;
+    case Undecided;
+}
+
+public data FactExprKind [copy] {
+    case BoolLit;
+    case SelfMembership;
+    case And;
+    case Or;
+    case Not;
+    case Other;
+}
+
+public data FactExprNode [copy] {
+    kind: FactExprKind;
+    bool_value: bool;
+    type_id: u32;
+    case_id: u32;
+    left: u64;
+    right: u64;
+}
+
+public data BoolOperandState [copy] {
+    case KnownFalse;
+    case KnownTrue;
+    case Symbolic;
+}
+
+public data BooleanFoldAction [copy] {
+    case Keep;
+    case ReplaceFalse;
+    case ReplaceTrue;
+    case ReplaceWithLeft;
+    case ReplaceWithRight;
+}
+
+public data GenericArgKind [copy] {
+    case Named;
+    case ConstExpression;
+    case Composite;
+}
+
+public machine verdict_not(
+    verdict: VariantFactVerdict
+) -> VariantFactVerdict {
+    match verdict {
+        VariantFactVerdict::Holds -> VariantFactVerdict::Refuted,
+        VariantFactVerdict::Refuted -> VariantFactVerdict::Holds,
+        VariantFactVerdict::Undecided -> VariantFactVerdict::Undecided
+    }
+}
+
+public machine verdict_and_short_circuits(
+    left: VariantFactVerdict
+) -> bool {
+    match left {
+        VariantFactVerdict::Refuted -> true,
+        _ -> false
+    }
+}
+
+public machine verdict_or_short_circuits(
+    left: VariantFactVerdict
+) -> bool {
+    match left {
+        VariantFactVerdict::Holds -> true,
+        _ -> false
+    }
+}
+
+public machine verdict_and_combine(
+    left: VariantFactVerdict,
+    right: VariantFactVerdict
+) -> VariantFactVerdict {
+    match left {
+        VariantFactVerdict::Refuted -> VariantFactVerdict::Refuted,
+        VariantFactVerdict::Holds -> right,
+        VariantFactVerdict::Undecided -> {
+            match right {
+                VariantFactVerdict::Refuted -> VariantFactVerdict::Refuted,
+                _ -> VariantFactVerdict::Undecided
+            }
+        }
+    }
+}
+
+public machine verdict_or_combine(
+    left: VariantFactVerdict,
+    right: VariantFactVerdict
+) -> VariantFactVerdict {
+    match left {
+        VariantFactVerdict::Holds -> VariantFactVerdict::Holds,
+        VariantFactVerdict::Refuted -> right,
+        VariantFactVerdict::Undecided -> {
+            match right {
+                VariantFactVerdict::Holds -> VariantFactVerdict::Holds,
+                _ -> VariantFactVerdict::Undecided
+            }
+        }
+    }
+}
+
+machine read_verdict(
+    verdicts: @[VariantFactVerdict],
+    idx: u64
+) -> VariantFactVerdict {
+    match idx < verdicts.length {
+        true -> verdicts[idx],
+        false -> VariantFactVerdict::Undecided
+    }
+}
+
+machine eval_variant_fact_step(
+    nodes: @[FactExprNode],
+    verdicts: @mutable [VariantFactVerdict],
+    type_id: u32,
+    variant_id: u32,
+    idx: u64
+)
+    requires nodes.length <= verdicts.length && idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx >= nodes.length {
+        true -> {
+        },
+        false -> {
+            let node: FactExprNode = nodes[idx];
+            let verdict: VariantFactVerdict = match node.kind {
+                FactExprKind::BoolLit -> {
+                    match node.bool_value {
+                        true -> VariantFactVerdict::Holds,
+                        false -> VariantFactVerdict::Refuted
+                    }
+                },
+                FactExprKind::SelfMembership -> {
+                    match node.type_id == type_id {
+                        false -> VariantFactVerdict::Undecided,
+                        true -> {
+                            match node.case_id == variant_id {
+                                true -> VariantFactVerdict::Holds,
+                                false -> VariantFactVerdict::Refuted
+                            }
+                        }
+                    }
+                },
+                FactExprKind::And -> {
+                    let left: VariantFactVerdict = read_verdict(verdicts, node.left);
+                    match verdict_and_short_circuits(left) {
+                        true -> VariantFactVerdict::Refuted,
+                        false -> verdict_and_combine(left, read_verdict(verdicts, node.right))
+                    }
+                },
+                FactExprKind::Or -> {
+                    let left: VariantFactVerdict = read_verdict(verdicts, node.left);
+                    match verdict_or_short_circuits(left) {
+                        true -> VariantFactVerdict::Holds,
+                        false -> verdict_or_combine(left, read_verdict(verdicts, node.right))
+                    }
+                },
+                FactExprKind::Not -> verdict_not(read_verdict(verdicts, node.left)),
+                FactExprKind::Other -> VariantFactVerdict::Undecided
+            };
+            verdicts[idx] = verdict;
+            eval_variant_fact_step(nodes, verdicts, type_id, variant_id, idx + 1u64)
+        }
+    }
+}
+
+public machine eval_variant_fact_verdict(
+    nodes: @[FactExprNode],
+    verdicts: @mutable [VariantFactVerdict],
+    root: u64,
+    type_id: u32,
+    variant_id: u32
+) -> VariantFactVerdict
+    requires nodes.length <= verdicts.length
+{
+    eval_variant_fact_step(nodes, verdicts, type_id, variant_id, 0u64);
+    read_verdict(verdicts, root)
+}
+
+public machine fold_boolean_and(
+    left: BoolOperandState,
+    right: BoolOperandState
+) -> BooleanFoldAction {
+    match left {
+        BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
+        BoolOperandState::KnownTrue -> {
+            match right {
+                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
+                _ -> BooleanFoldAction::ReplaceWithRight
+            }
+        },
+        BoolOperandState::Symbolic -> {
+            match right {
+                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceFalse,
+                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceWithLeft,
+                BoolOperandState::Symbolic -> BooleanFoldAction::Keep
+            }
+        }
+    }
+}
+
+public machine fold_boolean_or(
+    left: BoolOperandState,
+    right: BoolOperandState
+) -> BooleanFoldAction {
+    match left {
+        BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
+        BoolOperandState::KnownFalse -> {
+            match right {
+                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
+                _ -> BooleanFoldAction::ReplaceWithRight
+            }
+        },
+        BoolOperandState::Symbolic -> {
+            match right {
+                BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceTrue,
+                BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceWithLeft,
+                BoolOperandState::Symbolic -> BooleanFoldAction::Keep
+            }
+        }
+    }
+}
+
+public machine fold_boolean_not(
+    operand: BoolOperandState
+) -> BooleanFoldAction {
+    match operand {
+        BoolOperandState::KnownFalse -> BooleanFoldAction::ReplaceTrue,
+        BoolOperandState::KnownTrue -> BooleanFoldAction::ReplaceFalse,
+        BoolOperandState::Symbolic -> BooleanFoldAction::Keep
+    }
+}
+
+machine has_const_arg_step(
+    args: @[GenericArgKind],
+    idx: u64,
+    found: bool
+) -> bool
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx >= args.length {
+        true -> found,
+        false -> {
+            let kind: GenericArgKind = args[idx];
+            let is_const: bool = match kind {
+                GenericArgKind::ConstExpression -> true,
+                GenericArgKind::Named -> false,
+                GenericArgKind::Composite -> false
+            };
+            let next_found: bool = match found {
+                true -> true,
+                false -> is_const
+            };
+            has_const_arg_step(args, idx + 1u64, next_found)
+        }
+    }
+}
+
+public machine generic_needs_const_bindings(
+    args: @[GenericArgKind]
+) -> bool {
+    has_const_arg_step(args, 0u64, false)
+}
+
+public machine needs_impossible_variant_fold(
+    impossible_count: u64
+) -> bool {
+    impossible_count > 0u64
+}
+
+public machine needs_binder_shadow_clone(
+    has_binder: bool,
+    binder_in_substitution: bool
+) -> bool {
+    has_binder && binder_in_substitution
+}

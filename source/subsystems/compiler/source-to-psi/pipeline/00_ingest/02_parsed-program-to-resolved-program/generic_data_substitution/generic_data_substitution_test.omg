@@ -1,0 +1,164 @@
+use generic_data_substitution.omg as gds;
+
+public trait GenericDataSubstitutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_variant_fact_verdict_and_short_circuit()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    // 0: self in Type1::Case1
+    // 1: unknown integer predicate (Undecided)
+    // 2: (0) && (1)
+    // 3: !(0)
+    // 4: (3) || (0)
+    let nodes: [|gds|::FactExprNode; 5] = [
+        |gds|::FactExprNode {
+            kind: |gds|::FactExprKind::SelfMembership,
+            bool_value: false,
+            type_id: 1u32,
+            case_id: 1u32,
+            left: 0u64,
+            right: 0u64
+        },
+        |gds|::FactExprNode {
+            kind: |gds|::FactExprKind::Other,
+            bool_value: false,
+            type_id: 0u32,
+            case_id: 0u32,
+            left: 0u64,
+            right: 0u64
+        },
+        |gds|::FactExprNode {
+            kind: |gds|::FactExprKind::And,
+            bool_value: false,
+            type_id: 0u32,
+            case_id: 0u32,
+            left: 0u64,
+            right: 1u64
+        },
+        |gds|::FactExprNode {
+            kind: |gds|::FactExprKind::Not,
+            bool_value: false,
+            type_id: 0u32,
+            case_id: 0u32,
+            left: 0u64,
+            right: 0u64
+        },
+        |gds|::FactExprNode {
+            kind: |gds|::FactExprKind::Or,
+            bool_value: false,
+            type_id: 0u32,
+            case_id: 0u32,
+            left: 3u64,
+            right: 1u64
+        }
+    ];
+
+    mutable verdicts: [|gds|::VariantFactVerdict; 5] = [
+        |gds|::VariantFactVerdict::Undecided,
+        |gds|::VariantFactVerdict::Undecided,
+        |gds|::VariantFactVerdict::Undecided,
+        |gds|::VariantFactVerdict::Undecided,
+        |gds|::VariantFactVerdict::Undecided
+    ];
+
+    assert_true(
+        match |gds|::eval_variant_fact_verdict(@nodes[..], @mutable verdicts[..], 2u64, 1u32, 2u32) {
+            |gds|::VariantFactVerdict::Refuted -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::eval_variant_fact_verdict(@nodes[..], @mutable verdicts[..], 2u64, 1u32, 1u32) {
+            |gds|::VariantFactVerdict::Undecided -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::eval_variant_fact_verdict(@nodes[..], @mutable verdicts[..], 4u64, 1u32, 2u32) {
+            |gds|::VariantFactVerdict::Holds -> true,
+            _ -> false
+        }
+    );
+    assert_true(|gds|::verdict_and_short_circuits(|gds|::VariantFactVerdict::Refuted));
+    assert_true(!|gds|::verdict_and_short_circuits(|gds|::VariantFactVerdict::Undecided));
+    assert_true(|gds|::verdict_or_short_circuits(|gds|::VariantFactVerdict::Holds));
+    assert_true(!|gds|::verdict_or_short_circuits(|gds|::VariantFactVerdict::Refuted));
+}
+
+public machine test_boolean_skeleton_folding()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |gds|::fold_boolean_and(|gds|::BoolOperandState::Symbolic, |gds|::BoolOperandState::KnownFalse) {
+            |gds|::BooleanFoldAction::ReplaceFalse -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::fold_boolean_and(|gds|::BoolOperandState::KnownTrue, |gds|::BoolOperandState::Symbolic) {
+            |gds|::BooleanFoldAction::ReplaceWithRight -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::fold_boolean_or(|gds|::BoolOperandState::Symbolic, |gds|::BoolOperandState::KnownFalse) {
+            |gds|::BooleanFoldAction::ReplaceWithLeft -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::fold_boolean_or(|gds|::BoolOperandState::Symbolic, |gds|::BoolOperandState::KnownTrue) {
+            |gds|::BooleanFoldAction::ReplaceTrue -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::fold_boolean_not(|gds|::BoolOperandState::KnownTrue) {
+            |gds|::BooleanFoldAction::ReplaceFalse -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::fold_boolean_not(|gds|::BoolOperandState::Symbolic) {
+            |gds|::BooleanFoldAction::Keep -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_lazy_const_bindings_and_guards()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let type_only: [|gds|::GenericArgKind; 2] = [|gds|::GenericArgKind::Named, |gds|::GenericArgKind::Composite];
+    let with_const: [|gds|::GenericArgKind; 2] = [
+        |gds|::GenericArgKind::Named,
+        |gds|::GenericArgKind::ConstExpression
+    ];
+    assert_true(!|gds|::generic_needs_const_bindings(@type_only[..]));
+    assert_true(|gds|::generic_needs_const_bindings(@with_const[..]));
+    assert_true(!|gds|::needs_impossible_variant_fold(0u64));
+    assert_true(|gds|::needs_impossible_variant_fold(2u64));
+    assert_true(!|gds|::needs_binder_shadow_clone(true, false));
+    assert_true(|gds|::needs_binder_shadow_clone(true, true));
+}

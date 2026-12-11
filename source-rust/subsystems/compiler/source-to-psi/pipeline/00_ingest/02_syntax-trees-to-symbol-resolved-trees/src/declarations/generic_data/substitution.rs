@@ -39,6 +39,9 @@ pub(super) fn substitute_copied_type_names(
     copied_names: impl IntoIterator<Item = (TypeReferenceHandle, String)>,
     substitution: &SortedMap<String, TypeReferenceHandle>,
 ) {
+    if substitution.is_empty() {
+        return;
+    }
     for (handle, name) in copied_names {
         let Some(argument) = substitution.get(&name) else {
             continue;
@@ -85,35 +88,41 @@ pub(crate) fn substitute_member(
             warnings,
         )),
         DataMember::Variant(mut variant) => {
-            let payload = syntax_items(syntax)
-                .data_payload_fields(variant.payload)
-                .to_vec();
-            let mut first = Handle::invalid();
-            let mut count = 0u32;
-            for field in payload {
-                let field = substitute_data_field(
-                    syntax,
-                    snapshot,
-                    field,
-                    substitution,
-                    selection,
-                    warnings,
-                );
-                let handle = syntax.tables.items.append_data_payload_field(field);
-                if count == 0 {
-                    first = handle;
+            variant.payload = if variant.payload.is_empty() {
+                HandleSpan::empty()
+            } else {
+                let payload = syntax_items(syntax)
+                    .data_payload_fields(variant.payload)
+                    .to_vec();
+                let mut first = Handle::invalid();
+                let mut count = 0u32;
+                for field in payload {
+                    let field = substitute_data_field(
+                        syntax,
+                        snapshot,
+                        field,
+                        substitution,
+                        selection,
+                        warnings,
+                    );
+                    let handle = syntax.tables.items.append_data_payload_field(field);
+                    if count == 0 {
+                        first = handle;
+                    }
+                    count = count
+                        .checked_add(1)
+                        .expect("generic sum payload field count overflow");
                 }
-                count = count
-                    .checked_add(1)
-                    .expect("generic sum payload field count overflow");
-            }
-            variant.payload = HandleSpan::from_parts(first, count);
+                HandleSpan::from_parts(first, count)
+            };
             let mut copied_facts = HandleSpan::empty();
             for fact in variant.requires_facts.handles() {
                 copied_facts.push_contiguous(syntax.copy_proof_fact_from(snapshot, fact));
             }
             variant.requires_facts = copied_facts;
-            if impossible_variants.contains(variant.name.as_str(syntax)) {
+            if !impossible_variants.is_empty()
+                && impossible_variants.contains(variant.name.as_str(syntax))
+            {
                 let witness = syntax.expressions.insert(ExpressionNode::Integer(
                     IntegerLiteral::from_parts(false, IntegerRadix::Decimal, "0")
                         .expect("literal `0` is a valid integer literal"),
@@ -180,75 +189,77 @@ pub(crate) fn decide_instance_type_equalities(
         if path_application.is_some() {
             return None;
         }
-        let [member] = syntax.expressions.identifier_path_members(path.to_owned()) else {
+        let [member] = syntax.expressions.identifier_path_members(*path) else {
             return None;
         };
         Some(member.clone())
     };
-    if let ExpressionNode::Binary(binary) = syntax.expressions.expression(expression).clone() {
-        if matches!(
-            binary.operator,
-            BinaryOperator::Equal | BinaryOperator::NotEqual
-        ) {
-            let binder = match (single_name(binary.left), single_name(binary.right)) {
-                (Some(left), Some(_)) if type_identities.contains_key(left.as_str(syntax)) => {
-                    Some((left, binary.right))
-                }
-                (Some(_), Some(right)) if type_identities.contains_key(right.as_str(syntax)) => {
-                    Some((right, binary.left))
-                }
-                _ => None,
-            };
-            if let Some((parameter, other)) = binder {
-                let parameter_identity = type_identities
-                    .get(parameter.as_str(syntax))
-                    .expect("the gate admits only listed type binders");
-                let other_identity = single_name(other)
-                    .and_then(|other| closed_name_identity(syntax, selection, &other));
-                let Some(other_identity) = other_identity else {
-                    return Err(vec![
-                        Diagnostic::error(format!(
-                            "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
-                            parameter.as_str(syntax),
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
-                        ),
-                    ]);
+    match *syntax.expressions.expression(expression) {
+        ExpressionNode::Binary(binary) => {
+            if matches!(
+                binary.operator,
+                BinaryOperator::Equal | BinaryOperator::NotEqual
+            ) {
+                let binder = match (single_name(binary.left), single_name(binary.right)) {
+                    (Some(left), Some(_)) if type_identities.contains_key(left.as_str(syntax)) => {
+                        Some((left, binary.right))
+                    }
+                    (Some(_), Some(right))
+                        if type_identities.contains_key(right.as_str(syntax)) =>
+                    {
+                        Some((right, binary.left))
+                    }
+                    _ => None,
                 };
-                let equal = *parameter_identity == other_identity;
-                let holds = match binary.operator {
-                    BinaryOperator::Equal => equal,
-                    BinaryOperator::NotEqual => !equal,
-                    _ => unreachable!("the equality check above admits only == or !="),
-                };
-                syntax
-                    .expressions
-                    .replace_expression(expression, ExpressionNode::Boolean(holds));
-                return Ok(());
+                if let Some((parameter, other)) = binder {
+                    let parameter_identity = type_identities
+                        .get(parameter.as_str(syntax))
+                        .expect("the gate admits only listed type binders");
+                    let other_identity = single_name(other)
+                        .and_then(|other| closed_name_identity(syntax, selection, &other));
+                    let Some(other_identity) = other_identity else {
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "data constraint on generic instance `{instance_name}` cannot decide `{}`: the opposite side does not name a closed type",
+                                parameter.as_str(syntax),
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                            ),
+                        ]);
+                    };
+                    let equal = *parameter_identity == other_identity;
+                    let holds = match binary.operator {
+                        BinaryOperator::Equal => equal,
+                        BinaryOperator::NotEqual => !equal,
+                        _ => unreachable!("the equality check above admits only == or !="),
+                    };
+                    syntax
+                        .expressions
+                        .replace_expression(expression, ExpressionNode::Boolean(holds));
+                    return Ok(());
+                }
             }
+            for operand in [binary.left, binary.right] {
+                decide_instance_type_equalities(
+                    syntax,
+                    operand,
+                    type_identities,
+                    selection,
+                    instance_name,
+                )?;
+            }
+            Ok(())
         }
-        for operand in [binary.left, binary.right] {
-            decide_instance_type_equalities(
-                syntax,
-                operand,
-                type_identities,
-                selection,
-                instance_name,
-            )?;
-        }
-        return Ok(());
-    }
-    if let ExpressionNode::Unary(unary) = syntax.expressions.expression(expression).clone() {
-        decide_instance_type_equalities(
+        ExpressionNode::Unary(unary) => decide_instance_type_equalities(
             syntax,
             unary.operand,
             type_identities,
             selection,
             instance_name,
-        )?;
+        ),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /*
@@ -267,13 +278,16 @@ pub(crate) fn fold_impossible_case_memberships(
     type_name: &str,
     impossible_variants: &SortedSet<String>,
 ) {
-    match syntax.expressions.expression(expression).clone() {
+    if impossible_variants.is_empty() {
+        return;
+    }
+    match *syntax.expressions.expression(expression) {
         ExpressionNode::Membership(membership) => {
             let is_self = matches!(
                 syntax.expressions.expression(membership.value),
                 ExpressionNode::Name { members: path, application: path_application }
                     if path_application.is_none() && matches!(
-                        syntax.expressions.identifier_path_members(path.to_owned()),
+                        syntax.expressions.identifier_path_members(*path),
                         [member] if member.as_str(syntax) == "self"
                     )
             );
@@ -315,7 +329,7 @@ fn fold_instance_boolean_node(syntax: &mut SyntaxTrees, expression: ExpressionHa
             _ => None,
         }
     };
-    match syntax.expressions.expression(expression).clone() {
+    match *syntax.expressions.expression(expression) {
         ExpressionNode::Binary(binary) => {
             let decided = match binary.operator {
                 BinaryOperator::And => match (truth(binary.left), truth(binary.right)) {
@@ -390,7 +404,7 @@ pub(crate) fn variant_fact_verdict(
             if path_application.is_some() {
                 return Undecided;
             }
-            let [self_member] = syntax.expressions.identifier_path_members(path.to_owned()) else {
+            let [self_member] = syntax.expressions.identifier_path_members(*path) else {
                 return Undecided;
             };
             if self_member.as_str(syntax) != "self" {
@@ -408,21 +422,29 @@ pub(crate) fn variant_fact_verdict(
             }
         }
         ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
+            let left = variant_fact_verdict(syntax, binary.left, type_name, variant_name);
+            if left == Refuted {
+                return Refuted;
+            }
             match (
-                variant_fact_verdict(syntax, binary.left, type_name, variant_name),
+                left,
                 variant_fact_verdict(syntax, binary.right, type_name, variant_name),
             ) {
-                (Refuted, _) | (_, Refuted) => Refuted,
+                (_, Refuted) => Refuted,
                 (Holds, Holds) => Holds,
                 _ => Undecided,
             }
         }
         ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Or => {
+            let left = variant_fact_verdict(syntax, binary.left, type_name, variant_name);
+            if left == Holds {
+                return Holds;
+            }
             match (
-                variant_fact_verdict(syntax, binary.left, type_name, variant_name),
+                left,
                 variant_fact_verdict(syntax, binary.right, type_name, variant_name),
             ) {
-                (Holds, _) | (_, Holds) => Holds,
+                (_, Holds) => Holds,
                 (Refuted, Refuted) => Refuted,
                 _ => Undecided,
             }
@@ -529,10 +551,10 @@ fn substitute_mathematical_type(
                 warnings,
             );
             let codomain = if let Some(ref ident) = binder {
-                let name = ident.as_str(syntax).to_owned();
-                if substitution.contains_key(&name) {
+                let name_str = ident.as_str(syntax);
+                if substitution.contains_key(name_str) {
                     let mut inner = substitution.clone();
-                    inner.remove(&name);
+                    inner.remove(name_str);
                     substitute_mathematical_type(
                         syntax, snapshot, codomain, &inner, selection, warnings,
                     )
@@ -571,16 +593,20 @@ fn substitute_mathematical_type(
                 selection,
                 warnings,
             );
-            let argument_handles = syntax.expressions.expression_handles(arguments).to_vec();
-            let substituted_arguments: Vec<ExpressionHandle> = argument_handles
-                .into_iter()
-                .map(|argument| {
-                    substitute_math_expression(syntax, snapshot, argument, substitution)
-                })
-                .collect();
-            let arguments = syntax
-                .expressions
-                .insert_expression_handles(substituted_arguments);
+            let arguments = if arguments.is_empty() {
+                HandleSpan::empty()
+            } else {
+                let argument_handles = syntax.expressions.expression_handles(arguments).to_vec();
+                let substituted_arguments: Vec<ExpressionHandle> = argument_handles
+                    .into_iter()
+                    .map(|argument| {
+                        substitute_math_expression(syntax, snapshot, argument, substitution)
+                    })
+                    .collect();
+                syntax
+                    .expressions
+                    .insert_expression_handles(substituted_arguments)
+            };
             MathematicalTypeNode::Application { callee, arguments }
         }
     };
@@ -602,16 +628,17 @@ fn substitute_copied_math_expression(
     handle: ExpressionHandle,
     substitution: &SortedMap<String, TypeReferenceHandle>,
 ) -> ExpressionHandle {
-    let node = syntax.expressions.expression(handle).clone();
-    match node {
+    if substitution.is_empty() {
+        return handle;
+    }
+    match syntax.expressions.expression(handle) {
         ExpressionNode::Name {
             members,
             application,
         } => {
-            let member_list = syntax.expressions.identifier_path_members(members).to_vec();
-            if member_list.len() == 1
-                && application.is_none()
-                && let Some(&replacement) = substitution.get(member_list[0].as_str(syntax))
+            if application.is_none()
+                && let [member] = syntax.expressions.identifier_path_members(*members)
+                && let Some(&replacement) = substitution.get(member.as_str(syntax))
             {
                 match syntax.type_references.type_reference(replacement).clone() {
                     TypeReferenceNode::Named(ident) => {
@@ -648,25 +675,33 @@ fn substitute_copied_math_expression(
             }
             handle
         }
-        ExpressionNode::Call(mut call) => {
+        ExpressionNode::Call(call) => {
+            let mut call = call.clone();
             let callee = substitute_copied_math_expression(syntax, call.callee, substitution);
-            let arguments: Vec<ExpressionHandle> = syntax
-                .expressions
-                .expression_handles(call.arguments)
-                .to_vec()
-                .into_iter()
-                .map(|arg| substitute_copied_math_expression(syntax, arg, substitution))
-                .collect();
+            let arguments = if call.arguments.is_empty() {
+                HandleSpan::empty()
+            } else {
+                let arguments: Vec<ExpressionHandle> = syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .to_vec()
+                    .into_iter()
+                    .map(|arg| substitute_copied_math_expression(syntax, arg, substitution))
+                    .collect();
+                syntax.expressions.insert_expression_handles(arguments)
+            };
             call.callee = callee;
-            call.arguments = syntax.expressions.insert_expression_handles(arguments);
+            call.arguments = arguments;
             syntax.expressions.insert(ExpressionNode::Call(call))
         }
-        ExpressionNode::Binary(mut binary) => {
+        ExpressionNode::Binary(binary) => {
+            let mut binary = *binary;
             binary.left = substitute_copied_math_expression(syntax, binary.left, substitution);
             binary.right = substitute_copied_math_expression(syntax, binary.right, substitution);
             syntax.expressions.insert(ExpressionNode::Binary(binary))
         }
-        ExpressionNode::Unary(mut unary) => {
+        ExpressionNode::Unary(unary) => {
+            let mut unary = *unary;
             unary.operand = substitute_copied_math_expression(syntax, unary.operand, substitution);
             syntax.expressions.insert(ExpressionNode::Unary(unary))
         }
@@ -682,80 +717,132 @@ pub(crate) fn substitute_type_reference(
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
+    match syntax_type_references(syntax).type_reference(type_reference) {
+        TypeReferenceNode::Named(name) => {
+            return substitution
+                .get(name.as_str(syntax))
+                .copied()
+                .unwrap_or(type_reference);
+        }
+        TypeReferenceNode::Slice { element_type } => {
+            let element_type = *element_type;
+            let element_type = substitute_type_reference(
+                syntax,
+                snapshot,
+                element_type,
+                substitution,
+                selection,
+                warnings,
+            );
+            return syntax
+                .tables
+                .type_references
+                .insert(TypeReferenceNode::Slice { element_type });
+        }
+        TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } => {
+            let base_type = *base_type;
+            let constraints = *constraints;
+            return substitute_constrained_type_reference(
+                syntax,
+                snapshot,
+                type_reference,
+                base_type,
+                constraints,
+                substitution,
+                selection,
+                warnings,
+            );
+        }
+        TypeReferenceNode::Generic { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Reference { .. } => {}
+        _ => return type_reference,
+    }
     let node = syntax_type_references(syntax)
         .type_reference(type_reference)
         .clone();
     match node {
-        TypeReferenceNode::Named(name) => substitution
-            .get(name.as_str(syntax))
-            .copied()
-            .unwrap_or(type_reference),
         TypeReferenceNode::Generic {
             base_name,
             lifetime_arguments,
             arguments,
         } => {
-            let argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
-                .type_reference_handles(arguments)
-                .to_vec();
-            let integer_types = generic_const_integer_types(syntax, &base_name, selection);
-            let const_bindings: SortedMap<String, BigInt> = substitution
-                .iter()
-                .filter_map(|(name, argument)| {
-                    let value = syntax_type_references(syntax)
-                        .type_reference(*argument)
-                        .as_named()?;
-                    Some((name.clone(), value.as_str(syntax).parse::<BigInt>().ok()?))
-                })
-                .collect();
-            let mut substituted_arguments = Vec::with_capacity(argument_handles.len());
-            for (index, argument) in argument_handles.into_iter().enumerate() {
-                let node = syntax_type_references(syntax)
-                    .type_reference(argument)
-                    .clone();
-                let substituted = match node {
-                    TypeReferenceNode::Named(name) => substitution
-                        .get(name.as_str(syntax))
-                        .copied()
-                        .unwrap_or(argument),
-                    TypeReferenceNode::ConstExpression(expression) => {
-                        let warning_watermark = warnings.len();
-                        match evaluate_const_argument_expression(
-                            syntax,
-                            expression,
-                            selection,
-                            &const_bindings,
-                            &SortedSet::new(),
-                            integer_types.get(index).copied().flatten(),
-                            warnings,
-                        )
-                        .and_then(EvaluatedConst::into_concrete)
-                        {
-                            Ok(value) => syntax
-                                .tables
-                                .type_references
-                                .insert_named(Identifier::generated(value.to_string())),
-                            Err(_) => {
-                                warnings.truncate(warning_watermark);
-                                argument
+            let new_span = if arguments.is_empty() {
+                HandleSpan::empty()
+            } else {
+                let argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
+                    .type_reference_handles(arguments)
+                    .to_vec();
+                let mut const_context = None;
+                let mut substituted_arguments = Vec::with_capacity(argument_handles.len());
+                for (index, argument) in argument_handles.into_iter().enumerate() {
+                    let substituted = match syntax_type_references(syntax).type_reference(argument)
+                    {
+                        TypeReferenceNode::Named(name) => substitution
+                            .get(name.as_str(syntax))
+                            .copied()
+                            .unwrap_or(argument),
+                        TypeReferenceNode::ConstExpression(expression) => {
+                            let expression = *expression;
+                            let (integer_types, const_bindings) =
+                                const_context.get_or_insert_with(|| {
+                                    let integer_types =
+                                        generic_const_integer_types(syntax, &base_name, selection);
+                                    let const_bindings: SortedMap<String, BigInt> = substitution
+                                        .iter()
+                                        .filter_map(|(name, argument)| {
+                                            let value = syntax_type_references(syntax)
+                                                .type_reference(*argument)
+                                                .as_named()?;
+                                            Some((
+                                                name.clone(),
+                                                value.as_str(syntax).parse::<BigInt>().ok()?,
+                                            ))
+                                        })
+                                        .collect();
+                                    (integer_types, const_bindings)
+                                });
+                            let warning_watermark = warnings.len();
+                            match evaluate_const_argument_expression(
+                                syntax,
+                                expression,
+                                selection,
+                                const_bindings,
+                                &SortedSet::new(),
+                                integer_types.get(index).copied().flatten(),
+                                warnings,
+                            )
+                            .and_then(EvaluatedConst::into_concrete)
+                            {
+                                Ok(value) => syntax
+                                    .tables
+                                    .type_references
+                                    .insert_named(Identifier::generated(value.to_string())),
+                                Err(_) => {
+                                    warnings.truncate(warning_watermark);
+                                    argument
+                                }
                             }
                         }
-                    }
-                    _ => substitute_type_reference(
-                        syntax,
-                        snapshot,
-                        argument,
-                        substitution,
-                        selection,
-                        warnings,
-                    ),
-                };
-                substituted_arguments.push(substituted);
-            }
-            let new_span = syntax
-                .tables
-                .type_references
-                .insert_type_reference_handles(substituted_arguments);
+                        _ => substitute_type_reference(
+                            syntax,
+                            snapshot,
+                            argument,
+                            substitution,
+                            selection,
+                            warnings,
+                        ),
+                    };
+                    substituted_arguments.push(substituted);
+                }
+                syntax
+                    .tables
+                    .type_references
+                    .insert_type_reference_handles(substituted_arguments)
+            };
             syntax
                 .tables
                 .type_references
@@ -825,34 +912,7 @@ pub(crate) fn substitute_type_reference(
                     lifetime,
                 })
         }
-        TypeReferenceNode::Slice { element_type } => {
-            let element_type = substitute_type_reference(
-                syntax,
-                snapshot,
-                element_type,
-                substitution,
-                selection,
-                warnings,
-            );
-            syntax
-                .tables
-                .type_references
-                .insert(TypeReferenceNode::Slice { element_type })
-        }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => substitute_constrained_type_reference(
-            syntax,
-            snapshot,
-            type_reference,
-            base_type,
-            constraints,
-            substitution,
-            selection,
-            warnings,
-        ),
-        _ => type_reference,
+        _ => unreachable!("handled above"),
     }
 }
 
@@ -881,6 +941,18 @@ fn substitute_constrained_type_reference(
         selection,
         warnings,
     );
+    if constraints.is_empty() {
+        if substituted_base == base_type {
+            return type_reference;
+        }
+        return syntax
+            .tables
+            .type_references
+            .insert(TypeReferenceNode::Constrained {
+                base_type: substituted_base,
+                constraints: HandleSpan::empty(),
+            });
+    }
     let source_constraints = syntax_type_references(syntax)
         .constraints(constraints)
         .to_vec();
@@ -888,7 +960,7 @@ fn substitute_constrained_type_reference(
     let mut rewritten = Vec::with_capacity(source_constraints.len());
     for constraint in source_constraints {
         let (constraint, constraint_changed) = match constraint {
-            TypeConstraintNode::Domain(domain) => {
+            TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty() => {
                 let arguments = syntax_type_references(syntax)
                     .type_reference_handles(domain.arguments)
                     .to_vec();
@@ -957,15 +1029,13 @@ fn substitute_domain_index_argument(
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
-    match syntax_type_references(syntax)
-        .type_reference(argument)
-        .clone()
-    {
+    match syntax_type_references(syntax).type_reference(argument) {
         TypeReferenceNode::Named(name) => substitution
             .get(name.as_str(syntax))
             .copied()
             .unwrap_or(argument),
         TypeReferenceNode::ConstExpression(expression) => {
+            let expression = *expression;
             if !expression_mentions_parameter(syntax, expression, substitution) {
                 return argument;
             }
@@ -1018,10 +1088,8 @@ pub(crate) fn type_reference_mentions_parameter(
             arguments,
             ..
         } => {
-            let head = base_name
-                .as_str(syntax)
-                .split_once("::")
-                .map_or(base_name.as_str(syntax), |(head, _)| head);
+            let base_str = base_name.as_str(syntax);
+            let head = base_str.split_once("::").map_or(base_str, |(head, _)| head);
             substitution.contains_key(head)
                 || syntax_type_references(syntax)
                     .type_reference_handles(*arguments)
@@ -1095,10 +1163,11 @@ pub(super) fn substitute_cleanup_selection(
     }
     if let Some(application) = &mut cleanup.application {
         for argument in application.arguments.iter_mut() {
+            let owned = std::mem::take(argument);
             *argument = substitute_cleanup_selection(
                 syntax,
                 snapshot,
-                argument.clone(),
+                owned,
                 substitution,
                 selection,
                 warnings,

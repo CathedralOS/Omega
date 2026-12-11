@@ -1,0 +1,8 @@
+use generic_data_substitution_test.omg as gdstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_generic_data_substitution" };
+    _ = builder.tests.group::<|gdstest|::GenericDataSubstitutionTests::run>();
+}
