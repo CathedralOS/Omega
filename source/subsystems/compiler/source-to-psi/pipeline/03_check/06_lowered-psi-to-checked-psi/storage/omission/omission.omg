@@ -1,0 +1,1046 @@
+// Stage 06 omitted-value initialization transfers, debt chains, and hole consumption.
+//
+// 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/omission.rs`,
+// storing transfer destinations and initialization debts in flat CSR segment arrays.
+
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_FOREIGN_IDENTITY: u8 = 1u8;
+public const STATUS_BUFFER_TOO_SMALL: u8 = 2u8;
+
+public const OP_OTHER: u8 = 0u8;
+public const OP_ESTABLISH_RECORD: u8 = 1u8;
+public const OP_ESTABLISH_STRUCTURAL_CASE: u8 = 2u8;
+public const OP_ESTABLISH_SCALAR_CASE: u8 = 3u8;
+public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 4u8;
+public const OP_ESTABLISH_SCALAR_ARRAY: u8 = 5u8;
+public const OP_ESTABLISH_STRUCTURAL_ARRAY: u8 = 6u8;
+public const OP_STORE_STRUCTURAL_FIELD: u8 = 7u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_RUNTIME_INDEX: u8 = 3u8;
+
+public const TOUCH_ORDINARY: u8 = 0u8;
+public const TOUCH_RETIREMENT: u8 = 1u8;
+
+public const AT_OPERATION: u8 = 0u8;
+public const AT_EDGE: u8 = 1u8;
+
+public data Seg [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data OpInfo [copy] {
+    kind: u8;
+    block_id: u64;
+    pos_in_block: u64;
+    has_result_place: bool;
+    result_place: u64;
+    has_case: bool;
+    result_case: u64;
+    field_start: u64;
+    field_end: u64;
+    store_dest_root: u64;
+    store_dest_seg_start: u64;
+    store_dest_seg_end: u64;
+    store_val_place: u64;
+    store_val_owned: bool;
+    store_val_path_empty: bool;
+}
+
+public data FieldInitEntry [copy] {
+    field_id: u64;
+    is_structural: bool;
+    source_place: u64;
+    is_owned: bool;
+    path_empty: bool;
+}
+
+public data OmissionStoreLink [copy] {
+    constructor: u64;
+    store: u64;
+}
+
+public data OmittedFieldInit [copy] {
+    child: u64;
+    parent: u64;
+    field_id: u64;
+}
+
+public data TransferRow [copy] {
+    operand: u64;
+    consumer: u64;
+    dest_root: u64;
+    seg_start: u64;
+    seg_end: u64;
+}
+
+public data OmissionBuildResult [copy] {
+    status: u8;
+    transfer_count: u64;
+    seg_count: u64;
+}
+
+public data TransferLookup [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data InitializationDebt [copy] {
+    opened_by: u64;
+    has_transferred_to: bool;
+    transferred_to: u64;
+    root: u64;
+    seg_start: u64;
+    seg_end: u64;
+    is_open: bool;
+}
+
+public data DebtBuildResult [copy] {
+    status: u8;
+    debt_count: u64;
+    seg_count: u64;
+}
+
+public data TouchInfo [copy] {
+    at_kind: u8;
+    at_id: u64;
+    how: u8;
+    has_cleanup: bool;
+    releases: bool;
+}
+
+public data UsedPlace [copy] {
+    root: u64;
+    seg_start: u64;
+    seg_end: u64;
+}
+
+public machine seg_field(
+    field_id: u64
+) -> Seg {
+    Seg { kind: SEG_FIELD, id: field_id }
+}
+
+public machine seg_case(
+    case_id: u64
+) -> Seg {
+    Seg { kind: SEG_CASE, id: case_id }
+}
+
+public machine seg_fixed_index(
+    idx: u64
+) -> Seg {
+    Seg { kind: SEG_FIXED_INDEX, id: idx }
+}
+
+public machine seg_runtime_index(
+    sel: u64
+) -> Seg {
+    Seg { kind: SEG_RUNTIME_INDEX, id: sel }
+}
+
+public machine seg_eq(
+    a: Seg,
+    b: Seg
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+machine is_mutable_omission_ctor(
+    kind: u8
+) -> bool {
+    kind == OP_ESTABLISH_RECORD || kind == OP_ESTABLISH_STRUCTURAL_CASE || kind == OP_ESTABLISH_SCALAR_CASE
+}
+
+machine is_omitted_child_ctor(
+    kind: u8
+) -> bool {
+    kind == OP_ESTABLISH_ZEROED_STRUCTURAL || kind == OP_ESTABLISH_RECORD || kind == OP_ESTABLISH_STRUCTURAL_CASE || kind == OP_ESTABLISH_SCALAR_CASE
+        || kind == OP_ESTABLISH_SCALAR_ARRAY || kind == OP_ESTABLISH_STRUCTURAL_ARRAY
+}
+
+machine binary_search_u64(
+    arr: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> bool
+    requires limit <= arr.length && lo <= hi && hi <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> false,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let val: u64 = arr[mid];
+            match val == target {
+                true -> true,
+                false ->
+                    match val < target {
+                        true -> binary_search_u64(arr, target, mid + 1u64, hi, limit),
+                        false -> binary_search_u64(arr, target, lo, mid, limit)
+                    }
+            }
+        }
+    }
+}
+
+machine binary_search_transfer(
+    transfers: @[TransferRow],
+    operand: u64,
+    lo: u64,
+    hi: u64,
+    limit: u64
+) -> TransferLookup
+    requires limit <= transfers.length && lo <= hi && hi <= limit
+    ensures result.index <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> TransferLookup { found: false, index: 0u64 },
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let key: u64 = transfers[mid].operand;
+            match key == operand {
+                true -> TransferLookup { found: true, index: mid },
+                false ->
+                    match key < operand {
+                        true -> binary_search_transfer(transfers, operand, mid + 1u64, hi, limit),
+                        false -> binary_search_transfer(transfers, operand, lo, mid, limit)
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `OmissionTransfers::from`.
+public machine transfer_from(
+    transfers: @[TransferRow],
+    transfer_count: u64,
+    operand: u64
+) -> TransferLookup
+    requires transfer_count <= transfers.length
+    ensures result.index <= transfer_count
+    terminates?
+{
+    binary_search_transfer(transfers, operand, 0u64, transfer_count, transfer_count)
+}
+
+// 1:1 port of `OmissionTransfers::starts`.
+public machine transfers_starts(
+    sites: @[u64],
+    transfers: @[TransferRow],
+    transfer_count: u64,
+    operation: u64
+) -> bool
+    requires transfer_count <= transfers.length
+    terminates?
+{
+    match binary_search_u64(sites, operation, 0u64, sites.length, sites.length) {
+        true -> true,
+        false -> transfer_from(transfers, transfer_count, operation).found
+    }
+}
+
+machine sites_strictly_ascending(
+    sites: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= sites.length
+    terminates?
+{
+    match idx < sites.length {
+        false -> true,
+        true ->
+            match idx + 1u64 < sites.length {
+                false -> true,
+                true ->
+                    match sites[idx] < sites[idx + 1u64] {
+                        false -> false,
+                        true -> sites_strictly_ascending(sites, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine stores_strictly_ascending(
+    stores: @[OmissionStoreLink],
+    idx: u64
+) -> bool
+    requires idx <= stores.length
+    terminates?
+{
+    match idx < stores.length {
+        false -> true,
+        true ->
+            match idx + 1u64 < stores.length {
+                false -> true,
+                true -> {
+                    let a: OmissionStoreLink = stores[idx];
+                    let b: OmissionStoreLink = stores[idx + 1u64];
+                    match a.constructor < b.constructor && a.store < b.store {
+                        false -> false,
+                        true -> stores_strictly_ascending(stores, idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine validate_sites_are_ctors(
+    ops: @[OpInfo],
+    sites: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= sites.length
+    terminates?
+{
+    match idx < sites.length {
+        false -> true,
+        true -> {
+            let op_id: u64 = sites[idx];
+            match op_id < ops.length && is_mutable_omission_ctor(ops[op_id].kind) {
+                false -> false,
+                true -> validate_sites_are_ctors(ops, sites, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_segs(
+    src: @[Seg],
+    src_at: u64,
+    src_end: u64,
+    dst: @mutable [Seg],
+    dst_at: u64
+) -> u64
+    requires src_at <= src_end && src_end <= src.length
+    requires dst_at <= dst.length
+    ensures result >= dst_at && result <= dst.length
+    terminates?
+{
+    match src_at < src_end && dst_at < dst.length {
+        false -> dst_at,
+        true -> {
+            dst[dst_at] = src[src_at];
+            copy_segs(src, src_at + 1u64, src_end, dst, dst_at + 1u64)
+        }
+    }
+}
+
+machine process_store_links(
+    ops: @[OpInfo],
+    op_dest_segs: @[Seg],
+    sites: @[u64],
+    stores: @[OmissionStoreLink],
+    idx: u64,
+    transfers: @mutable [TransferRow],
+    t_len: u64,
+    out_segs: @mutable [Seg],
+    s_len: u64
+) -> OmissionBuildResult
+    requires idx <= stores.length
+    requires t_len <= transfers.length
+    requires s_len <= out_segs.length
+    ensures result.transfer_count <= transfers.length
+    ensures result.seg_count <= out_segs.length
+    terminates?
+{
+    match idx < stores.length {
+        false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
+        true -> {
+            let link: OmissionStoreLink = stores[idx];
+            match link.constructor < ops.length && link.store < ops.length {
+                false -> OmissionBuildResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        transfer_count: 0u64,
+                        seg_count: 0u64
+                    },
+                true -> {
+                    let ctor_op: OpInfo = ops[link.constructor];
+                    let store_op: OpInfo = ops[link.store];
+                    let in_sites: bool = binary_search_u64(sites, link.constructor, 0u64, sites.length, sites.length);
+                    let adjacent: bool = ctor_op.block_id == store_op.block_id && ctor_op.pos_in_block < 18446744073709551615u64 && ctor_op.pos_in_block + 1u64 == store_op.pos_in_block;
+                    let valid_store: bool = store_op.kind == OP_STORE_STRUCTURAL_FIELD && store_op.store_dest_root != store_op.store_val_place
+                        && store_op.store_val_owned && store_op.store_val_path_empty && ctor_op.has_result_place && ctor_op.result_place == store_op.store_val_place;
+                    match !in_sites || !adjacent || !valid_store {
+                        true -> OmissionBuildResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                transfer_count: 0u64,
+                                seg_count: 0u64
+                            },
+                        false ->
+                            match store_op.store_dest_seg_start <= store_op.store_dest_seg_end && store_op.store_dest_seg_end <= op_dest_segs.length {
+                                false -> OmissionBuildResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        transfer_count: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let needed: u64 = store_op.store_dest_seg_end - store_op.store_dest_seg_start;
+                                    match t_len < transfers.length && needed <= out_segs.length - s_len {
+                                        false -> OmissionBuildResult {
+                                                status: STATUS_BUFFER_TOO_SMALL,
+                                                transfer_count: 0u64,
+                                                seg_count: 0u64
+                                            },
+                                        true -> {
+                                            let next_s: u64 = copy_segs(
+                                                op_dest_segs,
+                                                store_op.store_dest_seg_start,
+                                                store_op.store_dest_seg_end,
+                                                out_segs,
+                                                s_len
+                                            );
+                                            transfers[t_len] = TransferRow {
+                                                operand: link.constructor,
+                                                consumer: link.store,
+                                                dest_root: store_op.store_dest_root,
+                                                seg_start: s_len,
+                                                seg_end: next_s
+                                            };
+                                            process_store_links(ops, op_dest_segs, sites, stores, idx + 1u64, transfers, t_len + 1u64, out_segs, next_s)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify `child_root` is assigned once in `field_entries[at..end]` with matching `expected_field`, owned, empty path.
+machine check_assigned_once_step(
+    entries: @[FieldInitEntry],
+    at: u64,
+    end: u64,
+    child_root: u64,
+    expected_field: u64,
+    matches_seen: u64,
+    match_valid: bool
+) -> bool
+    requires at <= end && end <= entries.length
+    terminates?
+{
+    match at < end {
+        false -> matches_seen == 1u64 && match_valid,
+        true -> {
+            let e: FieldInitEntry = entries[at];
+            match e.is_structural && e.source_place == child_root {
+                false -> check_assigned_once_step(entries, at + 1u64, end, child_root, expected_field, matches_seen, match_valid),
+                true ->
+                    match matches_seen > 0u64 {
+                        true -> false,
+                        false -> {
+                            let ok: bool = e.field_id == expected_field && e.path_empty && e.is_owned;
+                            check_assigned_once_step(entries, at + 1u64, end, child_root, expected_field, 1u64, ok)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine process_omitted_field_inits(
+    ops: @[OpInfo],
+    field_entries: @[FieldInitEntry],
+    inits: @[OmittedFieldInit],
+    idx: u64,
+    transfers: @mutable [TransferRow],
+    t_len: u64,
+    out_segs: @mutable [Seg],
+    s_len: u64
+) -> OmissionBuildResult
+    requires idx <= inits.length
+    requires t_len <= transfers.length
+    requires s_len <= out_segs.length
+    ensures result.transfer_count <= transfers.length
+    ensures result.seg_count <= out_segs.length
+    terminates?
+{
+    match idx < inits.length {
+        false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
+        true -> {
+            let item: OmittedFieldInit = inits[idx];
+            match item.child < ops.length && item.parent < ops.length {
+                false -> OmissionBuildResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        transfer_count: 0u64,
+                        seg_count: 0u64
+                    },
+                true -> {
+                    let child_op: OpInfo = ops[item.child];
+                    let parent_op: OpInfo = ops[item.parent];
+                    let kinds_ok: bool = (parent_op.kind == OP_ESTABLISH_RECORD || parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE) && parent_op.has_result_place
+                        && item.child < item.parent && is_omitted_child_ctor(child_op.kind) && child_op.has_result_place;
+                    match !kinds_ok {
+                        true -> OmissionBuildResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                transfer_count: 0u64,
+                                seg_count: 0u64
+                            },
+                        false ->
+                            match parent_op.field_start <= parent_op.field_end && parent_op.field_end <= field_entries.length {
+                                false -> OmissionBuildResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        transfer_count: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let assigned_once: bool = check_assigned_once_step(
+                                        field_entries,
+                                        parent_op.field_start,
+                                        parent_op.field_end,
+                                        child_op.result_place,
+                                        item.field_id,
+                                        0u64,
+                                        false
+                                    );
+                                    match assigned_once {
+                                        false -> OmissionBuildResult {
+                                                status: STATUS_FOREIGN_IDENTITY,
+                                                transfer_count: 0u64,
+                                                seg_count: 0u64
+                                            },
+                                        true ->
+                                            match t_len < transfers.length {
+                                                false -> OmissionBuildResult {
+                                                        status: STATUS_BUFFER_TOO_SMALL,
+                                                        transfer_count: 0u64,
+                                                        seg_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let has_case: bool = parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE && parent_op.has_case;
+                                                    match has_case {
+                                                        true ->
+                                                            match s_len < out_segs.length {
+                                                                false ->
+                                                                    OmissionBuildResult {
+                                                                        status: STATUS_BUFFER_TOO_SMALL,
+                                                                        transfer_count: 0u64,
+                                                                        seg_count: 0u64
+                                                                    },
+                                                                true ->
+                                                                    match s_len + 1u64 < out_segs.length {
+                                                                        false ->
+                                                                            OmissionBuildResult {
+                                                                                status: STATUS_BUFFER_TOO_SMALL,
+                                                                                transfer_count: 0u64,
+                                                                                seg_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            out_segs[s_len] = seg_case(parent_op.result_case);
+                                                                            out_segs[s_len + 1u64] = seg_field(item.field_id);
+                                                                            transfers[t_len] = TransferRow {
+                                                                                operand: item.child,
+                                                                                consumer: item.parent,
+                                                                                dest_root: parent_op.result_place,
+                                                                                seg_start: s_len,
+                                                                                seg_end: s_len + 2u64
+                                                                            };
+                                                                            process_omitted_field_inits(
+                                                                                ops,
+                                                                                field_entries,
+                                                                                inits,
+                                                                                idx + 1u64,
+                                                                                transfers,
+                                                                                t_len + 1u64,
+                                                                                out_segs,
+                                                                                s_len + 2u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match s_len < out_segs.length {
+                                                                false ->
+                                                                    OmissionBuildResult {
+                                                                        status: STATUS_BUFFER_TOO_SMALL,
+                                                                        transfer_count: 0u64,
+                                                                        seg_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    out_segs[s_len] = seg_field(item.field_id);
+                                                                    transfers[t_len] = TransferRow {
+                                                                        operand: item.child,
+                                                                        consumer: item.parent,
+                                                                        dest_root: parent_op.result_place,
+                                                                        seg_start: s_len,
+                                                                        seg_end: s_len + 1u64
+                                                                    };
+                                                                    process_omitted_field_inits(
+                                                                        ops,
+                                                                        field_entries,
+                                                                        inits,
+                                                                        idx + 1u64,
+                                                                        transfers,
+                                                                        t_len + 1u64,
+                                                                        out_segs,
+                                                                        s_len + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_transfer_sorted(
+    transfers: @mutable [TransferRow],
+    pos: u64,
+    val: TransferRow
+)
+    requires pos < transfers.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            transfers[0u64] = val;
+        },
+        false -> {
+            let prev: TransferRow = transfers[pos - 1u64];
+            match val.operand < prev.operand {
+                true -> {
+                    transfers[pos] = prev;
+                    insert_transfer_sorted(transfers, pos - 1u64, val)
+                },
+                false -> {
+                    transfers[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_transfers_step(
+    transfers: @mutable [TransferRow],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= transfers.length
+    terminates?
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let val: TransferRow = transfers[idx];
+            insert_transfer_sorted(transfers, idx, val);
+            sort_transfers_step(transfers, idx + 1u64, count)
+        }
+    }
+}
+
+machine has_duplicate_operand(
+    transfers: @[TransferRow],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= transfers.length
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match idx + 1u64 < count {
+                false -> false,
+                true ->
+                    match transfers[idx].operand == transfers[idx + 1u64].operand {
+                        true -> true,
+                        false -> has_duplicate_operand(transfers, idx + 1u64, count)
+                    }
+            }
+    }
+}
+
+machine verify_init_parents_start(
+    sites: @[u64],
+    transfers: @[TransferRow],
+    t_count: u64,
+    inits: @[OmittedFieldInit],
+    idx: u64
+) -> bool
+    requires t_count <= transfers.length && idx <= inits.length
+    terminates?
+{
+    match idx < inits.length {
+        false -> true,
+        true ->
+            match transfers_starts(sites, transfers, t_count, inits[idx].parent) {
+                false -> false,
+                true -> verify_init_parents_start(sites, transfers, t_count, inits, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `Storage::omission_transfers`.
+public machine verify_omission_transfers(
+    ops: @[OpInfo],
+    op_dest_segs: @[Seg],
+    field_entries: @[FieldInitEntry],
+    sites: @[u64],
+    stores: @[OmissionStoreLink],
+    inits: @[OmittedFieldInit],
+    transfers: @mutable [TransferRow],
+    out_segs: @mutable [Seg]
+) -> OmissionBuildResult
+    ensures result.transfer_count <= transfers.length
+    ensures result.seg_count <= out_segs.length
+    terminates?
+{
+    match !sites_strictly_ascending(sites, 0u64) || !stores_strictly_ascending(stores, 0u64) {
+        true -> OmissionBuildResult {
+                status: STATUS_FOREIGN_IDENTITY,
+                transfer_count: 0u64,
+                seg_count: 0u64
+            },
+        false ->
+            match validate_sites_are_ctors(ops, sites, 0u64) {
+                false -> OmissionBuildResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        transfer_count: 0u64,
+                        seg_count: 0u64
+                    },
+                true -> {
+                    let r1: OmissionBuildResult = process_store_links(ops, op_dest_segs, sites, stores, 0u64, transfers, 0u64, out_segs, 0u64);
+                    match r1.status == STATUS_OK {
+                        false -> r1,
+                        true -> {
+                            let r2: OmissionBuildResult = process_omitted_field_inits(
+                                ops,
+                                field_entries,
+                                inits,
+                                0u64,
+                                transfers,
+                                r1.transfer_count,
+                                out_segs,
+                                r1.seg_count
+                            );
+                            match r2.status == STATUS_OK {
+                                false -> r2,
+                                true -> {
+                                    match r2.transfer_count > 1u64 {
+                                        true -> {
+                                            sort_transfers_step(transfers, 1u64, r2.transfer_count);
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match has_duplicate_operand(transfers, 0u64, r2.transfer_count) {
+                                        true -> OmissionBuildResult {
+                                                status: STATUS_FOREIGN_IDENTITY,
+                                                transfer_count: 0u64,
+                                                seg_count: 0u64
+                                            },
+                                        false ->
+                                            match verify_init_parents_start(sites, transfers, r2.transfer_count, inits, 0u64) {
+                                                false -> OmissionBuildResult {
+                                                        status: STATUS_FOREIGN_IDENTITY,
+                                                        transfer_count: 0u64,
+                                                        seg_count: 0u64
+                                                    },
+                                                true -> r2
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `Storage::visit_initialization_places`:
+// Follows `opened_by -> consumer` transfer chains composing `destination.beneath(&place.segments)`.
+machine collect_init_debts_step(
+    transfers: @[TransferRow],
+    t_count: u64,
+    t_segs: @[Seg],
+    opened_by: u64,
+    cur_root: u64,
+    cur_seg_start: u64,
+    cur_seg_end: u64,
+    is_open: bool,
+    remaining: u64,
+    debts: @mutable [InitializationDebt],
+    d_len: u64,
+    debt_segs: @mutable [Seg],
+    s_len: u64
+) -> DebtBuildResult
+    requires t_count <= transfers.length
+    requires cur_seg_start <= cur_seg_end && cur_seg_end <= debt_segs.length
+    requires d_len <= debts.length
+    requires s_len <= debt_segs.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> DebtBuildResult {
+                status: STATUS_FOREIGN_IDENTITY,
+                debt_count: 0u64,
+                seg_count: 0u64
+            },
+        false ->
+            match d_len < debts.length {
+                false -> DebtBuildResult {
+                        status: STATUS_BUFFER_TOO_SMALL,
+                        debt_count: 0u64,
+                        seg_count: 0u64
+                    },
+                true -> {
+                    let lu: TransferLookup = transfer_from(transfers, t_count, opened_by);
+                    match lu.found && lu.index < t_count {
+                        false -> {
+                            debts[d_len] = InitializationDebt {
+                                opened_by: opened_by,
+                                has_transferred_to: false,
+                                transferred_to: 0u64,
+                                root: cur_root,
+                                seg_start: cur_seg_start,
+                                seg_end: cur_seg_end,
+                                is_open: is_open
+                            };
+                            DebtBuildResult {
+                                status: STATUS_OK,
+                                debt_count: d_len + 1u64,
+                                seg_count: s_len
+                            }
+                        },
+                        true -> {
+                            let tr: TransferRow = transfers[lu.index];
+                            debts[d_len] = InitializationDebt {
+                                opened_by: opened_by,
+                                has_transferred_to: true,
+                                transferred_to: tr.consumer,
+                                root: cur_root,
+                                seg_start: cur_seg_start,
+                                seg_end: cur_seg_end,
+                                is_open: is_open
+                            };
+                            match tr.seg_start <= tr.seg_end && tr.seg_end <= t_segs.length {
+                                false -> DebtBuildResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        debt_count: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let pref_len: u64 = tr.seg_end - tr.seg_start;
+                                    let suf_len: u64 = cur_seg_end - cur_seg_start;
+                                    match pref_len <= debt_segs.length - s_len && suf_len <= debt_segs.length - s_len - pref_len {
+                                        false -> DebtBuildResult {
+                                                status: STATUS_BUFFER_TOO_SMALL,
+                                                debt_count: 0u64,
+                                                seg_count: 0u64
+                                            },
+                                        true -> {
+                                            let mid_s: u64 = copy_segs(t_segs, tr.seg_start, tr.seg_end, debt_segs, s_len);
+                                            let next_s: u64 = copy_segs_within(debt_segs, cur_seg_start, cur_seg_end, mid_s);
+                                            collect_init_debts_step(
+                                                transfers,
+                                                t_count,
+                                                t_segs,
+                                                tr.consumer,
+                                                tr.dest_root,
+                                                s_len,
+                                                next_s,
+                                                is_open,
+                                                remaining - 1u64,
+                                                debts,
+                                                d_len + 1u64,
+                                                debt_segs,
+                                                next_s
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine copy_segs_within(
+    buf: @mutable [Seg],
+    src_at: u64,
+    src_end: u64,
+    dst_at: u64
+) -> u64
+    requires src_at <= src_end && src_end <= buf.length
+    requires dst_at <= buf.length
+    ensures result >= dst_at && result <= buf.length
+    terminates?
+{
+    match src_at < src_end && dst_at < buf.length {
+        false -> dst_at,
+        true -> {
+            let v: Seg = buf[src_at];
+            buf[dst_at] = v;
+            copy_segs_within(buf, src_at + 1u64, src_end, dst_at + 1u64)
+        }
+    }
+}
+
+public machine visit_initialization_places(
+    transfers: @[TransferRow],
+    t_count: u64,
+    t_segs: @[Seg],
+    opened_by: u64,
+    place_root: u64,
+    place_segs: @[Seg],
+    is_open: bool,
+    debts: @mutable [InitializationDebt],
+    debt_segs: @mutable [Seg]
+) -> DebtBuildResult
+    requires t_count <= transfers.length
+    terminates?
+{
+    match place_segs.length <= debt_segs.length {
+        false -> DebtBuildResult {
+                status: STATUS_BUFFER_TOO_SMALL,
+                debt_count: 0u64,
+                seg_count: 0u64
+            },
+        true -> {
+            let init_end: u64 = copy_segs(place_segs, 0u64, place_segs.length, debt_segs, 0u64);
+            let budget: u64 = match t_count < 18446744073709551615u64 {
+                true -> t_count + 1u64,
+                false -> t_count
+            };
+            collect_init_debts_step(transfers, t_count, t_segs, opened_by, place_root, 0u64, init_end, is_open, budget, debts, 0u64, debt_segs, init_end)
+        }
+    }
+}
+
+machine paths_may_overlap(
+    left: @[Seg],
+    ls: u64,
+    le: u64,
+    right: @[Seg],
+    rs: u64,
+    re: u64
+) -> bool
+    requires ls <= le && le <= left.length
+    requires rs <= re && re <= right.length
+    terminates?
+{
+    match ls < le && rs < re {
+        false -> true,
+        true -> {
+            let a: Seg = left[ls];
+            let b: Seg = right[rs];
+            match seg_eq(a, b) {
+                true -> paths_may_overlap(left, ls + 1u64, le, right, rs + 1u64, re),
+                false ->
+                    match (a.kind == SEG_FIELD && b.kind == SEG_FIELD) || (a.kind == SEG_FIXED_INDEX && b.kind == SEG_FIXED_INDEX) {
+                        true -> false,
+                        false ->
+                            match (a.kind == SEG_RUNTIME_INDEX && (b.kind == SEG_FIXED_INDEX || b.kind == SEG_RUNTIME_INDEX)) || (a.kind == SEG_FIXED_INDEX
+                                    && b.kind == SEG_RUNTIME_INDEX) {
+                                true -> paths_may_overlap(left, ls + 1u64, le, right, rs + 1u64, re),
+                                false -> true
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine any_used_overlaps_hole(
+    used: @[UsedPlace],
+    used_segs: @[Seg],
+    idx: u64,
+    hole_root: u64,
+    debt_segs: @[Seg],
+    hs: u64,
+    he: u64
+) -> bool
+    requires idx <= used.length
+    requires hs <= he && he <= debt_segs.length
+    terminates?
+{
+    match idx < used.length {
+        false -> false,
+        true -> {
+            let u: UsedPlace = used[idx];
+            let hit: bool = match u.root == hole_root && u.seg_start <= u.seg_end && u.seg_end <= used_segs.length {
+                false -> false,
+                true -> paths_may_overlap(used_segs, u.seg_start, u.seg_end, debt_segs, hs, he)
+            };
+            match hit {
+                true -> true,
+                false -> any_used_overlaps_hole(used, used_segs, idx + 1u64, hole_root, debt_segs, hs, he)
+            }
+        }
+    }
+}
+
+machine consumes_hole_step(
+    holes: @[InitializationDebt],
+    hole_count: u64,
+    debt_segs: @[Seg],
+    touch: TouchInfo,
+    used: @[UsedPlace],
+    used_segs: @[Seg],
+    idx: u64
+) -> bool
+    requires idx <= hole_count && hole_count <= holes.length
+    terminates?
+{
+    match idx < hole_count {
+        false -> false,
+        true -> {
+            let hole: InitializationDebt = holes[idx];
+            let transferred_to_here: bool = hole.has_transferred_to && touch.at_kind == AT_OPERATION && hole.transferred_to == touch.at_id;
+            let retired_while_transferred: bool = hole.has_transferred_to && touch.how == TOUCH_RETIREMENT;
+            match transferred_to_here || retired_while_transferred {
+                true -> consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, idx + 1u64),
+                false -> {
+                    let expires: bool = !hole.has_transferred_to && !touch.has_cleanup && touch.releases && touch.at_kind == AT_EDGE;
+                    let overlaps: bool = match expires {
+                        true -> true,
+                        false ->
+                            match hole.seg_start <= hole.seg_end && hole.seg_end <= debt_segs.length {
+                                false -> true,
+                                true -> any_used_overlaps_hole(used, used_segs, 0u64, hole.root, debt_segs, hole.seg_start, hole.seg_end)
+                            }
+                    };
+                    match overlaps && hole.is_open {
+                        true -> true,
+                        false -> consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `Storage::consumes_hole`.
+public machine consumes_hole(
+    holes: @[InitializationDebt],
+    hole_count: u64,
+    debt_segs: @[Seg],
+    touch: TouchInfo,
+    used: @[UsedPlace],
+    used_segs: @[Seg]
+) -> bool
+    requires hole_count <= holes.length
+    terminates?
+{
+    consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, 0u64)
+}
