@@ -1,0 +1,107 @@
+use structural_records_arrays_and_runs.omg as rr;
+
+public trait StructuralRecordsArraysAndRunsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_covered_ranges_and_fragments()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    let raw: [|rr|::ByteRange; 4] = [
+        |rr|::ByteRange { start: 0u64, end: 8u64 },
+        |rr|::ByteRange { start: 8u64, end: 12u64 },
+        |rr|::ByteRange { start: 16u64, end: 24u64 },
+        |rr|::ByteRange { start: 20u64, end: 40u64 }
+    ];
+    mutable out: [|rr|::ByteRange; 4] = [
+        |rr|::ByteRange { start: 0u64, end: 0u64 },
+        |rr|::ByteRange { start: 0u64, end: 0u64 },
+        |rr|::ByteRange { start: 0u64, end: 0u64 },
+        |rr|::ByteRange { start: 0u64, end: 0u64 }
+    ];
+    let merged_len: u64 = |rr|::merge_sorted_covered_ranges(@raw[..], 24u64, @mutable out[..]);
+    assert_true(merged_len == 2u64);
+    assert_true(out[0u64].start == 0u64 && out[0u64].end == 12u64);
+    assert_true(out[1u64].start == 16u64 && out[1u64].end == 24u64);
+    assert_true(!|rr|::is_whole_shape_covered(@out[..], merged_len, 24u64));
+
+    // Gap [12, 16) is uncovered: natural chunk at offset 12 is width 4 -> 1 uncovered zero chunk!
+    let uncovered: u64 = |rr|::count_uncovered_zero_chunks(24u64, @out[..], merged_len);
+    assert_true(uncovered == 1u64);
+
+    // Full coverage [0, 24) yields 0 uncovered chunks.
+    let full_raw: [|rr|::ByteRange; 2] = [
+        |rr|::ByteRange { start: 0u64, end: 16u64 },
+        |rr|::ByteRange { start: 12u64, end: 24u64 }
+    ];
+    let full_len: u64 = |rr|::merge_sorted_covered_ranges(@full_raw[..], 24u64, @mutable out[..]);
+    assert_true(|rr|::is_whole_shape_covered(@out[..], full_len, 24u64));
+    assert_true(|rr|::count_uncovered_zero_chunks(24u64, @out[..], full_len) == 0u64);
+
+    assert_true(|rr|::can_establish_record_in_fragments(16u64, false, false, true, false, true, 2u64));
+    assert_true(!|rr|::can_establish_record_in_fragments(24u64, false, false, true, false, true, 2u64));
+    assert_true(|rr|::fragment_field_fits_single_bucket(0u64, 8u64, 16u64));
+    assert_true(|rr|::fragment_field_fits_single_bucket(8u64, 4u64, 16u64));
+    assert_true(!|rr|::fragment_field_fits_single_bucket(6u64, 4u64, 16u64));
+}
+
+public machine test_byte_slice_aliases_and_run_partitions()
+    satisfies StructuralRecordsArraysAndRunsTests::run
+    crashes? Trap
+{
+    assert_true(|rr|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
+    assert_true(!|rr|::can_pool_byte_literal(true, 16u64, 16u64, 2u64, 4u64));
+
+    let contig: [|rr|::ReadElementSpec; 4] = [
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 11u64 },
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 },
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 13u64 }
+    ];
+    let ok_alias: |rr|::ByteSliceAliasResult = |rr|::match_byte_slice_array_alias(@contig[..]);
+    assert_true(ok_alias.matched && ok_alias.sequence_id == 5u64 && ok_alias.base_offset == 10u64);
+
+    let reordered: [|rr|::ReadElementSpec; 2] = [
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 10u64 },
+        |rr|::ReadElementSpec { sequence_id: 5u64, byte_offset: 12u64 }
+    ];
+    let bad_alias: |rr|::ByteSliceAliasResult = |rr|::match_byte_slice_array_alias(@reordered[..]);
+    assert_true(!bad_alias.matched);
+
+    // Split run of 4 elements * 8 bytes = 32 bytes at cut=1 -> left [1000, 8, 1], right [1008, 24, 3].
+    let split_mid: |rr|::SplitRunResult = |rr|::compute_split_run(1000u64, 32u64, 4u64, 1u64);
+    assert_true(split_mid.left_base == 1000u64 && split_mid.left_length == 8u64 && split_mid.left_count == 1u64);
+    assert_true(split_mid.right_base == 1008u64 && split_mid.right_length == 24u64 && split_mid.right_count == 3u64);
+
+    // Split at cut == count -> right_len == 0 -> right_base stays base (1000, not 1032).
+    let split_end: |rr|::SplitRunResult = |rr|::compute_split_run(1000u64, 32u64, 4u64, 4u64);
+    assert_true(split_end.right_length == 0u64 && split_end.right_base == 1000u64 && split_end.right_count == 0u64);
+
+    // Merge empty left takes right_base; non-empty left keeps left_base.
+    let m1: |rr|::MergeRunResult = |rr|::compute_merge_run(1000u64, 0u64, 0u64, 2000u64, 16u64, 2u64);
+    assert_true(m1.base == 2000u64 && m1.length == 16u64 && m1.count == 2u64);
+    let m2: |rr|::MergeRunResult = |rr|::compute_merge_run(1000u64, 8u64, 1u64, 1008u64, 24u64, 3u64);
+    assert_true(m2.base == 1000u64 && m2.length == 32u64 && m2.count == 4u64);
+
+    // InitializeByteRun: aligned & big enough -> 1, unaligned -> 0, raw byte run -> length.
+    assert_true(|rr|::compute_init_byte_run_count(4096u64, 64u64, true, 32u64, 16u64) == 1u64);
+    assert_true(|rr|::compute_init_byte_run_count(4104u64, 64u64, true, 32u64, 16u64) == 0u64);
+    assert_true(|rr|::compute_init_byte_run_count(4096u64, 16u64, true, 32u64, 16u64) == 0u64);
+    assert_true(|rr|::compute_init_byte_run_count(4101u64, 64u64, false, 0u64, 1u64) == 64u64);
+}

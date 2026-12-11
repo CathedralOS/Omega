@@ -74,9 +74,7 @@ impl ByteSliceArrayAliasPlan {
         let mut immutable_byte_seqs: Vec<PlaceId> = Vec::new();
         for param in &structural.parameters {
             let is_shared_byte_slice = structural
-                .structural_types
-                .iter()
-                .find(|decl| decl.id == param.semantic.structural_type)
+                .structural_type(param.semantic.structural_type)
                 .is_some_and(|decl| {
                     matches!(
                         decl.shape,
