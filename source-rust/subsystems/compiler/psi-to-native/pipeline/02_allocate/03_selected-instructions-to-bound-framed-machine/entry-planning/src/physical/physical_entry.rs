@@ -73,45 +73,69 @@ fn plan_requirements(
             scopes.push((requirement.installation_machine, requirement.operation));
         }
     }
-    scopes.sort_unstable();
+    if !scopes.is_sorted() {
+        scopes.sort_unstable();
+    }
     scopes.dedup();
-    let mut observed = vec![false; scopes.len()];
-    for private in input.private_entries {
-        let Some(bridge) = private.entry.bridge() else {
-            continue;
+    if !scopes.is_empty() {
+        let mut observed_inline = 0u64;
+        let mut observed_words = if scopes.len() > u64::BITS as usize {
+            vec![0u64; scopes.len().div_ceil(u64::BITS as usize)]
+        } else {
+            Vec::new()
         };
-        let Some(plan) = bridge.installed_interrupt() else {
-            continue;
-        };
-        let handler = private
-            .installations
-            .handler()
-            .ok_or_else(|| invalid("installed CPU transition has no admitted parent execution"))?;
-        let Ok(index) = scopes.binary_search(&handler.installation) else {
-            continue;
-        };
-        if bridge.request().target != program.target
-            || private.psi != program.psi
-            || private.target != program.target
-            || bridge.request().inbound.call.entry_control
-                != calling_conventions::EntryControl::InterruptReturn
-            || !plan.has_canonical_geometry()
-        {
-            return Err(invalid(
-                "installed CPU transition changed its physical owner or protocol",
-            ));
-        }
-        match plan.protocol {
-            runtime_abi::static_interrupts::InstalledInterruptProtocol::Acknowledgement
-            | runtime_abi::static_interrupts::InstalledInterruptProtocol::FatalContext { .. } => {
-                observed[index] = true
+        let mut remaining = scopes.len();
+        for private in input.private_entries {
+            let Some(bridge) = private.entry.bridge() else {
+                continue;
+            };
+            let Some(plan) = bridge.installed_interrupt() else {
+                continue;
+            };
+            let handler = private.installations.handler().ok_or_else(|| {
+                invalid("installed CPU transition has no admitted parent execution")
+            })?;
+            let Ok(index) = scopes.binary_search(&handler.installation) else {
+                continue;
+            };
+            if bridge.request().target != program.target
+                || private.psi != program.psi
+                || private.target != program.target
+                || bridge.request().inbound.call.entry_control
+                    != calling_conventions::EntryControl::InterruptReturn
+                || !plan.has_canonical_geometry()
+            {
+                return Err(invalid(
+                    "installed CPU transition changed its physical owner or protocol",
+                ));
+            }
+            match plan.protocol {
+                runtime_abi::static_interrupts::InstalledInterruptProtocol::Acknowledgement
+                | runtime_abi::static_interrupts::InstalledInterruptProtocol::FatalContext {
+                    ..
+                } => {
+                    if observed_words.is_empty() {
+                        let bit = 1u64 << index;
+                        if observed_inline & bit == 0 {
+                            observed_inline |= bit;
+                            remaining -= 1;
+                        }
+                    } else {
+                        let word = &mut observed_words[index >> 6];
+                        let bit = 1u64 << (index & 63);
+                        if *word & bit == 0 {
+                            *word |= bit;
+                            remaining -= 1;
+                        }
+                    }
+                }
             }
         }
-    }
-    if observed.contains(&false) {
-        return Err(invalid(
-            "installed CPU requirement has no actual entry transition",
-        ));
+        if remaining != 0 {
+            return Err(invalid(
+                "installed CPU requirement has no actual entry transition",
+            ));
+        }
     }
     let installed_cpu =
         (!scopes.is_empty()).then_some(InstalledPhysicalCpuRequirement::X86LongModeCpl0WithoutCet);

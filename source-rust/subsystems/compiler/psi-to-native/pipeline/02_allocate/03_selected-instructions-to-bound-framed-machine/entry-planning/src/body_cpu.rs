@@ -110,7 +110,9 @@ pub fn plan(
         .enumerate()
         .map(|(index, function)| (function.machine, index))
         .collect::<Vec<_>>();
-    function_positions.sort_by_key(|(machine, _)| *machine);
+    if !function_positions.is_sorted_by_key(|(machine, _)| *machine) {
+        function_positions.sort_unstable_by_key(|(machine, _)| *machine);
+    }
     let frame_layouts = &frame_program.frame.plan().functions;
     let mut visited = arena::IdSet::<MachineId>::default();
     let mut pending = vec![entry];
