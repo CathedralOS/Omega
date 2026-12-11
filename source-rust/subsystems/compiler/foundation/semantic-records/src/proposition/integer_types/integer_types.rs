@@ -1476,12 +1476,13 @@ impl IntegerType {
         };
         let mut bytes = vec![0u8; byte_len];
         for (word_index, &word) in encoded.magnitude_words().iter().enumerate() {
-            let start = word_index * 8;
-            if start >= byte_len {
+            let word_byte_offset = word_index * 8;
+            if word_byte_offset >= byte_len {
                 break;
             }
-            let count = (byte_len - start).min(8);
-            bytes[start..start + count].copy_from_slice(&word.to_le_bytes()[..count]);
+            let word_byte_count = (byte_len - word_byte_offset).min(8);
+            bytes[word_byte_offset..word_byte_offset + word_byte_count]
+                .copy_from_slice(&word.to_le_bytes()[..word_byte_count]);
         }
         Some(bytes)
     }
@@ -1497,23 +1498,24 @@ impl IntegerType {
         }
         let word_count = byte_len.div_ceil(8);
         let mut words = vec![0u64; word_count];
-        for (word_index, slot) in words.iter_mut().enumerate() {
-            let start = word_index * 8;
-            let count = (byte_len - start).min(8);
-            let mut buf = [0u8; 8];
-            buf[..count].copy_from_slice(&bytes[start..start + count]);
-            *slot = u64::from_le_bytes(buf);
+        for (word_index, word_slot) in words.iter_mut().enumerate() {
+            let word_byte_offset = word_index * 8;
+            let word_byte_count = (byte_len - word_byte_offset).min(8);
+            let mut word_bytes = [0u8; 8];
+            word_bytes[..word_byte_count]
+                .copy_from_slice(&bytes[word_byte_offset..word_byte_offset + word_byte_count]);
+            *word_slot = u64::from_le_bytes(word_bytes);
         }
         let top_bits = bits % 64;
         if top_bits != 0 {
-            let last = words.last_mut()?;
-            *last &= (1u64 << top_bits) - 1;
+            let most_significant_word = words.last_mut()?;
+            *most_significant_word &= (1u64 << top_bits) - 1;
         }
         while words.last() == Some(&0) {
             words.pop();
         }
-        let raw = bignum::BigInt::from_canonical_words(false, words).ok()?;
-        self.wrap_big(&raw)
+        let unsigned_value = bignum::BigInt::from_canonical_words(false, words).ok()?;
+        self.wrap_big(&unsigned_value)
     }
 }
 
