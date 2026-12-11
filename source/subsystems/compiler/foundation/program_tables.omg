@@ -1089,6 +1089,7 @@ public data CrashGuardSpan [copy] {
     parameter: u8; // One-based formal ordinal.
     operation: u8; // Zero when there is no supported checked predicate.
     carrier: u16;
+    selector_parameter: u8; // One-based index formal for a fixed array projection, zero for a scalar.
 }
 
 public data CrashGuardSpans [copy] {

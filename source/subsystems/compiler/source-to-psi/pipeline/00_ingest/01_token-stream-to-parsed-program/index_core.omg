@@ -1298,7 +1298,8 @@ public machine empty_crash_guard(
         literal: 0,
         parameter: 0,
         operation: 0,
-        carrier: 0
+        carrier: 0,
+        selector_parameter: 0
     }
 }
 
@@ -1379,7 +1380,8 @@ public machine parse_crashes_tokens(
                                 literal: 0,
                                 parameter: 0,
                                 operation: 0,
-                                carrier: 0
+                                carrier: 0,
+                                selector_parameter: 0
                             },
                             guard_token: cur
                         },
