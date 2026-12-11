@@ -59,7 +59,9 @@ impl PackageLockTarget {
             for (index, review) in review_list.iter().enumerate() {
                 indexed.push(((review.key(), review.checked_context().purpose()), index));
             }
-            indexed.sort_unstable_by_key(|&(key, _)| key);
+            if !indexed.is_sorted_by_key(|&(key, _)| key) {
+                indexed.sort_unstable_by_key(|&(key, _)| key);
+            }
             for package in source.packages() {
                 for purpose in DependencyPurpose::ALL {
                     if let Ok(pos) =
@@ -139,23 +141,51 @@ impl PackageLockTarget {
         if has_preparation {
             return Err(Error::MultipleBuildEntries);
         }
-        let roster =
-            PackageOccurrenceRoster::derive(&self.source).map_err(|error| match error {
+        let purpose_masks =
+            occurrences::derive_purpose_masks(&self.source).map_err(|error| match error {
                 self::PackageOccurrenceRosterError::AllocationFailed => Error::AllocationFailed,
                 _ => Error::OccurrenceCoverage,
             })?;
-        if self.occurrences.len() != roster.occurrence_count() {
+        let expected_occurrence_count: usize = purpose_masks
+            .iter()
+            .map(|mask| mask.count_ones() as usize)
+            .sum();
+        if self.occurrences.len() != expected_occurrence_count {
             return Err(Error::OccurrenceCoverage);
         }
         let expected_execution_profile = self.execution_profile();
         let target_profile = self.target();
-        let mut source_identities: Option<Vec<semantic_vocabulary::PackageKeyIdentity>> = None;
+        let packages = self.source.packages();
+        let has_semantic_bindings = self
+            .occurrences
+            .iter()
+            .any(|occurrence| !occurrence.compilation().semantic_bindings().is_empty());
+        let (package_identities, sorted_identities) = if has_semantic_bindings {
+            let mut identities = Vec::new();
+            crate::reserve!(identities, packages.len(), Error);
+            identities.extend(packages.iter().map(|package| package.key().identity()));
+            let mut sorted = Vec::new();
+            crate::reserve!(sorted, identities.len(), Error);
+            sorted.extend_from_slice(&identities);
+            if sorted.len() > 1 && !sorted.is_sorted() {
+                sorted.sort_unstable();
+            }
+            (Some(identities), Some(sorted))
+        } else {
+            (None, None)
+        };
         let mut occurrences = self.occurrences.iter();
-        for coverage in roster.coverages() {
-            for purpose in coverage.purposes() {
+        for (package_index, (package, &mask)) in
+            packages.iter().zip(purpose_masks.iter()).enumerate()
+        {
+            let package_identity = match package_identities.as_ref() {
+                Some(identities) => identities[package_index],
+                None => package.key().identity(),
+            };
+            for purpose in occurrences::purposes_for_mask(mask) {
                 let occurrence = occurrences.next().ok_or(Error::OccurrenceCoverage)?;
                 let context = occurrence.context();
-                if occurrence.acceptance().package() != coverage.package().identity()
+                if occurrence.acceptance().package() != package_identity
                     || context.purpose() != *purpose
                 {
                     return Err(Error::OccurrenceCoverage);
@@ -163,23 +193,9 @@ impl PackageLockTarget {
                 occurrence.validate()?;
                 let semantic_bindings = occurrence.compilation().semantic_bindings();
                 if !semantic_bindings.is_empty() {
-                    let identities = match source_identities.as_ref() {
-                        Some(identities) => identities,
-                        None => {
-                            let mut ids = Vec::new();
-                            crate::reserve!(ids, self.source.packages().len(), Error);
-                            ids.extend(
-                                self.source
-                                    .packages()
-                                    .iter()
-                                    .map(|package| package.key().identity()),
-                            );
-                            if ids.len() > 1 {
-                                ids.sort_unstable();
-                            }
-                            source_identities.insert(ids)
-                        }
-                    };
+                    let identities = sorted_identities
+                        .as_deref()
+                        .expect("sorted identities are populated when semantic bindings exist");
                     if semantic_bindings
                         .iter()
                         .any(|binding| identities.binary_search(&binding.package()).is_err())

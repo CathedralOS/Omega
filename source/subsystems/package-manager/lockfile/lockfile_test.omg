@@ -1,4 +1,5 @@
 use hex_and_canonical.omg as hc;
+use occurrence_roster.omg as oros;
 use policy_membership.omg as pm;
 
 public trait LockfilePrimitivesTests {
@@ -193,4 +194,228 @@ public machine test_policy_source_membership_and_owner_validation()
         _ -> false
     };
     require_true(is_mismatch);
+}
+
+public machine test_occurrence_roster_derivation_and_lock_target_validation()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap
+{
+    // Sorted packages: 10 (root), 20 (shared via Product + Build), 30 (Product dep of 20 -> inherits Product|Build), 40 (Build dep of 20 -> Build only)
+    let package_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let package_identities: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
+    let requests: [|oros|::DependencyRequestEdge; 4] = [
+        |oros|::DependencyRequestEdge {
+            requester_key_id: 10u64,
+            purpose: |oros|::PURPOSE_PRODUCT,
+            selected_key_id: 20u64
+        },
+        |oros|::DependencyRequestEdge {
+            requester_key_id: 10u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            selected_key_id: 20u64
+        },
+        |oros|::DependencyRequestEdge {
+            requester_key_id: 20u64,
+            purpose: |oros|::PURPOSE_PRODUCT,
+            selected_key_id: 30u64
+        },
+        |oros|::DependencyRequestEdge {
+            requester_key_id: 20u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            selected_key_id: 40u64
+        }
+    ];
+    mutable masks: [u8; 16];
+    let derived: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(@package_keys[..], 4u64, 10u64, @requests[..], 4u64, @mutable masks);
+    let derived_ok: bool = match derived {
+        |oros|::OccurrenceRosterVerdict::Ok -> true,
+        _ -> false
+    };
+    require_true(derived_ok);
+    require_true(masks[0u64] == |oros|::PURPOSE_PRODUCT_MASK);
+    require_true(masks[1u64] == |oros|::PURPOSE_PRODUCT_AND_BUILD_MASK);
+    require_true(masks[2u64] == |oros|::PURPOSE_PRODUCT_AND_BUILD_MASK);
+    require_true(masks[3u64] == |oros|::PURPOSE_BUILD_MASK);
+
+    // Unreachable package rejected when a 5th package has no incoming edge
+    let with_orphan: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let orphan_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+        @with_orphan[..],
+        5u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @mutable masks
+    );
+    let is_unreachable: bool = match orphan_verdict {
+        |oros|::OccurrenceRosterVerdict::UnreachablePackage -> true,
+        _ -> false
+    };
+    require_true(is_unreachable);
+
+    // Unknown root rejected
+    let unknown_root: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+        @package_keys[..],
+        4u64,
+        99u64,
+        @requests[..],
+        4u64,
+        @mutable masks
+    );
+    let is_unknown: bool = match unknown_root {
+        |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+        _ -> false
+    };
+    require_true(is_unknown);
+
+    // Valid lock target with 6 occurrences: 10(P), 20(P,B), 30(P,B), 40(B)
+    mutable occurrences: [|oros|::LockOccurrenceRow; 6] = [
+        |oros|::LockOccurrenceRow {
+            package_identity: 100u64,
+            purpose: |oros|::PURPOSE_PRODUCT,
+            target_profile: 7u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: true,
+            bound_package_identity: 200u64
+        },
+        |oros|::LockOccurrenceRow {
+            package_identity: 200u64,
+            purpose: |oros|::PURPOSE_PRODUCT,
+            target_profile: 7u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: false,
+            bound_package_identity: 0u64
+        },
+        |oros|::LockOccurrenceRow {
+            package_identity: 200u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            target_profile: 9u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: false,
+            bound_package_identity: 0u64
+        },
+        |oros|::LockOccurrenceRow {
+            package_identity: 300u64,
+            purpose: |oros|::PURPOSE_PRODUCT,
+            target_profile: 7u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: false,
+            bound_package_identity: 0u64
+        },
+        |oros|::LockOccurrenceRow {
+            package_identity: 300u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            target_profile: 9u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: false,
+            bound_package_identity: 0u64
+        },
+        |oros|::LockOccurrenceRow {
+            package_identity: 400u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            target_profile: 9u64,
+            has_build_execution_profile: true,
+            build_execution_profile: 9u64,
+            has_semantic_binding: false,
+            bound_package_identity: 0u64
+        }
+    ];
+    let valid_verdict: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+        false,
+        false,
+        @package_keys[..],
+        @package_identities[..],
+        @package_identities[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @occurrences[..],
+        6u64,
+        7u64,
+        555u64,
+        555u64
+    );
+    let is_valid: bool = match valid_verdict {
+        |oros|::LockTargetVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(is_valid);
+
+    // Decision subject mismatch rejected
+    let decision_mismatch: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+        false,
+        false,
+        @package_keys[..],
+        @package_identities[..],
+        @package_identities[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @occurrences[..],
+        6u64,
+        7u64,
+        555u64,
+        556u64
+    );
+    let is_decision_err: bool = match decision_mismatch {
+        |oros|::LockTargetVerdict::DecisionSourceMismatch -> true,
+        _ -> false
+    };
+    require_true(is_decision_err);
+
+    // Semantic binding pointing outside source package set rejected
+    occurrences[0u64].bound_package_identity = 999u64;
+    let source_cov_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+        false,
+        false,
+        @package_keys[..],
+        @package_identities[..],
+        @package_identities[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @occurrences[..],
+        6u64,
+        7u64,
+        555u64,
+        555u64
+    );
+    let is_source_cov_err: bool = match source_cov_err {
+        |oros|::LockTargetVerdict::SourceCoverage -> true,
+        _ -> false
+    };
+    require_true(is_source_cov_err);
+    occurrences[0u64].bound_package_identity = 200u64;
+
+    // Product target profile mismatch rejected
+    occurrences[3u64].target_profile = 8u64;
+    let target_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+        false,
+        false,
+        @package_keys[..],
+        @package_identities[..],
+        @package_identities[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @occurrences[..],
+        6u64,
+        7u64,
+        555u64,
+        555u64
+    );
+    let is_target_err: bool = match target_err {
+        |oros|::LockTargetVerdict::TargetMismatch -> true,
+        _ -> false
+    };
+    require_true(is_target_err);
 }
