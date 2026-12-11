@@ -88,7 +88,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_values.length
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> false,
@@ -99,8 +99,18 @@ machine binary_search_u64_loop(
                 true -> true,
                 false ->
                     match middle_value < target_value {
-                        true -> binary_search_u64_loop(sorted_values, middle_index + 1u64, high_index, target_value),
-                        false -> binary_search_u64_loop(sorted_values, low_index, middle_index, target_value)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_u64_loop(sorted_values, next_low_index, high_index, target_value),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_u64_loop(sorted_values, low_index, middle_index, target_value),
+                                false -> false
+                            }
                     }
             }
         }
@@ -114,7 +124,6 @@ public machine validate_native_binding_producer(
     closure_package_count: u64
 ) -> bool
     requires closure_package_count <= sorted_closure_packages.length
-    terminates?
 {
     match producer_package_id != supplier_package_id {
         true -> false,
@@ -128,9 +137,7 @@ public machine classify_native_binding_policy_row(
     has_producer_package: bool,
     producer_package_id: u64,
     reviewed_package_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !requirement_matches || !abi_matches {
         true -> NATIVE_ROW_INVALID,
         false ->
@@ -144,9 +151,7 @@ public machine classify_native_binding_policy_row(
 machine receipt_entry_less_by_digest_and_callable(
     left_entry: SortedReceiptEntry,
     right_entry: SortedReceiptEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     match left_entry.receipt_digest < right_entry.receipt_digest {
         true -> true,
         false -> left_entry.receipt_digest == right_entry.receipt_digest && left_entry.callable_identity < right_entry.callable_identity
@@ -156,9 +161,7 @@ machine receipt_entry_less_by_digest_and_callable(
 machine receipt_entry_less_by_boundary(
     left_entry: SortedReceiptEntry,
     right_entry: SortedReceiptEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     left_entry.boundary_id < right_entry.boundary_id
 }
 
@@ -168,7 +171,7 @@ machine insert_receipt_by_boundary_loop(
     candidate_entry: SortedReceiptEntry
 )
     requires insert_index < entries.length
-    terminates?
+    terminates by insert_index
 {
     match insert_index == 0u64 {
         true -> {
@@ -197,7 +200,7 @@ machine sort_receipts_by_boundary_loop(
 )
     requires entry_count <= entries.length
     requires current_index <= entry_count
-    terminates?
+    terminates by entry_count - current_index
 {
     match current_index == entry_count {
         true -> {
@@ -217,7 +220,7 @@ machine has_duplicate_sorted_receipt_boundary_loop(
 ) -> bool
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    terminates?
+    terminates by entry_count - entry_index
 {
     match entry_count <= 1u64 || entry_index >= entry_count - 1u64 {
         true -> false,
@@ -235,7 +238,7 @@ machine insert_receipt_by_digest_loop(
     candidate_entry: SortedReceiptEntry
 )
     requires insert_index < entries.length
-    terminates?
+    terminates by insert_index
 {
     match insert_index == 0u64 {
         true -> {
@@ -264,7 +267,7 @@ machine sort_receipts_by_digest_loop(
 )
     requires entry_count <= entries.length
     requires current_index <= entry_count
-    terminates?
+    terminates by entry_count - current_index
 {
     match current_index == entry_count {
         true -> {
@@ -286,7 +289,7 @@ machine binary_search_receipt_custody_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> false,
@@ -297,8 +300,18 @@ machine binary_search_receipt_custody_loop(
                 true -> true,
                 false ->
                     match middle_entry.receipt_digest < receipt_digest || (middle_entry.receipt_digest == receipt_digest && middle_entry.callable_identity < requirement_identity) {
-                        true -> binary_search_receipt_custody_loop(sorted_entries, middle_index + 1u64, high_index, receipt_digest, requirement_identity),
-                        false -> binary_search_receipt_custody_loop(sorted_entries, low_index, middle_index, receipt_digest, requirement_identity)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_receipt_custody_loop(sorted_entries, next_low_index, high_index, receipt_digest, requirement_identity),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_receipt_custody_loop(sorted_entries, low_index, middle_index, receipt_digest, requirement_identity),
+                                false -> false
+                            }
                     }
             }
         }
@@ -315,7 +328,7 @@ machine copy_and_check_reviewed_receipts_loop(
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
     requires row_index <= reviewed_row_count
-    terminates?
+    terminates by reviewed_row_count - row_index
 {
     match row_index == reviewed_row_count {
         true -> true,
@@ -347,7 +360,7 @@ machine verify_selected_bindings_loop(
     requires selected_binding_count <= selected_bindings.length
     requires receipt_count <= sorted_receipts.length
     requires selected_index <= selected_binding_count
-    terminates?
+    terminates by selected_binding_count - selected_index
 {
     match selected_index == selected_binding_count {
         true -> NATIVE_CUSTODY_OK,
@@ -394,7 +407,6 @@ public machine verify_native_receipt_custody(
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
     requires selected_binding_count <= selected_bindings.length
-    terminates?
 {
     match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
         true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
@@ -426,9 +438,7 @@ machine reach_entry_less_than_key(
     entry: InstallationReachEntry,
     plan_fingerprint: u64,
     requirement_identity: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match entry.plan_fingerprint < plan_fingerprint {
         true -> true,
         false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity < requirement_identity
@@ -439,9 +449,7 @@ machine reach_entry_less_or_equal_key(
     entry: InstallationReachEntry,
     plan_fingerprint: u64,
     requirement_identity: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match entry.plan_fingerprint < plan_fingerprint {
         true -> true,
         false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity <= requirement_identity
@@ -458,15 +466,25 @@ machine lower_bound_installation_reach_loop(
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
     ensures result <= high_index
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             match reach_entry_less_than_key(sorted_entries[middle_index], plan_fingerprint, requirement_identity) {
-                true -> lower_bound_installation_reach_loop(sorted_entries, middle_index + 1u64, high_index, plan_fingerprint, requirement_identity),
-                false -> lower_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity)
+                true -> {
+                    let next_low_index: u64 = middle_index + 1u64;
+                    match high_index - next_low_index < high_index - low_index {
+                        true -> lower_bound_installation_reach_loop(sorted_entries, next_low_index, high_index, plan_fingerprint, requirement_identity),
+                        false -> high_index
+                    }
+                },
+                false ->
+                    match middle_index - low_index < high_index - low_index {
+                        true -> lower_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity),
+                        false -> low_index
+                    }
             }
         }
     }
@@ -482,15 +500,25 @@ machine upper_bound_installation_reach_loop(
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
     ensures result <= high_index
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             match reach_entry_less_or_equal_key(sorted_entries[middle_index], plan_fingerprint, requirement_identity) {
-                true -> upper_bound_installation_reach_loop(sorted_entries, middle_index + 1u64, high_index, plan_fingerprint, requirement_identity),
-                false -> upper_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity)
+                true -> {
+                    let next_low_index: u64 = middle_index + 1u64;
+                    match high_index - next_low_index < high_index - low_index {
+                        true -> upper_bound_installation_reach_loop(sorted_entries, next_low_index, high_index, plan_fingerprint, requirement_identity),
+                        false -> high_index
+                    }
+                },
+                false ->
+                    match middle_index - low_index < high_index - low_index {
+                        true -> upper_bound_installation_reach_loop(sorted_entries, low_index, middle_index, plan_fingerprint, requirement_identity),
+                        false -> low_index
+                    }
             }
         }
     }
@@ -504,7 +532,6 @@ public machine resolve_installation_reach_row(
     reach_entry_count: u64
 ) -> InstallationReachLookupResult
     requires reach_entry_count <= sorted_reach_entries.length
-    terminates?
 {
     let first_match_index: u64 = lower_bound_installation_reach_loop(sorted_reach_entries, 0u64, reach_entry_count, plan_fingerprint, requirement_identity);
     let last_match_index: u64 = upper_bound_installation_reach_loop(
@@ -541,9 +568,7 @@ public machine classify_remaining_boundary_admission(
     execution_kind: u8,
     in_access_view_plans: bool,
     is_hosted_primitive: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match already_reviewed {
         true -> REMAINING_BOUNDARY_ALREADY_REVIEWED,
         false ->
@@ -576,7 +601,7 @@ machine validate_reviewed_boundary_coverage_loop(
     requires boundary_count <= reviewed_boundaries.length
     requires boundary_count <= accepted_boundaries.length
     requires boundary_index <= boundary_count
-    terminates?
+    terminates by boundary_count - boundary_index
 {
     match boundary_index == boundary_count {
         true -> true,
@@ -600,7 +625,6 @@ public machine validate_reviewed_boundary_coverage(
 ) -> bool
     requires reviewed_boundary_count <= reviewed_boundaries.length
     requires accepted_boundary_count <= accepted_boundaries.length
-    terminates?
 {
     match reviewed_boundary_count != accepted_boundary_count {
         true -> false,
@@ -617,7 +641,7 @@ machine binary_search_installed_pair_loop(
 ) -> bool
     requires low_index <= high_index
     requires high_index <= sorted_installed_pairs.length
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> false,
@@ -628,8 +652,18 @@ machine binary_search_installed_pair_loop(
                 true -> true,
                 false ->
                     match middle_pair.slot_id < slot_id || (middle_pair.slot_id == slot_id && middle_pair.provider_id < provider_id) {
-                        true -> binary_search_installed_pair_loop(sorted_installed_pairs, middle_index + 1u64, high_index, slot_id, provider_id),
-                        false -> binary_search_installed_pair_loop(sorted_installed_pairs, low_index, middle_index, slot_id, provider_id)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> binary_search_installed_pair_loop(sorted_installed_pairs, next_low_index, high_index, slot_id, provider_id),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> binary_search_installed_pair_loop(sorted_installed_pairs, low_index, middle_index, slot_id, provider_id),
+                                false -> false
+                            }
                     }
             }
         }
@@ -649,7 +683,7 @@ machine provider_covered_by_ancestors_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires ancestor_index <= ancestor_count
-    terminates?
+    terminates by ancestor_count - ancestor_index
 {
     match ancestor_index == ancestor_count {
         true -> false,
@@ -704,7 +738,7 @@ machine check_authored_slot_providers_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires entry_index <= authored_count
-    terminates?
+    terminates by authored_count - entry_index
 {
     match entry_index == authored_count {
         true -> found_slot_provider,
@@ -772,7 +806,6 @@ public machine supplied_slot_has_valid_custody(
     requires authored_count <= authored_entries.length
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
-    terminates?
 {
     match binary_search_u64_loop(sorted_reviewed_slots, 0u64, reviewed_slot_count, slot_id) {
         true -> true,

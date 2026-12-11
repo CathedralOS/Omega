@@ -62,9 +62,7 @@ public data ResultLifetimeGroupRange [copy] {
 
 public machine structural_access_from_reference_access(
     reference_access: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match reference_access == REFERENCE_ACCESS_SHARED {
         true -> STRUCTURAL_ACCESS_SHARED_BORROW,
         false ->
@@ -82,7 +80,6 @@ public machine select_result_elision_mode(
 ) -> ResultElisionDecision
     requires next_elided_count <= 1000000u64
     requires declared_matching_count <= 1000000u64
-    terminates?
 {
     let total_candidates: u64 = next_elided_count + declared_matching_count;
     match total_candidates == 0u64 {
@@ -121,7 +118,6 @@ public machine resolve_elided_region(
     next_elided_count: u64
 ) -> ResolvedElidedRegion
     requires next_elided_count <= 1000000u64
-    terminates?
 {
     match decision.elision_kind == ELISION_INPUT || decision.elision_kind == ELISION_RESULT_NONE {
         true ->
@@ -160,7 +156,7 @@ machine normalize_storage_path_loop(
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
     requires segment_index <= segment_count
-    terminates?
+    terminates by segment_count - segment_index
 {
     match segment_index == segment_count {
         true -> rewrote_any,
@@ -190,7 +186,6 @@ public machine normalize_declared_storage_path(
 ) -> StoragePathNormalizationResult
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
-    terminates?
 {
     let rewrote_fixed_index: bool = normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false);
     StoragePathNormalizationResult {
@@ -206,9 +201,7 @@ public machine data_definition_is_retained(
     is_checked_shape: bool,
     has_conformance_bounds: bool,
     has_quotient: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let visible: bool = is_public || (has_private_owner && package_matches_private_owner);
     visible && is_checked_shape && !has_conformance_bounds && !has_quotient
 }
@@ -224,9 +217,7 @@ public machine validate_checked_method_owner_and_receiver(
     receiver_has_lifetime_arguments: bool,
     has_schema_receiver_applications: bool,
     has_extra_declaring_receiver: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let owner_matches: bool = match has_expected_service {
         true -> published_matches_expected,
         false -> published_declaration_matches_owner
@@ -250,9 +241,7 @@ public machine validate_checked_method_scalar_contract(
     suspend_matches: bool,
     block_matches: bool,
     has_termination_premises: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     completion_matches && same_stack_bytes_matches && terminates_matches && has_boundary_declaration && suspend_matches && block_matches && !has_termination_premises
 }
 
@@ -267,9 +256,7 @@ public machine validate_checked_requirement_axes_and_role(
     has_normal_qualifications: bool,
     has_root_introductions: bool,
     has_result_reference_regions: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let crash_axes_consistent: bool = declares_no_crash_route != has_authored_crash_routes && declares_no_crash_route == !boundary_has_crash_routes;
     crash_axes_consistent && is_callable_role && is_provider_execution && !has_conformance_bounds && !is_default_method && !has_normal_qualifications
         && !has_root_introductions && !has_result_reference_regions
@@ -288,7 +275,7 @@ machine group_sorted_result_paths_loop(
     requires entry_index <= entry_count
     requires group_count <= entry_index
     ensures result <= entry_count
-    terminates?
+    terminates by entry_count - entry_index
 {
     match entry_index < entry_count {
         false -> group_count,
@@ -339,7 +326,6 @@ public machine group_sorted_result_paths_by_source_set(
     requires entry_count <= sorted_entries.length
     requires entry_count <= groups_out.length
     ensures result <= entry_count
-    terminates?
 {
     group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)
 }

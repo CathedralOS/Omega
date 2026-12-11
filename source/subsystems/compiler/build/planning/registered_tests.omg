@@ -75,35 +75,33 @@ public data CompareVerdict [copy] {
 public machine first_byte_difference(
     left: @[u8],
     right: @[u8]
-) -> ByteDiff
-    terminates?
-{
+) -> ByteDiff {
     scan(left, right, 0u64)
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
     ) -> ByteDiff
-        requires i <= a.length
-        requires i <= b.length
-        terminates?
+        requires byte_index <= left_bytes.length
+        requires byte_index <= right_bytes.length
+        terminates by left_bytes.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left_bytes.length {
             true -> {
-                transition i < b.length {
+                transition byte_index < right_bytes.length {
                     true -> {
-                        transition a[i] == b[i] {
-                            true -> scan(a, b, i + 1u64),
-                            _ -> ByteDiff { differs: true, offset: i }
+                        transition left_bytes[byte_index] == right_bytes[byte_index] {
+                            true -> scan(left_bytes, right_bytes, byte_index + 1u64),
+                            _ -> ByteDiff { differs: true, offset: byte_index }
                         }
                     },
-                    _ -> ByteDiff { differs: true, offset: i }
+                    _ -> ByteDiff { differs: true, offset: byte_index }
                 }
             },
             _ -> {
-                transition i < b.length {
-                    true -> ByteDiff { differs: true, offset: i },
+                transition byte_index < right_bytes.length {
+                    true -> ByteDiff { differs: true, offset: byte_index },
                     _ -> ByteDiff { differs: false, offset: 0u64 }
                 }
             }
@@ -117,9 +115,7 @@ public machine streams_first_difference(
     left_stderr: @[u8],
     right_stdout: @[u8],
     right_stderr: @[u8]
-) -> StreamDiff
-    terminates?
-{
+) -> StreamDiff {
     let d_out: ByteDiff = first_byte_difference(left_stdout, right_stdout);
     transition d_out.differs {
         true -> StreamDiff { differs: true, stream: STREAM_STDOUT, offset: d_out.offset },
@@ -218,9 +214,7 @@ public machine compare_file_observations(
     psi_bytes: @[u8],
     native_present: bool,
     native_bytes: @[u8]
-) -> FileDiffResult
-    terminates?
-{
+) -> FileDiffResult {
     transition psi_present != native_present {
         true -> FileDiffResult { verdict: FILE_CMP_PRESENCE_DIFF, offset: 0u64 },
         _ -> {
@@ -246,9 +240,7 @@ public machine compare_streams_and_termination(
     psi_stderr: @[u8],
     native_stdout: @[u8],
     native_stderr: @[u8]
-) -> CompareVerdict
-    terminates?
-{
+) -> CompareVerdict {
     let tm: u8 = native_termination_matches(native_term, psi_term);
     transition tm == |obs|::MATCH_FALSE {
         true -> CompareVerdict { code: COMPARE_DIFF_TERMINATION, offset: 0u64 },
