@@ -5873,14 +5873,27 @@ public machine check_callable_contract_compat(
     ) -> bool
         terminates?
     {
-        transition parameter_slot > 0 && declaration.first_param < |arena|::MAX_PARAMS && parameter_slot - 1 < |arena|::MAX_PARAMS - declaration.first_param {
+        transition parameter_slot > 0 && parameter_slot <= |arena|::MAX_PARAMS {
             true -> {
-                let parameter: |ptab|::Param = prog.params[declaration.first_param + (parameter_slot - 1)];
-                resolve_fast_builtin(src, parameter.type_start, parameter.type_len) == |psi|::TY_U64 && resolve_fast_builtin(
-                    src,
-                    declaration.ret_type_start,
-                    declaration.ret_type_len
-                ) == |psi|::TY_U64
+                let first_parameter_index: u64 = declaration.first_param;
+                let parameter_offset: u64 = parameter_slot - 1;
+                transition first_parameter_index < |arena|::MAX_PARAMS {
+                    true -> {
+                        let parameter_index: u64 = first_parameter_index + parameter_offset;
+                        transition parameter_index < |arena|::MAX_PARAMS {
+                            true -> {
+                                let parameter: |ptab|::Param = prog.params[parameter_index];
+                                resolve_fast_builtin(src, parameter.type_start, parameter.type_len) == |psi|::TY_U64 && resolve_fast_builtin(
+                                    src,
+                                    declaration.ret_type_start,
+                                    declaration.ret_type_len
+                                ) == |psi|::TY_U64
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
             },
             _ -> false
         }
