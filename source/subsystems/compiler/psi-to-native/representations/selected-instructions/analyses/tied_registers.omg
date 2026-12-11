@@ -46,7 +46,7 @@ machine insert_edge_step(
     pos: u64
 )
     requires pos < edges.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -73,7 +73,7 @@ machine sort_edges_loop(
     idx: u64
 )
     requires len <= edges.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -92,7 +92,7 @@ machine dedup_edges_loop(
     write_idx: u64
 ) -> u64
     requires len <= edges.length && read_idx <= len && write_idx <= read_idx && write_idx >= 1u64
-    terminates?
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -114,7 +114,7 @@ machine insert_u32_step(
     pos: u64
 )
     requires pos < regs.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -141,7 +141,7 @@ machine sort_u32_loop(
     idx: u64
 )
     requires len <= regs.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -160,7 +160,7 @@ machine dedup_u32_loop(
     write_idx: u64
 ) -> u64
     requires len <= regs.length && read_idx <= len && write_idx <= read_idx && write_idx >= 1u64
-    terminates?
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -184,7 +184,7 @@ machine find_u32_loop(
     idx: u64
 ) -> u64
     requires len <= regs.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> len,
@@ -204,7 +204,7 @@ machine find_edge_loop(
     idx: u64
 ) -> bool
     requires len <= edges.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -225,7 +225,7 @@ machine collect_edge_regs_loop(
     regs: @mutable [u32]
 ) -> u64
     requires edge_len <= edges.length && idx <= edge_len && out_len <= regs.length
-    terminates?
+    terminates by edge_len - idx
 {
     transition (idx >= edge_len) {
         true -> out_len,
@@ -249,7 +249,7 @@ machine init_components_loop(
     idx: u64
 )
     requires len <= comps.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -268,7 +268,7 @@ machine find_root_bounded(
     fuel: u64
 ) -> u64
     requires len <= comps.length && idx < len
-    terminates?
+    terminates by fuel
 {
     let parent: u64 = comps[idx].root;
     transition (parent == idx || parent >= len || fuel == 0u64) {
@@ -296,7 +296,6 @@ machine union_pair(
     b: u64
 )
     requires len <= comps.length && a < len && b < len
-    terminates?
 {
     let ra: u64 = find_root_bounded(comps, len, a, len);
     let rb: u64 = find_root_bounded(comps, len, b, len);
@@ -349,7 +348,7 @@ machine union_edges_loop(
     comps: @mutable [TiedComponent]
 )
     requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length && idx <= edge_len
-    terminates?
+    terminates by edge_len - idx
 {
     transition (idx >= edge_len) {
         true -> {
@@ -375,7 +374,7 @@ machine flatten_roots_loop(
     idx: u64
 )
     requires len <= comps.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -402,7 +401,7 @@ machine count_early_defs_loop(
     comps: @mutable [TiedComponent]
 )
     requires early_len <= early_defs.length && reg_len <= regs.length && reg_len <= comps.length && idx <= early_len
-    terminates?
+    terminates by early_len - idx
 {
     transition (idx >= early_len) {
         true -> {
@@ -440,7 +439,6 @@ public machine build_tied_registers(
     comps: @mutable [TiedComponent]
 ) -> TiedTableCounts
     requires edge_count <= edges.length && early_count <= early_defs.length && regs.length == comps.length
-    terminates?
 {
     transition (edge_count == 0u64) {
         true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
@@ -490,7 +488,6 @@ public machine tied_contains(
     register: u32
 ) -> bool
     requires reg_len <= regs.length
-    terminates?
 {
     let idx: u64 = find_u32_loop(regs, reg_len, register, 0u64);
     idx < reg_len
@@ -506,7 +503,6 @@ public machine is_only_early_definition(
     definition: u32
 ) -> bool
     requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length
-    terminates?
 {
     let has_edge: bool = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
     transition (!has_edge) {

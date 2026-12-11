@@ -23,15 +23,13 @@ public trait DataflowTests {
     machine run(
         bufs: @mutable DataflowTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data DataflowTestFn = machine(bufs: @mutable DataflowTestBufs) crashes? Trap terminates?;
+public data DataflowTestFn = machine(bufs: @mutable DataflowTestBufs) crashes? Trap;
 
 public machine with_dataflow_bufs<const Test: DataflowTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: DataflowTestBufs;
     Test(@mutable bufs);
@@ -56,7 +54,6 @@ public machine test_work_accounting_and_budget_admission(
 )
     satisfies DataflowTests::run
     crashes? Trap
-    terminates?
 {
     bufs.tr_early[0u64] = 0u32;
     let budget: |wa|::WorkBudget = |wa|::WorkBudget {
@@ -98,7 +95,6 @@ public machine test_tied_registers_union_find_and_early_clobber(
 )
     satisfies DataflowTests::run
     crashes? Trap
-    terminates?
 {
     // Chain: 1 -> 2 -> 3, plus separate edge 10 -> 11.
     bufs.tr_edges[0u64] = |tr|::TiedEdge { source: 2u32, definition: 3u32 };
@@ -131,7 +127,6 @@ public machine test_register_writes_traversal_and_usage(
 )
     satisfies DataflowTests::run
     crashes? Trap
-    terminates?
 {
     bufs.rw_homes[0u64] = |rw|::HomeAssignment { virtual_register: 5u32, class_id: 1u16, view_id: 1u16 };
     bufs.rw_homes[1u64] = |rw|::HomeAssignment { virtual_register: 2u32, class_id: 1u16, view_id: 0u16 };
@@ -229,7 +224,6 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
 )
     satisfies DataflowTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: block 0 -> block 1 (edge substitutes param v2 <- arg v1), block 1 uses v2 and v3 (pass-through).
     // Block 0 kills v1 (defines it), uses v0.

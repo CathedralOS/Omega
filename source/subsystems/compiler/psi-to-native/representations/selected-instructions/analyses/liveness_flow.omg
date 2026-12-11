@@ -71,7 +71,7 @@ machine apply_edge_subs_loop(
     arg_mask: u64
 ) -> u64
     requires sub_base <= subs.length && sub_count <= subs.length - sub_base && offset <= sub_count
-    terminates?
+    terminates by sub_count - offset
 {
     transition (offset >= sub_count) {
         true -> {
@@ -102,7 +102,7 @@ machine accumulate_block_exits_loop(
     u_exit: u64
 ) -> BlockLiveState
     requires block_count <= states.length && edge_count <= edges.length && edge_idx <= edge_count
-    terminates?
+    terminates by edge_count - edge_idx
 {
     transition (edge_idx >= edge_count) {
         true -> BlockLiveState {
@@ -149,7 +149,7 @@ machine fixpoint_sweep_blocks_loop(
     states: @mutable [BlockLiveState]
 ) -> bool
     requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length && idx <= block_count
-    terminates?
+    terminates by idx
 {
     transition (idx == 0u64) {
         true -> changed,
@@ -182,7 +182,7 @@ machine run_fixpoint_loop(
     states: @mutable [BlockLiveState]
 )
     requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64) {
         true -> {
@@ -204,7 +204,7 @@ machine init_live_states_loop(
     idx: u64
 )
     requires block_count <= states.length && idx <= block_count
-    terminates?
+    terminates by block_count - idx
 {
     transition (idx >= block_count) {
         true -> {
@@ -228,7 +228,7 @@ machine block_has_predecessor_loop(
     idx: u64
 ) -> bool
     requires edge_count <= edges.length && idx <= edge_count
-    terminates?
+    terminates by edge_count - idx
 {
     transition (idx >= edge_count) {
         true -> false,
@@ -250,7 +250,7 @@ machine validate_live_in_registers_loop(
     idx: u64
 ) -> u32
     requires block_count <= states.length && edge_count <= edges.length && idx <= block_count
-    terminates?
+    terminates by block_count - idx
 {
     transition (idx >= block_count) {
         true -> LIVE_OK,
@@ -275,7 +275,6 @@ public machine compute_liveness_flow(
     out_states: @mutable [BlockLiveState]
 ) -> u32
     requires block_count <= transfers.length && block_count <= out_states.length && edge_count <= edges.length
-    terminates?
 {
     init_live_states_loop(out_states, block_count, 0u64);
     let max_iters: u64 = match block_count <= 16u64 {
@@ -296,7 +295,6 @@ public machine has_edge_use(
     register: u32
 ) -> bool
     requires edge_count <= edges.length
-    terminates?
 {
     has_edge_use_loop(edges, edge_count, subs, register, 0u64)
 }
@@ -309,7 +307,7 @@ machine edge_subs_uses_reg_loop(
     register: u32
 ) -> bool
     requires base <= subs.length && count <= subs.length - base && offset <= count
-    terminates?
+    terminates by count - offset
 {
     transition (offset >= count) {
         true -> false,
@@ -330,7 +328,7 @@ machine has_edge_use_loop(
     idx: u64
 ) -> bool
     requires edge_count <= edges.length && idx <= edge_count
-    terminates?
+    terminates by edge_count - idx
 {
     transition (idx >= edge_count) {
         true -> false,
@@ -356,7 +354,7 @@ machine find_operand_by_ordinal_loop(
     idx: u64
 ) -> u64
     requires op_count <= operands.length && idx <= op_count
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> op_count,
@@ -380,7 +378,7 @@ machine validate_operand_constraints_loop(
     out_early_defs: @mutable [u32]
 ) -> u32
     requires op_count <= operands.length && idx <= op_count && edge_len <= out_edges.length && early_len <= out_early_defs.length
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> {
@@ -457,7 +455,7 @@ machine check_early_clobber_ties_loop(
     idx: u64
 ) -> u32
     requires op_count <= operands.length && edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length && idx <= op_count
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> LIVE_OK,
@@ -511,7 +509,6 @@ public machine reject_unsupported_constraints(
     op_count: u64
 ) -> u32
     requires op_count <= operands.length
-    terminates?
 {
     mutable tied_edges: [|tr|::TiedEdge; 16];
     mutable early_defs: [u32; 16];
