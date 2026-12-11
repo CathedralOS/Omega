@@ -20,15 +20,19 @@ fn find_key_indices(
     keys: &[RegisterConstraintKey],
 ) -> Option<Vec<usize>> {
     let mut indices = Vec::with_capacity(keys.len());
-    let mut cursor = 0;
+    let mut search_start_index = 0;
     for &key in keys {
-        let pos = constraints[cursor..]
+        let constraint_index = constraints[search_start_index..]
             .iter()
             .position(|row| row.key == key)
-            .map(|offset| cursor + offset)
-            .or_else(|| constraints[..cursor].iter().position(|row| row.key == key))?;
-        indices.push(pos);
-        cursor = pos + 1;
+            .map(|match_offset| search_start_index + match_offset)
+            .or_else(|| {
+                constraints[..search_start_index]
+                    .iter()
+                    .position(|row| row.key == key)
+            })?;
+        indices.push(constraint_index);
+        search_start_index = constraint_index + 1;
     }
     Some(indices)
 }
@@ -42,7 +46,7 @@ pub(super) fn append_constraints(
         return;
     };
     let result_views = [rax, rdx];
-    for (input_keys, output_keys, fragment_count) in [
+    for (input_keys, output_keys, maximum_result_fragment_count) in [
         (
             x86_64_system_v_mixed_unit_call_keys(),
             x86_64_system_v_mixed_aggregate_call_keys(),
@@ -54,18 +58,18 @@ pub(super) fn append_constraints(
             1,
         ),
     ] {
-        let Some(input_indices) = find_key_indices(constraints, &input_keys) else {
+        let Some(input_constraint_indexes) = find_key_indices(constraints, &input_keys) else {
             return;
         };
         let mut output_keys = output_keys.into_iter();
-        for fragments in 1..=fragment_count {
-            for &input_index in &input_indices {
+        for result_fragment_count in 1..=maximum_result_fragment_count {
+            for &input_index in &input_constraint_indexes {
                 let mut row = constraints[input_index].clone();
                 let Some(key) = output_keys.next() else {
                     return;
                 };
                 row.key = key;
-                for &view in &result_views[..fragments] {
+                for &view in &result_views[..result_fragment_count] {
                     row.operands
                         .push(register_model::RegisterOperandConstraint::fixed(
                             row.operands.len() as u16,

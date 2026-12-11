@@ -13,38 +13,42 @@ fn mixed_aggregate_rows_preserve_banks_results_and_other_call_effects() {
     let catalog = x86_64_register_constraint_catalog(model);
     validate_x86_64_register_constraint_catalog(catalog.clone(), model).unwrap();
     let mut expected_rows = Vec::new();
-    for fragments in 1..=2 {
+    for result_fragment_count in 1..=2 {
         for general_count in 0..=6 {
             for float_count in 1..=8 {
-                let names = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+                let register_names = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
                     .into_iter()
                     .take(general_count)
                     .map(str::to_owned)
-                    .chain((0..float_count).map(|position| format!("xmm{position}")))
+                    .chain((0..float_count).map(|operand_index| format!("xmm{operand_index}")))
                     .collect::<Vec<_>>();
                 expected_rows.push((
-                    names,
-                    fragments,
+                    register_names,
+                    result_fragment_count,
                     x86_64_system_v_register_unit_call_keys()[0],
                 ));
             }
         }
     }
-    for arity in 1..=4 {
-        for float_mask in 1..(1_u16 << arity) {
-            let names = ["rcx", "rdx", "r8", "r9"]
+    for parameter_count in 1..=4 {
+        for float_mask in 1..(1_u16 << parameter_count) {
+            let register_names = ["rcx", "rdx", "r8", "r9"]
                 .into_iter()
-                .take(arity)
+                .take(parameter_count)
                 .enumerate()
-                .filter(|(position, _)| float_mask & (1 << position) == 0)
+                .filter(|(operand_index, _)| float_mask & (1 << operand_index) == 0)
                 .map(|(_, name)| name.to_owned())
                 .chain(
-                    (0..arity)
-                        .filter(|position| float_mask & (1 << position) != 0)
-                        .map(|position| format!("xmm{position}")),
+                    (0..parameter_count)
+                        .filter(|operand_index| float_mask & (1 << operand_index) != 0)
+                        .map(|operand_index| format!("xmm{operand_index}")),
                 )
                 .collect::<Vec<_>>();
-            expected_rows.push((names, 1, x86_64_microsoft_register_unit_call_keys()[0]));
+            expected_rows.push((
+                register_names,
+                1,
+                x86_64_microsoft_register_unit_call_keys()[0],
+            ));
         }
     }
     let keys = x86_64_system_v_mixed_aggregate_call_keys()
@@ -52,23 +56,26 @@ fn mixed_aggregate_rows_preserve_banks_results_and_other_call_effects() {
         .chain(x86_64_microsoft_mixed_aggregate_call_keys())
         .collect::<Vec<_>>();
     assert_eq!(keys.len(), expected_rows.len());
-    for (key, (inputs, fragments, base_key)) in keys.into_iter().zip(expected_rows) {
+    for (key, (input_register_names, result_fragment_count, base_key)) in
+        keys.into_iter().zip(expected_rows)
+    {
         let row = catalog.constraint(key).unwrap();
-        let base = catalog.constraint(base_key).unwrap();
-        let names = inputs
+        let base_constraint = catalog.constraint(base_key).unwrap();
+        let register_names = input_register_names
             .iter()
             .map(String::as_str)
-            .chain(["rax", "rdx"].into_iter().take(fragments))
+            .chain(["rax", "rdx"].into_iter().take(result_fragment_count))
             .collect::<Vec<_>>();
-        assert_eq!(row.operands.len(), names.len());
-        for (position, (operand, name)) in row.operands.iter().zip(names).enumerate() {
+        assert_eq!(row.operands.len(), register_names.len());
+        for (operand_index, (operand, name)) in row.operands.iter().zip(register_names).enumerate()
+        {
             let view = model.model().view_named(name).unwrap();
-            assert_eq!(operand.operand, position as u16);
+            assert_eq!(operand.operand, operand_index as u16);
             assert_eq!(operand.fixed_view, Some(view.id));
             assert_eq!(operand.class, view.class);
             assert_eq!(
                 operand.access,
-                if position < inputs.len() {
+                if operand_index < input_register_names.len() {
                     RegisterOperandAccess::Use
                 } else {
                     RegisterOperandAccess::Def
@@ -79,19 +86,20 @@ fn mixed_aggregate_rows_preserve_banks_results_and_other_call_effects() {
         }
         let result_units = ["rax", "rdx"]
             .into_iter()
-            .take(fragments)
+            .take(result_fragment_count)
             .flat_map(|name| &model.model().view_named(name).unwrap().write_units)
             .collect::<Vec<_>>();
         assert_eq!(
             row.clobbers,
-            base.clobbers
+            base_constraint
+                .clobbers
                 .iter()
                 .copied()
                 .filter(|unit| !result_units.contains(&unit))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(row.implicit_uses, base.implicit_uses);
-        assert_eq!(row.implicit_defs, base.implicit_defs);
+        assert_eq!(row.implicit_uses, base_constraint.implicit_uses);
+        assert_eq!(row.implicit_defs, base_constraint.implicit_defs);
 
         if !matches!(key.variant, 1100 | 1155 | 1156 | 1211 | 1220 | 1245) {
             continue;
@@ -107,7 +115,7 @@ fn mixed_aggregate_rows_preserve_banks_results_and_other_call_effects() {
                 }
                 1 => row.operands.last_mut().unwrap().access = RegisterOperandAccess::Use,
                 _ => {
-                    row.operands[inputs.len() - 1].fixed_view =
+                    row.operands[input_register_names.len() - 1].fixed_view =
                         Some(model.model().view_named("r11").unwrap().id)
                 }
             }
