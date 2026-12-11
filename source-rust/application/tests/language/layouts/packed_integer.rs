@@ -8538,3 +8538,143 @@ fn columnar_lane_operations_agree_in_psi_and_native() {
     );
     assert!(output.status.success(), "{report}");
 }
+
+#[test]
+fn portable_i16x16_mul_high_and_vpmaddubsw_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/i16x16.omg as i16x16;
+
+public machine main() crashes? Trap {
+    // 1. i16x16::mul_high (vpmulhw_i16x16)
+    let a16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        32767i16, -32768i16, -32768i16, 16384i16,
+        20000i16, -12345i16, 1000i16, -1i16,
+        32767i16, -32768i16, 12345i16, -16384i16,
+        0i16, 1i16, -1i16, 25000i16
+    ]);
+    let b16: |simd|::Lanes<i16, 16> = |i16x16|::load(@[
+        32767i16, -32768i16, 32767i16, 16384i16,
+        22970i16, 11277i16, -1000i16, 1i16,
+        -32768i16, 16384i16, 12345i16, -16384i16,
+        32767i16, -1i16, -1i16, 25000i16
+    ]);
+    let hi16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high(@a16, @b16);
+
+    let ok_hi16: bool =
+        hi16.values[0] == 16383i16
+        && hi16.values[1] == 16384i16
+        && hi16.values[2] == -16384i16
+        && hi16.values[3] == 4096i16
+        && hi16.values[4] == 7009i16
+        && hi16.values[5] == -2125i16
+        && hi16.values[6] == -16i16
+        && hi16.values[7] == -1i16
+        && hi16.values[8] == -16384i16
+        && hi16.values[9] == -8192i16
+        && hi16.values[10] == 2325i16
+        && hi16.values[11] == 4096i16
+        && hi16.values[12] == 0i16
+        && hi16.values[13] == -1i16
+        && hi16.values[14] == 0i16
+        && hi16.values[15] == 9536i16;
+
+    // 2. i16x8::mul_add_u8_i8_saturating (vpmaddubsw)
+    // Includes signed 16-bit saturation boundaries:
+    //   255*(-128) + 255*(-128) = -65280 -> -32768
+    //   255*127 + 255*127 = 64770 -> 32767
+    let u16: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [
+        255u8, 255u8, 255u8, 255u8,
+        255u8, 255u8, 100u8, 50u8,
+        0u8, 200u8, 128u8, 128u8,
+        10u8, 20u8, 255u8, 1u8
+    ] };
+    let s16: |simd|::Lanes<i8, 16> = |simd|::Lanes { values: [
+        -128i8, -128i8, 127i8, 127i8,
+        -128i8, 127i8, 3i8, -4i8,
+        -128i8, 10i8, -128i8, 127i8,
+        5i8, 6i8, -128i8, -128i8
+    ] };
+    let madd8: |simd|::Lanes<i16, 8> = |i16x8|::mul_add_u8_i8_saturating(@u16, @s16);
+
+    let ok_madd8: bool =
+        madd8.values[0] == -32768i16
+        && madd8.values[1] == 32767i16
+        && madd8.values[2] == -255i16
+        && madd8.values[3] == 100i16
+        && madd8.values[4] == 2000i16
+        && madd8.values[5] == -128i16
+        && madd8.values[6] == 170i16
+        && madd8.values[7] == -32768i16;
+
+    // 3. i16x16::mul_add_u8_i8_saturating (vpmaddubsw_i16x16)
+    let u32v: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 100u8, 50u8,
+        0u8, 200u8, 128u8, 128u8, 10u8, 20u8, 255u8, 1u8,
+        255u8, 255u8, 255u8, 255u8, 250u8, 250u8, 1u8, 2u8,
+        200u8, 100u8, 255u8, 0u8, 0u8, 0u8, 127u8, 127u8
+    ] };
+    let s32v: |simd|::Lanes<i8, 32> = |simd|::Lanes { values: [
+        -128i8, -128i8, 127i8, 127i8, -128i8, 127i8, 3i8, -4i8,
+        -128i8, 10i8, -128i8, 127i8, 5i8, 6i8, -128i8, -128i8,
+        127i8, 127i8, -128i8, -128i8, -100i8, -100i8, 10i8, 20i8,
+        100i8, 100i8, -128i8, 127i8, 127i8, -128i8, 127i8, 127i8
+    ] };
+    let madd16: |simd|::Lanes<i16, 16> = |i16x16|::mul_add_u8_i8_saturating(@u32v, @s32v);
+
+    let ok_madd16: bool =
+        madd16.values[0] == -32768i16
+        && madd16.values[1] == 32767i16
+        && madd16.values[2] == -255i16
+        && madd16.values[3] == 100i16
+        && madd16.values[4] == 2000i16
+        && madd16.values[5] == -128i16
+        && madd16.values[6] == 170i16
+        && madd16.values[7] == -32768i16
+        && madd16.values[8] == 32767i16
+        && madd16.values[9] == -32768i16
+        && madd16.values[10] == -32768i16
+        && madd16.values[11] == 50i16
+        && madd16.values[12] == 30000i16
+        && madd16.values[13] == -32640i16
+        && madd16.values[14] == 0i16
+        && madd16.values[15] == 32258i16;
+
+    transition ok_hi16 && ok_madd8 && ok_madd16 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{report}");
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        assert!(disassembly.contains("vpmulhw"), "{disassembly}");
+        assert!(disassembly.contains("vpmaddubsw"), "{disassembly}");
+    }
+
+    let scratch = project_source(source);
+    let build_path = scratch.path().join("build.omg");
+    let build_source = fs::read_to_string(&build_path).unwrap();
+    let arm_build = build_source
+        .lines()
+        .filter(|line| !line.contains("Build::bind(") || line.contains("linux_arm64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(build_path, arm_build).unwrap();
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--every-validator", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+}

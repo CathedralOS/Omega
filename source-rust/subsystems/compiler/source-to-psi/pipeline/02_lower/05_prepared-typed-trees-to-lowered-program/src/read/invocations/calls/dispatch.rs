@@ -486,6 +486,19 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::MulHighRoundScaleI16x16,
                 )
             }
+            PackedIntegerPrimitive::MulHighI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MulHighI16x16,
+            ),
+            PackedIntegerPrimitive::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8,
+                )
+            }
+            PackedIntegerPrimitive::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16,
+                )
+            }
             PackedIntegerPrimitive::UnpackLowDwordsInLanesI32x8 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8,

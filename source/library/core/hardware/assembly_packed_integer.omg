@@ -1960,3 +1960,27 @@ public machine abs_diff_i16x16<'left, 'right>(
     right: @'right[i16; 16]
 ) -> [i16; 16]
     reaches none;
+
+// Lane-wise signed 16-bit high multiply across sixteen i16 lanes (256-bit):
+// ((left[i] as i32 * right[i] as i32) >> 16) as i16.
+public machine vpmulhw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Pairwise unsigned-byte by signed-byte multiply-add with signed 16-bit saturation (128-bit):
+// out[i] = clamp(left[2*i] as i32 * right[2*i] as i32 + left[2*i+1] as i32 * right[2*i+1] as i32, -32768, 32767) as i16.
+public machine vpmaddubsw<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[i8; 16]
+) -> [i16; 8]
+    reaches none;
+
+// Pairwise unsigned-byte by signed-byte multiply-add with signed 16-bit saturation (256-bit):
+// out[i] = clamp(left[2*i] as i32 * right[2*i] as i32 + left[2*i+1] as i32 * right[2*i+1] as i32, -32768, 32767) as i16.
+public machine vpmaddubsw_i16x16<'left, 'right>(
+    left: @'left[u8; 32],
+    right: @'right[i8; 32]
+) -> [i16; 16]
+    reaches none;

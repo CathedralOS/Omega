@@ -185,7 +185,14 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => P::ConcatPairU8x16ToU8x32,
                 PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => P::ConcatPairI16x8ToI16x16,
                 PackedIntegerBinaryOperation::WrappingMulI16x16 => P::WrappingMulI16x16,
+                PackedIntegerBinaryOperation::MulHighI16x16 => P::MulHighI16x16,
                 PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => P::MulHighRoundScaleI16x16,
+                PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
+                    P::MulAddBytesU8x16I8x16SaturatingToI16x8
+                }
+                PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
+                    P::MulAddBytesU8x32I8x32SaturatingToI16x16
+                }
                 PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
                     P::UnpackLowDwordsInLanesI32x8
                 }
@@ -711,6 +718,10 @@ pub(super) fn packed_reg_equivalent(
             K::PackedMulAddWordsToI32x4Reg,
             keys.packed_mul_add_words_to_i32x4_reg?,
         )),
+        K::PackedMulAddBytesU8I8SatToI16x8 => Some((
+            K::PackedMulAddBytesU8I8SatToI16x8Reg,
+            keys.packed_mul_add_words_to_i32x4_reg?,
+        )),
         K::PackedCmpEqU64x2 => Some((K::PackedCmpEqU64x2Reg, keys.packed_cmpeq_u64x2_reg?)),
         K::PackedCmpGtI64x2 => Some((K::PackedCmpGtI64x2Reg, keys.packed_cmpgt_i64x2_reg?)),
         K::PackedCmpEqF32x4 => Some((K::PackedCmpEqF32x4Reg, keys.packed_cmpeq_f32x4_reg?)),
@@ -1044,6 +1055,9 @@ pub(super) fn packed_consumer_admits_vector(
                 PackedIntegerBinaryOperation::MulAddWordsToI32x4 => {
                     (SelectedInstructionKind::PackedMulAddWordsToI32x4, 16, 16)
                 }
+                PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
+                    (SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8, 16, 16)
+                }
                 PackedIntegerBinaryOperation::CmpEqU64x2 => {
                     (SelectedInstructionKind::PackedCmpEqU64x2, 16, 16)
                 }
@@ -1094,7 +1108,9 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
                 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
                 | PackedIntegerBinaryOperation::WrappingMulI16x16
+                | PackedIntegerBinaryOperation::MulHighI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
+                | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16
                 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32

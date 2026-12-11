@@ -234,6 +234,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAvgU16x8
         | MachineSemanticKind::PackedMulHighU16x8
         | MachineSemanticKind::PackedMulAddWordsToI32x4
+        | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
         | MachineSemanticKind::PackedCmpEqU64x2
         | MachineSemanticKind::PackedCmpGtI64x2
         | MachineSemanticKind::PackedMulI32x4
@@ -517,6 +518,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAvgU16x8
         | MachineSemanticKind::PackedMulHighU16x8
         | MachineSemanticKind::PackedMulAddWordsToI32x4
+        | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8
         | MachineSemanticKind::PackedCmpEqU64x2
         | MachineSemanticKind::PackedCmpGtI64x2
         | MachineSemanticKind::PackedMulI32x4

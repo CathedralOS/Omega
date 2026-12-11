@@ -663,6 +663,8 @@ fn encoded_effects(
         | Semantic::PackedAndNotU8x32Reg
         | Semantic::PackedSubI16x16Reg
         | Semantic::PackedMulI16x16Reg
+        | Semantic::PackedMulHighI16x16Reg
+        | Semantic::PackedMulAddBytesU8I8SatToI16x16Reg
         | Semantic::PackedUnpackLowBytesU8x32Reg
         | Semantic::PackedUnpackHighBytesU8x32Reg
         | Semantic::PackedMaddI16x16ToI32x8Reg
@@ -741,6 +743,7 @@ fn encoded_effects(
         | Semantic::PackedAvgU16x8Reg
         | Semantic::PackedMulHighU16x8Reg
         | Semantic::PackedMulAddWordsToI32x4Reg
+        | Semantic::PackedMulAddBytesU8I8SatToI16x8Reg
         | Semantic::PackedCmpEqU64x2Reg
         | Semantic::PackedCmpGtI64x2Reg
         | Semantic::PackedSubF32x4Reg
@@ -1104,6 +1107,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAndNotU8x32Reg
         | Semantic::PackedSubI16x16Reg
         | Semantic::PackedMulI16x16Reg
+        | Semantic::PackedMulHighI16x16Reg
+        | Semantic::PackedMulAddBytesU8I8SatToI16x16Reg
         | Semantic::PackedUnpackLowBytesU8x32Reg
         | Semantic::PackedUnpackHighBytesU8x32Reg
         | Semantic::PackedMaddI16x16ToI32x8Reg
@@ -1160,6 +1165,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAvgU16x8Reg
         | Semantic::PackedMulHighU16x8Reg
         | Semantic::PackedMulAddWordsToI32x4Reg
+        | Semantic::PackedMulAddBytesU8I8SatToI16x8Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg
         | Semantic::PackedSqrtF32x4Reg
@@ -1348,10 +1354,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
-        Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
-        Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
-        Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),
-        Semantic::LeadingZerosU32 => crate::encoder_resolved(13, Some(16)),
+        Semantic::TrailingZerosU64 => crate::encoder_resolved(5, Some(5)),
+        Semantic::TrailingZerosU32 => crate::encoder_resolved(4, Some(5)),
+        Semantic::LeadingZerosU64 => crate::encoder_resolved(5, Some(5)),
+        Semantic::LeadingZerosU32 => crate::encoder_resolved(4, Some(5)),
         Semantic::ByteViewAddress
         | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64

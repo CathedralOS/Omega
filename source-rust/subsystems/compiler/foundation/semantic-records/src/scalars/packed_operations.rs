@@ -146,6 +146,9 @@ pub enum PackedIntegerBinaryOperation {
     BitAndNotI16x16,
     AbsDiffI16x16,
     ConcatPairI16x8ToI16x16,
+    MulHighI16x16,
+    MulAddBytesU8x16I8x16SaturatingToI16x8,
+    MulAddBytesU8x32I8x32SaturatingToI16x16,
 }
 
 /// One read-only packed array produces a fresh fixed array.

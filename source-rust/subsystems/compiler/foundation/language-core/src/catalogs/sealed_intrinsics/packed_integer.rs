@@ -291,6 +291,9 @@ pub enum PackedIntegerPrimitive {
     BitAndNotI16x16,
     AbsDiffI16x16,
     ConcatPairI16x8ToI16x16,
+    MulHighI16x16,
+    MulAddBytesU8x16I8x16SaturatingToI16x8,
+    MulAddBytesU8x32I8x32SaturatingToI16x16,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -313,7 +316,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 288] = [
+    pub const ALL: [Self; 291] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -602,6 +605,9 @@ impl PackedIntegerPrimitive {
         Self::BitAndNotI16x16,
         Self::AbsDiffI16x16,
         Self::ConcatPairI16x8ToI16x16,
+        Self::MulHighI16x16,
+        Self::MulAddBytesU8x16I8x16SaturatingToI16x8,
+        Self::MulAddBytesU8x32I8x32SaturatingToI16x16,
     ];
 
     packed_integer_mnemonics! {
@@ -896,6 +902,9 @@ impl PackedIntegerPrimitive {
             Self::BitAndNotI16x16 => "vpandn_i16x16",
             Self::AbsDiffI16x16 => "abs_diff_i16x16",
             Self::ConcatPairI16x8ToI16x16 => "vinserti128_i16x16",
+            Self::MulHighI16x16 => "vpmulhw_i16x16",
+            Self::MulAddBytesU8x16I8x16SaturatingToI16x8 => "vpmaddubsw",
+            Self::MulAddBytesU8x32I8x32SaturatingToI16x16 => "vpmaddubsw_i16x16",
     }
 
     pub fn inputs(self) -> usize {
@@ -1072,7 +1081,10 @@ impl PackedIntegerPrimitive {
             | Self::CmpGtI16x16
             | Self::BitAndI16x16
             | Self::BitAndNotI16x16
-            | Self::AbsDiffI16x16 => 2,
+            | Self::AbsDiffI16x16
+            | Self::MulHighI16x16
+            | Self::MulAddBytesU8x16I8x16SaturatingToI16x8
+            | Self::MulAddBytesU8x32I8x32SaturatingToI16x16 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2

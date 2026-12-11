@@ -1303,6 +1303,83 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedMulAddBytesU8I8SatToI16x8 => {
+            check_alt(physical, alternative, Fam::PackedMulAddBytesU8I8SatToI16x8)?;
+            let [left, right, dst] = resolve_exact_gprs::<3>(physical, operands)?;
+            let words = [
+                0x3dc0_0000 | (u32::from(left) << 5),   // ldr q0, [left]
+                0x3dc0_0001 | (u32::from(right) << 5),  // ldr q1, [right]
+                neon_rr(0x2f08_a400, 2, 0),             // uxtl  v2.8h, v0.8b
+                neon_rr(0x0f08_a400, 3, 1),             // sxtl  v3.8h, v1.8b
+                neon_rrr(0x4e60_9c00, 2, 2, 3),         // mul   v2.8h, v2.8h, v3.8h
+                neon_rr(0x6f08_a400, 3, 0),             // uxtl2 v3.8h, v0.16b
+                neon_rr(0x4f08_a400, 0, 1),             // sxtl2 v0.8h, v1.16b
+                neon_rrr(0x4e60_9c00, 3, 3, 0),         // mul   v3.8h, v3.8h, v0.8h
+                neon_rrr(0x4e40_1800, 0, 2, 3),         // uzp1  v0.8h, v2.8h, v3.8h
+                neon_rrr(0x4e40_5800, 1, 2, 3),         // uzp2  v1.8h, v2.8h, v3.8h
+                neon_rrr(0x4e60_0c00, 0, 0, 1),         // sqadd v0.8h, v0.8h, v1.8h
+                0x3d80_0000 | (u32::from(dst) << 5),    // str q0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![],
+                &["q0", "q1", "q2", "q3"],
+                MemEff::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedMulAddBytesU8I8SatToI16x8Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Fam::PackedMulAddBytesU8I8SatToI16x8Reg,
+            )?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let l = resolve_vec(physical, lhs_id)?;
+            let r = resolve_vec(physical, rhs_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let mut scratches = [28u8, 29, 30, 31]
+                .into_iter()
+                .filter(|&reg| reg != l && reg != r);
+            let t1 = scratches
+                .next()
+                .expect("4 scratches minus at most 2 inputs");
+            let t2 = scratches
+                .next()
+                .expect("4 scratches minus at most 2 inputs");
+            // When both l and r occupy distinct scratch regs in q28..q31, l is last read by
+            // `uxtl2 t2.8h, l.16b` and is declared clobbered, so reusing l as t3 is safe and
+            // distinct from r, t1, and t2.
+            let t3 = scratches.next().unwrap_or(l);
+            let words = [
+                neon_rr(0x2f08_a400, t1, l),           // uxtl  t1.8h, l.8b
+                neon_rr(0x0f08_a400, t2, r),           // sxtl  t2.8h, r.8b
+                neon_rrr(0x4e60_9c00, t1, t1, t2),     // mul   t1.8h, t1.8h, t2.8h
+                neon_rr(0x6f08_a400, t2, l),           // uxtl2 t2.8h, l.16b (last read of l)
+                neon_rr(0x4f08_a400, t3, r),           // sxtl2 t3.8h, r.16b (last read of r)
+                neon_rrr(0x4e60_9c00, t2, t2, t3),     // mul   t2.8h, t2.8h, t3.8h
+                neon_rrr(0x4e40_1800, t3, t1, t2),     // uzp1  t3.8h, t1.8h, t2.8h
+                neon_rrr(0x4e40_5800, t2, t1, t2),     // uzp2  t2.8h, t1.8h, t2.8h
+                neon_rrr(0x4e60_0c00, d, t3, t2),      // sqadd d.8h,  t3.8h, t2.8h
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q28", "q29", "q30", "q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedPackI32x4PairToI16x8SaturatingReg => {
             check_alt(
                 physical,

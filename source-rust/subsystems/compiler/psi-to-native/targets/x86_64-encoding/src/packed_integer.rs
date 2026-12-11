@@ -1177,6 +1177,11 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpmulhwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
     VpmulhrswYmm {
         destination_ymm: u8,
         left_ymm: u8,

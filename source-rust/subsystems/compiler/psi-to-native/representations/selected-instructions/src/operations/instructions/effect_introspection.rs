@@ -264,6 +264,7 @@ impl SelectedInstructionKind {
             | Self::PackedAvgU16x8
             | Self::PackedMulHighU16x8
             | Self::PackedMulAddWordsToI32x4
+            | Self::PackedMulAddBytesU8I8SatToI16x8
             | Self::PackedCmpEqU64x2
             | Self::PackedCmpGtI64x2
             | Self::PackedAbsI16x8
@@ -434,6 +435,7 @@ impl SelectedInstructionKind {
             | Self::PackedAvgU16x8Reg
             | Self::PackedMulHighU16x8Reg
             | Self::PackedMulAddWordsToI32x4Reg
+            | Self::PackedMulAddBytesU8I8SatToI16x8Reg
             | Self::PackedCmpEqU64x2Reg
             | Self::PackedCmpGtI64x2Reg
             | Self::PackedAbsI16x8Reg
@@ -514,7 +516,9 @@ impl SelectedInstructionKind {
             | Self::PackedWidenLowInLanesU8x32Reg
             | Self::PackedWidenHighInLanesU8x32Reg
             | Self::PackedMulI16x16Reg
+            | Self::PackedMulHighI16x16Reg
             | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedMulAddBytesU8I8SatToI16x16Reg
             | Self::PackedWidenU8x8ToI32x8Reg
             | Self::PackedUnpackLowBytesU8x32Reg
             | Self::PackedUnpackHighBytesU8x32Reg
@@ -1255,6 +1259,7 @@ impl SelectedInstructionKind {
             | Self::PackedAvgU16x8
             | Self::PackedMulHighU16x8
             | Self::PackedMulAddWordsToI32x4
+            | Self::PackedMulAddBytesU8I8SatToI16x8
             | Self::PackedCmpEqU64x2
             | Self::PackedCmpGtI64x2
             | Self::PackedAbsI16x8
@@ -1388,6 +1393,7 @@ impl SelectedInstructionKind {
             | Self::PackedAvgU16x8Reg
             | Self::PackedMulHighU16x8Reg
             | Self::PackedMulAddWordsToI32x4Reg
+            | Self::PackedMulAddBytesU8I8SatToI16x8Reg
             | Self::PackedCmpEqU64x2Reg
             | Self::PackedCmpGtI64x2Reg
             | Self::PackedAbsI16x8Reg
@@ -1469,7 +1475,9 @@ impl SelectedInstructionKind {
             | Self::PackedWidenLowInLanesU8x32Reg
             | Self::PackedWidenHighInLanesU8x32Reg
             | Self::PackedMulI16x16Reg
+            | Self::PackedMulHighI16x16Reg
             | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedMulAddBytesU8I8SatToI16x16Reg
             | Self::PackedWidenU8x8ToI32x8Reg
             | Self::PackedUnpackLowBytesU8x32Reg
             | Self::PackedUnpackHighBytesU8x32Reg

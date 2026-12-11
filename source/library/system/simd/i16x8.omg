@@ -110,6 +110,17 @@ public machine madd_i32(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16,
     |simd|::Lanes { values: values }
 }
 
+// Pairwise unsigned-byte by signed-byte multiply-add with signed 16-bit saturation:
+// result[i] = clamp(left[2*i] as i32 * right[2*i] as i32 + left[2*i+1] as i32 * right[2*i+1] as i32, -32768, 32767) as i16.
+public machine mul_add_u8_i8_saturating(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i16, 8> {
+    mutable values: [i16; 8];
+    asm { vpmaddubsw values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine min(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpminsw values, left.values, right.values }

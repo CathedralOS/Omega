@@ -2911,7 +2911,10 @@ fn packed_binary_lanes(
         | CmpGtI16x16
         | BitAndI16x16
         | BitAndNotI16x16
-        | AbsDiffI16x16 => {
+        | AbsDiffI16x16
+        | MulHighI16x16
+        | MulAddBytesU8x16I8x16SaturatingToI16x8
+        | MulAddBytesU8x32I8x32SaturatingToI16x16 => {
             return Err(malformed());
         }
     })

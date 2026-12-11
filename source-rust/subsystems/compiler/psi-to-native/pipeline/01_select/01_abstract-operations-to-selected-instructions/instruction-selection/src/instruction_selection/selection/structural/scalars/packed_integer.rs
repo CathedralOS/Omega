@@ -379,6 +379,14 @@ pub(crate) fn emit(
                         .packed_mul_add_words_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::MulAddBytesU8x16I8x16SaturatingToI16x8 => (
+                    SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_add_words_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::CmpEqU64x2 => (
                     SelectedInstructionKind::PackedCmpEqU64x2,
                     builder
@@ -724,7 +732,9 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
                 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
                 | PackedIntegerBinaryOperation::WrappingMulI16x16
+                | PackedIntegerBinaryOperation::MulHighI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
+                | PackedIntegerBinaryOperation::MulAddBytesU8x32I8x32SaturatingToI16x16
                 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32

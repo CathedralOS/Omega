@@ -43,7 +43,9 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::ConcatPairU8x16ToU8x32
                 | Bin::ConcatPairI16x8ToI16x16
                 | Bin::WrappingMulI16x16
+                | Bin::MulHighI16x16
                 | Bin::MulHighRoundScaleI16x16
+                | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16
                 | Bin::UnpackLowDwordsInLanesI32x8
                 | Bin::UnpackHighDwordsInLanesI32x8
                 | Bin::UnpackLowBytesInLanesU8x32
@@ -118,7 +120,7 @@ pub(super) fn emit_int256(
                 Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
                     (16, PackedArrayRole::RightInput)
                 }
-                _ => (32, PackedArrayRole::Input),
+                _ => (32, PackedArrayRole::RightInput),
             };
             (
                 result,
@@ -569,9 +571,17 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedMulI16x16Reg,
                         MachineSemanticKind::PackedMulI16x16Reg,
                     ),
+                    Bin::MulHighI16x16 => (
+                        SelectedInstructionKind::PackedMulHighI16x16Reg,
+                        MachineSemanticKind::PackedMulHighI16x16Reg,
+                    ),
                     Bin::MulHighRoundScaleI16x16 => (
                         SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg,
                         MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg,
+                    ),
+                    Bin::MulAddBytesU8x32I8x32SaturatingToI16x16 => (
+                        SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg,
+                        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg,
                     ),
                     Bin::MulAddWordsI16x16ToI32x8 => (
                         SelectedInstructionKind::PackedMaddI16x16ToI32x8Reg,
@@ -1052,7 +1062,9 @@ pub(super) fn emit_int256(
             | Bin::UnpackHighQuadwordsInLanesI16x16
             | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
             | Bin::WrappingMulI16x16
+            | Bin::MulHighI16x16
             | Bin::MulHighRoundScaleI16x16
+            | Bin::MulAddBytesU8x32I8x32SaturatingToI16x16
             | Bin::UnpackLowDwordsInLanesI32x8
             | Bin::UnpackHighDwordsInLanesI32x8
             | Bin::UnpackLowBytesInLanesU8x32
@@ -1083,9 +1095,17 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedMulI16x8Reg,
                         MachineSemanticKind::PackedMulI16x8Reg,
                     ),
+                    Bin::MulHighI16x16 => (
+                        SelectedInstructionKind::PackedMulHighI16x8Reg,
+                        MachineSemanticKind::PackedMulHighI16x8Reg,
+                    ),
                     Bin::MulHighRoundScaleI16x16 => (
                         SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg,
                         MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg,
+                    ),
+                    Bin::MulAddBytesU8x32I8x32SaturatingToI16x16 => (
+                        SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8Reg,
+                        MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8Reg,
                     ),
                     Bin::MulAddWordsI16x16ToI32x8 => (
                         SelectedInstructionKind::PackedMulAddWordsToI32x4Reg,

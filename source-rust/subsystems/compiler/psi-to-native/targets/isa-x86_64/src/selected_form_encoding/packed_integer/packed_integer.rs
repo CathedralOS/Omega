@@ -424,6 +424,7 @@ fn spec(
         | Kind::PackedAvgU16x8
         | Kind::PackedMulHighU16x8
         | Kind::PackedMulAddWordsToI32x4
+        | Kind::PackedMulAddBytesU8I8SatToI16x8
         | Kind::PackedCmpEqU64x2
         | Kind::PackedCmpGtI64x2
         | Kind::PackedAddU8x16
@@ -683,6 +684,14 @@ fn spec(
                 Kind::PackedMulAddWordsToI32x4 => (
                     Family::PackedMulAddWordsToI32x4,
                     Insn::Vpmaddwd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulAddBytesU8I8SatToI16x8 => (
+                    Family::PackedMulAddBytesU8I8SatToI16x8,
+                    Insn::Vpmaddubsw {
                         destination_xmm: 0,
                         left_xmm: 0,
                         right_xmm: 1,

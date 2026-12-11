@@ -299,6 +299,7 @@ machine_semantic_kinds! {
     { fixed PackedAvgU16x8 },
     { fixed PackedMulHighU16x8 },
     { fixed PackedMulAddWordsToI32x4 },
+    { fixed PackedMulAddBytesU8I8SatToI16x8 },
     { fixed PackedCmpEqU64x2 },
     { fixed PackedCmpGtI64x2 },
     { fixed PackedAddU32x4Reg },
@@ -393,6 +394,7 @@ machine_semantic_kinds! {
     { fixed PackedAvgU16x8Reg },
     { fixed PackedMulHighU16x8Reg },
     { fixed PackedMulAddWordsToI32x4Reg },
+    { fixed PackedMulAddBytesU8I8SatToI16x8Reg },
     { fixed PackedCmpEqU64x2Reg },
     { fixed PackedCmpGtI64x2Reg },
     { fixed PackedMulAddI32x4Reg },
@@ -469,7 +471,9 @@ machine_semantic_kinds! {
     { fixed PackedWidenLowInLanesU8x32Reg },
     { fixed PackedWidenHighInLanesU8x32Reg },
     { fixed PackedMulI16x16Reg },
+    { fixed PackedMulHighI16x16Reg },
     { fixed PackedMulHighRoundScaleI16x16Reg },
+    { fixed PackedMulAddBytesU8I8SatToI16x16Reg },
     { fixed PackedWidenU8x8ToI32x8Reg },
     { fixed PackedUnpackLowBytesU8x32Reg },
     { fixed PackedUnpackHighBytesU8x32Reg },
@@ -971,6 +975,7 @@ pub enum MachineAlternativeFamily {
     PackedAvgU16x8,
     PackedMulHighU16x8,
     PackedMulAddWordsToI32x4,
+    PackedMulAddBytesU8I8SatToI16x8,
     PackedCmpEqU64x2,
     PackedCmpGtI64x2,
     PackedMulI32x4,
@@ -1074,6 +1079,7 @@ pub enum MachineAlternativeFamily {
     PackedAvgU16x8Reg,
     PackedMulHighU16x8Reg,
     PackedMulAddWordsToI32x4Reg,
+    PackedMulAddBytesU8I8SatToI16x8Reg,
     PackedCmpEqU64x2Reg,
     PackedCmpGtI64x2Reg,
     PackedMulI32x4Reg,
@@ -1161,7 +1167,9 @@ pub enum MachineAlternativeFamily {
     PackedWidenLowInLanesU8x32Reg,
     PackedWidenHighInLanesU8x32Reg,
     PackedMulI16x16Reg,
+    PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
+    PackedMulAddBytesU8I8SatToI16x16Reg,
     PackedWidenU8x8ToI32x8Reg,
     PackedUnpackLowBytesU8x32Reg,
     PackedUnpackHighBytesU8x32Reg,
@@ -1590,6 +1598,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedAvgU16x8 => Self::PackedAvgU16x8,
             MachineSemanticKind::PackedMulHighU16x8 => Self::PackedMulHighU16x8,
             MachineSemanticKind::PackedMulAddWordsToI32x4 => Self::PackedMulAddWordsToI32x4,
+            MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8 => {
+                Self::PackedMulAddBytesU8I8SatToI16x8
+            }
             MachineSemanticKind::PackedCmpEqU64x2 => Self::PackedCmpEqU64x2,
             MachineSemanticKind::PackedCmpGtI64x2 => Self::PackedCmpGtI64x2,
             MachineSemanticKind::PackedMulI32x4 => Self::PackedMulI32x4,
@@ -1713,6 +1724,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedAvgU16x8Reg => Self::PackedAvgU16x8Reg,
             MachineSemanticKind::PackedMulHighU16x8Reg => Self::PackedMulHighU16x8Reg,
             MachineSemanticKind::PackedMulAddWordsToI32x4Reg => Self::PackedMulAddWordsToI32x4Reg,
+            MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x8Reg => {
+                Self::PackedMulAddBytesU8I8SatToI16x8Reg
+            }
             MachineSemanticKind::PackedCmpEqU64x2Reg => Self::PackedCmpEqU64x2Reg,
             MachineSemanticKind::PackedCmpGtI64x2Reg => Self::PackedCmpGtI64x2Reg,
             MachineSemanticKind::PackedMulI32x4Reg => Self::PackedMulI32x4Reg,
@@ -1846,8 +1860,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
             }
             MachineSemanticKind::PackedMulI16x16Reg => Self::PackedMulI16x16Reg,
+            MachineSemanticKind::PackedMulHighI16x16Reg => Self::PackedMulHighI16x16Reg,
             MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
                 Self::PackedMulHighRoundScaleI16x16Reg
+            }
+            MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg => {
+                Self::PackedMulAddBytesU8I8SatToI16x16Reg
             }
             MachineSemanticKind::PackedWidenU8x8ToI32x8Reg => Self::PackedWidenU8x8ToI32x8Reg,
             MachineSemanticKind::PackedUnpackLowBytesU8x32Reg => Self::PackedUnpackLowBytesU8x32Reg,
