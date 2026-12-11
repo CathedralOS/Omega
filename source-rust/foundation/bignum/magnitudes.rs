@@ -71,37 +71,44 @@ pub(super) fn sub_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
     result
 }
 
-pub(super) fn mul_magnitudes(a: &[u64], b: &[u64]) -> Vec<u64> {
-    if a.is_empty() || b.is_empty() {
+pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64> {
+    if left_limbs.is_empty() || right_limbs.is_empty() {
         return Vec::new();
     }
-    let (outer, inner) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let mut result = vec![0u64; outer.len() + inner.len()];
-    for (index_a, &limb_a) in outer.iter().enumerate() {
-        if limb_a == 0 {
+    let (outer_limbs, inner_limbs) = if left_limbs.len() <= right_limbs.len() {
+        (left_limbs, right_limbs)
+    } else {
+        (right_limbs, left_limbs)
+    };
+    let mut product_limbs = vec![0u64; outer_limbs.len() + inner_limbs.len()];
+    for (outer_limb_index, &outer_limb) in outer_limbs.iter().enumerate() {
+        if outer_limb == 0 {
             continue;
         }
-        let limb_a = u128::from(limb_a);
-        let out = &mut result[index_a..];
+        let outer_limb = u128::from(outer_limb);
+        let product_tail = &mut product_limbs[outer_limb_index..];
         let mut carry = 0u128;
-        for (slot, &limb_b) in out[..inner.len()].iter_mut().zip(inner) {
-            let product = limb_a * u128::from(limb_b) + u128::from(*slot) + carry;
-            *slot = product as u64;
+        for (product_limb, &inner_limb) in product_tail[..inner_limbs.len()]
+            .iter_mut()
+            .zip(inner_limbs)
+        {
+            let product = outer_limb * u128::from(inner_limb) + u128::from(*product_limb) + carry;
+            *product_limb = product as u64;
             carry = product >> 64;
         }
-        for slot in &mut out[inner.len()..] {
+        for product_limb in &mut product_tail[inner_limbs.len()..] {
             if carry == 0 {
                 break;
             }
-            let sum = u128::from(*slot) + carry;
-            *slot = sum as u64;
+            let sum = u128::from(*product_limb) + carry;
+            *product_limb = sum as u64;
             carry = sum >> 64;
         }
     }
-    while result.last() == Some(&0) {
-        result.pop();
+    while product_limbs.last() == Some(&0) {
+        product_limbs.pop();
     }
-    result
+    product_limbs
 }
 
 pub(super) fn mul_add_u64_in_place(magnitude: &mut Vec<u64>, factor: u64, addend: u64) {

@@ -105,14 +105,14 @@ fn division_by_zero_is_none() {
 
 #[test]
 fn multi_limb_mul_div_round_trips() {
-    let a = big((1 << 100) + 7);
-    let b = big((1 << 90) + 13);
-    let product = a.mul(&b);
-    let (quotient, remainder) = product.div_rem(&a).unwrap();
-    assert_eq!(quotient, b);
+    let left_factor = big((1 << 100) + 7);
+    let right_factor = big((1 << 90) + 13);
+    let product = left_factor.mul(&right_factor);
+    let (quotient, remainder) = product.div_rem(&left_factor).unwrap();
+    assert_eq!(quotient, right_factor);
     assert!(remainder.is_zero());
-    let (quotient, remainder) = product.div_rem(&b).unwrap();
-    assert_eq!(quotient, a);
+    let (quotient, remainder) = product.div_rem(&right_factor).unwrap();
+    assert_eq!(quotient, left_factor);
     assert!(remainder.is_zero());
 }
 
