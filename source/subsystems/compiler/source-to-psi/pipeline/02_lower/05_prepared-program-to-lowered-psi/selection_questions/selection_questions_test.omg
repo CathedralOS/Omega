@@ -1,0 +1,251 @@
+// Tests for Stage 05 (`05_prepared-program-to-lowered-psi`) selection
+// questions: completed_operators and capture validation.
+use capture.omg as cap;
+use completed_operators.omg as ops;
+
+public data Trap {}
+
+public trait Stage05SelectionQuestionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_completed_reads_vacuous_and_binary_search_calls()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    mutable reads: [|ops|::CompletedOperatorRead; 4] = [
+        |ops|::CompletedOperatorRead { owner_id: 2u64, expression_id: 10u64, occurrence: 5u64 },
+        |ops|::CompletedOperatorRead { owner_id: 1u64, expression_id: 3u64, occurrence: 1u64 },
+        |ops|::CompletedOperatorRead { owner_id: 2u64, expression_id: 10u64, occurrence: 5u64 },
+        |ops|::CompletedOperatorRead { owner_id: 1u64, expression_id: 3u64, occurrence: 2u64 }
+    ];
+    let n_reads: u64 = |ops|::finish_reads(@mutable reads[..], 4u64);
+    expect_true(n_reads == 3u64);
+    expect_true(|ops|::contains_read(@reads[..], n_reads, 1u64, 3u64, 1u64));
+    expect_true(|ops|::contains_read(@reads[..], n_reads, 2u64, 10u64, 5u64));
+    expect_true(!|ops|::contains_read(@reads[..], n_reads, 2u64, 10u64, 6u64));
+
+    mutable calls: [|ops|::CompletedCall; 5] = [
+        |ops|::CompletedCall {
+            owner_id: 3u64,
+            expression_id: 9u64,
+            occurrence: 2u64,
+            selected_id: 50u64
+        },
+        |ops|::CompletedCall {
+            owner_id: 1u64,
+            expression_id: 4u64,
+            occurrence: 7u64,
+            selected_id: 20u64
+        },
+        |ops|::CompletedCall {
+            owner_id: 1u64,
+            expression_id: 4u64,
+            occurrence: 7u64,
+            selected_id: 10u64
+        },
+        |ops|::CompletedCall {
+            owner_id: 1u64,
+            expression_id: 4u64,
+            occurrence: 7u64,
+            selected_id: 20u64
+        },
+        |ops|::CompletedCall {
+            owner_id: 1u64,
+            expression_id: 4u64,
+            occurrence: 8u64,
+            selected_id: 30u64
+        }
+    ];
+    let n_calls: u64 = |ops|::finish_calls(@mutable calls[..], 5u64);
+    expect_true(n_calls == 4u64);
+
+    let r: |ops|::CallRange = |ops|::lookup_completed_calls(@calls[..], n_calls, 1u64, 4u64, 7u64);
+    expect_true(r.start == 0u64);
+    expect_true(r.len == 2u64);
+    expect_true(calls[0u64].selected_id == 10u64);
+    expect_true(calls[1u64].selected_id == 20u64);
+
+    let r_miss: |ops|::CallRange = |ops|::lookup_completed_calls(@calls[..], n_calls, 9u64, 1u64, 1u64);
+    expect_true(r_miss.len == 0u64);
+
+    mutable vac: [|ops|::VacuousRow; 3] = [
+        |ops|::VacuousRow { owner_id: 2u64, expression_id: 5u64 },
+        |ops|::VacuousRow { owner_id: 1u64, expression_id: 2u64 },
+        |ops|::VacuousRow { owner_id: 2u64, expression_id: 5u64 }
+    ];
+    let n_vac: u64 = |ops|::finish_vacuous(@mutable vac[..], 3u64);
+    expect_true(n_vac == 2u64);
+    expect_true(|ops|::is_vacuous(@vac[..], n_vac, 2u64, 5u64));
+    expect_true(!|ops|::is_vacuous(@vac[..], n_vac, 2u64, 6u64));
+}
+
+public machine test_transition_reads_widest_wins_and_compaction()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    // All GuardAndTarget -> compacts to 0 in fast path.
+    mutable all_full: [|ops|::TransitionReadRow; 2] = [
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 1u64,
+            read: |ops|::TRANSITION_GUARD_AND_TARGET
+        },
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 2u64,
+            read: |ops|::TRANSITION_GUARD_AND_TARGET
+        }
+    ];
+    let n0: u64 = |ops|::finish_transition_reads(@mutable all_full[..], 2u64);
+    expect_true(n0 == 0u64);
+    expect_true(|ops|::transition_read_level(@all_full[..], n0, 1u64, 1u64) == |ops|::TRANSITION_GUARD_AND_TARGET);
+
+    // Statement (1, 10) has None and Guard -> Guard wins and stays.
+    // Statement (1, 20) has None and GuardAndTarget -> GuardAndTarget wins and is dropped.
+    // Statement (2, 5) has only None -> None stays.
+    mutable mixed: [|ops|::TransitionReadRow; 5] = [
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 10u64,
+            read: |ops|::TRANSITION_NONE
+        },
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 20u64,
+            read: |ops|::TRANSITION_NONE
+        },
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 10u64,
+            read: |ops|::TRANSITION_GUARD
+        },
+        |ops|::TransitionReadRow {
+            owner_id: 1u64,
+            statement_id: 20u64,
+            read: |ops|::TRANSITION_GUARD_AND_TARGET
+        },
+        |ops|::TransitionReadRow {
+            owner_id: 2u64,
+            statement_id: 5u64,
+            read: |ops|::TRANSITION_NONE
+        }
+    ];
+    let n1: u64 = |ops|::finish_transition_reads(@mutable mixed[..], 5u64);
+    expect_true(n1 == 2u64);
+    expect_true(|ops|::transition_read_level(@mixed[..], n1, 1u64, 10u64) == |ops|::TRANSITION_GUARD);
+    expect_true(|ops|::transition_read_level(@mixed[..], n1, 1u64, 20u64) == |ops|::TRANSITION_GUARD_AND_TARGET);
+    expect_true(|ops|::transition_read_level(@mixed[..], n1, 2u64, 5u64) == |ops|::TRANSITION_NONE);
+}
+
+public machine test_capture_target_classification_and_product_alias()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    let local_ok: |cap|::TargetClassification = |cap|::classify_selection_target(false, true, true, true, 42u64, 7u64);
+    expect_true(local_ok.kind == |cap|::TARGET_LOCAL_BINDING);
+    expect_true(local_ok.symbol_id == 42u64);
+    expect_true(local_ok.owner_id == 7u64);
+
+    // Inside declaration description, even a local kind stays a Declaration.
+    let desc_target: |cap|::TargetClassification = |cap|::classify_selection_target(true, true, true, false, 42u64, 0u64);
+    expect_true(desc_target.kind == |cap|::TARGET_DECLARATION);
+
+    // Local kind with invalid parent fails closed.
+    let bad_local: |cap|::TargetClassification = |cap|::classify_selection_target(false, true, true, false, 42u64, 0u64);
+    expect_true(bad_local.kind == |cap|::TARGET_INVALID);
+
+    let good_alias: |cap|::ProductAliasCheck = |cap|::ProductAliasCheck {
+        instance_id: 10u64,
+        application_id: 11u64,
+        application_valid: true,
+        is_product_input: true,
+        head_matches: true,
+        input_occurrence: 5u64,
+        alias_reference: 5u64,
+        input_declaration: 99u64,
+        alias_declaration: 99u64,
+        decl_is_valid_type_alias: true,
+        provenance_matches: true,
+        args_len_matches: true
+    };
+    expect_true(|cap|::validate_product_alias_input(good_alias) == |cap|::ALIAS_OK);
+
+    let stale_alias: |cap|::ProductAliasCheck = |cap|::ProductAliasCheck {
+        instance_id: 10u64,
+        application_id: 10u64,
+        application_valid: true,
+        is_product_input: true,
+        head_matches: true,
+        input_occurrence: 5u64,
+        alias_reference: 5u64,
+        input_declaration: 99u64,
+        alias_declaration: 99u64,
+        decl_is_valid_type_alias: true,
+        provenance_matches: true,
+        args_len_matches: true
+    };
+    expect_true(|cap|::validate_product_alias_input(stale_alias) == |cap|::ALIAS_STALE);
+}
+
+public machine test_designated_inputs_and_refinement_view_matching()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    let attached: [u64; 2] = [100u64, 200u64];
+    let good_inputs: [|cap|::DesignatedInputRow; 2] = [
+        |cap|::DesignatedInputRow {
+            occurrence: 100u64,
+            target_id: 7u64,
+            ledger_target_id: 7u64,
+            has_static_pos: true,
+            static_pos: 0u64,
+            argument_ordinal: 0u64
+        },
+        |cap|::DesignatedInputRow {
+            occurrence: 200u64,
+            target_id: 8u64,
+            ledger_target_id: 8u64,
+            has_static_pos: false,
+            static_pos: 0u64,
+            argument_ordinal: 1u64
+        }
+    ];
+    mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    expect_true(|cap|::validate_designated_inputs(true, true, true, |cap|::PHASE_COMMIT, @good_inputs[..], 2u64, @attached[..], 2u64, @mutable seen[..]) == |cap|::DESIG_OK,);
+    // Preparation phase rejects non-empty commit inputs.
+    expect_true(|cap|::validate_designated_inputs(true, true, true, |cap|::PHASE_PREPARATION, @good_inputs[..], 1u64, @attached[..], 2u64, @mutable seen[..]) == |cap|::DESIG_PREP_HAS_INPUTS,);
+    // Duplicate occurrence rejected.
+    let dup_inputs: [|cap|::DesignatedInputRow; 2] = [good_inputs[0u64], good_inputs[0u64]];
+    expect_true(|cap|::validate_designated_inputs(true, true, true, |cap|::PHASE_COMMIT, @dup_inputs[..], 2u64, @attached[..], 2u64, @mutable seen[..]) == |cap|::DESIG_DUPLICATE_OCCURRENCE,);
+
+    // Zero-copy refinement contract matching.
+    let ref_contracts: [|cap|::ContractSpanRow; 2] = [
+        |cap|::ContractSpanRow { kind: 1u8, has_span: true, span_id: 11u64 },
+        |cap|::ContractSpanRow { kind: 2u8, has_span: true, span_id: 22u64 }
+    ];
+    let carried_ok: [|cap|::ContractSpanRow; 3] = [
+        |cap|::ContractSpanRow { kind: 0u8, has_span: true, span_id: 5u64 },
+        |cap|::ContractSpanRow { kind: 2u8, has_span: true, span_id: 22u64 },
+        |cap|::ContractSpanRow { kind: 1u8, has_span: true, span_id: 11u64 }
+    ];
+    expect_true(|cap|::refinement_carried_by_view(false, @ref_contracts[..], 2u64, @carried_ok[..], 3u64));
+    expect_true(!|cap|::refinement_carried_by_view(true, @ref_contracts[..], 2u64, @carried_ok[..], 3u64));
+    expect_true(!|cap|::refinement_carried_by_view(false, @ref_contracts[..], 2u64, @carried_ok[..], 2u64));
+}
