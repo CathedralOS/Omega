@@ -596,7 +596,11 @@ public machine check_move_inst(
             true -> cs.place_loan_id[pid] as u64,
             _ -> find_carrier_loan(cs, pid, 1)
         };
-        match is_whole && plid > 0 {
+        // A move out of a single-field wrapper transfers the complete carrier.
+        // A partial projection cannot take a sibling's retained loan.
+        let moves_carrier: bool = is_whole || (f_idx == 0 && ir.places[pid].field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0
+            && mask == |cown|::all_fields_mask(ir, pid) && |cown|::type_is_linear(prog, ins.type_id) && plid > 0 && plid < 32 && (cs.loan_carrier[plid] as u64) == pid);
+        match moves_carrier && plid > 0 {
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {
             }
@@ -2357,6 +2361,34 @@ public machine check_field_write_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
+    // All element writes of an inline array literal share the field slot.
+    // Publish its initialization and its claim together on the final element.
+    machine establish_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        pid: u64,
+        mask: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        match idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ARR_FIELD_INIT) != 0 {
+            true -> {
+            },
+            _ -> {
+                cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
+                let claims: u64 = match {
+                    |cown|::type_is_linear(prog, ins.type_id) -> mask,
+                    ir.places[pid].copy_kind == |arena|::COPY_LINEAR -> mask & |cown|::linear_fields_mask(prog, ir, pid),
+                    _ -> 0
+                };
+                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | claims;
+            }
+        };
+    }
     machine check_mut_large(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -2382,7 +2414,7 @@ public machine check_field_write_inst(
             cs.loan_count > 0 && |cown|::has_loan_conflict(cs, pid, mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & mask) != 0 && |cown|::type_has_linear(prog, ins.type_id) ->
                 |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_fw_large(prog, ir, ins, pid, mask, base, vid, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_fw_large(prog, ir, ins, idx, pid, mask, base, vid, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
     }
@@ -2390,6 +2422,7 @@ public machine check_field_write_inst(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
+        idx: u64,
         pid: u64,
         mask: u64,
         base: u64,
@@ -2411,15 +2444,7 @@ public machine check_field_write_inst(
             }
         };
         copy_fw_loan_root(pid, vid, cs);
-        cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
-        let f_lin: bool = |cown|::type_is_linear(prog, ins.type_id) || ir.places[pid].copy_kind == |arena|::COPY_LINEAR;
-        match f_lin {
-            true -> {
-                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | mask;
-            },
-            _ -> {
-            }
-        };
+        establish_field(prog, ir, ins, idx, pid, mask, cs);
         |cown|::recompute_place_state(ir, pid, cs);
         true
     }
@@ -2526,6 +2551,7 @@ public machine check_field_write_inst(
             true -> {
                 let source: u64 = record_source_slot(prog, ir, vid, idx, span);
                 _ = write_record_bounds(slot, source, span, 0, cs);
+                copy_fw_loan_root(pid, vid, cs);
             },
             false -> {
                 store_scalar_bounds(slot, vid, cs);
@@ -2534,22 +2560,7 @@ public machine check_field_write_inst(
             }
         };
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
-        let is_arr_mid: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ARR_FIELD_INIT) != 0;
-        match is_arr_mid {
-            true -> {
-            },
-            _ -> {
-                cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
-            }
-        };
-        let f_lin: bool = |cown|::type_is_linear(prog, ins.type_id) || ir.places[pid].copy_kind == |arena|::COPY_LINEAR;
-        match f_lin {
-            true -> {
-                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | mask;
-            },
-            _ -> {
-            }
-        };
+        establish_field(prog, ir, ins, idx, pid, mask, cs);
         |cown|::recompute_place_state(ir, pid, cs);
         true
     }
@@ -3532,6 +3543,96 @@ public machine check_index_read_inst(
     }
 }
 
+// Resolve a one-element view back through its direct array-field reborrow.
+// The captured bounds are SSA values, so changing the index variable cannot
+// redirect the restoration. Ambiguous origins keep the loan outstanding.
+machine restore_indexed_view(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    store: |psi|::Inst,
+    at: u64,
+    loan: u64,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition loan > 0 && loan <= cs.loan_count && loan < 32 && at > 0 && at < |psi|::MAX_INSTS {
+        true -> {
+            let holder: u64 = cs.loan_carrier[loan] as u64;
+            let parent: u64 = cs.loan_parent[loan] as u64;
+            let view: u64 = cs.loan_val[loan] as u64;
+            let candidate: bool = cs.loan_active[loan] == |cst|::LOAN_ACTIVE && cs.loan_kind[loan] == (|psi|::ACCESS_MUT as u8) && cs.loan_child_cnt[loan] == 0
+                && cs.loan_root_is_recast[loan] != 0 && (cs.loan_root[loan] as u64) == store.dst && !|cown|::loan_has_live_alias(cs, loan);
+            let matches: bool = candidate && holder > 0 && holder < |psi|::MAX_PLACES && parent > 0 && parent < 32 && view > 0 && view < |psi|::MAX_VALS
+                && cs.place_rest_mask[holder] == 1 && cs.place_loan_id[holder] as u64 == loan && ir.places[holder].elem_type == store.type_id
+                && cs.nll_uses.place_last_use[holder] > 0 && (cs.nll_uses.place_last_use[holder] as u64) < at && same_element(ir, store, parent, view, cs);
+            transition matches {
+                true -> finish_refill(prog, ir, holder, at, cs),
+                _ -> restore_indexed_view(prog, ir, store, at, loan + 1, cs)
+            }
+        },
+        _ -> true
+    }
+    machine finish_refill(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        holder: u64,
+        at: u64,
+        cs: @mutable |cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        transition holder > 0 && holder < |psi|::MAX_PLACES && at > 0 {
+            true -> {
+                cs.place_rest_mask[holder] = 0;
+                |cown|::expire_nll_loans(prog, ir, at - 1, cs)
+            },
+            _ -> false
+        }
+    }
+    machine same_element(
+        ir: @|psi|::TerminalMachine,
+        store: |psi|::Inst,
+        parent: u64,
+        view: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires parent < 32, view < |psi|::MAX_VALS
+        terminates?
+    {
+        let definition: u64 = ir.vals[view].def_inst;
+        let field: u64 = cs.loan_val[parent] as u64;
+        let projection: u64 = match field > 0 && field < |psi|::MAX_VALS {
+            true -> ir.vals[field].def_inst,
+            _ -> 0
+        };
+        transition definition > 0 && definition < |psi|::MAX_INSTS && projection > 0 && projection < |psi|::MAX_INSTS {
+            true -> {
+                let slice: |psi|::Inst = ir.insts[definition];
+                let base: |psi|::Inst = ir.insts[projection];
+                let start: u64 = (slice.imm >> 16) & 65535;
+                let end: u64 = slice.imm & 65535;
+                let index: u64 = store.arg0;
+                let array: u64 = slice.arg0;
+                slice.op == |psi|::OP_MAKE_SUBSLICE && base.op == |psi|::OP_REBORROW && base.arg0 == store.dst && base.arg1 != |psi|::FIELD_WHOLE
+                    && (base.imm & 4294967295) == (store.imm & 16777215) && cs.loan_root_is_recast[parent] == 0 && array > 0 && array < |psi|::MAX_PLACES
+                    && (cs.loan_carrier[parent] as u64) == array && ir.places[array].elem_type == store.type_id && ir.places[array].field_count == (store.imm >> 40)
+                    && exact(cs, start) && exact(cs, end) && exact(cs, index) && start < |psi|::MAX_VALS && end < |psi|::MAX_VALS && index < |psi|::MAX_VALS
+                    && cs.val_lo[start] == cs.val_lo[index] && cs.val_lo[start] < 1000000000 && cs.val_lo[end] == cs.val_lo[start] + 1
+            },
+            _ -> false
+        }
+    }
+    machine exact(
+        cs: @|cst|::CheckState,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        value > 0 && value < |psi|::MAX_VALS && cs.val_known[value] == 1 && cs.val_lo_neg[value] == 0 && cs.val_hi_neg[value] == 0 && cs.val_lo[value] == cs.val_hi[value]
+    }
+}
+
 public machine check_index_write_inst(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -3589,6 +3690,8 @@ public machine check_index_write_inst(
             _ -> 1
         };
         transition {
+            val_ok && ins.imm != 0 && ir.block_count == 1 && idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) == 0 && |cown|::type_is_linear(prog, eff_ty) && !restore_indexed_view(prog, ir, ins, idx, 1, cs) ->
+                false,
             |cown|::has_loan_conflict(cs, pid, write_mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             p.mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             !base_ok -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),

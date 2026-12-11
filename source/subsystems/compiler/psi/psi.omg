@@ -2625,6 +2625,7 @@ public data TerminalMachine {
     contract_off_base: u64; // Transient nested Data byte_offset base during ZII/field contract emission.
     places: [Place; 128]; // :IrSentinelZero — live entries 1..=place_count.
     place_consumed: [u8; 128]; // 1 if place was moved or destructured (skipped by emit_scope_cleanups).
+    expression_cleanup: bool; // A scalar expression owns the normal cleanup of its anonymous backing places.
     place_flags: [u8; 128]; // Parallel PLACE_* flags (PLACE_ERASED = 1; 0 = runtime).
     place_buckets: [u16; 256]; // Open-addressed FNV-1a hash table keyed by Place name; 0 = empty.
     dirty_buckets: [u8; 128]; // Indices written into place_buckets[] for O(active) reset_terminal_machine.

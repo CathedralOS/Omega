@@ -6665,8 +6665,15 @@ public machine lower_simple_atom(
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
         let sum_did: u64 = |lcor|::sum_place_decl(prog, ir, pid);
-        transition sum_did > 0 {
-            true -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
+        transition {
+            sum_did > 0 -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
+            // Membership observes the record in place. Its predicate still has to
+            // project the live fields, even if the owner is affine.
+            pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_data_type(|psi|::strip_domains(prog, ir.places[pid].type_id)) -> {
+                let subject: u16 = ir.places[pid].type_id;
+                let observation: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, subject, pid, 0, 0, pos, ir);
+                |lcor|::ExprResult { val_id: observation, type_id: subject, next_tok: i + 1 }
+            },
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
         }
     }
@@ -7407,7 +7414,27 @@ public machine lower_pratt_expr(
         mutable stk: |lcor|::ExprStack;
         let start_pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let init: |lcor|::PrattState = |lcor|::PrattState { mode: 0, tok: i, val_id: 0, type_id: |psi|::TY_NONE };
-        walk(src, prog, mono, prov, ts, init, expected_ty, start_pos, base, 0, @mutable stk, ir)
+        let scope_start: u64 = ir.place_count;
+        let blocks: u64 = ir.block_count;
+        let enclosing: bool = ir.expression_cleanup;
+        ir.expression_cleanup = true;
+        let result: |lcor|::ExprResult = walk(src, prog, mono, prov, ts, init, expected_ty, start_pos, base, 0, @mutable stk, ir);
+        ir.expression_cleanup = enclosing;
+        let carrier: u16 = |psi|::strip_domains(prog, result.type_id);
+        let scalar: bool = carrier == |psi|::TY_UNIT || carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier);
+        let end: u64 = ir.place_count;
+        transition result.val_id == 0 || end <= scope_start || (enclosing && !scalar && blocks == ir.block_count) || |lcst|::retire_expression_backings(
+                src,
+                prog,
+                scope_start,
+                end,
+                scalar && blocks == ir.block_count,
+                start_pos,
+                ir
+            ) {
+            true -> result,
+            _ -> |lcor|::err_expr_d(ir, 171, start_pos)
+        }
     }
 
     machine walk(

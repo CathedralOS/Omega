@@ -725,6 +725,35 @@ public machine borrow_call_temporary(
     }
 }
 
+// A call can return a descriptor of its argument. Keep that anonymous
+// argument alive until the enclosing scalar observation finishes, then
+// dispose of the owners in reverse order. A descriptor cannot escape.
+public machine retire_expression_backings(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    start: u64,
+    owner: u64,
+    scalar: bool,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition {
+        owner <= start -> true,
+        owner < |psi|::MAX_PLACES -> {
+            let live: bool = (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 && ir.place_consumed[owner] == 0;
+            let carrier: u16 = ir.places[owner].type_id;
+            let cleanup: u64 = |psi|::type_cleanup_decl(prog, carrier);
+            transition !live || (scalar && cleanup > 0 && retire_owned_place(src, prog, owner, carrier, cleanup, pos, ir)) {
+                true -> retire_expression_backings(src, prog, start, owner - 1, scalar, pos, ir),
+                _ -> |psi|::fail_machine(ir, pos)
+            }
+        },
+        _ -> |psi|::fail_machine(ir, pos)
+    }
+}
+
 machine retire_call_temporaries(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -751,7 +780,10 @@ machine retire_call_temporaries(
                 borrowed && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_OWNER) != 0 -> {
                     let ty: u16 = ir.places[owner].type_id;
                     let cleanup: u64 = |psi|::type_cleanup_decl(prog, ty);
-                    scalar_result && ir.place_consumed[owner] == 0 && retire_owned_place(src, prog, owner, ty, cleanup, pos, ir)
+                    ir.place_consumed[owner] == 0 && match scalar_result {
+                        true -> retire_owned_place(src, prog, owner, ty, cleanup, pos, ir),
+                        _ -> ir.expression_cleanup
+                    }
                 },
                 producer.op == |psi|::OP_MOVE && producer.arg1 != |psi|::FIELD_WHOLE && owner > 0 && owner < |psi|::MAX_PLACES && (ir.place_flags[owner] & CALL_TEMP_RESIDUAL) != 0 ->
                     retire_call_result_residual(src, prog, owner, producer.arg1, pos, ir),
@@ -1995,7 +2027,7 @@ machine prove_projected_case(
 
 // Selector calls use the ordinary checked call sequence. This acyclic entry
 // handles parameterless concrete machines without entering argument lowering.
-machine lower_borrow_index(
+machine lower_selector_index(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     ts: @|lex|::TokenStream,
@@ -2209,10 +2241,10 @@ public machine lower_borrow_expr(
         {
             let target_position: u64 = |lcor|::tok_abs_start(ts, target_token, base);
             let backing: u64 = |lcor|::lookup_place(src, ir, target_position, |lcor|::tok_len(ts, target_token));
-            let lower_bound: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, target_token + 2, base, ir);
+            let lower_bound: |lcor|::ExprResult = lower_selector_index(src, prog, ts, target_token + 2, base, ir);
             transition backing > 0 && backing < |psi|::MAX_PLACES && lower_bound.val_id > 0 && lower_bound.next_tok == separator {
                 true -> {
-                    let upper_bound: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, separator + 1, base, ir);
+                    let upper_bound: |lcor|::ExprResult = lower_selector_index(src, prog, ts, separator + 1, base, ir);
                     |lidx|::finish_checked_subslice(ts, upper_bound, lower_bound.val_id, backing, |psi|::TY_NONE, mutable_view, position, ir)
                 },
                 _ -> |lcor|::err_expr_d(ir, 125, position)
@@ -2258,7 +2290,7 @@ public machine lower_borrow_expr(
             terminates?
         {
             let pid: u64 = |lcor|::lookup_place(src, ir, |lcor|::tok_abs_start(ts, tgt_i, base), |lcor|::tok_len(ts, tgt_i));
-            let idx_r: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, tgt_i + 2, base, ir);
+            let idx_r: |lcor|::ExprResult = lower_selector_index(src, prog, ts, tgt_i + 2, base, ir);
             let rb_ok: bool = idx_r.val_id > 0 && idx_r.next_tok < 4094 && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
             transition pid > 0 && pid < 128 && rb_ok && idx_r.val_id < 1024 {
                 true -> finish_eb(prog, pid, idx_r.val_id, idx_r.next_tok + 1, access, bty, pos, ir),
@@ -2891,7 +2923,7 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let lo_r: |lcor|::ExprResult = match lo_is_fld {
                 true -> lower_field_read(src, prog, ts, lo_i, base, |psi|::TY_U64, ir),
-                _ -> lower_borrow_index(src, prog, ts, lo_i, base, ir)
+                _ -> lower_selector_index(src, prog, ts, lo_i, base, ir)
             };
             transition lo_r.val_id > 0 && lo_r.next_tok < 4092 && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_DOT2 {
                 true -> finish_ps_hi(src, prog, ts, lo_r.next_tok + 1, lo_r.val_id, tmp_p, hdr_p, arr_len, pos, base, ir),
@@ -2923,7 +2955,7 @@ public machine lower_borrow_expr(
                     |lcor|::ExprResult { val_id: cv, type_id: |psi|::TY_U64, next_tok: hi_i }
                 },
                 hi_is_fld -> lower_field_read(src, prog, ts, hi_i, base, |psi|::TY_U64, ir),
-                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
+                _ -> lower_selector_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
@@ -2997,7 +3029,7 @@ public machine lower_borrow_expr(
             ) == |lex|::TOK_IDENT;
             let hi_r: |lcor|::ExprResult = match is_fld {
                 true -> lower_field_read(src, prog, ts, hi_i, base, |psi|::TY_U64, ir),
-                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
+                _ -> lower_selector_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match lo_v < 65536 && hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
@@ -3650,7 +3682,7 @@ public machine lower_borrow_expr(
                             type_id: |psi|::TY_U64,
                             next_tok: lo_i
                         },
-                    _ -> lower_borrow_index(src, prog, ts, lo_i, base, ir)
+                    _ -> lower_selector_index(src, prog, ts, lo_i, base, ir)
                 },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         };
@@ -3686,7 +3718,7 @@ public machine lower_borrow_expr(
                         type_id: |psi|::TY_U64,
                         next_tok: hi_i
                     },
-                _ -> lower_borrow_index(src, prog, ts, hi_i, base, ir)
+                _ -> lower_selector_index(src, prog, ts, hi_i, base, ir)
             };
             let packed: u64 = match hi_r.val_id < 65536 {
                 true -> (lo_v << 16) | hi_r.val_id,
@@ -5259,7 +5291,7 @@ machine lower_field_read_mode(
                     _ -> 0
                 }
         };
-        let idx_res: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, idx_i, base, ir);
+        let idx_res: |lcor|::ExprResult = lower_selector_index(src, prog, ts, idx_i, base, ir);
         transition {
             te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 16777215 && stride > 0 && stride <= 65535 && idx_res.val_id > 0 ->
                 finish_dar(src, prog, ts, idx_res.val_id, idx_res.next_tok, pos, pid, arr_off, stride, te.array_len, ety, expected_ty, base, ir),
@@ -6829,7 +6861,7 @@ public machine pratt_after_atom(
         terminates?
     {
         let pos: u64 = |lcor|::tok_abs_start(ts, lb_tok, base);
-        let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, lb_tok + 1, base, ir);
+        let idx_r: |lcor|::ExprResult = lower_selector_index(src, prog, ts, lb_tok + 1, base, ir);
         let dom_ok: bool = |psi|::type_domain_mask(prog, ty) == 0;
         let src_p: u64 = trace_val_place(ir, vid);
         let bty: u16 = |psi|::strip_domains(prog, ty);

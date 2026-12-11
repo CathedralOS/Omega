@@ -971,10 +971,72 @@ public machine linear_fields_mask(
     requires pid < |psi|::MAX_PLACES
     terminates?
 {
-    let p: |psi|::Place = ir.places[pid];
-    transition p.copy_kind == |arena|::COPY_LINEAR {
-        true -> all_fields_mask(ir, pid),
+    let place: |psi|::Place = ir.places[pid];
+    transition place.copy_kind == |arena|::COPY_LINEAR {
+        true -> claims(prog, |psi|::strip_domains(prog, place.type_id), all_fields_mask(ir, pid)),
         _ -> 0
+    }
+
+    // A record inherits its members' claims. Only a nominal linear leaf
+    // with no linear children owes an independent claim on the whole value.
+    machine claims(
+        prog: @|pops|::ProgramArena,
+        owner: u16,
+        whole: u64
+    ) -> u64
+        terminates?
+    {
+        let declaration: u64 = |psi|::data_decl_id(owner);
+        transition |psi|::is_data_type(owner) && declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let record: |ptab|::Decl = prog.decls[declaration];
+                let first: u64 = record.first_member;
+                let count: u64 = record.member_count;
+                transition (record.flags & |arena|::FLAG_IS_SUM) == 0 && count > 0 && count <= 64 && first > 0 && first < |arena|::MAX_MEMBERS
+                        && first + count <= |arena|::MAX_MEMBERS {
+                    true -> fields(prog, first, first + count, 0, 0, whole),
+                    _ -> whole
+                }
+            },
+            _ -> whole
+        }
+    }
+    machine fields(
+        prog: @|pops|::ProgramArena,
+        member: u64,
+        end_member: u64,
+        offset: u64,
+        owned: u64,
+        whole: u64
+    ) -> u64
+        requires end_member <= |arena|::MAX_MEMBERS
+        terminates?
+    {
+        transition {
+            offset > 64 -> whole,
+            member >= end_member ->
+                match owned != 0 && bits_span_mask(0, offset) == whole {
+                    true -> owned,
+                    _ -> whole
+                },
+            member < |arena|::MAX_MEMBERS -> {
+                let field: |ptab|::Member = prog.members[member];
+                let identity: u64 = field.type_id as u64;
+                let field_type: u16 = member_type_to_data_ty(prog, field.type_id);
+                let width: u64 = data_leaf_count_chk(prog, field_type);
+                let linear: bool = type_is_linear(prog, field_type) || (identity > 0 && identity <= prog.type_count && identity < |arena|::MAX_TYPES
+                    && prog.types[identity].copy_kind == |arena|::COPY_LINEAR);
+                let next_owned: u64 = match linear {
+                    true -> owned | bits_span_mask(offset, width),
+                    _ -> owned
+                };
+                transition field.kind == |arena|::MEMBER_FIELD && identity > 0 && width > 0 && width <= 64 {
+                    true -> fields(prog, member + 1, end_member, offset + width, next_owned, whole),
+                    _ -> whole
+                }
+            },
+            _ -> whole
+        }
     }
 }
 
@@ -4091,7 +4153,9 @@ public machine expire_nll_loans(
                     _ -> 0
                 }
         };
-        let ready: bool = lid > 0 && active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && lu <= idx;
+        let displaced: bool = car == 0 && lu > idx && idx > 0 && idx < |psi|::MAX_INSTS && ir.insts[idx].op == |psi|::OP_INDEX_WRITE && cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8)
+            && displaced_descriptor(prog, ir, cs, idx, lval);
+        let ready: bool = lid > 0 && active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && (lu <= idx || displaced);
         let carrier_type: u16 = match lval > 0 && lval < |psi|::MAX_VALS {
             true -> |psi|::strip_domains(prog, ir.vals[lval].type_id),
             _ -> |psi|::TY_NONE
@@ -4099,11 +4163,107 @@ public machine expire_nll_loans(
         // Owned records can carry retained backing loans as well as descriptors.
         let stored_loan_value: bool = |psi|::is_borrow_type(carrier_type) || |psi|::is_data_type(carrier_type);
         let linear_carrier: bool = ready && |psi|::is_data_type(carrier_type) && type_has_linear(prog, carrier_type);
-        transition ready && !linear_carrier && !loan_has_live_alias(cs, lid) && !(stored_loan_value && stored_descriptor_live(prog, ir, cs, lval, idx, 1)) {
+        // Taking through a one-element view creates a debt on its captured
+        // element. The handle may die first. Keep the loan exclusive and the
+        // exit obligation open until an exact indexed refill consumes it.
+        let pending_element: bool = car > 0 && car < |psi|::MAX_PLACES && cs.place_rest_mask[car] == 1 && cs.loan_root_is_recast[lid] != 0 && carrier_type == |psi|::TY_SLICE
+            && cs.loan_parent[lid] != 0 && ir.block_count == 1;
+        transition ready && !linear_carrier && !pending_element && !loan_has_live_alias(cs, lid) && !(stored_loan_value && stored_descriptor_live(
+                prog,
+                ir,
+                cs,
+                lval,
+                idx,
+                1
+            )) {
             true -> close_loan(prog, ir, idx, lid, car, cs),
             _ -> scan_once(prog, ir, idx, lid + 1, status, cs)
         }
     }
+    // A later use of an array keeps the current version of each slot live.
+    // A full descriptor replacement ends the previous version only when its
+    // exact initializer reaches this write without an intervening observation.
+    machine displaced_descriptor(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        write: u64,
+        value: u64
+    ) -> bool
+        requires write < |psi|::MAX_INSTS
+        terminates?
+    {
+        let store: |psi|::Inst = ir.insts[write];
+        let array: u64 = store.dst;
+        let index: u64 = store.arg0;
+        transition store.type_id == |psi|::TY_SLICE && (store.imm & 16777215) == 0 && (ir.inst_flags[write] & |psi|::INST_ERASED) == 0 && array > 0
+                && array < |psi|::MAX_PLACES && ir.places[array].kind == |psi|::PLACE_LOCAL && ir.places[array].type_id == |psi|::TY_ARRAY && index > 0
+                && index < |psi|::MAX_VALS && cs.val_known[index] == 1 && cs.val_lo_neg[index] == 0 && cs.val_hi_neg[index] == 0 && cs.val_lo[index] == cs.val_hi[index]
+                && value > 0 && value < |psi|::MAX_VALS {
+            true -> {
+                let element: u16 = ir.places[array].elem_type;
+                let definition: u64 = ir.vals[value].def_inst;
+                transition definition > 0 && definition < 1023 && definition + 1 < write && ir.insts[definition].op == |psi|::OP_MOVE && ir.insts[definition].arg1 == |psi|::FIELD_WHOLE
+                        && ir.vals[value].type_id == element && single_descriptor(prog, element) {
+                    true -> {
+                        let init: |psi|::Inst = ir.insts[definition + 1];
+                        init.op == |psi|::OP_FIELD_WRITE && init.dst == array && init.arg0 == value && init.arg1 == cs.val_lo[index] && unobserved(
+                            ir,
+                            array,
+                            value,
+                            definition + 2,
+                            write
+                        )
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine single_descriptor(
+        prog: @|pops|::ProgramArena,
+        element: u16
+    ) -> bool
+        terminates?
+    {
+        let owner: u64 = |psi|::data_decl_id(element);
+        transition |psi|::is_data_type(element) && owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].member_count == 1 {
+            true -> {
+                let member: u64 = prog.decls[owner].first_member;
+                let identity: u64 = match member > 0 && member < |arena|::MAX_MEMBERS && prog.members[member].kind == |arena|::MEMBER_FIELD {
+                    true -> prog.members[member].type_id as u64,
+                    _ -> 0
+                };
+                identity > 0 && identity < |arena|::MAX_TYPES && prog.types[identity].kind == |arena|::TYK_SLICE
+            },
+            _ -> false
+        }
+    }
+    machine unobserved(
+        ir: @|psi|::TerminalMachine,
+        array: u64,
+        value: u64,
+        cursor: u64,
+        end: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            cursor == end -> true,
+            cursor < end && cursor < |psi|::MAX_INSTS -> {
+                let step: |psi|::Inst = ir.insts[cursor];
+                let unrelated: bool = step.op == |psi|::OP_CONST_INT || (step.op == |psi|::OP_CAST && step.arg0 != value) || ((step.op == |psi|::OP_MOVE
+                    || step.op == |psi|::OP_MAKE_SLICE) && step.arg0 != array) || (step.op == |psi|::OP_FIELD_WRITE && step.arg0 != value);
+                transition unrelated {
+                    true -> unobserved(ir, array, value, cursor + 1, end),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
     // A store through a borrow can retain a descriptor in the backing record
     // without rebinding the loan to a standalone reference place.
     machine stored_descriptor_live(

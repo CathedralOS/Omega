@@ -4695,8 +4695,8 @@ public machine lower_let(
             true -> find_eq_tok(ts, name_i + 2, 0),
             _ -> 0
         };
-        let is_expr_borrow: bool = eq_at > 0 && eq_at < 4094 && (|lcor|::tok_kind(ts, eq_at + 1) == |lex|::TOK_PIPE || (|llfp|::rhs_has_as_tok(ts, eq_at + 1)
-            && |lcor|::tok_kind(ts, eq_at + 1) != |lex|::TOK_AT && |lcor|::tok_kind(ts, eq_at - 1) != |lex|::TOK_RBRACKET));
+        let is_expr_borrow: bool = eq_at > 0 && eq_at < 4094 && (qualified_slice(ts, ty_i, eq_at) || |lcor|::tok_kind(ts, eq_at + 1) == |lex|::TOK_PIPE
+            || (|llfp|::rhs_has_as_tok(ts, eq_at + 1) && |lcor|::tok_kind(ts, eq_at + 1) != |lex|::TOK_AT && |lcor|::tok_kind(ts, eq_at - 1) != |lex|::TOK_RBRACKET));
         transition {
             !|lcor|::local_name_token(|lcor|::tok_kind(ts, name_i)) || |lcor|::tok_kind(ts, col_i) != |lex|::TOK_COLON || dup != 0 ->
                 |lcor|::fail_zero_d(ir, 193, n_pos),
@@ -4838,6 +4838,22 @@ public machine lower_let(
         transition iid > 0 && rhs.next_tok < |lex|::TOK_LAST {
             true -> (rhs.next_tok + 1),
             _ -> |lcor|::fail_zero_d(ir, 193, n_pos)
+        }
+    }
+
+    // A domain after the closing bracket qualifies the view, not its element.
+    // Resolve the full type just as for a cast that produces a qualified view.
+    machine qualified_slice(
+        ts: @|lex|::TokenStream,
+        current: u64,
+        end_type: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            current >= end_type || current >= 4093 -> false,
+            |lcor|::tok_kind(ts, current) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, current + 1) == |lex|::TOK_IN -> true,
+            _ -> qualified_slice(ts, current + 1, end_type)
         }
     }
 
@@ -6880,9 +6896,30 @@ machine lower_field_assignment_at_place(
         };
         let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: f_ty, dst: pid, arg0: val_id, arg1: leaf_slot, imm: fw_imm, src_tok: pos }, pos);
         |lcor|::stamp_inst_field(ir, iid, fidx, |psi|::ACC_OP_WRITE);
+        // Normal call results carry their declared record invariants.
+        // Instantiate those facts at the exact destination just as for a
+        // result projected immediately after the call. The enclosing record
+        // and all storage affected by a partial write still need their probes.
+        let result_type: u16 = |psi|::strip_domains(prog, f_ty);
+        let definition: u64 = match !is_deref && |psi|::is_data_type(result_type) && val_id > 0 && val_id < |psi|::MAX_VALS {
+            true -> ir.vals[val_id].def_inst,
+            _ -> 0
+        };
+        let exact_return: bool = definition > 0 && definition < iid && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CALL
+            && ir.insts[definition].dst == val_id && ir.insts[definition].type_id == f_ty;
         let inv_ok: bool = match iid > 0 && pid > 0 && pid < 128 {
             true -> {
-                let anc_ok: bool = probe_field_ancestors(src, prog, ts, dot_i, base, pid, rec_ty, 0, 0, val_id, is_deref, 0, pos, ir);
+                let transported: bool = !exact_return || |lcon|::emit_sub_record_assume(
+                    src,
+                    prog,
+                    pid,
+                    |psi|::data_decl_id(result_type),
+                    byte_off,
+                    leaf_slot,
+                    pos,
+                    ir
+                );
+                let anc_ok: bool = transported && probe_field_ancestors(src, prog, ts, dot_i, base, pid, rec_ty, 0, 0, val_id, is_deref, 0, pos, ir);
                 let dm: u64 = |psi|::type_domain_mask(prog, f_ty);
                 let is_dom_scalar: bool = anc_ok && !is_deref && (dm & (~7u64)) != 0 && !|psi|::is_data_type(|psi|::strip_domains(prog, f_ty));
                 match is_dom_scalar {

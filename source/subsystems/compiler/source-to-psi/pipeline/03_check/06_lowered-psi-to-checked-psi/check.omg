@@ -2156,6 +2156,8 @@ machine sync_ret_sum_cache(
         terminates?
     {
         cs.work_scratch.leaf_cnt_cache[i] = 0;
+        cs.result_independent[i] = false;
+        cs.returned_input[i] = 0;
         let is_seeded: bool = i > 0 && i <= prog.decl_count && prog.decls[i].kind == |arena|::DECL_MACHINE && (prog.decls[i].flags & |arena|::FLAG_HAS_BODY) == 0
             && (prog.decls[i].copy_kind & 1) == 1 && prog.decls[i].byte_size != 100;
         match is_seeded {
@@ -2189,6 +2191,59 @@ machine sync_ret_sum_cache(
     }
 }
 
+// A lifetime parameter can be phantom. Prove independence from inputs
+// on the checked body, never from the absence of a reference field alone.
+// A call (including an issuer), a parameter read or an unknown producer
+// leaves the declared lifetime relation in force.
+machine independent_result(
+    body: @|psi|::TerminalMachine,
+    instruction_index: u64
+) -> bool
+    terminates?
+{
+    transition instruction_index > 0 && instruction_index <= body.inst_count && instruction_index < |psi|::MAX_INSTS {
+        true -> {
+            let instruction: |psi|::Inst = body.insts[instruction_index];
+            let operation: u8 = instruction.op;
+            let local_read: bool = (operation == |psi|::OP_READ || operation == |psi|::OP_MOVE || operation == |psi|::OP_FIELD_READ) && instruction.arg0 > 0
+                && instruction.arg0 < |psi|::MAX_PLACES && body.places[instruction.arg0].kind == |psi|::PLACE_LOCAL;
+            let local_write: bool = (operation == |psi|::OP_STORE || operation == |psi|::OP_FIELD_WRITE) && instruction.dst > 0 && instruction.dst < |psi|::MAX_PLACES
+                && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL;
+            transition {
+                operation == |psi|::OP_RETURN -> (instruction_index == body.inst_count && instruction.arg0 > 0),
+                local_read || local_write || operation == |psi|::OP_CONST_INT || operation == |psi|::OP_NOP -> independent_result(body, instruction_index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// A type parameter can become a descriptor during specialization. Keep
+// its checked origin even when the template did not spell a return lifetime.
+machine returned_descriptor_input(
+    body: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState
+) -> u8
+    terminates?
+{
+    let last: u64 = body.inst_count;
+    transition body.block_count == 1 && last > 0 && last < |psi|::MAX_INSTS && body.insts[last].op == |psi|::OP_RETURN {
+        true -> {
+            let value: u64 = body.insts[last].arg0;
+            let loan: u64 = match value > 0 && value < |psi|::MAX_VALS {
+                true -> cs.val_loan_id[value] as u64,
+                _ -> 0
+            };
+            transition loan > 0 && loan < 32 && cs.loan_parent[loan] == 0 && cs.loan_root_is_recast[loan] == 0 && cs.loan_alias_mask[loan] == 0 {
+                true -> cs.loan_origin_param[loan],
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 machine publish_ret_sum(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2212,6 +2267,12 @@ machine publish_ret_sum(
         terminates?
     {
         let par: u64 = prog.decls[did].parent_decl;
+        cs.returned_input[did] = match |psi|::is_borrow_type(ir.ret_type) || ir.ret_type == |psi|::TY_SLICE {
+            true -> returned_descriptor_input(ir, cs),
+            _ -> 0
+        };
+        cs.result_independent[did] = ir.block_count == 1 && |psi|::is_data_type(ir.ret_type) && (prog.decls[did].flags & |arena|::FLAG_BOUNDARY_OP) == 0
+            && independent_result(ir, 1);
         transition {
             par == 0 -> pub_top(ir, did, cs),
             _ -> {
