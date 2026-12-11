@@ -8,8 +8,7 @@ use original_residence.omg as orig;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -30,7 +29,6 @@ machine require_true(
 public machine test_access_view_establishments_and_aliasing()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_SHARED_BORROW));
     require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW));
@@ -123,7 +121,6 @@ public machine test_access_view_establishments_and_aliasing()
 public machine test_initialization_overlap_and_contents_leaf_partition()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     let segments: [u32; 3] = [1u32, 2u32, 3u32];
     let arguments: [|avi|::PathSliceRange; 2] = [
@@ -210,7 +207,6 @@ public machine test_initialization_overlap_and_contents_leaf_partition()
 public machine test_scalar_fields_borrowed_completion_and_ref_result()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     let type_table: [|sfbc|::TypeRequirementEntry; 2] = [
         |sfbc|::TypeRequirementEntry { structural_type_id: 10u64, requires_contents: false },
@@ -313,7 +309,6 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
 public machine test_byte_views_and_structural_buffer_custody()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Byte-view capture eligibility.
     let valid_mutable_capture: |bvsb|::ByteViewCaptureSpec = |bvsb|::ByteViewCaptureSpec {
@@ -391,7 +386,6 @@ public machine test_byte_views_and_structural_buffer_custody()
 public machine test_reference_output_staging_and_storage_buffer_selection()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Storage-buffer reference selection guards.
     require_true(|rosb|::validate_storage_buffer_reference_selection(
@@ -473,7 +467,6 @@ public machine test_reference_output_staging_and_storage_buffer_selection()
 public machine test_case_membership_projections_and_host_atom_overlap()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Case discriminator evaluation (active, inactive, missing, undeclared).
     let active_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
@@ -576,7 +569,6 @@ public machine test_case_membership_projections_and_host_atom_overlap()
 public machine test_byte_arrays_admission_and_frame_window_bounds()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Byte-array shape length resolution.
     let bounded_shape: |bas|::ByteArrayShapeSummary = |bas|::ByteArrayShapeSummary {
@@ -661,7 +653,6 @@ public machine test_byte_arrays_admission_and_frame_window_bounds()
 public machine test_original_residence_capture_roots_and_graph_edges()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Byte-view array-window & raw byte-view capture validation.
     let valid_window: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {

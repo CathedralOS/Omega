@@ -45,7 +45,8 @@ public machine zero_bytes_loop(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition (idx >= len || idx >= buf.length) {
         true -> {
@@ -65,7 +66,8 @@ public machine copy_slice_loop(
     count: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= count
+    terminates by count - idx
 {
     transition (idx >= count) {
         true -> {
@@ -97,7 +99,7 @@ machine insert_offset_sorted(
     pos: u64,
     val: u64
 )
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64 || pos >= offsets.length) {
         true -> {
@@ -129,7 +131,8 @@ public machine sort_offsets_loop(
     count: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
 {
     transition (idx >= count || idx >= offsets.length) {
         true -> {
@@ -150,7 +153,8 @@ public machine verify_repeated_offsets_loop(
     element_align: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
 {
     transition (idx >= count || idx >= offsets.length) {
         true -> true,
@@ -181,9 +185,7 @@ public machine verify_repeated_geometry(
     element_byte_size: u64,
     element_align: u64,
     element_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (count != element_count || count < 2u64 || count > offsets.length || element_align == 0u64) {
         true -> false,
         false -> {
@@ -210,7 +212,8 @@ machine any_occupied_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -240,7 +243,8 @@ machine mark_occupied_loop(
     len: u64,
     idx: u64
 )
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -275,7 +279,8 @@ public machine claim_fragment_bits_loop(
     bit: u64,
     end_bit: u64
 ) -> u8
-    terminates?
+    requires bit <= end_bit
+    terminates by end_bit - bit
 {
     transition (bit >= end_bit) {
         true -> MAT_OK,
@@ -356,7 +361,8 @@ public machine stage_at_field_offsets(
     occupied: @mutable [u8],
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= offsets.length
+    terminates by offsets.length - idx
 {
     transition (idx >= offset_count || idx >= offsets.length) {
         true -> MAT_OK,
@@ -401,9 +407,7 @@ public machine apply_scalar_entry(
     entry: |fw|::LayoutEntry,
     width_bits: u64,
     value: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
     transition (!frag_res.ok) {
         true -> MAT_ERR_INVALID_FRAGMENT,
@@ -436,7 +440,8 @@ machine decode_single_scalar_loop(
     covered: u64,
     found_any: bool
 ) -> ScalarDecodeResult
-    terminates?
+    requires idx <= entries.length
+    terminates by entries.length - idx
 {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> {
@@ -526,9 +531,7 @@ public machine decode_scalar_field(
     schema: ScalarFieldSchema,
     byte_order: u8,
     source: @[u8]
-) -> ScalarDecodeResult
-    terminates?
-{
+) -> ScalarDecodeResult {
     transition (source.length < layout_byte_len) {
         true -> ScalarDecodeResult { status: MAT_ERR_BUFFER_TOO_SHORT, value: 0u64 },
         false -> {

@@ -34,13 +34,6 @@ impl DirectoryMappings {
 }
 
 impl<B> DirectoryMappings<B> {
-    fn get(&self, guest: &str) -> Option<&DirectoryMapping<B>> {
-        self.0
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(guest))
-            .ok()
-            .map(|mount_index| &self.0[mount_index].1)
-    }
-
     pub fn map_backings<C>(self, mut convert: impl FnMut(B) -> C) -> DirectoryMappings<C> {
         DirectoryMappings(
             self.0
@@ -103,19 +96,29 @@ impl<B> DirectoryMappings<B> {
         let mut result = Self::default();
         result.insert(to, subtree(&root.backing, relative)?, access)?;
         let target_prefix = to.trim_end_matches('/');
-        let mut guest_path_buffer = String::new();
         for (suffix, child) in self.descendants(from) {
-            guest_path_buffer.clear();
-            guest_path_buffer.reserve(target_prefix.len() + 1 + suffix.len());
-            guest_path_buffer.push_str(target_prefix);
-            guest_path_buffer.push('/');
-            guest_path_buffer.push_str(suffix);
+            let mut guest_path = String::with_capacity(target_prefix.len() + 1 + suffix.len());
+            guest_path.push_str(target_prefix);
+            guest_path.push('/');
+            guest_path.push_str(suffix);
             let child_access = if access == DirectoryAccess::ReadOnly {
                 access
             } else {
                 child.access
             };
-            result.insert(&guest_path_buffer, child.backing.clone(), child_access)?;
+            debug_assert!(
+                result
+                    .0
+                    .last()
+                    .is_none_or(|(previous, _)| previous.as_str() < guest_path.as_str())
+            );
+            result.0.push((
+                guest_path,
+                DirectoryMapping {
+                    backing: child.backing.clone(),
+                    access: child_access,
+                },
+            ));
         }
         Ok(result)
     }
@@ -171,8 +174,27 @@ impl<B> DirectoryMappings<B> {
         if !relative_guest_path.is_empty() && !valid_components(relative_guest_path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let Some(mapping) = self.get(guest_path_text) {
-            return Ok((mapping, &[]));
+        let mut upper_bound = self
+            .0
+            .partition_point(|(existing, _)| existing.as_str() <= guest_path_text);
+        if upper_bound == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if self.0[upper_bound - 1].0 == guest_path_text {
+            return Ok((&self.0[upper_bound - 1].1, &[]));
+        }
+        if upper_bound == 1 {
+            let (mount_path, mapping) = &self.0[0];
+            if mount_path == "/" {
+                return Ok((mapping, &guest_path_text.as_bytes()[1..]));
+            }
+            if let Some(suffix) = guest_path_text
+                .strip_prefix(mount_path.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                return Ok((mapping, suffix.as_bytes()));
+            }
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         for (separator_byte_index, _) in guest_path_text.rmatch_indices('/') {
             let mount_path = if separator_byte_index == 0 {
@@ -180,11 +202,21 @@ impl<B> DirectoryMappings<B> {
             } else {
                 &guest_path_text[..separator_byte_index]
             };
-            if let Some(mapping) = self.get(mount_path) {
-                return Ok((
-                    mapping,
-                    &guest_path_text.as_bytes()[separator_byte_index + 1..],
-                ));
+            match self.0[..upper_bound]
+                .binary_search_by(|(existing, _)| existing.as_str().cmp(mount_path))
+            {
+                Ok(mount_index) => {
+                    return Ok((
+                        &self.0[mount_index].1,
+                        &guest_path_text.as_bytes()[separator_byte_index + 1..],
+                    ));
+                }
+                Err(next_upper_bound) => {
+                    upper_bound = next_upper_bound;
+                    if upper_bound == 0 {
+                        break;
+                    }
+                }
             }
         }
         Err(io::ErrorKind::PermissionDenied.into())
@@ -246,14 +278,22 @@ impl DirectoryMapping {
 }
 
 pub(super) fn valid_components(spelling: &str) -> bool {
-    !spelling.as_bytes().contains(&0)
-        && !spelling.contains('\\')
-        && spelling.split('/').all(|part| {
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && (!cfg!(windows) || !part.contains(':'))
-        })
+    let bytes = spelling.as_bytes();
+    let mut segment_start = 0usize;
+    for (byte_index, &byte) in bytes.iter().enumerate() {
+        if byte == 0 || byte == b'\\' || (cfg!(windows) && byte == b':') {
+            return false;
+        }
+        if byte == b'/' {
+            let segment = &bytes[segment_start..byte_index];
+            if segment.is_empty() || segment == b"." || segment == b".." {
+                return false;
+            }
+            segment_start = byte_index + 1;
+        }
+    }
+    let last_segment = &bytes[segment_start..];
+    !last_segment.is_empty() && last_segment != b"." && last_segment != b".."
 }
 
 #[cfg(test)]
@@ -357,5 +397,46 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(parent.join("file")).unwrap(), b"two");
         assert!(mounts.resolve_file(b"/sdk/../file").is_err());
+    }
+
+    #[test]
+    fn resolve_entry_and_valid_components_cover_single_and_multi_mount_boundaries() {
+        let mut single_root = DirectoryMappings::default();
+        single_root
+            .insert("/", "root", DirectoryAccess::ReadOnly)
+            .unwrap();
+        assert_eq!(single_root.resolve_entry(b"/").unwrap().1, b"");
+        assert_eq!(single_root.resolve_entry(b"/a/b/c").unwrap().1, b"a/b/c");
+
+        let mut single_subdir = DirectoryMappings::default();
+        single_subdir
+            .insert("/sdk", "sdk", DirectoryAccess::ReadOnly)
+            .unwrap();
+        assert_eq!(single_subdir.resolve_entry(b"/sdk").unwrap().1, b"");
+        assert_eq!(
+            single_subdir.resolve_entry(b"/sdk/inc/a.h").unwrap().1,
+            b"inc/a.h"
+        );
+        assert_eq!(
+            single_subdir
+                .resolve_entry(b"/sdk-next/a.h")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            single_subdir.resolve_entry(b"/other").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        assert!(!valid_components(""));
+        assert!(!valid_components("."));
+        assert!(!valid_components(".."));
+        assert!(!valid_components("a//b"));
+        assert!(!valid_components("a/./b"));
+        assert!(!valid_components("a/../b"));
+        assert!(!valid_components("a\\b"));
+        assert!(!valid_components("a\0b"));
+        assert!(valid_components("a/b/c"));
     }
 }

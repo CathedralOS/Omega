@@ -122,12 +122,13 @@ machine sorted_u64_probe_loop(
     sorted_values: @[u64],
     target_value: u64,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> SortedSetProbe
     requires high_index <= sorted_values.length
     requires low_index <= high_index
     ensures result.insert_index <= high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> SortedSetProbe { found: false, insert_index: low_index },
@@ -139,8 +140,21 @@ machine sorted_u64_probe_loop(
                 true -> SortedSetProbe { found: true, insert_index: middle_index },
                 false ->
                     match middle_value < target_value {
-                        true -> sorted_u64_probe_loop(sorted_values, target_value, middle_index + 1u64, high_index),
-                        false -> sorted_u64_probe_loop(sorted_values, target_value, low_index, middle_index)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> sorted_u64_probe_loop(sorted_values, target_value, next_low, high_index, next_rem),
+                                false -> SortedSetProbe { found: false, insert_index: low_index }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = middle_index - low_index;
+                            match next_rem < remaining {
+                                true -> sorted_u64_probe_loop(sorted_values, target_value, low_index, middle_index, next_rem),
+                                false -> SortedSetProbe { found: false, insert_index: low_index }
+                            }
+                        }
                     }
             }
         }
@@ -155,7 +169,7 @@ machine shift_and_insert_u64_loop(
 ) -> u64
     requires write_index < values.length
     requires insert_index <= write_index
-    terminates?
+    terminates by write_index
 {
     match write_index == insert_index {
         true -> {
@@ -175,9 +189,7 @@ public machine record_byte_backing_custody(
     sorted_backings: @mutable [u64],
     backing_identity: u64,
     retained_payload_bytes: u64
-) -> CustodyTotals
-    terminates?
-{
+) -> CustodyTotals {
     match totals.status == CUSTODY_STATUS_OK {
         false -> totals,
         true ->
@@ -192,7 +204,7 @@ public machine record_byte_backing_custody(
                         status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
                     },
                 false -> {
-                    let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_backings, backing_identity, 0u64, totals.backing_count);
+                    let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_backings, backing_identity, 0u64, totals.backing_count, totals.backing_count);
                     match probe.found {
                         true -> totals,
                         false ->
@@ -235,9 +247,7 @@ public machine record_provider_allocation_custody(
     sorted_allocations: @mutable [u64],
     allocation_handle: u64,
     allocation_is_live: bool
-) -> CustodyTotals
-    terminates?
-{
+) -> CustodyTotals {
     match totals.status == CUSTODY_STATUS_OK {
         false -> totals,
         true ->
@@ -252,7 +262,13 @@ public machine record_provider_allocation_custody(
                         status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
                     },
                 false -> {
-                    let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_allocations, allocation_handle, 0u64, totals.allocation_count);
+                    let probe: SortedSetProbe = sorted_u64_probe_loop(
+                        sorted_allocations,
+                        allocation_handle,
+                        0u64,
+                        totals.allocation_count,
+                        totals.allocation_count
+                    );
                     match probe.found {
                         true -> totals,
                         false ->
@@ -313,9 +329,7 @@ public machine record_resident_slot_custody(
     resident_handle: u64,
     slot_kind: u8,
     slot_element_count: u64
-) -> CustodyTotals
-    terminates?
-{
+) -> CustodyTotals {
     match totals.status == CUSTODY_STATUS_OK {
         false -> totals,
         true ->
@@ -333,7 +347,13 @@ public machine record_resident_slot_custody(
                                 status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
                             },
                         false -> {
-                            let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_residents, resident_handle, 0u64, totals.resident_count);
+                            let probe: SortedSetProbe = sorted_u64_probe_loop(
+                                sorted_residents,
+                                resident_handle,
+                                0u64,
+                                totals.resident_count,
+                                totals.resident_count
+                            );
                             match probe.found {
                                 true -> totals,
                                 false ->
@@ -410,7 +430,7 @@ machine measure_byte_binding_rows_single_pass_loop(
     requires row_count <= rows.length
     requires row_index <= row_count
     requires visited_row_count <= row_index
-    terminates?
+    terminates by row_count - row_index
 {
     match totals.status == CUSTODY_STATUS_OK {
         false -> totals,
@@ -447,7 +467,6 @@ public machine measure_byte_binding_rows_single_pass(
     sorted_backings: @mutable [u64]
 ) -> CustodyTotals
     requires row_count <= rows.length
-    terminates?
 {
     measure_byte_binding_rows_single_pass_loop(totals, rows, row_count, 0u64, sorted_backings, 0u64)
 }
@@ -475,13 +494,14 @@ machine binary_search_entry_slot_loop(
     sorted_slots: @[EntryResultSlot],
     target_value_id: u32,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> EntrySlotProbe
     requires high_index <= sorted_slots.length
     requires low_index <= high_index
     ensures result.slot_index <= high_index
     ensures !result.found || result.slot_index < high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> EntrySlotProbe { found: false, slot_index: low_index },
@@ -493,8 +513,21 @@ machine binary_search_entry_slot_loop(
                 true -> EntrySlotProbe { found: true, slot_index: middle_index },
                 false ->
                     match middle_value_id < target_value_id {
-                        true -> binary_search_entry_slot_loop(sorted_slots, target_value_id, middle_index + 1u64, high_index),
-                        false -> binary_search_entry_slot_loop(sorted_slots, target_value_id, low_index, middle_index)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> binary_search_entry_slot_loop(sorted_slots, target_value_id, next_low, high_index, next_rem),
+                                false -> EntrySlotProbe { found: false, slot_index: low_index }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = middle_index - low_index;
+                            match next_rem < remaining {
+                                true -> binary_search_entry_slot_loop(sorted_slots, target_value_id, low_index, middle_index, next_rem),
+                                false -> EntrySlotProbe { found: false, slot_index: low_index }
+                            }
+                        }
                     }
             }
         }
@@ -509,7 +542,7 @@ machine shift_and_insert_entry_slot_loop(
 ) -> u64
     requires write_index < slots.length
     requires insert_index <= write_index
-    terminates?
+    terminates by write_index
 {
     match write_index == insert_index {
         true -> {
@@ -540,13 +573,13 @@ machine insert_requested_entries_loop(
     requires request_count <= requests.length
     requires request_index <= request_count
     requires slot_count <= sorted_slots.length
-    terminates?
+    terminates by request_count - request_index
 {
     match request_index < request_count {
         false -> EntryTableBuildResult { slot_count: slot_count, status: ENTRY_RESULT_OK },
         true -> {
             let request: EntryResultCarrier = requests[request_index];
-            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, request.value_id, 0u64, slot_count);
+            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, request.value_id, 0u64, slot_count, slot_count);
             match probe.found {
                 true ->
                     match allow_same_carrier_duplicate {
@@ -607,7 +640,7 @@ machine match_machine_operations_single_pass_loop(
     requires slot_count <= sorted_slots.length
     requires slot_count <= matched_flags.length
     requires matched_count <= slot_count
-    terminates?
+    terminates by operation_count - operation_index
 {
     match matched_count == slot_count {
         true -> matched_count,
@@ -616,7 +649,7 @@ machine match_machine_operations_single_pass_loop(
                 false -> matched_count,
                 true -> {
                     let operation: EntryResultCarrier = machine_scalar_operations[operation_index];
-                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, operation.value_id, 0u64, slot_count);
+                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, operation.value_id, 0u64, slot_count, slot_count);
                     match probe.found {
                         false ->
                             match_machine_operations_single_pass_loop(
@@ -681,7 +714,6 @@ public machine build_entry_result_table_single_pass(
     requires scalar_check_count <= scalar_check_requests.length
     requires operation_count <= machine_scalar_operations.length
     requires sorted_slots.length == matched_flags.length
-    terminates?
 {
     match !entry_storage_open || already_installed {
         true -> EntryTableBuildResult {
@@ -761,12 +793,11 @@ public machine observe_entry_result_completion(
     actual_value_word: u64
 ) -> u8
     requires slot_count <= sorted_slots.length
-    terminates?
 {
     match call_stack_depth != 0u64 || current_machine_id != observed_machine_id {
         true -> ENTRY_RESULT_OK,
         false -> {
-            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, completed_value_id, 0u64, slot_count);
+            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, completed_value_id, 0u64, slot_count, slot_count);
             match probe.found {
                 false -> ENTRY_RESULT_OK,
                 true -> {
@@ -800,7 +831,7 @@ machine verify_all_observed_loop(
 ) -> u8
     requires slot_count <= sorted_slots.length
     requires slot_index <= slot_count
-    terminates?
+    terminates by slot_count - slot_index
 {
     match slot_index < slot_count {
         false -> ENTRY_RESULT_OK,
@@ -817,7 +848,6 @@ public machine require_entry_results_complete(
     slot_count: u64
 ) -> u8
     requires slot_count <= sorted_slots.length
-    terminates?
 {
     verify_all_observed_loop(sorted_slots, 0u64, slot_count)
 }
@@ -837,7 +867,6 @@ public machine query_observed_entry_result(
     target_value_id: u32
 ) -> ObservedEntryResultQuery
     requires slot_count <= sorted_slots.length
-    terminates?
 {
     match !has_normal_result || has_failure {
         true -> ObservedEntryResultQuery {
@@ -851,7 +880,7 @@ public machine query_observed_entry_result(
                         observed_value_word: 0u64
                     },
                 false -> {
-                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, target_value_id, 0u64, slot_count);
+                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, target_value_id, 0u64, slot_count, slot_count);
                     match probe.found {
                         false -> ObservedEntryResultQuery {
                                 status: ENTRY_RESULT_UNREQUESTED_RESULT,

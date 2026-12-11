@@ -9,15 +9,13 @@ use storage_contents.omg as sc;
 
 public trait InterpreterStructuralStorageTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -31,7 +29,6 @@ machine assert_true(
 machine test_host_atoms_invalidation_and_export()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted by opaque_identity.
     mutable atoms: [|ss|::HostAtomRow; 3] = [
@@ -90,7 +87,6 @@ machine test_host_atoms_invalidation_and_export()
 machine test_original_owned_allocation_resolution()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|oa|::FrameAllocationRow; 3] = [
         |oa|::FrameAllocationRow {
@@ -158,7 +154,6 @@ machine test_original_owned_allocation_resolution()
 machine test_scalar_array_bindings_retirement_and_gc()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     let empty_row: |sab|::BindingRow = |sab|::BindingRow {
         place_id: 0u64,
@@ -216,7 +211,6 @@ machine mk_rr_proj(
 machine test_region_selected_suffix_and_elements_window()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
     let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
@@ -281,7 +275,6 @@ machine test_region_selected_suffix_and_elements_window()
 machine test_reference_vs_view_retention_rules()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     let z: |rr|::PathSegment = mk_rr_seg(|rr|::SEG_FIELD, 0u64);
     let pz: |rr|::OriginProjection = mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 0u64);
@@ -342,7 +335,6 @@ machine test_reference_vs_view_retention_rules()
 machine test_leaf_validation_atomic_policy_and_array_range()
     satisfies InterpreterStructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     let scalar_ok: |sc|::LeafValidationInput = |sc|::LeafValidationInput {
         path_matches: true,
