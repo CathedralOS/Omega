@@ -259,87 +259,99 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             return Vec::new();
         }
         let dependency_rows = self.dependency_rows();
-        let mut roots = machines.to_vec();
-        let mut seen_ordered: Vec<(Calls::Order, Declaration)> = Vec::new();
-        let mut next = 0usize;
-        while let Some(owner) = roots.get(next).copied() {
-            next += 1;
+        let machine_orders: Vec<(Calls::Order, Declaration)> = if machines.len() > LINEAR_LIMIT {
+            let mut orders: Vec<(Calls::Order, Declaration)> = machines
+                .iter()
+                .map(|&machine| (Calls::declaration_order(machine), machine))
+                .collect();
+            if !orders.is_sorted_by_key(|(order, _)| order) {
+                orders.sort_by(|left, right| left.0.cmp(&right.0));
+            }
+            orders
+        } else {
+            Vec::new()
+        };
+        let is_machine = |candidate: Declaration| -> bool {
+            if machine_orders.is_empty() {
+                machines.contains(&candidate)
+            } else {
+                let key = Calls::declaration_order(candidate);
+                let start = machine_orders.partition_point(|(order, _)| *order < key);
+                machine_orders[start..]
+                    .iter()
+                    .take_while(|(order, _)| *order == key)
+                    .any(|(_, machine)| *machine == candidate)
+            }
+        };
+
+        let mut visited_rows = vec![0u64; dependency_rows.len().div_ceil(64)];
+        let mut worklist = machines.to_vec();
+        let mut declarations = Vec::new();
+        let mut worklist_head = 0usize;
+        while worklist_head < worklist.len() {
+            let owner = worklist[worklist_head];
+            worklist_head += 1;
             let owner_key = Calls::declaration_order(owner);
             let start = dependency_rows
                 .partition_point(|row| Calls::declaration_order(row.declaration) < owner_key);
-            for &row in &dependency_rows[start..] {
+            if start >= dependency_rows.len()
+                || Calls::declaration_order(dependency_rows[start].declaration) != owner_key
+            {
+                continue;
+            }
+            let owner_is_machine = is_machine(owner);
+            for (offset, &row) in dependency_rows[start..].iter().enumerate() {
                 if Calls::declaration_order(row.declaration) != owner_key {
                     break;
                 }
                 if row.declaration != owner {
                     continue;
                 }
+                let row_index = start + offset;
+                let word_index = row_index >> 6;
+                let bit = 1u64 << (row_index & 63);
+                if (visited_rows[word_index] & bit) != 0 {
+                    continue;
+                }
+                visited_rows[word_index] |= bit;
+                if !owner_is_machine {
+                    declarations.extend_from_slice(self.plan.symbols.span_or_empty(row.signatures));
+                }
                 for &dependency in self.plan.symbols.span_or_empty(row.dependencies) {
-                    let inserted = if roots.len() < LINEAR_LIMIT && seen_ordered.is_empty() {
-                        !roots.contains(&dependency)
-                    } else {
-                        if seen_ordered.is_empty() {
-                            seen_ordered = roots
-                                .iter()
-                                .map(|&existing| (Calls::declaration_order(existing), existing))
-                                .collect();
-                            seen_ordered.sort_by(|left, right| left.0.cmp(&right.0));
-                        }
-                        let dep_key = Calls::declaration_order(dependency);
-                        let dep_start =
-                            seen_ordered.partition_point(|(existing, _)| *existing < dep_key);
-                        let already_seen = seen_ordered[dep_start..]
-                            .iter()
-                            .take_while(|(existing, _)| *existing == dep_key)
-                            .any(|(_, existing)| *existing == dependency);
-                        if already_seen {
-                            false
-                        } else {
-                            seen_ordered.insert(dep_start, (dep_key, dependency));
-                            true
-                        }
-                    };
-                    if inserted {
-                        roots.push(dependency);
+                    if !is_machine(dependency) {
+                        declarations.push(dependency);
                     }
+                    worklist.push(dependency);
                 }
             }
         }
-        if machines.len() <= LINEAR_LIMIT {
-            roots.retain(|root| !machines.contains(root));
-        } else {
-            let mut machine_orders: Vec<(Calls::Order, Declaration)> = machines
-                .iter()
-                .map(|&machine| (Calls::declaration_order(machine), machine))
-                .collect();
-            if !machine_orders.is_sorted_by_key(|(order, _)| order) {
-                machine_orders.sort_by(|left, right| left.0.cmp(&right.0));
-            }
-            roots.retain(|root| {
-                let root_key = Calls::declaration_order(*root);
-                let start = machine_orders.partition_point(|(order, _)| *order < root_key);
-                !machine_orders[start..]
-                    .iter()
-                    .take_while(|(order, _)| *order == root_key)
-                    .any(|(_, machine)| *machine == *root)
-            });
-        }
-        let retained_count = roots.len();
-        for root_index in 0..retained_count {
-            let root = roots[root_index];
-            let root_key = Calls::declaration_order(root);
-            let start = dependency_rows
-                .partition_point(|row| Calls::declaration_order(row.declaration) < root_key);
-            for &row in &dependency_rows[start..] {
-                if Calls::declaration_order(row.declaration) != root_key {
-                    break;
-                }
-                if row.declaration == root {
-                    roots.extend_from_slice(self.plan.symbols.span_or_empty(row.signatures));
+        declarations
+    }
+
+    fn initial_pending(
+        &self,
+        selected_product: bool,
+        roots: Option<&[Declaration]>,
+    ) -> Vec<Application<Declaration>> {
+        let mut pending = roots
+            .into_iter()
+            .flatten()
+            .map(|root| Application {
+                machine: *root,
+                bindings: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        if roots.is_none() && selected_product {
+            for (_, machine) in self.plan.machines.iter() {
+                if machine.product_selected {
+                    pending.push(Application {
+                        machine: machine.machine,
+                        bindings: Vec::new(),
+                    });
                 }
             }
         }
-        roots
+        pending
     }
 
     pub fn membership(
@@ -348,8 +360,14 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         providers: &[(Declaration, Declaration)],
         roots: Option<&[Declaration]>,
     ) -> (Vec<Declaration>, Vec<Declaration>) {
+        let provider_index = index_provider_edges::<Declaration, Calls>(providers);
+        let mut visited = vec![Vec::new(); self.rows().rows.len()];
         let machines = self
-            .reachability(selected_product, providers, roots)
+            .walk_applications::<false>(
+                &provider_index,
+                self.initial_pending(selected_product, roots),
+                &mut visited,
+            )
             .machines;
         let mut declarations = self.declaration_membership_indexed(&machines);
         if declarations.len() > 1 {
@@ -369,27 +387,13 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         provider_edges: &[(Declaration, Declaration)],
         roots: Option<&[Declaration]>,
     ) -> ProofApplicationReachability<Declaration> {
-        let mut pending = roots
-            .into_iter()
-            .flatten()
-            .map(|root| Application {
-                machine: *root,
-                bindings: Vec::new(),
-            })
-            .collect::<Vec<_>>();
-        if roots.is_none() && selected_product {
-            for (_, machine) in self.plan.machines.iter() {
-                if machine.product_selected {
-                    pending.push(Application {
-                        machine: machine.machine,
-                        bindings: Vec::new(),
-                    });
-                }
-            }
-        }
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
         let mut visited = vec![Vec::new(); self.rows().rows.len()];
-        self.walk_applications(&provider_index, pending, &mut visited)
+        self.walk_applications::<true>(
+            &provider_index,
+            self.initial_pending(selected_product, roots),
+            &mut visited,
+        )
     }
 
     pub fn invocation_reachability(
@@ -399,7 +403,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
     ) -> ProofApplicationReachability<Declaration> {
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
         let mut visited = vec![Vec::new(); self.rows().rows.len()];
-        self.walk_applications(&provider_index, invocation_roots(roots), &mut visited)
+        self.walk_applications::<true>(&provider_index, invocation_roots(roots), &mut visited)
     }
 
     /// Reuses the same proof invocation walk as new roots become known.
@@ -411,12 +415,12 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         let provider_index = index_provider_edges::<Declaration, Calls>(provider_edges);
         let mut visited = vec![Vec::new(); self.rows().rows.len()];
         move |roots| {
-            self.walk_applications(&provider_index, invocation_roots(roots), &mut visited)
+            self.walk_applications::<false>(&provider_index, invocation_roots(roots), &mut visited)
                 .machines
         }
     }
 
-    fn walk_applications(
+    fn walk_applications<const COLLECT_DETAILS: bool>(
         &self,
         provider_index: &[(Calls::Order, Declaration, Declaration)],
         mut pending: Vec<Application<Declaration>>,
@@ -427,7 +431,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         let mut raw_calls: Vec<(Calls::Order, usize, Declaration)> = Vec::new();
         let mut invocations = Vec::new();
         while let Some(mut application) = pending.pop() {
-            if application.machine != Declaration::default() {
+            if COLLECT_DETAILS && application.machine != Declaration::default() {
                 raw_calls.push((
                     Calls::declaration_order(application.machine),
                     raw_calls.len(),
@@ -450,13 +454,15 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             }
             let mut call_ordinal = 0;
             let has_summary = self.operational.visit_calls(machine.machine, |call| {
-                for coordinate in [call.state, call.operator] {
-                    if coordinate != Declaration::default() {
-                        raw_calls.push((
-                            Calls::declaration_order(coordinate),
-                            raw_calls.len(),
-                            coordinate,
-                        ));
+                if COLLECT_DETAILS {
+                    for coordinate in [call.state, call.operator] {
+                        if coordinate != Declaration::default() {
+                            raw_calls.push((
+                                Calls::declaration_order(coordinate),
+                                raw_calls.len(),
+                                coordinate,
+                            ));
+                        }
                     }
                 }
                 let selected = application
@@ -474,52 +480,56 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                     machine: callee,
                     bindings,
                 };
-                invocations.push(ProofInvocationEdge {
-                    source: application.clone(),
-                    target: invoked.clone(),
-                    call_ordinal: Some(call_ordinal),
-                    provider: false,
-                    static_delegation: selected.is_some(),
-                });
+                if COLLECT_DETAILS {
+                    invocations.push(ProofInvocationEdge {
+                        source: application.clone(),
+                        target: invoked.clone(),
+                        call_ordinal: Some(call_ordinal),
+                        provider: false,
+                        static_delegation: selected.is_some(),
+                    });
+                }
                 pending.push(invoked);
                 if !provider_index.is_empty() {
                     let requirement_machine = self.called_machine(callee).map(|row| row.machine);
                     let mut candidates = [callee; 4];
-                    let mut cand_len = 1usize;
-                    if let Some(req_machine) = requirement_machine
-                        && req_machine != callee
+                    let mut candidate_count = 1usize;
+                    if let Some(requirement_machine) = requirement_machine
+                        && requirement_machine != callee
                     {
-                        candidates[cand_len] = req_machine;
-                        cand_len += 1;
+                        candidates[candidate_count] = requirement_machine;
+                        candidate_count += 1;
                     }
                     for extra in [call.state, call.operator] {
-                        if !candidates[..cand_len].contains(&extra) {
-                            candidates[cand_len] = extra;
-                            cand_len += 1;
+                        if !candidates[..candidate_count].contains(&extra) {
+                            candidates[candidate_count] = extra;
+                            candidate_count += 1;
                         }
                     }
-                    for &cand in &candidates[..cand_len] {
-                        let key = Calls::declaration_order(cand);
+                    for &candidate in &candidates[..candidate_count] {
+                        let key = Calls::declaration_order(candidate);
                         let start = provider_index.partition_point(|(ord, _, _)| *ord < key);
                         for (ord, requirement, realization) in &provider_index[start..] {
                             if *ord != key {
                                 break;
                             }
-                            if *requirement == cand {
+                            if *requirement == candidate {
                                 pending.push(Application {
                                     machine: *realization,
                                     bindings: Vec::new(),
                                 });
-                                invocations.push(ProofInvocationEdge {
-                                    source: application.clone(),
-                                    target: Application {
-                                        machine: *realization,
-                                        bindings: Vec::new(),
-                                    },
-                                    call_ordinal: Some(call_ordinal),
-                                    provider: true,
-                                    static_delegation: false,
-                                });
+                                if COLLECT_DETAILS {
+                                    invocations.push(ProofInvocationEdge {
+                                        source: application.clone(),
+                                        target: Application {
+                                            machine: *realization,
+                                            bindings: Vec::new(),
+                                        },
+                                        call_ordinal: Some(call_ordinal),
+                                        provider: true,
+                                        static_delegation: false,
+                                    });
+                                }
                             }
                         }
                     }
@@ -530,16 +540,18 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 continue;
             }
             self.operational.visit_cleanup(machine.machine, |target| {
-                invocations.push(ProofInvocationEdge {
-                    source: application.clone(),
-                    target: Application {
-                        machine: target,
-                        bindings: Vec::new(),
-                    },
-                    call_ordinal: None,
-                    provider: false,
-                    static_delegation: false,
-                });
+                if COLLECT_DETAILS {
+                    invocations.push(ProofInvocationEdge {
+                        source: application.clone(),
+                        target: Application {
+                            machine: target,
+                            bindings: Vec::new(),
+                        },
+                        call_ordinal: None,
+                        provider: false,
+                        static_delegation: false,
+                    });
+                }
                 pending.push(Application {
                     machine: target,
                     bindings: Vec::new(),
@@ -550,34 +562,43 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 .symbols
                 .span_or_empty(machine.dynamic_realizations)
             {
-                invocations.push(ProofInvocationEdge {
-                    source: application.clone(),
-                    target: Application {
-                        machine: realization,
-                        bindings: Vec::new(),
-                    },
-                    call_ordinal: None,
-                    provider: false,
-                    static_delegation: false,
-                });
+                if COLLECT_DETAILS {
+                    invocations.push(ProofInvocationEdge {
+                        source: application.clone(),
+                        target: Application {
+                            machine: realization,
+                            bindings: Vec::new(),
+                        },
+                        call_ordinal: None,
+                        provider: false,
+                        static_delegation: false,
+                    });
+                }
                 pending.push(Application {
                     machine: realization,
                     bindings: Vec::new(),
                 });
             }
         }
-        for edge in &mut invocations {
-            if let Some(machine) = self.called_machine(edge.target.machine) {
-                edge.target.machine = machine.machine;
+        if COLLECT_DETAILS {
+            for edge in &mut invocations {
+                if let Some(machine) = self.called_machine(edge.target.machine) {
+                    edge.target.machine = machine.machine;
+                }
+            }
+            if raw_calls.len() > 1 {
+                raw_calls.sort_unstable_by(|left, right| {
+                    left.0.cmp(&right.0).then(left.1.cmp(&right.1))
+                });
+                raw_calls.dedup_by(|right, left| left.0 == right.0);
+                raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
             }
         }
-        if raw_calls.len() > 1 {
-            raw_calls
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-            raw_calls.dedup_by(|right, left| left.0 == right.0);
-            raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
-        }
-        let calls = raw_calls.into_iter().map(|(_, _, decl)| decl).collect();
+        let calls = if COLLECT_DETAILS {
+            raw_calls.into_iter().map(|(_, _, decl)| decl).collect()
+        } else {
+            Vec::new()
+        };
         ProofApplicationReachability {
             machines,
             calls,
@@ -902,6 +923,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
         let mut result = Self::default();
         let mut calls_scratch = Vec::new();
         let mut cleanup_scratch = Vec::new();
+        let mut bindings_scratch = Vec::new();
         for machine in machines {
             calls_scratch.clear();
             let present = source.visit_calls(machine, |call| {
@@ -911,7 +933,12 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
                         callee: map(call.callee)?,
                         state: map(call.state)?,
                         operator: map(call.operator)?,
-                        arguments: result.capture_bindings(source, call.arguments, map)?,
+                        arguments: result.capture_bindings(
+                            source,
+                            call.arguments,
+                            map,
+                            &mut bindings_scratch,
+                        )?,
                     })
                 })());
             });
@@ -936,18 +963,29 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
         source: &Calls,
         arguments: Calls::Bindings,
         map: &mut impl FnMut(Source) -> Result<Declaration, Error>,
+        bindings_scratch: &mut Vec<Result<ProofStaticBinding<Declaration>, Error>>,
     ) -> Result<HandleSpan<ProofStaticBinding<Declaration>>, Error> {
-        let mut bindings = Vec::new();
-        source.visit_bindings(arguments, |parameter, selected, arguments| {
-            bindings.push((|| {
+        let frame_start = bindings_scratch.len();
+        source.visit_bindings(arguments, |parameter, selected, child_arguments| {
+            let entry = (|| {
                 Ok(ProofStaticBinding {
                     parameter: map(parameter)?,
                     selected: map(selected)?,
-                    arguments: self.capture_bindings(source, arguments, map)?,
+                    arguments: self.capture_bindings(
+                        source,
+                        child_arguments,
+                        map,
+                        bindings_scratch,
+                    )?,
                 })
-            })());
+            })();
+            bindings_scratch.push(entry);
         });
-        self.bindings.try_insert_many(bindings)
+        if bindings_scratch.len() == frame_start {
+            return Ok(HandleSpan::default());
+        }
+        self.bindings
+            .try_insert_many(bindings_scratch.drain(frame_start..))
     }
 }
 
@@ -1123,5 +1161,119 @@ mod tests {
         assert!(reached.calls.contains(&10));
         let product = applications.reachability(true, &[(10, 2)], None);
         assert!(product.machines.contains(&3));
+    }
+
+    #[test]
+    fn capture_preserves_nested_bindings_and_cleanup() {
+        let mut source = ProofCallGraph::<u32>::default();
+        let nested_leaf = source.bindings.insert_many([ProofStaticBinding {
+            parameter: 30,
+            selected: 40,
+            ..Default::default()
+        }]);
+        let outer_bindings = source.bindings.insert_many([
+            ProofStaticBinding {
+                parameter: 10,
+                selected: 20,
+                arguments: nested_leaf,
+            },
+            ProofStaticBinding {
+                parameter: 11,
+                selected: 21,
+                ..Default::default()
+            },
+        ]);
+        let calls = source.calls.insert_many([ProofApplicationCall {
+            callee: 2,
+            arguments: outer_bindings,
+            ..Default::default()
+        }]);
+        let cleanup = source.cleanup.insert_many([99]);
+        source.insert_machine(ProofCallMachine {
+            machine: 1,
+            calls,
+            cleanup,
+        });
+        source.index_machines();
+
+        let captured =
+            ProofCallGraph::capture(&source, [1u32, 999u32], &mut |id| Ok::<u32, ()>(id + 100))
+                .expect("capture succeeds");
+        assert_eq!(captured.machines().len(), 1);
+        let (_, row) = captured.machines().iter().next().unwrap();
+        assert_eq!(row.machine, 101);
+        assert_eq!(captured.cleanup.span_or_empty(row.cleanup), &[199]);
+        let captured_calls = captured.calls.span_or_empty(row.calls);
+        assert_eq!(captured_calls.len(), 1);
+        let captured_outer = captured.bindings.span_or_empty(captured_calls[0].arguments);
+        assert_eq!(captured_outer.len(), 2);
+        assert_eq!(captured_outer[0].parameter, 110);
+        assert_eq!(captured_outer[0].selected, 120);
+        let captured_inner = captured.bindings.span_or_empty(captured_outer[0].arguments);
+        assert_eq!(captured_inner.len(), 1);
+        assert_eq!(captured_inner[0].parameter, 130);
+        assert_eq!(captured_inner[0].selected, 140);
+        assert_eq!(captured_outer[1].parameter, 111);
+        assert_eq!(captured_outer[1].selected, 121);
+        assert!(
+            captured
+                .bindings
+                .span_or_empty(captured_outer[1].arguments)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn incremental_machines_walk_matches_detailed_reachability() {
+        let mut plan = ProofApplicationPlan::<u32>::default();
+        let dynamic = plan.symbols.insert_many([5]);
+        plan.machines.insert(ProofApplicationMachine {
+            machine: 1,
+            dynamic_realizations: dynamic,
+            product_selected: true,
+            ..Default::default()
+        });
+        machine(&mut plan, 2);
+        machine(&mut plan, 3);
+        machine(&mut plan, 4);
+        machine(&mut plan, 5);
+
+        let mut graph = ProofCallGraph::<u32>::default();
+        let calls1 = graph.calls.insert_many([ProofApplicationCall {
+            callee: 10,
+            ..Default::default()
+        }]);
+        let cleanup1 = graph.cleanup.insert_many([4]);
+        graph.insert_machine(ProofCallMachine {
+            machine: 1,
+            calls: calls1,
+            cleanup: cleanup1,
+        });
+        let calls3 = graph.calls.insert_many([ProofApplicationCall {
+            callee: 2,
+            ..Default::default()
+        }]);
+        graph.insert_machine(ProofCallMachine {
+            machine: 3,
+            calls: calls3,
+            ..Default::default()
+        });
+        graph.index_machines();
+
+        let providers = [(10, 2)];
+        let applications = ProofApplications::new(&plan, &graph);
+        let mut walk = applications.invocation_machines_walk(&providers);
+        let mut batch1 = walk(&[1]);
+        batch1.sort_unstable();
+        assert_eq!(batch1, [1, 2, 4, 5]);
+        // Machine 2 was already visited in batch 1, so root 3 only yields machine 3.
+        assert_eq!(walk(&[3]), [3]);
+        assert!(walk(&[1]).is_empty());
+
+        let mut detailed = applications
+            .reachability(false, &providers, Some(&[1]))
+            .machines;
+        detailed.sort_unstable();
+        assert_eq!(detailed, batch1);
     }
 }
