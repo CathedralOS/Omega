@@ -1,0 +1,123 @@
+// Stage 07 (`07_checked-program-to-psi`) production custody.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/custody.rs`.
+//
+// Seals declaration owners, exported data, and evidence into portable
+// publications while enforcing invocation-scoped selection ownership and
+// anonymous Build source consent.
+
+public const CUSTODY_OK: u64 = 0u64;
+public const CUSTODY_ERR_NOT_PORTABLE: u64 = 1u64;
+public const CUSTODY_ERR_FOREIGN_SELECTIONS: u64 = 2u64;
+public const CUSTODY_ERR_MISSING_INVOCATION_CONSENT: u64 = 3u64;
+
+public data ProducedProgramMeta [copy] {
+    has_portable_artifact: bool;
+    artifact_view_id: u64;
+    has_source_selections: bool;
+    selections_owner_view_id: u64;
+    selections_question_count: u64;
+    has_evidence_seals: bool;
+    provenance_count: u64;
+    calling_location_count: u64;
+    exported_data_count: u64;
+    source_record_count: u64;
+}
+
+public data TerminalProductionCustody [copy] {
+    has_invocation_consent: bool;
+}
+
+public data PortablePublicationResult [copy] {
+    status: u64;
+    sealed_owners_present: bool;
+    sealed_question_count: u64;
+    sealed_exported_data_count: u64;
+    sealed_provenance_count: u64;
+    sealed_calling_location_count: u64;
+    sealed_evidence: bool;
+}
+
+public machine with_exported_data(
+    meta: ProducedProgramMeta,
+    exported_data_count: u64
+) -> ProducedProgramMeta {
+    ProducedProgramMeta {
+        has_portable_artifact: meta.has_portable_artifact,
+        artifact_view_id: meta.artifact_view_id,
+        has_source_selections: meta.has_source_selections,
+        selections_owner_view_id: meta.selections_owner_view_id,
+        selections_question_count: meta.selections_question_count,
+        has_evidence_seals: meta.has_evidence_seals,
+        provenance_count: meta.provenance_count,
+        calling_location_count: meta.calling_location_count,
+        exported_data_count: exported_data_count,
+        source_record_count: meta.source_record_count
+    }
+}
+
+// Seals source publication metadata into the portable artifact, refusing
+// source selection custody that belongs to another program or invocation.
+public machine into_portable_publication(
+    meta: ProducedProgramMeta
+) -> PortablePublicationResult {
+    match meta.has_portable_artifact {
+        false ->
+            PortablePublicationResult {
+                status: CUSTODY_ERR_NOT_PORTABLE,
+                sealed_owners_present: false,
+                sealed_question_count: 0u64,
+                sealed_exported_data_count: 0u64,
+                sealed_provenance_count: 0u64,
+                sealed_calling_location_count: 0u64,
+                sealed_evidence: false
+            },
+        true ->
+            match meta.has_source_selections {
+                false ->
+                    PortablePublicationResult {
+                        status: CUSTODY_OK,
+                        sealed_owners_present: false,
+                        sealed_question_count: 0u64,
+                        sealed_exported_data_count: meta.exported_data_count,
+                        sealed_provenance_count: meta.provenance_count,
+                        sealed_calling_location_count: meta.calling_location_count,
+                        sealed_evidence: meta.has_evidence_seals
+                    },
+                true ->
+                    match meta.selections_owner_view_id == meta.artifact_view_id {
+                        false ->
+                            PortablePublicationResult {
+                                status: CUSTODY_ERR_FOREIGN_SELECTIONS,
+                                sealed_owners_present: false,
+                                sealed_question_count: 0u64,
+                                sealed_exported_data_count: 0u64,
+                                sealed_provenance_count: 0u64,
+                                sealed_calling_location_count: 0u64,
+                                sealed_evidence: false
+                            },
+                        true ->
+                            PortablePublicationResult {
+                                status: CUSTODY_OK,
+                                sealed_owners_present: true,
+                                sealed_question_count: meta.selections_question_count,
+                                sealed_exported_data_count: meta.exported_data_count,
+                                sealed_provenance_count: meta.provenance_count,
+                                sealed_calling_location_count: meta.calling_location_count,
+                                sealed_evidence: meta.has_evidence_seals
+                            }
+                    }
+            }
+    }
+}
+
+// Enforces invocation-only consent before captured anonymous Build source may
+// be consumed during terminal production.
+public machine check_invocation_source_consent(
+    requires_anonymous_source: bool,
+    custody: TerminalProductionCustody
+) -> u64 {
+    match requires_anonymous_source && !custody.has_invocation_consent {
+        true -> CUSTODY_ERR_MISSING_INVOCATION_CONSENT,
+        false -> CUSTODY_OK
+    }
+}
