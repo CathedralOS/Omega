@@ -1,0 +1,327 @@
+/*
+    Pure-Omega port of typed-trees `definitions/trait_definition/applications/enclosing.rs`
+    and `evidence.rs`:
+    - single-lookup data application unwrapping (Named + generic_instance origin + Generic)
+    - static record parameter schema validation with owner == declared_owner fast path
+    - single-pass streaming evidence requirement namespace validation and bound lookup.
+*/
+
+public const INVALID_U64: u64 = 18446744073709551615u64;
+
+public const TYPE_OTHER: u8 = 0u8;
+public const TYPE_NAMED: u8 = 1u8;
+public const TYPE_GENERIC: u8 = 2u8;
+
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_TYPE_PARAM: u8 = 1u8;
+public const SYM_STATE: u8 = 2u8;
+public const SYM_CONFORMANCE_PARAM: u8 = 3u8;
+
+public const EV_OK: u8 = 0u8;
+public const EV_NONE: u8 = 1u8;
+public const EV_ERR_INVALID_OWNER: u8 = 2u8;
+public const EV_ERR_REPEATED_BINDER: u8 = 3u8;
+public const EV_ERR_OUTSIDE_TELESCOPE: u8 = 4u8;
+public const EV_ERR_NO_LEXICAL_PATH: u8 = 5u8;
+public const EV_ERR_NAMESPACE_MISMATCH: u8 = 6u8;
+public const EV_ERR_MULTIPLE_BOUNDS: u8 = 7u8;
+
+public data TypeRefRow [copy] {
+    kind: u8;
+    symbol_idx: u64;
+    arg_count: u64;
+    lifetime_count: u64;
+}
+
+public data DataDefRow [copy] {
+    symbol_idx: u64;
+    has_generic_instance: bool;
+    generic_instance_ref: u64;
+    param_count: u64;
+    lifetime_param_count: u64;
+}
+
+public data DataAppResult [copy] {
+    found: bool;
+    def_idx: u64;
+    arg_count: u64;
+    lifetime_count: u64;
+    def_lookups: u64;
+}
+
+/*
+    Mirrors optimized `data_application` in `enclosing.rs`:
+    for a non-generic `Named` reference, resolves `data_definition_by_symbol`
+    only once instead of twice; follows `generic_instance` at most once.
+*/
+public machine resolve_data_application(
+    type_refs: @[TypeRefRow],
+    data_defs: @[DataDefRow],
+    ref_idx: u64
+) -> DataAppResult {
+    match ref_idx < type_refs.length {
+        false -> DataAppResult {
+                found: false,
+                def_idx: INVALID_U64,
+                arg_count: 0u64,
+                lifetime_count: 0u64,
+                def_lookups: 0u64
+            },
+        true -> {
+            let row: TypeRefRow = type_refs[ref_idx];
+            match row.kind == TYPE_NAMED {
+                true ->
+                    match row.symbol_idx < data_defs.length {
+                        false -> DataAppResult {
+                                found: false,
+                                def_idx: INVALID_U64,
+                                arg_count: 0u64,
+                                lifetime_count: 0u64,
+                                def_lookups: 1u64
+                            },
+                        true -> {
+                            let def: DataDefRow = data_defs[row.symbol_idx];
+                            match def.has_generic_instance {
+                                false ->
+                                    match def.param_count == 0u64 && def.lifetime_param_count == 0u64 {
+                                        true -> DataAppResult {
+                                                found: true,
+                                                def_idx: row.symbol_idx,
+                                                arg_count: 0u64,
+                                                lifetime_count: 0u64,
+                                                def_lookups: 1u64
+                                            },
+                                        false -> DataAppResult {
+                                                found: false,
+                                                def_idx: INVALID_U64,
+                                                arg_count: 0u64,
+                                                lifetime_count: 0u64,
+                                                def_lookups: 1u64
+                                            }
+                                    },
+                                true ->
+                                    match def.generic_instance_ref != ref_idx && def.generic_instance_ref < type_refs.length {
+                                        false -> DataAppResult {
+                                                found: false,
+                                                def_idx: INVALID_U64,
+                                                arg_count: 0u64,
+                                                lifetime_count: 0u64,
+                                                def_lookups: 1u64
+                                            },
+                                        true -> {
+                                            let origin: TypeRefRow = type_refs[def.generic_instance_ref];
+                                            match origin.kind == TYPE_GENERIC && origin.symbol_idx < data_defs.length {
+                                                false ->
+                                                    DataAppResult {
+                                                        found: false,
+                                                        def_idx: INVALID_U64,
+                                                        arg_count: 0u64,
+                                                        lifetime_count: 0u64,
+                                                        def_lookups: 1u64
+                                                    },
+                                                true -> {
+                                                    let orig_def: DataDefRow = data_defs[origin.symbol_idx];
+                                                    match orig_def.param_count == origin.arg_count && orig_def.lifetime_param_count == origin.lifetime_count {
+                                                        true ->
+                                                            DataAppResult {
+                                                                found: true,
+                                                                def_idx: origin.symbol_idx,
+                                                                arg_count: origin.arg_count,
+                                                                lifetime_count: origin.lifetime_count,
+                                                                def_lookups: 2u64
+                                                            },
+                                                        false ->
+                                                            DataAppResult {
+                                                                found: false,
+                                                                def_idx: INVALID_U64,
+                                                                arg_count: 0u64,
+                                                                lifetime_count: 0u64,
+                                                                def_lookups: 2u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match row.kind == TYPE_GENERIC && row.symbol_idx < data_defs.length {
+                        false -> DataAppResult {
+                                found: false,
+                                def_idx: INVALID_U64,
+                                arg_count: 0u64,
+                                lifetime_count: 0u64,
+                                def_lookups: 0u64
+                            },
+                        true -> {
+                            let def: DataDefRow = data_defs[row.symbol_idx];
+                            match def.param_count == row.arg_count && def.lifetime_param_count == row.lifetime_count {
+                                true ->
+                                    DataAppResult {
+                                        found: true,
+                                        def_idx: row.symbol_idx,
+                                        arg_count: row.arg_count,
+                                        lifetime_count: row.lifetime_count,
+                                        def_lookups: 1u64
+                                    },
+                                false -> DataAppResult {
+                                        found: false,
+                                        def_idx: INVALID_U64,
+                                        arg_count: 0u64,
+                                        lifetime_count: 0u64,
+                                        def_lookups: 1u64
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public data SymbolNode [copy] {
+    kind: u8;
+    parent: u64;
+}
+
+public data EvidenceChildResult [copy] {
+    status: u8;
+    ordinal: u64;
+}
+
+/*
+    Mirrors zero-allocation streaming child scan in `evidence_requirement_declaration`:
+    counts children, verifies every child is `SYM_STATE`, and locates `target`
+    in a single pass without collecting a Vec.
+*/
+machine scan_evidence_children_loop(
+    symbols: @[SymbolNode],
+    child_ids: @[u64],
+    target: u64,
+    idx: u64,
+    found_ordinal: u64
+) -> EvidenceChildResult
+    requires idx <= child_ids.length
+    terminates by child_ids.length - idx
+{
+    match idx < child_ids.length {
+        false ->
+            match found_ordinal == INVALID_U64 {
+                true -> EvidenceChildResult { status: EV_ERR_NAMESPACE_MISMATCH, ordinal: INVALID_U64 },
+                false -> EvidenceChildResult { status: EV_OK, ordinal: found_ordinal }
+            },
+        true -> {
+            let cid: u64 = child_ids[idx];
+            match cid < symbols.length && symbols[cid].kind == SYM_STATE {
+                false -> EvidenceChildResult { status: EV_ERR_NAMESPACE_MISMATCH, ordinal: INVALID_U64 },
+                true -> {
+                    let next_ord: u64 = match cid == target {
+                        true -> idx,
+                        false -> found_ordinal
+                    };
+                    scan_evidence_children_loop(symbols, child_ids, target, idx + 1u64, next_ord)
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_evidence_child_ordinal(
+    symbols: @[SymbolNode],
+    child_ids: @[u64],
+    expected_req_count: u64,
+    target: u64
+) -> EvidenceChildResult {
+    match child_ids.length != expected_req_count {
+        true -> EvidenceChildResult { status: EV_ERR_NAMESPACE_MISMATCH, ordinal: INVALID_U64 },
+        false -> scan_evidence_children_loop(symbols, child_ids, target, 0u64, INVALID_U64)
+    }
+}
+
+/*
+    Mirrors single-pass receiver bound lookup in `evidence_bound_requirement`:
+    returns EV_NONE if absent, EV_ERR_MULTIPLE_BOUNDS if duplicated, or EV_OK
+    with the unique bound index.
+*/
+machine find_unique_bound_loop(
+    bound_binders: @[u64],
+    receiver: u64,
+    idx: u64,
+    matched_idx: u64
+) -> EvidenceChildResult
+    requires idx <= bound_binders.length
+    terminates by bound_binders.length - idx
+{
+    match idx < bound_binders.length {
+        false ->
+            match matched_idx == INVALID_U64 {
+                true -> EvidenceChildResult { status: EV_NONE, ordinal: INVALID_U64 },
+                false -> EvidenceChildResult { status: EV_OK, ordinal: matched_idx }
+            },
+        true ->
+            match bound_binders[idx] == receiver {
+                false -> find_unique_bound_loop(bound_binders, receiver, idx + 1u64, matched_idx),
+                true ->
+                    match matched_idx == INVALID_U64 {
+                        true -> find_unique_bound_loop(bound_binders, receiver, idx + 1u64, idx),
+                        false -> EvidenceChildResult { status: EV_ERR_MULTIPLE_BOUNDS, ordinal: INVALID_U64 }
+                    }
+            }
+    }
+}
+
+public machine find_unique_receiver_bound(
+    symbols: @[SymbolNode],
+    bound_binders: @[u64],
+    receiver: u64
+) -> EvidenceChildResult {
+    match receiver < symbols.length && symbols[receiver].kind == SYM_CONFORMANCE_PARAM {
+        false -> EvidenceChildResult { status: EV_NONE, ordinal: INVALID_U64 },
+        true -> find_unique_bound_loop(bound_binders, receiver, 0u64, INVALID_U64)
+    }
+}
+
+/*
+    Mirrors `static_record_parameter_schema` lexical parent climb with
+    `owner == declared_owner` fast path and cycle-bounded parent walk.
+*/
+machine lexical_ancestor_loop(
+    symbols: @[SymbolNode],
+    cur: u64,
+    target_owner: u64,
+    budget: u64
+) -> u8
+    terminates by budget
+{
+    match cur == target_owner {
+        true -> EV_OK,
+        false ->
+            match budget == 0u64 || cur >= symbols.length {
+                true -> EV_ERR_NO_LEXICAL_PATH,
+                false -> {
+                    let parent: u64 = symbols[cur].parent;
+                    match parent == cur || parent >= symbols.length {
+                        true -> EV_ERR_NO_LEXICAL_PATH,
+                        false -> lexical_ancestor_loop(symbols, parent, target_owner, budget - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine check_lexical_inheritance_path(
+    symbols: @[SymbolNode],
+    owner: u64,
+    declared_owner: u64
+) -> u8 {
+    match owner >= symbols.length || declared_owner >= symbols.length {
+        true -> EV_ERR_INVALID_OWNER,
+        false ->
+            match owner == declared_owner {
+                true -> EV_OK,
+                false -> lexical_ancestor_loop(symbols, owner, declared_owner, symbols.length)
+            }
+    }
+}

@@ -1,0 +1,273 @@
+/*
+    Pure-Omega port of typed-trees `definitions/trait_definition/applications/refinement_views.rs`:
+    - refining-frame detection fast path (skips prefix cloning when no frame refines)
+    - operational bound narrowing (`suspends` / `blocks`)
+    - refined service ceiling subset checking (empty narrowed fast path + sorted subset)
+    - service reach intersection with hoisted narrowed slice.
+*/
+
+public const MODALITY_MAYBE: u8 = 0u8;
+public const MODALITY_NEVER: u8 = 1u8;
+
+public data RegionFrame [copy] {
+    declaration_id: u64;
+    has_refines: bool;
+    clause_start: u64;
+    clause_len: u64;
+}
+
+public data RefinementClause [copy] {
+    has_target_req: bool;
+    target_req_id: u64;
+    has_suspends_clause: bool;
+    allows_suspend: bool;
+    has_blocks_clause: bool;
+    allows_block: bool;
+}
+
+public data OperationalState [copy] {
+    suspends: bool;
+    suspend_modality: u8;
+    blocks: bool;
+    block_modality: u8;
+}
+
+public data ContractKeyProbe [copy] {
+    owner_declaration_id: u64;
+    refining_prefix_count: u64;
+}
+
+/*
+    Mirrors `TraitRefinementClause::apply_operational_bounds`:
+    monotonically narrows `suspends` and `blocks` when explicit clause spans exist.
+*/
+public machine apply_operational_bounds(
+    state: OperationalState,
+    clause: RefinementClause
+) -> OperationalState {
+    let next_suspends: bool = match clause.has_suspends_clause && !clause.allows_suspend {
+        true -> false,
+        false -> state.suspends
+    };
+    let next_suspend_mod: u8 = match clause.has_suspends_clause && !clause.allows_suspend {
+        true -> MODALITY_NEVER,
+        false -> state.suspend_modality
+    };
+    let next_blocks: bool = match clause.has_blocks_clause && !clause.allows_block {
+        true -> false,
+        false -> state.blocks
+    };
+    let next_block_mod: u8 = match clause.has_blocks_clause && !clause.allows_block {
+        true -> MODALITY_NEVER,
+        false -> state.block_modality
+    };
+    OperationalState {
+        suspends: next_suspends,
+        suspend_modality: next_suspend_mod,
+        blocks: next_blocks,
+        block_modality: next_block_mod
+    }
+}
+
+machine scan_refining_frames_loop(
+    frames: @[RegionFrame],
+    idx: u64,
+    first_owner: u64,
+    found_any: bool,
+    count: u64
+) -> ContractKeyProbe
+    requires idx <= frames.length && count <= idx
+    terminates by frames.length - idx
+{
+    match idx < frames.length {
+        false -> ContractKeyProbe {
+                owner_declaration_id: first_owner,
+                refining_prefix_count: count
+            },
+        true -> {
+            let frame: RegionFrame = frames[idx];
+            match frame.has_refines && frame.clause_len > 0u64 {
+                false -> scan_refining_frames_loop(frames, idx + 1u64, first_owner, found_any, count),
+                true -> {
+                    let next_owner: u64 = match found_any {
+                        true -> first_owner,
+                        false -> frame.declaration_id
+                    };
+                    scan_refining_frames_loop(frames, idx + 1u64, next_owner, true, count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors fast-path `callable_contract_key`: scans `region_scopes` once without
+    cloning any prefix scopes; falls back to `self_declaration_id` when 0 frames refine.
+*/
+public machine probe_callable_contract_key(
+    self_declaration_id: u64,
+    frames: @[RegionFrame]
+) -> ContractKeyProbe {
+    scan_refining_frames_loop(frames, 0u64, self_declaration_id, false, 0u64)
+}
+
+machine clauses_match_req_loop(
+    clauses: @[RefinementClause],
+    start: u64,
+    end_idx: u64,
+    req_id: u64,
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= end_idx && end_idx <= clauses.length && count <= idx
+    terminates by end_idx - idx
+{
+    match idx < end_idx {
+        false -> count,
+        true -> {
+            let clause: RefinementClause = clauses[idx];
+            let applies: bool = !clause.has_target_req || clause.target_req_id == req_id;
+            let next_count: u64 = match applies {
+                true -> count + 1u64,
+                false -> count
+            };
+            clauses_match_req_loop(clauses, start, end_idx, req_id, idx + 1u64, next_count)
+        }
+    }
+}
+
+machine count_matching_clauses_loop(
+    frames: @[RegionFrame],
+    clauses: @[RefinementClause],
+    req_id: u64,
+    frame_idx: u64,
+    total: u64
+) -> u64
+    requires frame_idx <= frames.length
+    terminates by frames.length - frame_idx
+{
+    match frame_idx < frames.length {
+        false -> total,
+        true -> {
+            let frame: RegionFrame = frames[frame_idx];
+            let frame_matches: u64 = match frame.has_refines && frame.clause_len > 0u64 && frame.clause_start <= clauses.length && frame.clause_len <= clauses.length - frame.clause_start {
+                false -> 0u64,
+                true -> clauses_match_req_loop(clauses, frame.clause_start, frame.clause_start + frame.clause_len, req_id, frame.clause_start, 0u64)
+            };
+            let next_total: u64 = match frame_matches <= 18446744073709551615u64 - total {
+                true -> total + frame_matches,
+                false -> total
+            };
+            count_matching_clauses_loop(frames, clauses, req_id, frame_idx + 1u64, next_total)
+        }
+    }
+}
+
+/*
+    Mirrors direct-pass `callable_refinement_clauses`: checks whether a refining
+    frame actually has clauses matching `req_id` before building an environment.
+*/
+public machine count_applicable_refinement_clauses(
+    frames: @[RegionFrame],
+    clauses: @[RefinementClause],
+    req_id: u64
+) -> u64 {
+    count_matching_clauses_loop(frames, clauses, req_id, 0u64, 0u64)
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> bool
+    requires lo <= hi && hi <= sorted.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < hi && mid < sorted.length {
+                false -> false,
+                true -> {
+                    let val: u64 = sorted[mid];
+                    match val == target {
+                        true -> true,
+                        false ->
+                            match val < target {
+                                true -> binary_search_u64_loop(sorted, target, mid + 1u64, hi, budget - 1u64),
+                                false -> binary_search_u64_loop(sorted, target, lo, mid, budget - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine subset_sorted_loop(
+    narrowed: @[u64],
+    wider_sorted: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= narrowed.length
+    terminates by narrowed.length - idx
+{
+    match idx < narrowed.length {
+        false -> true,
+        true ->
+            match binary_search_u64_loop(wider_sorted, narrowed[idx], 0u64, wider_sorted.length, 64u64) {
+                false -> false,
+                true -> subset_sorted_loop(narrowed, wider_sorted, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Mirrors `check_refined_service_ceilings`: empty `narrowed` (`reaches none`)
+    immediately returns true without inspecting `wider_sorted`.
+*/
+public machine refined_services_within_ceiling(
+    narrowed: @[u64],
+    wider_sorted: @[u64]
+) -> bool {
+    match narrowed.length == 0u64 {
+        true -> true,
+        false -> subset_sorted_loop(narrowed, wider_sorted, 0u64)
+    }
+}
+
+machine intersect_services_loop(
+    current: @[u64],
+    narrowed_sorted: @[u64],
+    out: @mutable [u64],
+    idx: u64,
+    out_len: u64
+) -> u64
+    requires idx <= current.length && out_len <= out.length
+    terminates by current.length - idx
+{
+    match idx < current.length {
+        false -> out_len,
+        true -> {
+            let svc: u64 = current[idx];
+            match binary_search_u64_loop(narrowed_sorted, svc, 0u64, narrowed_sorted.length, 64u64) && out_len < out.length {
+                true -> {
+                    out[out_len] = svc;
+                    intersect_services_loop(current, narrowed_sorted, out, idx + 1u64, out_len + 1u64)
+                },
+                false -> intersect_services_loop(current, narrowed_sorted, out, idx + 1u64, out_len)
+            }
+        }
+    }
+}
+
+public machine intersect_service_reach_rows(
+    current: @[u64],
+    narrowed_sorted: @[u64],
+    out: @mutable [u64]
+) -> u64 {
+    intersect_services_loop(current, narrowed_sorted, out, 0u64, 0u64)
+}
