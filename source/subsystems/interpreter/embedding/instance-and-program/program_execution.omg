@@ -1,0 +1,380 @@
+// Omega port of `source-rust/subsystems/interpreter/embedding/program/execution.rs`.
+// Mirrors runtime supply admission, external supply selection, execution preparation
+// admission, zero-allocation lockstep provider-supply matching for scalar inputs,
+// readiness-pause continuation checks, and compiler issued layout-target validation.
+
+public const EXEC_OK: u32 = 0u32;
+public const EXEC_ERR_IDENTITY_MISMATCH: u32 = 1u32;
+public const EXEC_ERR_TARGET_MISMATCH: u32 = 2u32;
+public const EXEC_ERR_UNSUPPORTED_VARIANT: u32 = 3u32;
+public const EXEC_ERR_SUPPLY_REJECTED: u32 = 4u32;
+public const EXEC_ERR_SCALAR_APPLICATION: u32 = 5u32;
+public const EXEC_ERR_UNSUPPORTED_MEASUREMENT: u32 = 6u32;
+public const EXEC_ERR_PROVIDER_MISSING: u32 = 7u32;
+public const EXEC_ERR_UNPROVED_CONTINUATION: u32 = 8u32;
+
+public const SUPPLY_KIND_CHECKED_PROVIDER: u32 = 0u32;
+public const SUPPLY_KIND_HOST_IMPORT: u32 = 1u32;
+public const SUPPLY_KIND_EXTERNAL_COMPLETION: u32 = 2u32;
+public const SUPPLY_KIND_DEFERRED_COMPONENT: u32 = 3u32;
+public const SUPPLY_KIND_COMPONENT_PROVIDER: u32 = 4u32;
+
+public const BOUNDARY_EXEC_OTHER: u32 = 0u32;
+public const BOUNDARY_EXEC_COMPILER_OWNED: u32 = 1u32;
+public const BOUNDARY_EXEC_NUMERIC_PRIMITIVE: u32 = 2u32;
+
+public const CALLER_RESULT_UNIT: u32 = 0u32;
+public const CALLER_RESULT_SCALAR: u32 = 1u32;
+public const CALLER_RESULT_STRUCTURAL: u32 = 2u32;
+public const CALLER_RESULT_OTHER: u32 = 3u32;
+
+public data RuntimeSupplyRequestCheck [copy] {
+    has_installation: bool;
+    installation_identity_matches: bool;
+    has_target_machines: bool;
+    target_machines_identity_matches: bool;
+    has_x86_flags: bool;
+    target_accepts_x86_64: bool;
+    has_memory_ordering: bool;
+    target_accepts_memory_ordering: bool;
+    has_native_code_layouts: bool;
+    layouts_accept_program_and_target: bool;
+    all_layout_machines_exist: bool;
+}
+
+public data ExternalSupplySelectionCheck [copy] {
+    declaration_exists: bool;
+    role_is_callable: bool;
+    boundary_execution_kind: u32;
+    completion_is_external: bool;
+    completion_is_normal_return: bool;
+    requested_supply_kind: u32;
+    slot_already_supplied: bool;
+}
+
+public data InstalledSupplyEntry [copy] {
+    boundary_id: u64;
+    supply_kind: u32;
+    provider_machine_id: u64;
+}
+
+public data CheckedProviderEntry [copy] {
+    boundary_id: u64;
+    provider_machine_id: u64;
+}
+
+public data ExecutionPreparationCheck [copy] {
+    has_account: bool;
+    program_is_contained: bool;
+    has_scalar_application: bool;
+    has_scalar_admission: bool;
+    module_retains_scalar_conditions: bool;
+    account_measurement_is_terminal_psi: bool;
+    all_required_scalar_applications_present: bool;
+    all_required_scalar_entry_conditions_present: bool;
+    missing_provider_count: u64;
+}
+
+public data ReadinessCallerFrame [copy] {
+    operation_exists: bool;
+    suspended_result_kind: u32;
+    operation_result_kind: u32;
+    destination_matches: bool;
+}
+
+public data IssuedLayoutArgumentEntry [copy] {
+    parameter_exists: bool;
+    input_exists: bool;
+    declaration_exists: bool;
+    parameter_is_owned: bool;
+    shape_is_opaque: bool;
+    declaration_is_layout_target: bool;
+    input_type_matches_parameter: bool;
+    argument_identity: u64;
+}
+
+public machine admit_runtime_supply_request(
+    check: RuntimeSupplyRequestCheck
+) -> u32 {
+    match check.has_installation && !check.installation_identity_matches {
+        true -> EXEC_ERR_IDENTITY_MISMATCH,
+        false ->
+            match check.has_target_machines && !check.target_machines_identity_matches {
+                true -> EXEC_ERR_TARGET_MISMATCH,
+                false ->
+                    match check.has_x86_flags && (!check.has_target_machines || !check.target_accepts_x86_64) {
+                        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                        false ->
+                            match check.has_memory_ordering && (!check.has_target_machines || !check.target_accepts_memory_ordering) {
+                                true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                                false ->
+                                    match check.has_native_code_layouts && (!check.has_target_machines || !check.layouts_accept_program_and_target
+                                            || !check.all_layout_machines_exist) {
+                                        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                                        false -> EXEC_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_external_supply_selection(
+    check: ExternalSupplySelectionCheck
+) -> u32 {
+    match !check.declaration_exists || !check.role_is_callable {
+        true -> EXEC_ERR_SUPPLY_REJECTED,
+        false -> {
+            let blocked_compiler_owned: bool = check.boundary_execution_kind == BOUNDARY_EXEC_COMPILER_OWNED || (check.boundary_execution_kind == BOUNDARY_EXEC_NUMERIC_PRIMITIVE
+                && check.requested_supply_kind != SUPPLY_KIND_HOST_IMPORT);
+            match blocked_compiler_owned {
+                true -> EXEC_ERR_SUPPLY_REJECTED,
+                false -> {
+                    let completion_ok: bool = match check.requested_supply_kind == SUPPLY_KIND_EXTERNAL_COMPLETION {
+                        true -> check.completion_is_external,
+                        false -> check.completion_is_normal_return
+                    };
+                    match !completion_ok || check.slot_already_supplied {
+                        true -> EXEC_ERR_SUPPLY_REJECTED,
+                        false -> EXEC_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(S + P) lockstep equality between sorted installed supplies and sorted checked providers.
+machine supplies_equal_checked_providers_step(
+    installed_supplies: @[InstalledSupplyEntry],
+    expected_providers: @[CheckedProviderEntry],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> true,
+        false ->
+            match entry_index >= installed_supplies.length || entry_index >= expected_providers.length {
+                true -> false,
+                false -> {
+                    let installed: InstalledSupplyEntry = installed_supplies[entry_index];
+                    let expected: CheckedProviderEntry = expected_providers[entry_index];
+                    match installed.boundary_id == expected.boundary_id && installed.supply_kind == SUPPLY_KIND_CHECKED_PROVIDER && installed.provider_machine_id == expected.provider_machine_id {
+                        false -> false,
+                        true -> supplies_equal_checked_providers_step(installed_supplies, expected_providers, entry_index + 1u64, entry_count)
+                    }
+                }
+            }
+    }
+}
+
+public machine supplies_equal_checked_providers(
+    installed_supplies: @[InstalledSupplyEntry],
+    installed_count: u64,
+    expected_providers: @[CheckedProviderEntry],
+    expected_count: u64
+) -> bool {
+    match installed_count != expected_count || installed_count > installed_supplies.length || expected_count > expected_providers.length {
+        true -> false,
+        false -> supplies_equal_checked_providers_step(installed_supplies, expected_providers, 0u64, installed_count)
+    }
+}
+
+// O(S + P) lockstep subset check: every sorted checked provider appears identically
+// in sorted `installed_supplies`.
+machine supplies_cover_checked_providers_step(
+    installed_supplies: @[InstalledSupplyEntry],
+    installed_index: u64,
+    installed_count: u64,
+    expected_providers: @[CheckedProviderEntry],
+    expected_index: u64,
+    expected_count: u64
+) -> bool
+    requires installed_index <= installed_count
+    requires expected_index <= expected_count
+    terminates by installed_count - installed_index
+{
+    match expected_index == expected_count {
+        true -> true,
+        false ->
+            match installed_index == installed_count || installed_index >= installed_supplies.length || expected_index >= expected_providers.length {
+                true -> false,
+                false -> {
+                    let installed: InstalledSupplyEntry = installed_supplies[installed_index];
+                    let expected: CheckedProviderEntry = expected_providers[expected_index];
+                    match installed.boundary_id < expected.boundary_id {
+                        true ->
+                            supplies_cover_checked_providers_step(
+                                installed_supplies,
+                                installed_index + 1u64,
+                                installed_count,
+                                expected_providers,
+                                expected_index,
+                                expected_count
+                            ),
+                        false ->
+                            match installed.boundary_id == expected.boundary_id && installed.supply_kind == SUPPLY_KIND_CHECKED_PROVIDER && installed.provider_machine_id == expected.provider_machine_id {
+                                false -> false,
+                                true ->
+                                    supplies_cover_checked_providers_step(
+                                        installed_supplies,
+                                        installed_index + 1u64,
+                                        installed_count,
+                                        expected_providers,
+                                        expected_index + 1u64,
+                                        expected_count
+                                    )
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine supplies_cover_checked_providers(
+    installed_supplies: @[InstalledSupplyEntry],
+    installed_count: u64,
+    expected_providers: @[CheckedProviderEntry],
+    expected_count: u64
+) -> bool {
+    match installed_count > installed_supplies.length || expected_count > expected_providers.length {
+        true -> false,
+        false -> supplies_cover_checked_providers_step(installed_supplies, 0u64, installed_count, expected_providers, 0u64, expected_count)
+    }
+}
+
+public machine validate_execution_preparation_inputs(
+    check: ExecutionPreparationCheck
+) -> u32 {
+    match !check.has_account && check.program_is_contained {
+        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+        false ->
+            match check.has_scalar_application && check.has_scalar_admission {
+                true -> EXEC_ERR_SCALAR_APPLICATION,
+                false -> {
+                    let has_scalar_values: bool = check.has_scalar_application || check.has_scalar_admission;
+                    match !has_scalar_values && check.module_retains_scalar_conditions {
+                        true -> EXEC_ERR_SCALAR_APPLICATION,
+                        false ->
+                            match check.has_account && !check.account_measurement_is_terminal_psi {
+                                true -> EXEC_ERR_UNSUPPORTED_MEASUREMENT,
+                                false ->
+                                    match !check.all_required_scalar_applications_present || (!check.has_scalar_application && !check.all_required_scalar_entry_conditions_present) {
+                                        true -> EXEC_ERR_SCALAR_APPLICATION,
+                                        false ->
+                                            match check.missing_provider_count > 0u64 {
+                                                true -> EXEC_ERR_PROVIDER_MISSING,
+                                                false -> EXEC_OK
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_readiness_callers(
+    callers: @[ReadinessCallerFrame],
+    caller_index: u64,
+    caller_count: u64
+) -> u32
+    requires caller_index <= caller_count
+    terminates by caller_count - caller_index
+{
+    match caller_index == caller_count {
+        true -> EXEC_OK,
+        false ->
+            match caller_index >= callers.length {
+                true -> EXEC_ERR_UNPROVED_CONTINUATION,
+                false -> {
+                    let frame: ReadinessCallerFrame = callers[caller_index];
+                    let kind_supported: bool = frame.suspended_result_kind == frame.operation_result_kind && (frame.suspended_result_kind == CALLER_RESULT_UNIT
+                        || frame.suspended_result_kind == CALLER_RESULT_SCALAR || frame.suspended_result_kind == CALLER_RESULT_STRUCTURAL);
+                    match !frame.operation_exists || !kind_supported || !frame.destination_matches {
+                        true -> EXEC_ERR_UNPROVED_CONTINUATION,
+                        false -> verify_readiness_callers(callers, caller_index + 1u64, caller_count)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_readiness_pause_continuation(
+    site_program_matches: bool,
+    site_machine_matches: bool,
+    site_block_matches: bool,
+    supply_is_host_import: bool,
+    site_operation_matches: bool,
+    callers: @[ReadinessCallerFrame],
+    caller_count: u64
+) -> u32 {
+    match !site_program_matches || !site_machine_matches || !site_block_matches || !supply_is_host_import || !site_operation_matches || caller_count > callers.length {
+        true -> EXEC_ERR_UNPROVED_CONTINUATION,
+        false -> verify_readiness_callers(callers, 0u64, caller_count)
+    }
+}
+
+machine prior_layout_arguments_contain(
+    arguments: @[IssuedLayoutArgumentEntry],
+    prior_index: u64,
+    current_index: u64,
+    target_identity: u64
+) -> bool
+    requires prior_index <= current_index
+    terminates by current_index - prior_index
+{
+    match prior_index == current_index || prior_index >= arguments.length {
+        true -> false,
+        false ->
+            match arguments[prior_index].argument_identity == target_identity {
+                true -> true,
+                false -> prior_layout_arguments_contain(arguments, prior_index + 1u64, current_index, target_identity)
+            }
+    }
+}
+
+machine scan_issued_layout_arguments(
+    arguments: @[IssuedLayoutArgumentEntry],
+    entry_index: u64,
+    entry_count: u64
+) -> u32
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
+        true -> EXEC_OK,
+        false ->
+            match entry_index >= arguments.length {
+                true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                false -> {
+                    let entry: IssuedLayoutArgumentEntry = arguments[entry_index];
+                    match !entry.parameter_exists || !entry.input_exists || !entry.declaration_exists || !entry.parameter_is_owned || !entry.shape_is_opaque
+                            || !entry.declaration_is_layout_target || !entry.input_type_matches_parameter || prior_layout_arguments_contain(
+                            arguments,
+                            0u64,
+                            entry_index,
+                            entry.argument_identity
+                        ) {
+                        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+                        false -> scan_issued_layout_arguments(arguments, entry_index + 1u64, entry_count)
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_issued_layout_target_arguments(
+    target_profile_matches: bool,
+    target_layouts_match_facts: bool,
+    arguments: @[IssuedLayoutArgumentEntry],
+    argument_count: u64
+) -> u32 {
+    match !target_profile_matches || !target_layouts_match_facts || argument_count == 0u64 || argument_count > arguments.length {
+        true -> EXEC_ERR_UNSUPPORTED_VARIANT,
+        false -> scan_issued_layout_arguments(arguments, 0u64, argument_count)
+    }
+}

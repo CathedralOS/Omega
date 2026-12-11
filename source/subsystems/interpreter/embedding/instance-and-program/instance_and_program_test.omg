@@ -1,6 +1,7 @@
 use declarations_and_instance.omg as dai;
 use call_observations_and_adapters.omg as coa;
 use storage_observation.omg as sobs;
+use program_execution.omg as pexec;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -369,4 +370,174 @@ public machine test_storage_observation_roots_walker_and_array_offsets()
     let offset_ok: |sobs|::ArrayOffsetResult = |sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 2u64, true, true);
     require_true(offset_ok.status == |sobs|::OBS_OK && offset_ok.linear_offset == 9u64);
     require_true(|sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 1u64, true, true).status == |sobs|::OBS_ERR_MALFORMED);
+}
+
+public machine test_program_execution_supplies_preparation_and_readiness()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Fail-fast runtime supply admission & external supply selection.
+    let valid_supply_req: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_target_machines: true,
+        target_machines_identity_matches: true,
+        has_x86_flags: true,
+        target_accepts_x86_64: true,
+        has_memory_ordering: true,
+        target_accepts_memory_ordering: true,
+        has_native_code_layouts: true,
+        layouts_accept_program_and_target: true,
+        all_layout_machines_exist: true
+    };
+    require_true(|pexec|::admit_runtime_supply_request(valid_supply_req) == |pexec|::EXEC_OK);
+
+    let bad_x86_req: |pexec|::RuntimeSupplyRequestCheck = |pexec|::RuntimeSupplyRequestCheck {
+        has_installation: true,
+        installation_identity_matches: true,
+        has_target_machines: true,
+        target_machines_identity_matches: true,
+        has_x86_flags: true,
+        target_accepts_x86_64: false,
+        has_memory_ordering: false,
+        target_accepts_memory_ordering: true,
+        has_native_code_layouts: false,
+        layouts_accept_program_and_target: true,
+        all_layout_machines_exist: true
+    };
+    require_true(|pexec|::admit_runtime_supply_request(bad_x86_req) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
+
+    let numeric_host_import: |pexec|::ExternalSupplySelectionCheck = |pexec|::ExternalSupplySelectionCheck {
+        declaration_exists: true,
+        role_is_callable: true,
+        boundary_execution_kind: |pexec|::BOUNDARY_EXEC_NUMERIC_PRIMITIVE,
+        completion_is_external: false,
+        completion_is_normal_return: true,
+        requested_supply_kind: |pexec|::SUPPLY_KIND_HOST_IMPORT,
+        slot_already_supplied: false
+    };
+    require_true(|pexec|::validate_external_supply_selection(numeric_host_import) == |pexec|::EXEC_OK);
+
+    let numeric_deferred: |pexec|::ExternalSupplySelectionCheck = |pexec|::ExternalSupplySelectionCheck {
+        declaration_exists: true,
+        role_is_callable: true,
+        boundary_execution_kind: |pexec|::BOUNDARY_EXEC_NUMERIC_PRIMITIVE,
+        completion_is_external: false,
+        completion_is_normal_return: true,
+        requested_supply_kind: |pexec|::SUPPLY_KIND_DEFERRED_COMPONENT,
+        slot_already_supplied: false
+    };
+    require_true(|pexec|::validate_external_supply_selection(numeric_deferred) == |pexec|::EXEC_ERR_SUPPLY_REJECTED);
+
+    // 2. Zero-alloc lockstep checked-provider equality & coverage.
+    let installed: [|pexec|::InstalledSupplyEntry; 3] = [
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 2u64,
+            supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER,
+            provider_machine_id: 10u64
+        },
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 5u64,
+            supply_kind: |pexec|::SUPPLY_KIND_HOST_IMPORT,
+            provider_machine_id: 0u64
+        },
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 9u64,
+            supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER,
+            provider_machine_id: 20u64
+        }
+    ];
+    let expected_providers: [|pexec|::CheckedProviderEntry; 2] = [
+        |pexec|::CheckedProviderEntry { boundary_id: 2u64, provider_machine_id: 10u64 },
+        |pexec|::CheckedProviderEntry { boundary_id: 9u64, provider_machine_id: 20u64 }
+    ];
+    require_true(|pexec|::supplies_cover_checked_providers(@installed[..], 3u64, @expected_providers[..], 2u64));
+    require_true(!|pexec|::supplies_equal_checked_providers(@installed[..], 3u64, @expected_providers[..], 2u64));
+
+    let exact_installed: [|pexec|::InstalledSupplyEntry; 2] = [
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 2u64,
+            supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER,
+            provider_machine_id: 10u64
+        },
+        |pexec|::InstalledSupplyEntry {
+            boundary_id: 9u64,
+            supply_kind: |pexec|::SUPPLY_KIND_CHECKED_PROVIDER,
+            provider_machine_id: 20u64
+        }
+    ];
+    require_true(|pexec|::supplies_equal_checked_providers(@exact_installed[..], 2u64, @expected_providers[..], 2u64));
+
+    // 3. Execution preparation admission & readiness-pause continuation check.
+    let valid_prep: |pexec|::ExecutionPreparationCheck = |pexec|::ExecutionPreparationCheck {
+        has_account: true,
+        program_is_contained: true,
+        has_scalar_application: false,
+        has_scalar_admission: true,
+        module_retains_scalar_conditions: true,
+        account_measurement_is_terminal_psi: true,
+        all_required_scalar_applications_present: true,
+        all_required_scalar_entry_conditions_present: true,
+        missing_provider_count: 0u64
+    };
+    require_true(|pexec|::validate_execution_preparation_inputs(valid_prep) == |pexec|::EXEC_OK);
+
+    let mixed_scalars: |pexec|::ExecutionPreparationCheck = |pexec|::ExecutionPreparationCheck {
+        has_account: true,
+        program_is_contained: false,
+        has_scalar_application: true,
+        has_scalar_admission: true,
+        module_retains_scalar_conditions: false,
+        account_measurement_is_terminal_psi: true,
+        all_required_scalar_applications_present: true,
+        all_required_scalar_entry_conditions_present: true,
+        missing_provider_count: 0u64
+    };
+    require_true(|pexec|::validate_execution_preparation_inputs(mixed_scalars) == |pexec|::EXEC_ERR_SCALAR_APPLICATION);
+
+    let callers: [|pexec|::ReadinessCallerFrame; 2] = [
+        |pexec|::ReadinessCallerFrame {
+            operation_exists: true,
+            suspended_result_kind: |pexec|::CALLER_RESULT_SCALAR,
+            operation_result_kind: |pexec|::CALLER_RESULT_SCALAR,
+            destination_matches: true
+        },
+        |pexec|::ReadinessCallerFrame {
+            operation_exists: true,
+            suspended_result_kind: |pexec|::CALLER_RESULT_UNIT,
+            operation_result_kind: |pexec|::CALLER_RESULT_UNIT,
+            destination_matches: true
+        }
+    ];
+    require_true(|pexec|::validate_readiness_pause_continuation(true, true, true, true, true, @callers[..], 2u64) == |pexec|::EXEC_OK);
+    require_true(|pexec|::validate_readiness_pause_continuation(true, true, true, false, true, @callers[..], 2u64) == |pexec|::EXEC_ERR_UNPROVED_CONTINUATION);
+
+    // 4. Issued layout target argument uniqueness & contract checks.
+    let valid_layouts: [|pexec|::IssuedLayoutArgumentEntry; 2] = [
+        |pexec|::IssuedLayoutArgumentEntry {
+            parameter_exists: true,
+            input_exists: true,
+            declaration_exists: true,
+            parameter_is_owned: true,
+            shape_is_opaque: true,
+            declaration_is_layout_target: true,
+            input_type_matches_parameter: true,
+            argument_identity: 100u64
+        },
+        |pexec|::IssuedLayoutArgumentEntry {
+            parameter_exists: true,
+            input_exists: true,
+            declaration_exists: true,
+            parameter_is_owned: true,
+            shape_is_opaque: true,
+            declaration_is_layout_target: true,
+            input_type_matches_parameter: true,
+            argument_identity: 200u64
+        }
+    ];
+    require_true(|pexec|::validate_issued_layout_target_arguments(true, true, @valid_layouts[..], 2u64) == |pexec|::EXEC_OK);
+
+    let dup_layouts: [|pexec|::IssuedLayoutArgumentEntry; 2] = [valid_layouts[0u64], valid_layouts[0u64]];
+    require_true(|pexec|::validate_issued_layout_target_arguments(true, true, @dup_layouts[..], 2u64) == |pexec|::EXEC_ERR_UNSUPPORTED_VARIANT);
 }
