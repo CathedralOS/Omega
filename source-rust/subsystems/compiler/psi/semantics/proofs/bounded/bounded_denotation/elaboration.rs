@@ -247,9 +247,9 @@ pub(super) struct ChildEvidence<'p> {
 
 impl ChildEvidence<'_> {
     fn take(&mut self, expected: &ProofNode) -> TermHandle {
-        let (src, term) = self.values.next().expect("one elaborated child in order");
+        let (child_proof, term) = self.values.next().expect("one elaborated child in order");
         assert!(
-            std::ptr::eq(src, expected),
+            std::ptr::eq(child_proof, expected),
             "child evidence matches scheduled premise"
         );
         term
@@ -735,9 +735,9 @@ impl<'a> Elaboration<'a> {
             loop {
                 match pending.pop() {
                     Some(P::Children(mut node)) => {
-                        let src = node.awaiting.take().expect("scheduled child");
+                        let child_proof = node.awaiting.take().expect("scheduled child");
                         node.uses_local |= val_uses_local;
-                        node.evidence.push((src, val));
+                        node.evidence.push((child_proof, val));
                         if let Some(c) = node.next_child() {
                             pending.push(P::Children(node));
                             cur = W::Node(c);
@@ -1723,7 +1723,7 @@ impl<'a> Elaboration<'a> {
                 witness,
             } => {
                 let root = ops.take(root_bound);
-                let (cits, chain) = integer_bound_rules::cast_bound_relation(
+                let (cited_axiom_indexes, chain) = integer_bound_rules::cast_bound_relation(
                     self.context,
                     self.axioms,
                     &root_bound.conclusion,
@@ -1731,10 +1731,10 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                 )
                 .map_err(BoundedDenotationError::ProofEvidence)?;
-                let mut ax_evs = Vec::with_capacity(cits.len());
-                for &i in &cits {
-                    let (_, v) = self.cited_axiom(i)?;
-                    ax_evs.push(v);
+                let mut axiom_evidence = Vec::with_capacity(cited_axiom_indexes.len());
+                for &axiom_index in &cited_axiom_indexes {
+                    let (_, evidence_term) = self.cited_axiom(axiom_index)?;
+                    axiom_evidence.push(evidence_term);
                 }
                 self.rules.insert(AcceptedProofRule::IntegerCastBound);
                 self.denotation
@@ -1742,39 +1742,40 @@ impl<'a> Elaboration<'a> {
                         &root_bound.conclusion,
                         root,
                         &chain,
-                        &ax_evs,
+                        &axiom_evidence,
                         self.axioms,
                         &proof.conclusion,
                     )?
                     .ok_or(BoundedDenotationError::Unsupported("integer cast bound"))
             }
             ProofRule::IntegerCorrelatedForbiddenRoots { witness } => {
-                let (cits, chk) = integer_bound_rules::correlated_forbidden_roots_relation(
-                    self.context,
-                    self.ambient_assumptions,
-                    self.axioms,
-                    self.machine_parameter_values,
-                    witness,
-                    &proof.conclusion,
-                )
-                .map_err(BoundedDenotationError::ProofEvidence)?;
-                let (mut ax_ev, mut bd_ev) = (Vec::new(), Vec::new());
-                for i in cits.semantic_axioms {
-                    let (p, v) = self.cited_axiom(i)?;
-                    ax_ev.push((p, v));
+                let (citations, checked_relation) =
+                    integer_bound_rules::correlated_forbidden_roots_relation(
+                        self.context,
+                        self.ambient_assumptions,
+                        self.axioms,
+                        self.machine_parameter_values,
+                        witness,
+                        &proof.conclusion,
+                    )
+                    .map_err(BoundedDenotationError::ProofEvidence)?;
+                let (mut axiom_evidence, mut assumption_evidence) = (Vec::new(), Vec::new());
+                for citation_index in citations.semantic_axioms {
+                    let (proposition, evidence_term) = self.cited_axiom(citation_index)?;
+                    axiom_evidence.push((proposition, evidence_term));
                 }
-                for i in cits.assumptions {
-                    let (p, v) = self.ambient_premise(i)?;
-                    bd_ev.push((p, v));
+                for citation_index in citations.assumptions {
+                    let (proposition, evidence_term) = self.ambient_premise(citation_index)?;
+                    assumption_evidence.push((proposition, evidence_term));
                 }
                 self.rules
                     .insert(AcceptedProofRule::IntegerCorrelatedForbiddenRoots);
                 self.denotation
                     .correlated_forbidden_roots_evidence(
                         witness,
-                        &chk,
-                        &ax_ev,
-                        &bd_ev,
+                        &checked_relation,
+                        &axiom_evidence,
+                        &assumption_evidence,
                         &proof.conclusion,
                     )?
                     .ok_or(BoundedDenotationError::Unsupported(
