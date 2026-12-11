@@ -1891,7 +1891,24 @@ machine walk_sc_nf(
     }
 }
 
-// Acyclic 1-level nested record literal `Data { f: val, ... }` for inline record field values.
+data NestedRecordHeader [copy] {
+    declaration: u64;
+    first_field_token: u64;
+}
+
+data PendingRecordField [copy] {
+    place: u64;
+    declaration: u64;
+    record_type: u16;
+    copy_kind: u8;
+    record_position: u64;
+    field: |lcor|::FieldInfo;
+    field_position: u64;
+    field_token: u64;
+}
+
+// Inline record literals evaluate their fields left to right, including
+// nested fields whose initializers own resources.
 public machine lower_nested_inline_rec(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1905,12 +1922,31 @@ public machine lower_nested_inline_rec(
     requires i < 4092
     terminates?
 {
+    let header: NestedRecordHeader = resolve_nested_record_header(src, prog, ts, i, base, expected_ty, ir.decl_id);
+    let position: u64 = |lcor|::tok_abs_start(ts, i, base);
+    transition header.declaration > 0 && header.declaration < |arena|::MAX_DECLS {
+        true -> lower_nested_inline_rec_by_did(src, prog, mono, ts, header.first_field_token, header.declaration, position, base, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 130, position)
+    }
+}
+
+machine resolve_nested_record_header(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    enclosing_declaration: u64
+) -> NestedRecordHeader
+    requires i < 4092
+    terminates?
+{
     let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
     let is_q: bool = i < 4089 && |lcor|::tok_kind(ts, i) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LBRACE;
-    let cur_did: u64 = ir.decl_id;
-    let cur_fid: u64 = match cur_did > 0 && cur_did < |arena|::MAX_DECLS {
-        true -> prog.decls[cur_did].file_id,
+    let cur_fid: u64 = match enclosing_declaration > 0 && enclosing_declaration < |arena|::MAX_DECLS {
+        true -> prog.decls[enclosing_declaration].file_id,
         _ -> prog.mods.active_fid
     };
     let raw_did: u64 = match is_q {
@@ -1952,9 +1988,9 @@ public machine lower_nested_inline_rec(
         _ -> i + 2
     };
     let lb_ok: bool = is_q || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACE;
-    transition did > 0 && did < |arena|::MAX_DECLS && lb_ok {
-        true -> lower_nested_inline_rec_by_did(src, prog, mono, ts, f_start, did, pos, base, expected_ty, ir),
-        _ -> |lcor|::err_expr_d(ir, 130, pos)
+    match lb_ok {
+        true -> NestedRecordHeader { declaration: did, first_field_token: f_start },
+        _ -> NestedRecordHeader { declaration: 0, first_field_token: 0 }
     }
 }
 
@@ -1973,7 +2009,8 @@ public machine lower_nested_inline_rec_by_did(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
-    alloc_nf(src, prog, mono, ts, f_start, did, expected_ty, pos, base, ir)
+    mutable fields: [PendingRecordField; 32];
+    alloc_nf(src, prog, mono, ts, f_start, did, expected_ty, pos, base, @mutable fields, 0, ir)
 
     machine alloc_nf(
         src: @[u8],
@@ -1985,6 +2022,8 @@ public machine lower_nested_inline_rec_by_did(
         expected_ty: u16,
         pos: u64,
         base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires did < |arena|::MAX_DECLS
@@ -2040,7 +2079,7 @@ public machine lower_nested_inline_rec_by_did(
                 )
         };
         transition pid > 0 && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
-            true -> walk_nf(src, prog, mono, ts, f_i, pid, did, ty, d.copy_kind, pos, base, ir),
+            true -> walk_nf(src, prog, mono, ts, f_i, pid, did, ty, d.copy_kind, pos, base, fields, depth, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
     }
@@ -2056,14 +2095,23 @@ public machine lower_nested_inline_rec_by_did(
         ck: u8,
         pos: u64,
         base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
         transition {
-            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> finish_nf(src, prog, mono, cur + 1, pid, did, ty, ck, pos, ir),
+            |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && cur < |lex|::TOK_LAST -> {
+                let value: |lcor|::ExprResult = finish_nf(src, prog, mono, cur + 1, pid, did, ty, ck, pos, ir);
+                transition {
+                    value.val_id == 0 || depth == 0 -> value,
+                    depth > 0 && depth <= 32 -> store_nf(src, prog, mono, ts, fields[depth - 1], value, base, fields, depth - 1, ir),
+                    _ -> |lcor|::err_expr_d(ir, 130, pos)
+                }
+            },
             cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON ->
-                step_nf(src, prog, mono, ts, cur, pid, did, ty, ck, pos, base, ir),
+                step_nf(src, prog, mono, ts, cur, pid, did, ty, ck, pos, base, fields, depth, ir),
             _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
     }
@@ -2079,6 +2127,8 @@ public machine lower_nested_inline_rec_by_did(
         ck: u8,
         pos: u64,
         base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         requires cur < 4092
@@ -2086,6 +2136,65 @@ public machine lower_nested_inline_rec_by_did(
     {
         let f_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, |lcor|::tok_len(ts, cur));
+        let vi: u64 = cur + 2;
+        let field: PendingRecordField = PendingRecordField {
+            place: pid,
+            declaration: did,
+            record_type: ty,
+            copy_kind: ck,
+            record_position: pos,
+            field: fi,
+            field_position: f_pos,
+            field_token: cur
+        };
+        let local_literal: bool = vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_LBRACE;
+        let qualified_literal: bool = vi < 4089 && |ldin|::is_qual_ident_prefix(ts, vi) && |lcor|::tok_kind(ts, vi + 5) == |lex|::TOK_LBRACE;
+        let nested: NestedRecordHeader = match fi.found && vi < 4092 && (local_literal || qualified_literal) && |psi|::is_data_type(|psi|::strip_domains(
+                prog,
+                fi.type_id
+            )) {
+            true -> resolve_nested_record_header(src, prog, ts, vi, base, fi.type_id, ir.decl_id),
+            _ -> NestedRecordHeader { declaration: 0, first_field_token: 0 }
+        };
+        transition {
+            nested.declaration > 0 && nested.declaration < |arena|::MAX_DECLS && depth < 32 -> {
+                fields[depth] = field;
+                alloc_nf(
+                    src,
+                    prog,
+                    mono,
+                    ts,
+                    nested.first_field_token,
+                    nested.declaration,
+                    fi.type_id,
+                    |lcor|::tok_abs_start(ts, vi, base),
+                    base,
+                    fields,
+                    depth + 1,
+                    ir
+                )
+            },
+            nested.declaration != 0 -> |lcor|::err_expr_d(ir, 130, f_pos),
+            _ -> {
+                let value: |lcor|::ExprResult = lower_field_value(src, prog, mono, ts, cur, fi, f_pos, base, ir);
+                store_nf(src, prog, mono, ts, field, value, base, fields, depth, ir)
+            }
+        }
+    }
+    machine lower_field_value(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        fi: |lcor|::FieldInfo,
+        f_pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires cur < 4092
+        terminates?
+    {
         let vi: u64 = cur + 2;
         let b_fty: u16 = |psi|::strip_domains(prog, fi.type_id);
         let empty_s: |mcor|::TypeSubst = |mono|::empty_subst();
@@ -2161,36 +2270,12 @@ public machine lower_nested_inline_rec_by_did(
                 ),
             _ -> raw_val
         };
-        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg) && sc_res.val_id > 0 && sc_res.next_tok < 4093
-                && |lcor|::tok_kind(ts, sc_res.next_tok) == |lex|::TOK_AS {
+        match (is_sub_call || is_sub_fld || is_sl_str || is_sl_lit || is_sl_at_arg) && sc_res.val_id > 0 && sc_res.next_tok < 4093 && |lcor|::tok_kind(
+                ts,
+                sc_res.next_tok
+            ) == |lex|::TOK_AS {
             true -> |lcst|::apply_cast(src, prog, ts, sc_res, fi.type_id, base, ir),
             _ -> sc_res
-        };
-        let dom_ok: bool = val_res.val_id > 0 && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(prog, fi.type_id);
-        let iid: u64 = match dom_ok {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_FIELD_WRITE,
-                        type_id: fi.type_id,
-                        dst: pid,
-                        arg0: val_res.val_id,
-                        arg1: fi.leaf_slot,
-                        imm: fi.byte_off,
-                        src_tok: f_pos
-                    },
-                    f_pos
-                ),
-            _ -> 0
-        };
-        let next_i: u64 = match |lcor|::tok_kind(ts, val_res.next_tok) == |lex|::TOK_COMMA && val_res.next_tok < |lex|::TOK_LAST {
-            true -> val_res.next_tok + 1,
-            _ -> val_res.next_tok
-        };
-        transition iid > 0 && next_i > cur {
-            true -> walk_nf(src, prog, mono, ts, next_i, pid, did, ty, ck, pos, base, ir),
-            _ -> |lcor|::err_expr_d(ir, 130, pos)
         }
         machine lower_unit_sum_nf(
             src: @[u8],
@@ -2276,6 +2361,64 @@ public machine lower_nested_inline_rec_by_did(
                 true -> |lcor|::ExprResult { val_id: r_vid, type_id: sum_ty, next_tok: next_t },
                 _ -> |lcor|::err_expr_d(ir, 130, fpos)
             }
+        }
+    }
+    machine store_nf(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        pending: PendingRecordField,
+        value: |lcor|::ExprResult,
+        base: u64,
+        fields: @mutable [PendingRecordField; 32],
+        depth: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let field: |lcor|::FieldInfo = pending.field;
+        let domains_match: bool = value.val_id > 0 && |psi|::type_domain_mask(prog, value.type_id) == |psi|::type_domain_mask(prog, field.type_id);
+        let instruction: u64 = match domains_match {
+            true ->
+                |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_FIELD_WRITE,
+                        type_id: field.type_id,
+                        dst: pending.place,
+                        arg0: value.val_id,
+                        arg1: field.leaf_slot,
+                        imm: field.byte_off,
+                        src_tok: pending.field_position
+                    },
+                    pending.field_position
+                ),
+            _ -> 0
+        };
+        let next_token: u64 = match value.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, value.next_tok) == |lex|::TOK_COMMA {
+            true -> value.next_tok + 1,
+            _ -> value.next_tok
+        };
+        transition instruction > 0 && next_token > pending.field_token {
+            true ->
+                walk_nf(
+                    src,
+                    prog,
+                    mono,
+                    ts,
+                    next_token,
+                    pending.place,
+                    pending.declaration,
+                    pending.record_type,
+                    pending.copy_kind,
+                    pending.record_position,
+                    base,
+                    fields,
+                    depth,
+                    ir
+                ),
+            _ -> |lcor|::err_expr_d(ir, 130, pending.record_position)
         }
     }
     machine finish_nf(
