@@ -82,7 +82,7 @@ machine find_callable_decl_loop(
 ) -> u64
     requires idx <= bindings.length
     ensures result <= bindings.length
-    terminates?
+    terminates by bindings.length - idx
 {
     transition (idx == bindings.length) {
         true -> bindings.length,
@@ -106,7 +106,7 @@ machine build_provider_edges_loop(
     requires idx <= providers.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by providers.length - idx
 {
     transition (idx == providers.length) {
         true -> EdgeBuildResult { error: COND_OK, count: count },
@@ -144,7 +144,6 @@ public machine proof_provider_edges(
     out: @mutable [ProofEdge]
 ) -> EdgeBuildResult
     ensures result.count <= out.length
-    terminates?
 {
     build_provider_edges_loop(bindings, providers, 0u64, out, 0u64)
 }
@@ -158,7 +157,7 @@ machine visit_ranges_loop(
     requires idx <= ranges.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by ranges.length - idx
 {
     transition (idx == ranges.length) {
         true -> EdgeBuildResult { error: COND_OK, count: count },
@@ -194,7 +193,7 @@ machine visit_predicates_loop(
     requires idx <= predicates.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by predicates.length - idx
 {
     transition (idx == predicates.length) {
         true -> EdgeBuildResult { error: COND_OK, count: count },
@@ -225,7 +224,7 @@ machine visit_completions_loop(
     requires idx <= completions.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by completions.length - idx
 {
     transition (idx == completions.length) {
         true -> EdgeBuildResult { error: COND_OK, count: count },
@@ -259,7 +258,6 @@ public machine collect_condition_rows(
     out: @mutable [VisitedConditionRow]
 ) -> EdgeBuildResult
     ensures result.count <= out.length
-    terminates?
 {
     let after_ranges: EdgeBuildResult = visit_ranges_loop(ranges, 0u64, out, 0u64);
     transition (after_ranges.error != COND_OK) {
@@ -285,7 +283,7 @@ machine collect_obs_slice_loop(
     requires end <= leaves.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> EdgeBuildResult { error: COND_OK, count: count },
@@ -322,7 +320,6 @@ public machine collect_condition_applications(
     out: @mutable [u64]
 ) -> EdgeBuildResult
     ensures result.count <= out.length
-    terminates?
 {
     transition (cond_kind == COND_COMPLETION) {
         true -> {

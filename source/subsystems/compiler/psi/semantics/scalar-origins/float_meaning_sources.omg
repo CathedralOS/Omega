@@ -113,7 +113,7 @@ machine params_equal_loop(
     requires idx <= machine_params.length
     requires start <= block_params.length
     requires machine_params.length <= block_params.length - start
-    terminates?
+    terminates by machine_params.length - idx
 {
     transition (idx == machine_params.length) {
         true -> true,
@@ -133,9 +133,7 @@ machine is_entry_header(
     block: BlockHeaderDecl,
     machine_params: @[ValueParamDecl],
     block_params: @[ValueParamDecl]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (block.block_id != entry_block_id || block.param_len != machine_params.length) {
         true -> false,
         false -> {
@@ -157,7 +155,7 @@ machine collect_machine_params(
     requires idx <= params.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by params.length - idx
 {
     transition (idx == params.length) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
@@ -200,7 +198,7 @@ machine collect_block_params(
     requires end <= params.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
@@ -251,7 +249,7 @@ machine collect_block_ops(
     requires end <= ops.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by end - idx
 {
     transition (idx == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
@@ -300,7 +298,6 @@ machine collect_block_params_if_needed(
 ) -> BuildSourcesResult
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
 {
     transition (entry_hdr) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
@@ -328,7 +325,8 @@ machine collect_blocks_loop(
     blocks.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by
+    blocks.length - idx
 {
     transition (idx == blocks.length) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
@@ -374,7 +372,7 @@ machine is_strictly_sorted_loop(
 ) -> bool
     requires count <= entries.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> true,
@@ -393,7 +391,7 @@ machine insert_one(
     pos: u64
 )
     requires pos < entries.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -421,7 +419,7 @@ machine sort_entries_loop(
 )
     requires count <= entries.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -441,7 +439,7 @@ machine has_duplicate_loop(
 ) -> bool
     requires count <= entries.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> false,
@@ -460,7 +458,6 @@ machine finalize_sorted_sources(
 ) -> BuildSourcesResult
     requires count <= out.length
     ensures result.count <= out.length
-    terminates?
 {
     transition (count <= 1u64) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
@@ -493,7 +490,6 @@ public machine build_float_sources(
     out: @mutable [FloatSourceEntry]
 ) -> BuildSourcesResult
     ensures result.count <= out.length
-    terminates?
 {
     let after_machine: BuildSourcesResult = collect_machine_params(owner_id, machine_params, 0u64, out, 0u64);
     transition (after_machine.error != ERR_OK) {
@@ -521,25 +517,40 @@ public machine build_float_sources(
 machine binary_search_value(
     entries: @[FloatSourceEntry],
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= entries.length
     ensures result <= entries.length
-    terminates?
+    terminates by span
 {
-    transition (lo == hi) {
+    transition (span == 0u64) {
         true -> entries.length,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: u64 = entries[mid].value_id;
-            transition (cur == target) {
-                true -> mid,
-                false -> {
-                    transition (cur < target) {
-                        true -> binary_search_value(entries, mid + 1u64, hi, target),
-                        false -> binary_search_value(entries, lo, mid, target)
+            let half: u64 = span / 2u64;
+            transition (half < span && half <= 18446744073709551615u64 - lo) {
+                false -> entries.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition (mid < entries.length) {
+                        false -> entries.length,
+                        true -> {
+                            let cur: u64 = entries[mid].value_id;
+                            transition (cur == target) {
+                                true -> mid,
+                                false -> {
+                                    transition (cur < target) {
+                                        true -> {
+                                            transition (rem >= 1u64) {
+                                                true -> binary_search_value(entries, mid + 1u64, rem - 1u64, target),
+                                                false -> entries.length
+                                            }
+                                        },
+                                        false -> binary_search_value(entries, lo, half, target)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -554,7 +565,6 @@ public machine lookup_value_source(
     format: u8
 ) -> SourceLookupResult
     requires count <= entries.length
-    terminates?
 {
     let pos: u64 = binary_search_value(entries, 0u64, count, value_id);
     transition (pos >= count) {
@@ -575,7 +585,6 @@ public machine resolve_term_source(
     term: ScalarTermSpec
 ) -> SourceLookupResult
     requires count <= entries.length
-    terminates?
 {
     transition (term.kind == TERM_LIT_BINARY32) {
         true ->
@@ -629,7 +638,6 @@ public machine validate_term_source(
     claimed: FloatSourceEntry
 ) -> u8
     requires count <= entries.length
-    terminates?
 {
     let resolved: SourceLookupResult = resolve_term_source(entries, count, term);
     transition (resolved.error != ERR_OK) {

@@ -4,8 +4,7 @@ use atomic_cell.omg as ac;
 
 public trait PsiSemanticsStructuralStoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
@@ -25,7 +24,6 @@ machine expect(
 machine discardable_store_value_and_cycle_rejection_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
-    terminates?
 {
     // T1: Primitive scalar (unrestricted/affine)
     // T2: Record containing scalar + T1 (disposable)
@@ -165,7 +163,6 @@ machine discardable_store_value_and_cycle_rejection_test()
 machine structural_claim_overlap_and_return_matching_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
-    terminates?
 {
     // Segs:
     // [0..1): [Field(1)]                 (unconditional)
@@ -218,7 +215,6 @@ machine structural_claim_overlap_and_return_matching_test()
 machine atomic_cell_projection_resolution_test()
     satisfies PsiSemanticsStructuralStoreTests::run
     crashes? Trap
-    terminates?
 {
     // T1: Record with field 10 -> Atomic(u32), field 11 -> Structural(T2), field 12 -> Atomic(addr64, unsupported)
     // T2: AtomicCell(i64)

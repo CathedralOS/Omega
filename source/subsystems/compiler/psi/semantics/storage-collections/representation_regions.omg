@@ -22,7 +22,7 @@ machine leaves_representation_ok_loop(
     idx: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates?
+    terminates by leaves.length - idx
 {
     transition (idx == leaves.length) {
         true -> true,
@@ -39,9 +39,7 @@ machine leaves_representation_ok_loop(
 public machine is_valid_representation_layout(
     size: u64,
     leaves: @[RepScalarLeaf]
-) -> bool
-    terminates?
-{
+) -> bool {
     size > 0u64 && leaves.length > 0u64 && leaves_representation_ok_loop(leaves, 0u64)
 }
 
@@ -52,7 +50,7 @@ machine tightly_tiled_loop(
     total_size: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates?
+    terminates by leaves.length - idx
 {
     transition (idx == leaves.length) {
         true -> {
@@ -77,17 +75,13 @@ machine tightly_tiled_loop(
 public machine is_tightly_tiled(
     total_size: u64,
     leaves: @[RepScalarLeaf]
-) -> bool
-    terminates?
-{
+) -> bool {
     tightly_tiled_loop(leaves, 0u64, 0u64, total_size)
 }
 
 public machine whole_representation_count_goal(
     factor: u64
-) -> CountGoalResult
-    terminates?
-{
+) -> CountGoalResult {
     transition (factor == 0u64) {
         true -> CountGoalResult { valid: false, max_source_length: 0u64 },
         false -> CountGoalResult {
@@ -105,9 +99,7 @@ public machine whole_representation_region_goal(
     dst_size: u64,
     dst_align: u64,
     dst_leaves: @[RepScalarLeaf]
-) -> CountGoalResult
-    terminates?
-{
+) -> CountGoalResult {
     let invalid: CountGoalResult = CountGoalResult { valid: false, max_source_length: 0u64 };
     transition (access != |elem|::ACCESS_SHARED) {
         true -> invalid,

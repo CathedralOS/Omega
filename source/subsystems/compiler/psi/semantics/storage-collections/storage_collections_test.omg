@@ -5,15 +5,13 @@ use representation_regions.omg as reg;
 
 public trait PsiSemanticsStorageCollectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine collection_backing_and_descriptors_test()
     satisfies PsiSemanticsStorageCollectionsTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|back|::CollectionTypeDecl; 4] = [
         |back|::CollectionTypeDecl {
@@ -102,7 +99,6 @@ machine collection_backing_and_descriptors_test()
 machine element_representation_and_intervals_test()
     satisfies PsiSemanticsStorageCollectionsTests::run
     crashes? Trap
-    terminates?
 {
     // Narrow bounded u8 [10..50] can be shared-borrowed as wider u8 [0..255], but NOT mutable-borrowed.
     let src_narrow: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 10u64, high_u64: 50u64, wraps_zero: false, neg_low_u64: 0u64 }];
@@ -118,7 +114,6 @@ machine element_representation_and_intervals_test()
 machine owned_sequence_bounds_and_regions_test()
     satisfies PsiSemanticsStorageCollectionsTests::run
     crashes? Trap
-    terminates?
 {
     let types: [|seq|::SeqTypeRow; 3] = [
         |seq|::SeqTypeRow { type_id: 20u64, is_owned_element_view: true },
