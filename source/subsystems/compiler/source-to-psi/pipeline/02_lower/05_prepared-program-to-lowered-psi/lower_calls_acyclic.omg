@@ -5491,9 +5491,14 @@ public machine lower_field_read_ex_mono(
             true -> prog.members[fp.member_slot].type_id as u64,
             _ -> 0
         };
-        let monomorphized_elem: u16 = match member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_BORROW
-                && prog.types[member_type_index].elem_ty > 0 && (prog.types[member_type_index].elem_ty as u64) < |arena|::MAX_TYPES {
-            true -> |lcor|::resolve_type_entry_to_psi(prog, prog.types[member_type_index].elem_ty as u64),
+        let raw_borrow_elem: u16 = match member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_BORROW {
+            true -> prog.types[member_type_index].elem_ty,
+            _ -> |psi|::TY_NONE
+        };
+        let monomorphized_elem: u16 = match {
+            raw_borrow_elem == |psi|::TY_NONE -> |psi|::TY_NONE,
+            |psi|::is_layout_storage_type(raw_borrow_elem) || |psi|::is_data_type(raw_borrow_elem) -> raw_borrow_elem,
+            (raw_borrow_elem as u64) < |arena|::MAX_TYPES -> |lcor|::resolve_type_entry_to_psi(prog, raw_borrow_elem as u64),
             _ -> |psi|::TY_NONE
         };
         let ety: u16 = match monomorphized_elem != |psi|::TY_NONE {
