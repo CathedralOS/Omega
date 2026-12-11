@@ -1,0 +1,8 @@
+use wide_integer_arithmetic_and_shifts_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "wide_integer_arithmetic_and_shifts" };
+    _ = builder.tests.group::<|tests|::WideIntegerArithmeticAndShiftsTests::run>();
+}

@@ -227,13 +227,15 @@ fn u64_mod_width(
         let weighted = e.bin(SelectedInstructionKind::WrappingMultiplyI64, high, weight)?;
         e.bin(SelectedInstructionKind::WrappingAddI64, weighted, low)
     };
-    let x = fold(e, input, 32)?;
-    let x = fold(e, x, 16)?;
-    let x = fold(e, x, 16)?;
-    let x = fold(e, x, 16)?;
-    let x = fold(e, x, 16)?;
-    // Now x < 2^29 and divisor <= 4096. Using M = floor(2^35 / d),
+    // 3-fold reduction (`32 -> 24 -> 16`) for `divisor in 65..=4096` (non-power-of-two <= 4095):
+    //   after fold(32): x < 4095 * 2^32 < 2^44
+    //   after fold(24): x < 4095 * 2^20 + 2^24 < 4.31e9
+    //   after fold(16): x < 65_744 * 4095 + 65_535 < 2.70e8 < 2^29
+    // Using M = floor(2^35 / d), x * M < 1.43e17 << u64::MAX and
     // q = (x * M) >> 35 satisfies 0 <= true_q - q <= 1, so r = x - q*d in [0, 2*d).
+    let x = fold(e, input, 32)?;
+    let x = fold(e, x, 24)?;
+    let x = fold(e, x, 16)?;
     let recip = e.const_u64((1u64 << 35) / divisor)?;
     let prod = e.bin(SelectedInstructionKind::WrappingMultiplyI64, x, recip)?;
     let c35 = e.const_u64(35)?;
@@ -740,13 +742,17 @@ pub(crate) fn emit_convert_with_policy(
                     let too_high =
                         e.bin(SelectedInstructionKind::BitwiseAndI64, not_neg, pos_ovf)?;
 
-                    let hi_ne_ones = any_upper_limb_ne(&mut e, src_ptr, 1, src_limbs, u64::MAX)?;
-                    let min_reg = e.const_u64(min_neg)?;
-                    let lo_lt_min = e.ult(low, min_reg)?;
-                    let neg_ovf =
-                        e.bin(SelectedInstructionKind::BitwiseOrI64, hi_ne_ones, lo_lt_min)?;
-                    let too_low =
-                        e.bin(SelectedInstructionKind::BitwiseAndI64, src_neg, neg_ovf)?;
+                    let too_low = if src_signed {
+                        let hi_ne_ones =
+                            any_upper_limb_ne(&mut e, src_ptr, 1, src_limbs, u64::MAX)?;
+                        let min_reg = e.const_u64(min_neg)?;
+                        let lo_lt_min = e.ult(low, min_reg)?;
+                        let neg_ovf =
+                            e.bin(SelectedInstructionKind::BitwiseOrI64, hi_ne_ones, lo_lt_min)?;
+                        e.bin(SelectedInstructionKind::BitwiseAndI64, src_neg, neg_ovf)?
+                    } else {
+                        e.const_u64(0)?
+                    };
                     (too_low, too_high)
                 };
 
@@ -858,17 +864,20 @@ pub(crate) fn emit_convert_with_policy(
                 } else {
                     let pos_bad =
                         wide_has_bits_at_or_above(&mut e, src_ptr, src_limbs, dst_bits - 1, 0)?;
-                    let neg_bad = wide_has_bits_at_or_above(
-                        &mut e,
-                        src_ptr,
-                        src_limbs,
-                        dst_bits - 1,
-                        u64::MAX,
-                    )?;
                     let too_high =
                         e.bin(SelectedInstructionKind::BitwiseAndI64, not_neg, pos_bad)?;
-                    let too_low =
-                        e.bin(SelectedInstructionKind::BitwiseAndI64, src_neg, neg_bad)?;
+                    let too_low = if src_signed {
+                        let neg_bad = wide_has_bits_at_or_above(
+                            &mut e,
+                            src_ptr,
+                            src_limbs,
+                            dst_bits - 1,
+                            u64::MAX,
+                        )?;
+                        e.bin(SelectedInstructionKind::BitwiseAndI64, src_neg, neg_bad)?
+                    } else {
+                        e.const_u64(0)?
+                    };
                     (too_low, too_high)
                 };
 
@@ -967,20 +976,64 @@ fn wide_has_bits_at_or_above(
     if start_limb >= src_limbs {
         return e.const_u64(0);
     }
-    let partial = if bit_in_limb != 0 {
-        let w = e.load_u64(ptr, start_limb * 8)?;
-        let sh = e.const_u64(u64::from(bit_in_limb))?;
-        let hi = e.bin(SelectedInstructionKind::WrappingShiftRightU64, w, sh)?;
-        let exp = e.const_u64(expected_fill >> bit_in_limb)?;
-        e.ne(hi, exp)?
-    } else {
-        e.const_u64(0)?
-    };
-    let full_start = if bit_in_limb != 0 {
-        start_limb + 1
-    } else {
-        start_limb
-    };
+    if bit_in_limb == 0 {
+        return any_upper_limb_ne(e, ptr, start_limb, src_limbs, expected_fill);
+    }
+    let w = e.load_u64(ptr, start_limb * 8)?;
+    let sh = e.const_u64(u64::from(bit_in_limb))?;
+    let hi = e.bin(SelectedInstructionKind::WrappingShiftRightU64, w, sh)?;
+    let exp = e.const_u64(expected_fill >> bit_in_limb)?;
+    let partial = e.ne(hi, exp)?;
+    let full_start = start_limb + 1;
+    if full_start >= src_limbs {
+        return Ok(partial);
+    }
     let upper = any_upper_limb_ne(e, ptr, full_start, src_limbs, expected_fill)?;
     e.bin(SelectedInstructionKind::BitwiseOrI64, partial, upper)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn three_fold_barrett_matches_exact_mod_across_wide_divisors() {
+        fn fold(x: u64, shift: u32, d: u64) -> u64 {
+            let radix = 1u64 << shift;
+            let low = x & (radix - 1);
+            let high = x >> shift;
+            high.wrapping_mul(radix % d).wrapping_add(low)
+        }
+        fn mod_3fold(input: u64, d: u64) -> u64 {
+            if d.is_power_of_two() {
+                return input & (d - 1);
+            }
+            let x = fold(input, 32, d);
+            let x = fold(x, 24, d);
+            let x = fold(x, 16, d);
+            let recip = (1u64 << 35) / d;
+            let q = x.checked_mul(recip).expect("no overflow") >> 35;
+            let r = x - q * d;
+            if r >= d { r - d } else { r }
+        }
+        let samples = [
+            0u64,
+            1,
+            64,
+            65,
+            4095,
+            4096,
+            (1u64 << 32) - 1,
+            1u64 << 32,
+            (1u64 << 63) - 1,
+            1u64 << 63,
+            u64::MAX - 1,
+            u64::MAX,
+            0x1234_5678_9abc_def0,
+            0xfedc_ba98_7654_3210,
+        ];
+        for d in 65u64..=4096 {
+            for &x in &samples {
+                assert_eq!(mod_3fold(x, d), x % d, "mismatch for x={x} d={d}");
+            }
+        }
+    }
 }

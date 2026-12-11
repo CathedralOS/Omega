@@ -446,6 +446,9 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         dst_ptr: VirtualRegisterId,
         count: u32,
     ) -> Result<(), SelectedInstructionError> {
+        if count == 0 {
+            return Ok(());
+        }
         let (_, idx_ptr) = self.alloc_scratch(8)?;
         let zero = self.const_u64(0)?;
         self.store_u64(idx_ptr, 0, zero)?;
