@@ -387,35 +387,37 @@ impl Denotation {
     pub(super) fn interned_slot(
         &mut self,
         slot: impl Fn(&mut Self) -> &mut Option<u32>,
-        ty_fn: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
+        build_type: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
     ) -> Result<u32, BoundedDenotationError> {
-        if let Some(p) = *slot(self) {
-            return Ok(p);
+        if let Some(declaration_index) = *slot(self) {
+            return Ok(declaration_index);
         }
-        let ty = ty_fn(self)?;
-        if let Some(p) = *slot(self) {
-            return Ok(p);
+        let declaration_type = build_type(self)?;
+        if let Some(declaration_index) = *slot(self) {
+            return Ok(declaration_index);
         }
-        let p = self.position()?;
-        self.declarations.push(Declaration::assumption(0, ty));
-        *slot(self) = Some(p);
-        Ok(p)
+        let declaration_index = self.position()?;
+        self.declarations
+            .push(Declaration::assumption(0, declaration_type));
+        *slot(self) = Some(declaration_index);
+        Ok(declaration_index)
     }
 
     pub(super) fn interned_keyed<K, M: PositionRoster<K>>(
         &mut self,
         roster: impl Fn(&mut Self) -> &mut M,
         key: K,
-        ty_fn: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
+        build_type: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
     ) -> Result<u32, BoundedDenotationError> {
-        if let Some(p) = roster(self).roster_position(&key) {
-            return Ok(p);
+        if let Some(declaration_index) = roster(self).roster_position(&key) {
+            return Ok(declaration_index);
         }
-        let ty = ty_fn(self)?;
-        let p = self.position()?;
-        self.declarations.push(Declaration::assumption(0, ty));
-        roster(self).record_position(key, p);
-        Ok(p)
+        let declaration_type = build_type(self)?;
+        let declaration_index = self.position()?;
+        self.declarations
+            .push(Declaration::assumption(0, declaration_type));
+        roster(self).record_position(key, declaration_index);
+        Ok(declaration_index)
     }
 
     pub(super) fn integer(&mut self) -> Result<u32, BoundedDenotationError> {
