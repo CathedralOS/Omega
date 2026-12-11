@@ -6,7 +6,10 @@ with zero cross-stage dependencies.
 
 use representations/target_program.omg as tp;
 
-machine fail_img(fmt: u8, len: u64) -> |tp|::VerifiedImageSummary terminates? {
+machine fail_img(
+    fmt: u8,
+    len: u64
+) -> |tp|::VerifiedImageSummary {
     |tp|::VerifiedImageSummary {
         ok: false,
         err_code: |tp|::NATIVE_ERR_IMAGE_HEADER,
@@ -19,20 +22,25 @@ public machine verify_image_header(
     fmt: u8,
     bytes: @[u8],
     len: u64
-) -> |tp|::VerifiedImageSummary terminates? {
+) -> |tp|::VerifiedImageSummary {
     transition len >= 4 && len <= bytes.length {
         true -> check_magic(fmt, bytes, len),
         _ -> fail_img(fmt, len)
     }
 
-    machine check_magic(fmt: u8, bytes: @[u8], len: u64) -> |tp|::VerifiedImageSummary
-    requires len >= 4, len <= bytes.length terminates? {
+    machine check_magic(
+        fmt: u8,
+        bytes: @[u8],
+        len: u64
+    ) -> |tp|::VerifiedImageSummary
+        requires len >= 4, len <= bytes.length
+    {
         let b0: u8 = bytes[0];
         let b1: u8 = bytes[1];
         let b2: u8 = bytes[2];
         let b3: u8 = bytes[3];
         let is_elf: bool = b0 == 127 && b1 == 69 && b2 == 76 && b3 == 70; // 0x7F 'E' 'L' 'F'
-        let is_pe: bool = b0 == 77 && b1 == 90;                             // 'M' 'Z'
+        let is_pe: bool = b0 == 77 && b1 == 90; // 'M' 'Z'
         let is_macho: bool = b0 == 207 && b1 == 250 && b2 == 237 && b3 == 254; // 0xFEEDFACF LE
         let matched: bool = match fmt {
             1 -> is_elf,
@@ -42,11 +50,11 @@ public machine verify_image_header(
         };
         transition matched {
             true -> |tp|::VerifiedImageSummary {
-                ok: true,
-                err_code: |tp|::NATIVE_OK,
-                image_format: fmt,
-                image_bytes: len
-            },
+                    ok: true,
+                    err_code: |tp|::NATIVE_OK,
+                    image_format: fmt,
+                    image_bytes: len
+                },
             _ -> fail_img(fmt, len)
         }
     }

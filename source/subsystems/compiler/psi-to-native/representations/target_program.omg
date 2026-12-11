@@ -4,57 +4,56 @@ Shared backend stage representations for `psi-to-native/pipeline/`
 Stages exchange these copy-value headers and summaries without importing
 one another directly; `driver/driver.omg` orchestrates the pipeline.
 */
-
 // Hosted target IDs matching `source/application/cli.omg` BuildConfig:
-public const TARGET_LINUX_X86_64: u8          = 1;
-public const TARGET_LINUX_ARM64: u8           = 2;
-public const TARGET_MACOS_ARM64: u8           = 3;
-public const TARGET_WINDOWS_X86_64: u8        = 4;
-public const TARGET_WINDOWS_ARM64: u8         = 5;
-public const TARGET_MACOS_X86_64: u8          = 6;
-public const TARGET_WASM32_WASI: u8           = 7;
-public const TARGET_WASM32_FREESTANDING: u8   = 8;
-public const TARGET_WASM32_WASI_P2: u8        = 9;
-public const TARGET_WASM64_WASI: u8           = 10;
-public const TARGET_WASM64_FREESTANDING: u8   = 11;
+public const TARGET_LINUX_X86_64: u8 = 1;
+public const TARGET_LINUX_ARM64: u8 = 2;
+public const TARGET_MACOS_ARM64: u8 = 3;
+public const TARGET_WINDOWS_X86_64: u8 = 4;
+public const TARGET_WINDOWS_ARM64: u8 = 5;
+public const TARGET_MACOS_X86_64: u8 = 6;
+public const TARGET_WASM32_WASI: u8 = 7;
+public const TARGET_WASM32_FREESTANDING: u8 = 8;
+public const TARGET_WASM32_WASI_P2: u8 = 9;
+public const TARGET_WASM64_WASI: u8 = 10;
+public const TARGET_WASM64_FREESTANDING: u8 = 11;
 
 // Architecture families:
-public const ARCH_NONE: u8    = 0;
-public const ARCH_X86_64: u8  = 1;
+public const ARCH_NONE: u8 = 0;
+public const ARCH_X86_64: u8 = 1;
 public const ARCH_AARCH64: u8 = 2;
-public const ARCH_WASM32: u8  = 3;
-public const ARCH_WASM64: u8  = 4;
+public const ARCH_WASM32: u8 = 3;
+public const ARCH_WASM64: u8 = 4;
 
 // ABI identifiers matching `emit.omg`, `emit_arm64.omg`, and `wasm/lower_wasm.omg`:
-public const ABI_NONE: u8           = 0;
-public const ABI_WIN64: u8          = 1;
-public const ABI_SYSV64: u8         = 2;
-public const ABI_AAPCS64: u8        = 3;
-public const ABI_WIN_ARM64: u8      = 4;
-public const ABI_MACOS_ARM64: u8    = 5;
-public const ABI_WASM32_CORE: u8    = 6;
-public const ABI_WASM64_CORE: u8    = 7;
+public const ABI_NONE: u8 = 0;
+public const ABI_WIN64: u8 = 1;
+public const ABI_SYSV64: u8 = 2;
+public const ABI_AAPCS64: u8 = 3;
+public const ABI_WIN_ARM64: u8 = 4;
+public const ABI_MACOS_ARM64: u8 = 5;
+public const ABI_WASM32_CORE: u8 = 6;
+public const ABI_WASM64_CORE: u8 = 7;
 public const ABI_WASM_CANONICAL: u8 = 8;
 
 // Container formats:
-public const IMG_FMT_NONE: u8           = 0;
-public const IMG_FMT_ELF64: u8          = 1;
-public const IMG_FMT_PE64: u8           = 2;
-public const IMG_FMT_MACHO64: u8        = 3;
-public const IMG_FMT_WASM_MODULE: u8    = 4;
+public const IMG_FMT_NONE: u8 = 0;
+public const IMG_FMT_ELF64: u8 = 1;
+public const IMG_FMT_PE64: u8 = 2;
+public const IMG_FMT_MACHO64: u8 = 3;
+public const IMG_FMT_WASM_MODULE: u8 = 4;
 public const IMG_FMT_WASM_COMPONENT: u8 = 5;
 
 // Stage error codes (0 = OK):
-public const NATIVE_OK: u8                    = 0;
-public const NATIVE_ERR_UNCHECKED: u8         = 1;
-public const NATIVE_ERR_INVALID_TARGET: u8    = 2;
-public const NATIVE_ERR_EMPTY_BODY: u8        = 3;
-public const NATIVE_ERR_OP_CORRESP: u8        = 4;
-public const NATIVE_ERR_FRAME_LIMIT: u8       = 5;
-public const NATIVE_ERR_IMAGE_HEADER: u8      = 6;
-public const NATIVE_ERR_WASM_UNSUPPORTED: u8  = 7;
-public const NATIVE_ERR_WASM_CAPACITY: u8     = 8;
-public const NATIVE_ERR_WASM_VALIDATE: u8     = 9;
+public const NATIVE_OK: u8 = 0;
+public const NATIVE_ERR_UNCHECKED: u8 = 1;
+public const NATIVE_ERR_INVALID_TARGET: u8 = 2;
+public const NATIVE_ERR_EMPTY_BODY: u8 = 3;
+public const NATIVE_ERR_OP_CORRESP: u8 = 4;
+public const NATIVE_ERR_FRAME_LIMIT: u8 = 5;
+public const NATIVE_ERR_IMAGE_HEADER: u8 = 6;
+public const NATIVE_ERR_WASM_UNSUPPORTED: u8 = 7;
+public const NATIVE_ERR_WASM_CAPACITY: u8 = 8;
+public const NATIVE_ERR_WASM_VALIDATE: u8 = 9;
 
 // Output of 00_admit/00_published-psi-to-target-program:
 public data TargetProgramHeader [copy] {
@@ -110,22 +109,22 @@ public data SelectOptStats [copy] {
 }
 
 // Acyclic e-graph (`01_select/02/aegraph_dp.omg`) node kinds and arena bounds:
-public const AE_MAX_NODES: u64    = 256;
+public const AE_MAX_NODES: u64 = 256;
 public const AE_MAX_ECLASSES: u64 = 128;
 
-public const AE_NONE: u8   = 0;
+public const AE_NONE: u8 = 0;
 public const AE_OPAQUE: u8 = 1;
-public const AE_CONST: u8  = 2;
-public const AE_ADD: u8    = 3;
-public const AE_SUB: u8    = 4;
-public const AE_MUL: u8    = 5;
-public const AE_SHL: u8    = 6;
-public const AE_SHR: u8    = 7;
-public const AE_AND: u8    = 8;
-public const AE_OR: u8     = 9;
-public const AE_XOR: u8    = 10;
-public const AE_MADD: u8   = 11;
-public const AE_MSUB: u8   = 12;
+public const AE_CONST: u8 = 2;
+public const AE_ADD: u8 = 3;
+public const AE_SUB: u8 = 4;
+public const AE_MUL: u8 = 5;
+public const AE_SHL: u8 = 6;
+public const AE_SHR: u8 = 7;
+public const AE_AND: u8 = 8;
+public const AE_OR: u8 = 9;
+public const AE_XOR: u8 = 10;
+public const AE_MADD: u8 = 11;
+public const AE_MSUB: u8 = 12;
 
 // Output of 02_allocate/03 (and 02_allocate/04 X->X machine opt):
 public data MachineBodySummary [copy] {
@@ -150,41 +149,51 @@ public data VerifiedImageSummary [copy] {
     image_bytes: u64;
 }
 
-public machine target_is_arm64(target_id: u8) -> bool terminates? {
-    target_id == TARGET_LINUX_ARM64
-        || target_id == TARGET_MACOS_ARM64
-        || target_id == TARGET_WINDOWS_ARM64
+public machine target_is_arm64(
+    target_id: u8
+) -> bool {
+    target_id == TARGET_LINUX_ARM64 || target_id == TARGET_MACOS_ARM64 || target_id == TARGET_WINDOWS_ARM64
 }
 
-public machine target_is_x64(target_id: u8) -> bool terminates? {
-    target_id == TARGET_LINUX_X86_64
-        || target_id == TARGET_WINDOWS_X86_64
-        || target_id == TARGET_MACOS_X86_64
+public machine target_is_x64(
+    target_id: u8
+) -> bool {
+    target_id == TARGET_LINUX_X86_64 || target_id == TARGET_WINDOWS_X86_64 || target_id == TARGET_MACOS_X86_64
 }
 
-public machine target_is_wasm(target_id: u8) -> bool terminates? {
+public machine target_is_wasm(
+    target_id: u8
+) -> bool {
     target_id >= TARGET_WASM32_WASI && target_id <= TARGET_WASM64_FREESTANDING
 }
 
-public machine target_is_wasm32(target_id: u8) -> bool terminates? {
-    target_id == TARGET_WASM32_WASI
-        || target_id == TARGET_WASM32_FREESTANDING
-        || target_id == TARGET_WASM32_WASI_P2
+public machine target_is_wasm32(
+    target_id: u8
+) -> bool {
+    target_id == TARGET_WASM32_WASI || target_id == TARGET_WASM32_FREESTANDING || target_id == TARGET_WASM32_WASI_P2
 }
 
-public machine target_is_wasm64(target_id: u8) -> bool terminates? {
+public machine target_is_wasm64(
+    target_id: u8
+) -> bool {
     target_id == TARGET_WASM64_WASI || target_id == TARGET_WASM64_FREESTANDING
 }
 
-public machine target_is_wasm_freestanding(target_id: u8) -> bool terminates? {
+public machine target_is_wasm_freestanding(
+    target_id: u8
+) -> bool {
     target_id == TARGET_WASM32_FREESTANDING || target_id == TARGET_WASM64_FREESTANDING
 }
 
-public machine target_is_wasm_p2(target_id: u8) -> bool terminates? {
+public machine target_is_wasm_p2(
+    target_id: u8
+) -> bool {
     target_id == TARGET_WASM32_WASI_P2
 }
 
-public machine target_addr_bytes(target_id: u8) -> u8 terminates? {
+public machine target_addr_bytes(
+    target_id: u8
+) -> u8 {
     transition target_is_wasm32(target_id) {
         true -> 4,
         _ -> 8
@@ -193,28 +202,28 @@ public machine target_addr_bytes(target_id: u8) -> u8 terminates? {
 
 // --- Multi-Machine Wasm Program Tables & Import/Export Metadata ---
 
-public const WASM_MAX_TYPES: u64    = 64;
-public const WASM_MAX_PARAMS: u64   = 16;
-public const WASM_MAX_RESULTS: u64  = 4;
-public const WASM_MAX_IMPORTS: u64  = 32;
-public const WASM_MAX_FUNCS: u64    = 64;
-public const WASM_MAX_EXPORTS: u64  = 32;
-public const WASM_MAX_TABLE: u64    = 64;
-public const WASM_MAX_DATA: u64     = 32;
+public const WASM_MAX_TYPES: u64 = 64;
+public const WASM_MAX_PARAMS: u64 = 16;
+public const WASM_MAX_RESULTS: u64 = 4;
+public const WASM_MAX_IMPORTS: u64 = 32;
+public const WASM_MAX_FUNCS: u64 = 64;
+public const WASM_MAX_EXPORTS: u64 = 32;
+public const WASM_MAX_TABLE: u64 = 64;
+public const WASM_MAX_DATA: u64 = 32;
 public const WASM_NAME_POOL_CAP: u64 = 4096;
 
-public const WASM_VAL_I32: u8  = 127; // 0x7F
-public const WASM_VAL_I64: u8  = 126; // 0x7E
-public const WASM_VAL_F32: u8  = 125; // 0x7D
-public const WASM_VAL_F64: u8  = 124; // 0x7C
+public const WASM_VAL_I32: u8 = 127; // 0x7F
+public const WASM_VAL_I64: u8 = 126; // 0x7E
+public const WASM_VAL_F32: u8 = 125; // 0x7D
+public const WASM_VAL_F64: u8 = 124; // 0x7C
 public const WASM_VAL_V128: u8 = 123; // 0x7B
 
-public const WASM_EXP_FUNC: u8   = 0;
-public const WASM_EXP_TABLE: u8  = 1;
+public const WASM_EXP_FUNC: u8 = 0;
+public const WASM_EXP_TABLE: u8 = 1;
 public const WASM_EXP_MEMORY: u8 = 2;
 public const WASM_EXP_GLOBAL: u8 = 3;
 
-public const WASM_KIND_APP: u8     = 0;
+public const WASM_KIND_APP: u8 = 0;
 public const WASM_KIND_LIBRARY: u8 = 1;
 
 public data WasmFuncType [copy] {
@@ -230,16 +239,16 @@ public data WasmImportEntry [copy] {
     mod_len: u16;
     name_off: u32;
     name_len: u16;
-    wasi_tag: u8;       // Internal WASI P1/P2 mapping tag (0 = user explicit import)
-    narrow_i32: bool;   // True on wasm64_wasi WASI P1 imports needing i32 narrowing
+    wasi_tag: u8; // Internal WASI P1/P2 mapping tag (0 = user explicit import)
+    narrow_i32: bool; // True on wasm64_wasi WASI P1 imports needing i32 narrowing
 }
 
 public data WasmExportEntry [copy] {
-    kind: u8;           // WASM_EXP_*
-    index: u32;         // Function/memory/table/global index in Wasm index space
+    kind: u8; // WASM_EXP_*
+    index: u32; // Function/memory/table/global index in Wasm index space
     name_off: u32;
     name_len: u16;
-    wit_kind: u8;       // 0 = raw core export, 1 = WIT function, 2 = wasi:cli/run
+    wit_kind: u8; // 0 = raw core export, 1 = WIT function, 2 = wasi:cli/run
     decl_id: u32;
 }
 
@@ -251,8 +260,8 @@ public data WasmFuncEntry [copy] {
     local_f32: u16;
     local_f64: u16;
     local_v128: u16;
-    body_off: u64;      // Byte offset in shared body instruction pool
-    body_len: u64;      // Byte length of encoded locals + exprs + end (0x0B)
+    body_off: u64; // Byte offset in shared body instruction pool
+    body_len: u64; // Byte length of encoded locals + exprs + end (0x0B)
     is_main: bool;
     is_exported: bool;
     is_coro: bool;
@@ -268,7 +277,7 @@ public data WasmDataSeg [copy] {
 public data WasmProgramTable {
     target_id: u8;
     addr_bytes: u8;
-    artifact_kind: u8;  // WASM_KIND_APP / WASM_KIND_LIBRARY
+    artifact_kind: u8; // WASM_KIND_APP / WASM_KIND_LIBRARY
     has_shared_mem: bool;
     has_simd: bool;
     has_atomics: bool;
