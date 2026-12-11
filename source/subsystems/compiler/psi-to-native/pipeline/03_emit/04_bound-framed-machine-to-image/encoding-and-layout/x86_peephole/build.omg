@@ -1,0 +1,8 @@
+use x86_peephole_test.omg as xptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_and_layout_x86_peephole" };
+    _ = builder.tests.group::<|xptest|::X86PeepholeTests::run>();
+}
