@@ -752,7 +752,24 @@ public machine test_retained_arena_and_rows(
     require_true(cmp_count == 0u64);
     require_true(!|rrows|::roster_eq_shared(1u64, 10u64, @records[..], @order_a[..], len_a, 2u64, 10u64, @records[..], @order_b[..], 3u64, @mutable cmp_count));
 
+    let nb0: |rrows|::OptRowValue = |rrows|::roster_nth_back(@records[..], @order_a[..], len_a, 0u64);
+    let nb2: |rrows|::OptRowValue = |rrows|::roster_nth_back(@records[..], @order_a[..], len_a, 2u64);
+    let nb_oob: |rrows|::OptRowValue = |rrows|::roster_nth_back(@records[..], @order_a[..], len_a, len_a);
+    require_true(nb0.found && nb0.value == 40u64);
+    require_true(nb2.found && nb2.value == 20u64);
+    require_true(!nb_oob.found);
+
     mutable removed: [|h|::Handle; 4];
+    // Keep-all fast path removes nothing and leaves every record live.
+    let noop_ret: |rrows|::RetainResult = |rrows|::roster_retain_excluding(
+        @mutable records[..],
+        @mutable order_a[..],
+        @mutable len_a,
+        999u64,
+        @mutable removed[..]
+    );
+    require_true(noop_ret.kept_count == 4u64 && noop_ret.removed_count == 0u64 && len_a == 4u64);
+
     let ret_res: |rrows|::RetainResult = |rrows|::roster_retain_excluding(
         @mutable records[..],
         @mutable order_a[..],
@@ -912,6 +929,14 @@ public machine test_paged_arena_and_text_interner(
     require_true(tp767.page == 1u64 && tp767.offset == 511u64);
     require_true(tp768.page == 2u64 && tp768.offset == 0u64);
 
+    // O(1) sequential TextCursor transitions across geometric page boundaries.
+    let tc0: |itxt|::TextCursor = |itxt|::text_cursor_start();
+    let tc1: |itxt|::TextCursor = |itxt|::text_cursor_next(tc0);
+    require_true(tc1.page == 0u64 && tc1.offset == 1u64 && tc1.page_len == 256u64);
+    let tc_end0: |itxt|::TextCursor = |itxt|::TextCursor { page: 0u64, offset: 255u64, page_len: 256u64 };
+    let tc_page1: |itxt|::TextCursor = |itxt|::text_cursor_next(tc_end0);
+    require_true(tc_page1.page == 1u64 && tc_page1.offset == 0u64 && tc_page1.page_len == 512u64);
+
     // Text hashing, open-addressing probe/insert, fork prefix routing, and shared-prefix skip.
     let alpha_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
     let beta_bytes: [u8; 4] = [98u8, 101u8, 116u8, 97u8];
@@ -952,6 +977,13 @@ public machine test_paged_arena_and_text_interner(
     require_true(!|itxt|::validate_renumbering(@oob_perm[..], 3u64, @mutable seen[..]));
     require_true(|itxt|::is_identity_renumbering(@id_perm[..]));
     require_true(!|itxt|::is_identity_renumbering(@good_perm[..]));
+    // Identity renumbering validates without touching seen scratch.
+    seen[0] = true;
+    seen[1] = false;
+    require_true(|itxt|::validate_renumbering_fast(@id_perm[..], 3u64, @mutable seen[..]));
+    require_true(seen[0] && !seen[1]);
+    require_true(|itxt|::validate_renumbering_fast(@good_perm[..], 3u64, @mutable seen[..]));
+    require_true(!|itxt|::validate_renumbering_fast(@dup_perm[..], 3u64, @mutable seen[..]));
     require_true(|itxt|::required_index_words(0u64) == 0u64);
     require_true(|itxt|::required_index_words(1u64) == 1024u64);
     require_true(|itxt|::required_index_words(512u64) == 1024u64);

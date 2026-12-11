@@ -24,6 +24,11 @@ public data RetainResult [copy] {
     removed_count: u64;
 }
 
+public data OptRowValue [copy] {
+    found: bool;
+    value: u64;
+}
+
 public machine init_dense_roster(
     order: @mutable [|h|::Handle],
     count: u64
@@ -378,6 +383,22 @@ machine retire_tail_loop(
     }
 }
 
+// Mirrors `RetainedRowsIter::nth_back`: O(1) reverse-indexed lookup by offset from the tail.
+public machine roster_nth_back(
+    records: @[RowEntry],
+    order: @[|h|::Handle],
+    len: u64,
+    skip_count: u64
+) -> OptRowValue {
+    match len <= order.length && skip_count < len {
+        true -> {
+            let idx: u64 = len - 1u64 - skip_count;
+            OptRowValue { found: true, value: resolve_row_value(records, order[idx]) }
+        },
+        false -> OptRowValue { found: false, value: 0u64 }
+    }
+}
+
 // Mirrors `RetainedRows::truncate` bulk tail retirement with O(1) empty fast path.
 public machine roster_truncate(
     records: @mutable [RowEntry],
@@ -417,8 +438,14 @@ public machine roster_retain_excluding(
             mutable kept: u64 = 0u64;
             mutable removed_count: u64 = 0u64;
             partition_loop(@records[..], order, current_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable removed_count);
-            retire_removed_loop(records, @removed_out[..], removed_count, 0u64);
-            $len = kept;
+            match removed_count > 0u64 {
+                true -> {
+                    retire_removed_loop(records, @removed_out[..], removed_count, 0u64);
+                    $len = kept;
+                },
+                false -> {
+                }
+            };
             RetainResult { kept_count: kept, removed_count: removed_count }
         }
     }
