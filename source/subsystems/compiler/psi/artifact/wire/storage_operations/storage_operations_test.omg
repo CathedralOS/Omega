@@ -1,0 +1,120 @@
+use storage_operations.omg as so;
+
+public trait StorageOperationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reference_storage_view_and_store_opcodes()
+    satisfies StorageOperationsTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Window storage view round-trips cleanly.
+    let win: |so|::ReferenceStorageViewSpec = |so|::ReferenceStorageViewSpec {
+        byte_offset: 10u64,
+        has_scalar: false,
+        scalar_tag: 0u8,
+        has_window: true,
+        window_end: 20u64,
+        window_obligation: 30u64
+    };
+    let w0: |so|::WireCursor = |so|::encode_reference_storage_view(@mutable buf[..], 0u64, win);
+    assert_true(w0.code == |so|::OK && w0.offset == 25u64);
+    let d0: |so|::DecodeStorageViewSpec = |so|::decode_reference_storage_view(@buf[..], 0u64);
+    assert_true(d0.code == |so|::OK && d0.offset == 25u64 && d0.value.byte_offset == 10u64 && d0.value.has_window && d0.value.window_end == 20u64
+        && d0.value.window_obligation == 30u64);
+
+    // Byte window carrying a scalar storage codec fails BEFORE writing any bytes.
+    _ = |so|::write_u8(@mutable buf[..], 32u64, 77u8);
+    let bad: |so|::ReferenceStorageViewSpec = |so|::ReferenceStorageViewSpec {
+        byte_offset: 10u64,
+        has_scalar: true,
+        scalar_tag: 1u8,
+        has_window: true,
+        window_end: 20u64,
+        window_obligation: 30u64
+    };
+    let w_bad: |so|::WireCursor = |so|::encode_reference_storage_view(@mutable buf[..], 32u64, bad);
+    assert_true(w_bad.code == |so|::ERR_WINDOW_CARRIES_SCALAR && w_bad.offset == 32u64 && buf[32u64] == 77u8);
+
+    // StoreStructuralField opcode selection: Vacant+streaming rejected.
+    let s_vac: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, false);
+    assert_true(s_vac.code == |so|::OK && s_vac.opcode == 78u8);
+    let s_rep: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_REPLACE_DISCARDABLE, false);
+    assert_true(s_rep.code == |so|::OK && s_rep.opcode == 118u8);
+    let s_str: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_REPLACE_DISCARDABLE, true);
+    assert_true(s_str.code == |so|::OK && s_str.opcode == 157u8);
+    let s_bad: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, true);
+    assert_true(s_bad.code == |so|::ERR_STREAMING_REQUIRES_REPLACE);
+
+    // WriteOnlyPrimitiveStore opcode selection (43 / 90 / 116).
+    assert_true(|so|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
+    assert_true(|so|::select_write_only_primitive_store_opcode(false, 2u32) == 90u8);
+    assert_true(|so|::select_write_only_primitive_store_opcode(true, 0u32) == 116u8);
+}
+
+public machine test_element_view_read_whole_and_projected_descriptors()
+    satisfies StorageOperationsTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+
+    // Whole descriptor keeps legacy nonzero place ID encoding (opcode 81 + 4x u64 = 33 bytes).
+    let whole: |so|::ElementViewReadDescriptor = |so|::ElementViewReadDescriptor {
+        is_projected_descriptor: false,
+        slot_id: 5u64,
+        access: |so|::ACCESS_SHARED_BORROW,
+        descriptor_step_count: 0u32,
+        index_val: 11u64,
+        length_val: 12u64,
+        obligation_id: 13u64
+    };
+    let w0: |so|::WireCursor = |so|::encode_element_view_read_header(@mutable buf[..], 0u64, whole, false);
+    assert_true(w0.code == |so|::OK && w0.offset == 33u64 && buf[0u64] == 81u8);
+    let d0: |so|::DecodeElementViewReadDescriptor = |so|::decode_element_view_read_header(@buf[..], 1u64);
+    assert_true(d0.code == |so|::OK && d0.offset == 33u64 && !d0.value.is_projected_descriptor && d0.value.slot_id == 5u64 && d0.value.obligation_id == 13u64);
+
+    // Projected descriptor uses 0u64 sentinel + count=1 + arg header.
+    let proj: |so|::ElementViewReadDescriptor = |so|::ElementViewReadDescriptor {
+        is_projected_descriptor: true,
+        slot_id: 6u64,
+        access: |so|::ACCESS_SHARED_BORROW,
+        descriptor_step_count: 2u32,
+        index_val: 21u64,
+        length_val: 22u64,
+        obligation_id: 23u64
+    };
+    let w1: |so|::WireCursor = |so|::encode_element_view_read_header(@mutable buf[..], 40u64, proj, true);
+    assert_true(w1.code == |so|::OK && buf[40u64] == 92u8);
+    let d1: |so|::DecodeElementViewReadDescriptor = |so|::decode_element_view_read_header(@buf[..], 41u64);
+    assert_true(d1.code == |so|::OK && d1.offset == w1.offset && d1.value.is_projected_descriptor && d1.value.slot_id == 6u64 && d1.value.descriptor_step_count == 2u32
+        && d1.value.obligation_id == 23u64);
+
+    // Non-shared access is refused upfront on encode.
+    let bad_acc: |so|::ElementViewReadDescriptor = |so|::ElementViewReadDescriptor {
+        is_projected_descriptor: false,
+        slot_id: 5u64,
+        access: |so|::ACCESS_MUTABLE_BORROW,
+        descriptor_step_count: 0u32,
+        index_val: 11u64,
+        length_val: 12u64,
+        obligation_id: 13u64
+    };
+    assert_true(|so|::encode_element_view_read_header(@mutable buf[..], 0u64, bad_acc, false).code == |so|::ERR_REQUIRES_SHARED_OBSERVATION);
+}

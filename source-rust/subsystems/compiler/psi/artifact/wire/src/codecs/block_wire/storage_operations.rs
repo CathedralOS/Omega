@@ -2,8 +2,7 @@ use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
 use super::super::super::wire_fields::{Argument, Field, OptionalField, Path, Scalar};
 use crate::sections::semantic_module::structural_place_wire::{
-    decode_structural_arguments, decode_structural_path, encode_structural_arguments,
-    encode_structural_path,
+    decode_structural_path, encode_structural_arguments, encode_structural_path,
 };
 use semantic_vocabulary::{ObligationId, PlaceId, StructuralFieldId, ValueId};
 use terminal_psi::{
@@ -16,6 +15,12 @@ pub(crate) fn encode_establish_reference(
     source: StructuralArgument,
     storage: Option<ReferenceStorageView>,
 ) -> Result<(), CodecError> {
+    if let Some(storage) = storage
+        && storage.stored_scalar.is_some()
+        && storage.window_end.is_some()
+    {
+        return crate::codec_error::malformed("byte window carries a scalar storage codec");
+    }
     writer.u8(if storage.is_some() { 111 } else { 69 });
     Argument::write(writer, &source)?;
     if let Some(storage) = storage {
@@ -31,9 +36,7 @@ pub(crate) fn encode_establish_reference(
                 writer.id(end);
                 writer.id(obligation);
             }
-            (Some(_), Some(_)) => {
-                return crate::codec_error::malformed("byte window carries a scalar storage codec");
-            }
+            (Some(_), Some(_)) => unreachable!(),
         }
     }
     Ok(())
@@ -133,11 +136,10 @@ pub(crate) fn decode_element_view_read(
     let source = if let Some(place) = PlaceId::new(reader.u64()?) {
         StructuralArgument::whole(place, StructuralAccess::SharedBorrow)
     } else {
-        let [source]: [StructuralArgument; 1] = decode_structural_arguments(reader)?
-            .try_into()
-            .map_err(|_| {
-                CodecError::MalformedStructuralFoundation("element-view read needs one descriptor")
-            })?;
+        if reader.count()? != 1 {
+            return crate::codec_error::malformed("element-view read needs one descriptor");
+        }
+        let source = Argument::read(reader)?;
         if source.path.is_empty() || source.access != StructuralAccess::SharedBorrow {
             return crate::codec_error::malformed("noncanonical projected element-view descriptor");
         }
