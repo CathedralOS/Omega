@@ -976,3 +976,266 @@ fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
             .bytes
     );
 }
+
+fn make_x86_single_block_fragment(insns: &[&[u8]]) -> FunctionFragment {
+    let mut bytes = Vec::new();
+    let mut instructions = Vec::new();
+    let mut offset = 0u64;
+    for (idx, insn) in insns.iter().enumerate() {
+        bytes.extend_from_slice(insn);
+        instructions.push(make_row(
+            idx as u32,
+            offset,
+            insn.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        ));
+        offset += insn.len() as u64;
+    }
+    FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: offset,
+        bytes,
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: offset,
+            instructions,
+        }],
+    }
+}
+
+#[test]
+fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
+    // 1. Two back-to-back `lea disp(%rdi), %rax; vmovups %ymm0, (%rax)` followed by `xor %eax, %eax`
+    //    -> both `lea`s eliminated, `vmovups %ymm0, 0x20(%rdi)` and `vmovups %ymm0, 0x40(%rdi)`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
+        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
+        &[0x48, 0x8d, 0x47, 0x40], // lea 0x40(%rdi), %rax
+        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
+        &[0x31, 0xc0],             // xor %eax, %eax (kills %rax)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f1.bytes,
+        vec![
+            0xc5, 0xfc, 0x11, 0x47, 0x20, // vmovups %ymm0, 0x20(%rdi)
+            0xc5, 0xfc, 0x11, 0x47, 0x40, // vmovups %ymm0, 0x40(%rdi)
+            0x31, 0xc0, // xor %eax, %eax
+        ]
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. 2-byte VEX (`0xC5`) -> 3-byte VEX (`0xC4`) promotion when base is `r9` (`r8..r15`)
+    //    plus `r13` (`mod=1 disp8=0`) temp with `r8 + r12*2` SIB, plus `r12` (`sib=0x24`) temp
+    //    with `0x30(%rsp)`.
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x49, 0x8d, 0x81, 0xb0, 0x05, 0x00, 0x00], // lea 0x5b0(%r9), %rax
+        &[0xc5, 0xfc, 0x10, 0x20],                   // vmovups (%rax), %ymm4 (2-byte VEX)
+        &[0x31, 0xc0],                               // xor %eax, %eax (kills %rax)
+        &[0x4f, 0x8d, 0x2c, 0x60],                   // lea (%r8, %r12, 2), %r13
+        &[0xc4, 0xc1, 0x79, 0x6e, 0x65, 0x00],       // vmovd 0(%r13), %xmm4
+        &[0x45, 0x31, 0xed],                         // xor %r13d, %r13d (kills %r13)
+        &[0x4c, 0x8d, 0x64, 0x24, 0x30],             // lea 0x30(%rsp), %r12
+        &[0xc4, 0xc1, 0x7a, 0x7e, 0x04, 0x24],       // vmovq (%r12), %xmm0
+        &[0x45, 0x31, 0xe4],                         // xor %r12d, %r12d (kills %r12)
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f2.bytes,
+        vec![
+            0xc4, 0xc1, 0x7c, 0x10, 0xa1, 0xb0, 0x05, 0x00, 0x00, // vmovups 0x5b0(%r9), %ymm4
+            0x31, 0xc0, // xor %eax, %eax
+            0xc4, 0x81, 0x79, 0x6e, 0x24, 0x60, // vmovd (%r8, %r12, 2), %xmm4
+            0x45, 0x31, 0xed, // xor %r13d, %r13d
+            0xc5, 0xfa, 0x7e, 0x44, 0x24,
+            0x30, // vmovq 0x30(%rsp), %xmm0 (demoted to 2-byte VEX!)
+            0x45, 0x31, 0xe4, // xor %r12d, %r12d
+        ]
+    );
+
+    // 3. Scalar load overwriting `%tmp` itself folds even at end of region (`%r8` is dead).
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x4c, 0x8d, 0x04, 0x38], // lea (%rax, %rdi, 1), %r8
+        &[0x4d, 0x8b, 0x00],       // mov (%r8), %r8
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f3.bytes, vec![0x4c, 0x8b, 0x04, 0x38]); // mov (%rax, %rdi, 1), %r8
+
+    // 4. Negative: `%tmp` live at end of region (store does not kill `%rax`) -> unchanged.
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
+        &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
+    ]);
+    let f4_before = f4.bytes.clone();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f4.bytes, f4_before);
+
+    // 5. Negative: RIP-relative `lea 0x10(%rip), %rax; mov (%rax), %rax` -> unchanged.
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8d, 0x05, 0x10, 0x00, 0x00, 0x00], // lea 0x10(%rip), %rax
+        &[0x48, 0x8b, 0x00],                         // mov (%rax), %rax
+    ]);
+    let f5_before = f5.bytes.clone();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f5.bytes, f5_before);
+
+    // 6. Negative: `mov %rax, (%rax)` (store reads `%rax` as value) -> unchanged.
+    let mut f6 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
+        &[0x48, 0x89, 0x00],       // mov %rax, (%rax)
+        &[0x31, 0xc0],             // xor %eax, %eax
+    ]);
+    let f6_before = f6.bytes.clone();
+    optimize_function_fragment(&mut f6, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f6.bytes, f6_before);
+}
+
+#[test]
+fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
+    // 1. 3-instruction chain (Rule A + Rule B):
+    //    `lea 0x730(%r9), %rax; vmovups (%rax), %ymm4; vpmaddwd %ymm4, %ymm1, %ymm4; xor %eax, %eax`
+    //    -> `vpmaddwd 0x730(%r9), %ymm1, %ymm4; xor %eax, %eax`
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x49, 0x8d, 0x81, 0x30, 0x07, 0x00, 0x00], // lea 0x730(%r9), %rax
+        &[0xc5, 0xfc, 0x10, 0x20],                   // vmovups (%rax), %ymm4
+        &[0xc5, 0xf5, 0xf5, 0xe4],                   // vpmaddwd %ymm4, %ymm1, %ymm4
+        &[0x31, 0xc0],                               // xor %eax, %eax
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f1.bytes,
+        vec![
+            0xc4, 0xc1, 0x75, 0xf5, 0xa1, 0x30, 0x07, 0x00,
+            0x00, // vpmaddwd 0x730(%r9), %ymm1, %ymm4
+            0x31, 0xc0, // xor %eax, %eax
+        ]
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Commutative operand swap: `vmovdqu (%rdi), %ymm2; vpaddw %ymm3, %ymm2, %ymm2`
+    //    (`vvvv == ymm2`, `rm == ymm3`) -> `vpaddw (%rdi), %ymm3, %ymm2`
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0xc5, 0xfe, 0x6f, 0x17], // vmovdqu (%rdi), %ymm2
+        &[0xc5, 0xed, 0xfd, 0xd3], // vpaddw %ymm3, %ymm2, %ymm2 (vvvv=2, rm=3, reg=2)
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f2.bytes, vec![0xc5, 0xe5, 0xfd, 0x17]); // vpaddw (%rdi), %ymm3, %ymm2 (vvvv=3, rm=(%rdi), reg=2)
+
+    // 3. Non-commutative `vpsubw`: does NOT swap when `vvvv == tmp` (`vpsubw %ymm3, %ymm2, %ymm2`).
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0xc5, 0xfe, 0x6f, 0x17], // vmovdqu (%rdi), %ymm2
+        &[0xc5, 0xed, 0xf9, 0xd3], // vpsubw %ymm3, %ymm2, %ymm2
+    ]);
+    let f3_before = f3.bytes.clone();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f3.bytes, f3_before);
+
+    // 4. Negative: width mismatch (128-bit load into 256-bit ALU) -> unchanged.
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0xc5, 0xfa, 0x6f, 0x17], // vmovdqu (%rdi), %xmm2 (L=0)
+        &[0xc5, 0xe5, 0xfd, 0xd2], // vpaddw %ymm2, %ymm3, %ymm2 (L=1)
+    ]);
+    let f4_before = f4.bytes.clone();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f4.bytes, f4_before);
+
+    // 5. Negative: `%ymm4` live at end (`dst == ymm5 != ymm4`) -> unchanged.
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0xc5, 0xfc, 0x10, 0x27], // vmovups (%rdi), %ymm4
+        &[0xc5, 0xf5, 0xf5, 0xec], // vpmaddwd %ymm4, %ymm1, %ymm5
+    ]);
+    let f5_before = f5.bytes.clone();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f5.bytes, f5_before);
+}
+
+#[test]
+fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
+    // 1. `mov 0x18(%rsp), %rcx; cmp %rcx, %rax; xor %ecx, %ecx`
+    //    (`0x39 c8` = `cmp rcx, rax` -> `rax - rcx`) -> `cmp 0x18(%rsp), %rax` (`0x3b 44 24 18`).
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
+        &[0x48, 0x39, 0xc8],             // cmp %rcx, %rax (rax - rcx)
+        &[0x31, 0xc9],                   // xor %ecx, %ecx (kills %rcx)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f1.bytes,
+        vec![
+            0x48, 0x3b, 0x44, 0x24, 0x18, // cmp 0x18(%rsp), %rax
+            0x31, 0xc9, // xor %ecx, %ecx
+        ]
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Reversed `cmp`: `mov 0x18(%rsp), %rcx; cmp %rax, %rcx; xor %ecx, %ecx`
+    //    (`0x39 c1` = `rcx - rax`) -> `cmp %rax, 0x18(%rsp)` (`0x39 44 24 18`).
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
+        &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx (rcx - rax)
+        &[0x31, 0xc9],                   // xor %ecx, %ecx
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f2.bytes,
+        vec![
+            0x48, 0x39, 0x44, 0x24, 0x18, // cmp %rax, 0x18(%rsp)
+            0x31, 0xc9,
+        ]
+    );
+
+    // 3. `mov 0x20(%rsp), %rdx; sub %rdx, %r10; xor %edx, %edx` -> `sub 0x20(%rsp), %r10`.
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x54, 0x24, 0x20], // mov 0x20(%rsp), %rdx
+        &[0x49, 0x29, 0xd2],             // sub %rdx, %r10 (r10 -= rdx)
+        &[0x31, 0xd2],                   // xor %edx, %edx
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(
+        f3.bytes,
+        vec![
+            0x4c, 0x2b, 0x54, 0x24, 0x20, // sub 0x20(%rsp), %r10
+            0x31, 0xd2,
+        ]
+    );
+
+    // 4. Negative: width mismatch (32-bit `mov 0x18(%rsp), %ecx` + 64-bit `add %rcx, %rax`) -> unchanged.
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %ecx
+        &[0x48, 0x01, 0xc8],       // add %rcx, %rax
+        &[0x31, 0xc9],             // xor %ecx, %ecx
+    ]);
+    let f4_before = f4.bytes.clone();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f4.bytes, f4_before);
+
+    // 5. Negative: `%rcx` live after `cmp` -> unchanged.
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
+        &[0x48, 0x39, 0xc8],             // cmp %rcx, %rax
+    ]);
+    let f5_before = f5.bytes.clone();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    assert_eq!(f5.bytes, f5_before);
+}
