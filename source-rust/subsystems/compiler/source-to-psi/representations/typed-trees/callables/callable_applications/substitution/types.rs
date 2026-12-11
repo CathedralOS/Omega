@@ -71,19 +71,16 @@ impl TypedTrees {
         application.lifetimes = lifetimes;
         let contracts = self.state_signature_contracts(receiving).to_vec();
         let additions = self.state_signature_contracts(declared).to_vec();
-        receiving.contracts = Default::default();
-        for contract in contracts {
-            self.signature_contracts
-                .append_to_span(&mut receiving.contracts, contract);
-        }
+        let mut combined = Vec::with_capacity(contracts.len() + additions.len());
+        combined.extend(contracts);
         for mut contract in additions {
             if contract.kind != signature::SignatureContractKind::Ensures {
                 return Err("refinement postconditions cannot add caller obligations");
             }
             contract.facts = application.facts(self, contract.facts)?;
-            self.signature_contracts
-                .append_to_span(&mut receiving.contracts, contract);
+            combined.push(contract);
         }
+        receiving.contracts = self.signature_contracts.insert_many(combined);
         Ok(())
     }
 
@@ -334,6 +331,9 @@ impl TypedTrees {
         declaration: SymbolHandle,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
     ) -> Result<types::TypeReferenceHandle, &'static str> {
+        if substitutions.is_empty() {
+            return Ok(original);
+        }
         // A recursive member such as Chain<T> still names the same occurrence
         // when its declaration receives its own bare parameter.
         let changed = substitutions
@@ -551,13 +551,14 @@ impl TypedTrees {
             } else {
                 SymbolHandle::invalid()
             };
-            let rows = self
-                .expression_table
-                .iter_expressions_from(body.first_expression)
-                .take(body.expression_count)
-                .map(|(handle, _)| handle)
-                .collect::<Vec<_>>();
             for &handle in &body.statements {
+                if !matches!(
+                    self.statement_table.statement(handle),
+                    crate::source_state::statement::StatementNode::LocalData(_)
+                        | crate::source_state::statement::StatementNode::Call(_)
+                ) {
+                    continue;
+                }
                 match self.statement_table.statement(handle).clone() {
                     crate::source_state::statement::StatementNode::LocalData(mut local) => {
                         local.type_reference =
@@ -585,11 +586,19 @@ impl TypedTrees {
                         *self.statement_table.statement_mut(handle) =
                             crate::source_state::statement::StatementNode::Call(call);
                     }
-                    _ => {}
+                    _ => unreachable!("checked LocalData and Call above"),
                 }
             }
-            let call_targets = application.expression_call_targets(self, &rows)?;
-            application.apply_expression_rows(self, &rows, call_targets)?;
+            if body.expression_count > 0 {
+                let rows = self
+                    .expression_table
+                    .iter_expressions_from(body.first_expression)
+                    .take(body.expression_count)
+                    .map(|(handle, _)| handle)
+                    .collect::<Vec<_>>();
+                let call_targets = application.expression_call_targets(self, &rows)?;
+                application.apply_expression_rows(self, &rows, call_targets)?;
+            }
         }
         Ok(())
     }
@@ -677,6 +686,9 @@ impl CallableApplication {
         arena::HandleSpan<crate::source_state::mathematical::MathematicalParameter>,
         &'static str,
     > {
+        if parameters.is_empty() {
+            return Ok(arena::HandleSpan::empty());
+        }
         let declared = program.mathematical_parameters(parameters).to_vec();
         let mut copied = Vec::with_capacity(declared.len());
         for mut parameter in declared {
@@ -705,20 +717,21 @@ impl CallableApplication {
             }
             MathematicalType::Application { callee, arguments } => {
                 let callee = self.mathematical_type(program, callee)?;
-                let arguments = program
-                    .expression_table
-                    .expression_handles(arguments)
-                    .to_vec();
-                let arguments = arguments
-                    .into_iter()
-                    .map(|argument| self.expression(program, argument))
-                    .collect::<Result<Vec<_>, _>>()?;
-                MathematicalType::Application {
-                    callee,
-                    arguments: program
+                let arguments = if arguments.is_empty() {
+                    arena::HandleSpan::empty()
+                } else {
+                    let mut arguments = program
                         .expression_table
-                        .insert_expression_handles(arguments),
-                }
+                        .expression_handles(arguments)
+                        .to_vec();
+                    for argument in &mut arguments {
+                        *argument = self.expression(program, *argument)?;
+                    }
+                    program
+                        .expression_table
+                        .insert_expression_handles(arguments)
+                };
+                MathematicalType::Application { callee, arguments }
             }
             MathematicalType::Arrow {
                 binder,
