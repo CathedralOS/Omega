@@ -293,3 +293,64 @@ public machine projected_ownership_claims(
 {
     scan_projected_claims_loop(claims, claim_count, 0u64, arg_place, arg_path, 0u64)
 }
+
+// Mirrors `remove_frontier_entries_for_place`: finds the first entry for `target_place`
+// via `lower_bound_place_loop` and removes only entries for `target_place` whose path
+// starts with `target_prefix` without scanning entries of other places.
+public data RemovePlaceEntriesResult [copy] {
+    removed_count: u64;
+    table: FrontierTable;
+}
+
+machine remove_place_prefix_range_loop(
+    entries: [FrontierEntry; 8],
+    entry_count: u64,
+    scan_index: u64,
+    target_place: u64,
+    target_prefix: PathKey
+) -> FrontierTable
+    requires entry_count <= MAX_FRONTIER
+    requires scan_index <= entry_count
+    ensures result.count <= entry_count
+    terminates by entry_count - scan_index
+{
+    transition (scan_index >= entry_count) {
+        true -> FrontierTable { count: entry_count, entries: entries },
+        false -> {
+            let entry: FrontierEntry = entries[scan_index];
+            transition (entry.place != target_place) {
+                true -> FrontierTable { count: entry_count, entries: entries },
+                false -> {
+                    transition (path_starts_with(entry.path, target_prefix)) {
+                        true -> {
+                            let shifted: [FrontierEntry; 8] = shift_left_loop(entries, entry_count, scan_index);
+                            remove_place_prefix_range_loop(shifted, entry_count - 1u64, scan_index, target_place, target_prefix)
+                        },
+                        false -> remove_place_prefix_range_loop(entries, entry_count, scan_index + 1u64, target_place, target_prefix)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remove_frontier_entries_for_place_prefix(
+    table: FrontierTable,
+    target_place: u64,
+    target_prefix: PathKey
+) -> RemovePlaceEntriesResult {
+    let entry_count: u64 = table.count;
+    transition (entry_count == 0u64 || entry_count > MAX_FRONTIER) {
+        true -> RemovePlaceEntriesResult { removed_count: 0u64, table: table },
+        false -> {
+            let start_index: u64 = lower_bound_place_loop(table.entries, 0u64, entry_count, target_place);
+            transition (start_index >= entry_count) {
+                true -> RemovePlaceEntriesResult { removed_count: 0u64, table: table },
+                false -> {
+                    let updated: FrontierTable = remove_place_prefix_range_loop(table.entries, entry_count, start_index, target_place, target_prefix);
+                    RemovePlaceEntriesResult { removed_count: entry_count - updated.count, table: updated }
+                }
+            }
+        }
+    }
+}

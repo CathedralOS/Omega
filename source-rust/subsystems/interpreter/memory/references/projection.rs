@@ -779,7 +779,9 @@ impl TerminalExecution<'_> {
                         return Err(malformed());
                     };
                     value.qualifications.extend(mirrored);
-                    value.qualifications.sort_unstable();
+                    if !value.qualifications.is_sorted() {
+                        value.qualifications.sort_unstable();
+                    }
                     value.qualifications.dedup();
                 }
                 if primitive_storage.is_none()

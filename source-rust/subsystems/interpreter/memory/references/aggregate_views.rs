@@ -165,7 +165,7 @@ pub(crate) fn scalar_storage_fragments(
         &mut fragments,
         selected_case,
     )?;
-    if fragments.len() > 1 {
+    if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.bit_offset) {
         fragments.sort_by_key(|fragment| fragment.bit_offset);
     }
     let mut covered = start;

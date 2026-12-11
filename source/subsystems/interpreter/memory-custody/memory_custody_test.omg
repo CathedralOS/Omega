@@ -148,4 +148,24 @@ machine test_complete_value_component_prefix()
     // Strict ancestor claim at empty path blocks selecting the component prefix
     let blk_res: |cv|::CompleteComponentPrefix = |cv|::resolve_complete_component_prefix(frontier, root_claims, 2u64, 4u64, p_f1_0);
     assert_true(!blk_res.has_component && blk_res.prefix.len == 0u64 && blk_res.linear_claims_under_prefix == 2u64);
+
+    // Place-scoped range removal removes only matching prefix entries for the target place
+    let p_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let e_place2: |af|::FrontierEntry = |af|::FrontierEntry { place: 2u64, path: p_f1, structural_type: 10u64 };
+    let e_place4_f1_0: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f1_0, structural_type: 10u64 };
+    let e_place4_f2: |af|::FrontierEntry = |af|::FrontierEntry { place: 4u64, path: p_f2, structural_type: 10u64 };
+    let e_place7: |af|::FrontierEntry = |af|::FrontierEntry { place: 7u64, path: p_f1, structural_type: 10u64 };
+    let mixed_frontier: |af|::FrontierTable = |af|::FrontierTable {
+        count: 5u64,
+        entries: [e_place2, e0, e_place4_f1_0, e_place4_f2, e_place7, z, z, z]
+    };
+    let prefix_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_f1);
+    assert_true(prefix_removed.removed_count == 2u64 && prefix_removed.table.count == 3u64);
+    assert_true(prefix_removed.table.entries[0u64].place == 2u64);
+    assert_true(prefix_removed.table.entries[1u64].place == 4u64 && prefix_removed.table.entries[1u64].path.seg0 == 2u64);
+    assert_true(prefix_removed.table.entries[2u64].place == 7u64);
+
+    let all_place4_removed: |af|::RemovePlaceEntriesResult = |af|::remove_frontier_entries_for_place_prefix(mixed_frontier, 4u64, p_empty);
+    assert_true(all_place4_removed.removed_count == 3u64 && all_place4_removed.table.count == 2u64);
+    assert_true(all_place4_removed.table.entries[0u64].place == 2u64 && all_place4_removed.table.entries[1u64].place == 7u64);
 }

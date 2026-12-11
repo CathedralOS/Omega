@@ -43,12 +43,32 @@ pub(crate) fn bind_affine_frontier_types(
     Ok(frontier)
 }
 
-pub(super) fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
+pub(crate) fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
     StructuralAffineDiscard {
         place,
         path: Vec::new(),
         structural_type: StructuralTypeId::new(1).expect("1 is nonzero"),
     }
+}
+
+/// Removes entries belonging to `place` that match `should_remove` in O(log F + k)
+/// via a place-scoped range scan rather than scanning the entire frontier set.
+pub(crate) fn remove_frontier_entries_for_place(
+    frontier: &mut BTreeSet<StructuralAffineDiscard>,
+    place: PlaceId,
+    mut should_remove: impl FnMut(&StructuralAffineDiscard) -> bool,
+) -> usize {
+    let matching: Vec<StructuralAffineDiscard> = frontier
+        .range(frontier_place_start(place)..)
+        .take_while(|entry| entry.place == place)
+        .filter(|entry| should_remove(entry))
+        .cloned()
+        .collect();
+    let removed_count = matching.len();
+    for entry in matching {
+        frontier.remove(&entry);
+    }
+    removed_count
 }
 
 pub(crate) fn remove_affine_root(
