@@ -36,9 +36,7 @@ public data BoundaryNativeParameterOrigin [copy] {
 public machine callback_fingerprint_1(
     domain: @[u8],
     p0: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes_framed(@mutable h, domain);
     |fnv|::fnv1a_bytes_framed(@mutable h, p0);
@@ -49,9 +47,7 @@ public machine callback_fingerprint_2(
     domain: @[u8],
     p0: @[u8],
     p1: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes_framed(@mutable h, domain);
     |fnv|::fnv1a_bytes_framed(@mutable h, p0);
@@ -64,9 +60,7 @@ public machine callback_fingerprint_3(
     p0: @[u8],
     p1: @[u8],
     p2: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes_framed(@mutable h, domain);
     |fnv|::fnv1a_bytes_framed(@mutable h, p0);
@@ -77,18 +71,14 @@ public machine callback_fingerprint_3(
 
 public machine callback_requirement_id(
     canonical_requirement: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     callback_fingerprint_1(@DOMAIN_CALLBACK_REQ[..], canonical_requirement)
 }
 
 public machine nominal_callback_native_parameter_id(
     canonical_requirement: @[u8],
     canonical_parameter_name: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     callback_fingerprint_2(@DOMAIN_CALLBACK_PARAM[..], canonical_requirement, canonical_parameter_name)
 }
 
@@ -96,9 +86,7 @@ public machine nominal_callback_binder_id(
     owner: @[u8],
     ordinal: u32,
     name: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(ordinal);
     callback_fingerprint_3(@DOMAIN_CALLBACK_BINDER[..], owner, @ord_bytes[..], name)
 }

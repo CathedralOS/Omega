@@ -463,9 +463,7 @@ public machine scalar_node_validate_at(
 public machine scalar_arena_validate_prefix(
     arena: @ScalarArena,
     limit: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match limit > arena.len || limit > MAX_SCALAR_NODES {
         true -> PROP_ERR_OUT_OF_BOUNDS,
         false -> scan(arena, 0u64, limit)
@@ -473,19 +471,19 @@ public machine scalar_arena_validate_prefix(
 
     machine scan(
         arena: @ScalarArena,
-        i: u64,
+        node_index: u64,
         limit: u64
     ) -> u8
-        requires i <= limit && limit <= MAX_SCALAR_NODES
-        terminates by limit - i
+        requires node_index <= limit && limit <= MAX_SCALAR_NODES
+        terminates by limit - node_index
     {
-        transition i < limit {
+        transition node_index < limit {
             false -> PROP_OK,
             true -> {
-                let r: u8 = scalar_node_validate_at(arena, i);
+                let r: u8 = scalar_node_validate_at(arena, node_index);
                 match r != PROP_OK {
                     true -> r,
-                    false -> scan(arena, i + 1u64, limit)
+                    false -> scan(arena, node_index + 1u64, limit)
                 }
             }
         }
@@ -496,9 +494,7 @@ public machine scalar_arena_validate_prefix(
 public machine scalar_arena_eval_all(
     arena: @ScalarArena,
     out: @mutable ScalarEvalTable
-)
-    terminates?
-{
+) {
     let limit: u64 = match arena.len <= MAX_SCALAR_NODES {
         true -> arena.len,
         _ -> MAX_SCALAR_NODES
@@ -522,18 +518,18 @@ public machine scalar_arena_eval_all(
     machine scan(
         arena: @ScalarArena,
         out: @mutable ScalarEvalTable,
-        i: u64,
+        node_index: u64,
         limit: u64
     )
-        requires i <= limit && limit <= MAX_SCALAR_NODES
-        terminates by limit - i
+        requires node_index <= limit && limit <= MAX_SCALAR_NODES
+        terminates by limit - node_index
     {
-        transition i < limit {
+        transition node_index < limit {
             false -> done(),
             true -> {
-                out.ints[i] = eval_int_at(arena, out, i);
-                out.bools[i] = eval_bool_at(arena, out, i);
-                scan(arena, out, i + 1u64, limit)
+                out.ints[node_index] = eval_int_at(arena, out, node_index);
+                out.bools[node_index] = eval_bool_at(arena, out, node_index);
+                scan(arena, out, node_index + 1u64, limit)
             }
         }
         machine done() {
@@ -709,7 +705,6 @@ public machine prop_node_validate_at(
     idx: u64
 ) -> u8
     requires idx < MAX_PROP_NODES
-    terminates?
 {
     let k: u8 = props.nodes[idx].kind;
     let l: u64 = props.nodes[idx].left as u64;
@@ -795,9 +790,7 @@ public machine prop_node_validate_at(
         start: u64,
         count: u64,
         idx: u64
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         match count < 2u64 {
             true -> PROP_ERR_ARITY,
             false ->
@@ -857,29 +850,27 @@ public machine prop_context_insert_value(
     ctx: @mutable PropContext,
     id: u64,
     scalar_type: |sc|::ScalarTypeDesc
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(ctx, id, scalar_type, 0u64)
 
     machine scan(
         ctx: @mutable PropContext,
         id: u64,
         scalar_type: |sc|::ScalarTypeDesc,
-        i: u64
+        value_index: u64
     ) -> u8
-        requires i <= MAX_CTX_VALUES
-        terminates by MAX_CTX_VALUES - i
+        requires value_index <= MAX_CTX_VALUES
+        terminates by MAX_CTX_VALUES - value_index
     {
-        match i < ctx.value_len && i < MAX_CTX_VALUES {
+        match value_index < ctx.value_len && value_index < MAX_CTX_VALUES {
             true ->
-                match ctx.values[i].id == id {
+                match ctx.values[value_index].id == id {
                     true ->
-                        match scalar_type_eq(ctx.values[i].scalar_type, scalar_type) {
+                        match scalar_type_eq(ctx.values[value_index].scalar_type, scalar_type) {
                             true -> PROP_OK,
                             _ -> PROP_ERR_CONFLICTING_VALUE
                         },
-                    false -> scan(ctx, id, scalar_type, i + 1u64)
+                    false -> scan(ctx, id, scalar_type, value_index + 1u64)
                 },
             false ->
                 match ctx.value_len < MAX_CTX_VALUES {
@@ -899,29 +890,27 @@ public machine prop_context_insert_place(
     ctx: @mutable PropContext,
     id: u64,
     kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(ctx, id, kind, 0u64)
 
     machine scan(
         ctx: @mutable PropContext,
         id: u64,
         kind: u8,
-        i: u64
+        place_index: u64
     ) -> u8
-        requires i <= MAX_CTX_PLACES
-        terminates by MAX_CTX_PLACES - i
+        requires place_index <= MAX_CTX_PLACES
+        terminates by MAX_CTX_PLACES - place_index
     {
-        match i < ctx.place_len && i < MAX_CTX_PLACES {
+        match place_index < ctx.place_len && place_index < MAX_CTX_PLACES {
             true ->
-                match ctx.places[i].id == id {
+                match ctx.places[place_index].id == id {
                     true ->
-                        match ctx.places[i].kind == kind {
+                        match ctx.places[place_index].kind == kind {
                             true -> PROP_OK,
                             _ -> PROP_ERR_CONFLICTING_PLACE
                         },
-                    false -> scan(ctx, id, kind, i + 1u64)
+                    false -> scan(ctx, id, kind, place_index + 1u64)
                 },
             false ->
                 match ctx.place_len < MAX_CTX_PLACES {
@@ -941,9 +930,7 @@ public machine prop_context_check_scalar_node(
     ctx: @PropContext,
     arena: @ScalarArena,
     idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match idx >= arena.len || idx >= MAX_SCALAR_NODES {
         true -> PROP_ERR_OUT_OF_BOUNDS,
         false -> check_s(ctx, arena, idx)
@@ -953,21 +940,21 @@ public machine prop_context_check_scalar_node(
         ctx: @PropContext,
         id: u64,
         expected: |sc|::ScalarTypeDesc,
-        i: u64
+        value_index: u64
     ) -> u8
-        requires i <= MAX_CTX_VALUES
-        terminates by MAX_CTX_VALUES - i
+        requires value_index <= MAX_CTX_VALUES
+        terminates by MAX_CTX_VALUES - value_index
     {
-        match i < ctx.value_len && i < MAX_CTX_VALUES {
+        match value_index < ctx.value_len && value_index < MAX_CTX_VALUES {
             false -> PROP_ERR_UNKNOWN_VALUE,
             true ->
-                match ctx.values[i].id == id {
+                match ctx.values[value_index].id == id {
                     true ->
-                        match scalar_type_eq(ctx.values[i].scalar_type, expected) {
+                        match scalar_type_eq(ctx.values[value_index].scalar_type, expected) {
                             true -> PROP_OK,
                             _ -> PROP_ERR_VALUE_TYPE_MISMATCH
                         },
-                    false -> find_val(ctx, id, expected, i + 1u64)
+                    false -> find_val(ctx, id, expected, value_index + 1u64)
                 }
         }
     }
@@ -975,17 +962,17 @@ public machine prop_context_check_scalar_node(
     machine has_place(
         ctx: @PropContext,
         id: u64,
-        i: u64
+        place_index: u64
     ) -> bool
-        requires i <= MAX_CTX_PLACES
-        terminates by MAX_CTX_PLACES - i
+        requires place_index <= MAX_CTX_PLACES
+        terminates by MAX_CTX_PLACES - place_index
     {
-        match i < ctx.place_len && i < MAX_CTX_PLACES {
+        match place_index < ctx.place_len && place_index < MAX_CTX_PLACES {
             false -> false,
             true ->
-                match ctx.places[i].id == id {
+                match ctx.places[place_index].id == id {
                     true -> true,
-                    false -> has_place(ctx, id, i + 1u64)
+                    false -> has_place(ctx, id, place_index + 1u64)
                 }
         }
     }
@@ -996,7 +983,6 @@ public machine prop_context_check_scalar_node(
         idx: u64
     ) -> u8
         requires idx < MAX_SCALAR_NODES
-        terminates?
     {
         let k: u8 = arena.nodes[idx].kind;
         match k {
@@ -1051,9 +1037,7 @@ public machine prop_same_commutative(
     props: @PropArena,
     a: u64,
     b: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
         true -> false,
         false -> cmp_top(props, a, b)
@@ -1065,7 +1049,6 @@ public machine prop_same_commutative(
         b: u64
     ) -> bool
         requires a < MAX_PROP_NODES && b < MAX_PROP_NODES
-        terminates?
     {
         let ka: u8 = props.nodes[a].kind;
         let kb: u8 = props.nodes[b].kind;
@@ -1098,9 +1081,7 @@ public machine prop_same_commutative(
         n1: u64,
         s2: u64,
         n2: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match s1 <= props.child_len && n1 <= props.child_len - s1 && s1 + n1 <= MAX_PROP_CHILDREN && s2 <= props.child_len && n2 <= props.child_len - s2
                 && s2 + n2 <= MAX_PROP_CHILDREN {
             false -> false,

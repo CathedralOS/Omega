@@ -71,9 +71,7 @@ public machine ext_binding_identity_tag(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
@@ -82,15 +80,15 @@ machine bytes_eq(
     machine cmp_loop(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp_loop(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> cmp_loop(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -100,9 +98,7 @@ machine bytes_eq(
 
 public machine ranking_view_from_canonical_path(
     path: @[u8]
-) -> u32
-    terminates?
-{
+) -> u32 {
     match bytes_eq(path, @PATH_NAT_DESCENDING[..]) {
         true -> RANKING_VIEW_NAT_DESCENDING,
         _ ->
@@ -127,7 +123,6 @@ public machine ranking_view_write_canonical_path(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match view_id {
         1u32 -> |cb|::write_bytes(out, pos, @PATH_NAT_DESCENDING[..]),
@@ -152,9 +147,7 @@ public machine ranking_view_catalog_row(
 public machine ranking_view_from_catalog_declaration(
     namespace: @[u8],
     name: @[u8]
-) -> RankingViewCatalogRow
-    terminates?
-{
+) -> RankingViewCatalogRow {
     match bytes_eq(namespace, @NS_NAT[..]) {
         false -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 },
         true ->
@@ -180,7 +173,6 @@ machine write_u64_decimal(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     mutable rev: [u8; 20];
     let count: u64 = extract_digits(value, @mutable rev, 0u64);
@@ -189,63 +181,44 @@ machine write_u64_decimal(
     machine extract_digits(
         rem: u64,
         buf: @mutable [u8; 20],
-        idx: u64
+        digit_count: u64
     ) -> u64
-        requires idx <= 20u64
+        requires digit_count <= 20u64
         ensures result <= 20u64
-        terminates?
+        terminates by 20u64 - digit_count
     {
-        transition idx < 20u64 {
-            true -> write_digit(rem, buf, idx),
-            _ -> idx
-        }
-    }
-
-    machine write_digit(
-        rem: u64,
-        buf: @mutable [u8; 20],
-        idx: u64
-    ) -> u64
-        requires idx < 20u64
-        ensures result <= 20u64
-        terminates?
-    {
-        buf[idx] = ((rem % 10u64) as u8) + 48u8;
-        let next: u64 = rem / 10u64;
-        match next == 0u64 {
-            true -> idx + 1u64,
-            _ -> extract_digits(next, buf, idx + 1u64)
+        transition digit_count < 20u64 {
+            true -> {
+                buf[digit_count] = ((rem % 10u64) as u8) + 48u8;
+                let next: u64 = rem / 10u64;
+                match next == 0u64 {
+                    true -> digit_count + 1u64,
+                    _ -> extract_digits(next, buf, digit_count + 1u64)
+                }
+            },
+            _ -> digit_count
         }
     }
 
     machine write_reversed(
         rev: @[u8],
-        count: u64,
+        remaining_count: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires count <= rev.length && pos <= out.length
-        terminates?
+        requires remaining_count <= rev.length && pos <= out.length
+        terminates by remaining_count
     {
-        transition count > 0u64 {
-            true -> emit_one(rev, count - 1u64, out, pos),
+        transition remaining_count > 0u64 {
+            true -> {
+                let digit_index: u64 = remaining_count - 1u64;
+                let wr: |cb|::WriteResult = |cb|::write_byte(out, pos, rev[digit_index]);
+                match wr.ok && wr.next_pos <= out.length {
+                    true -> write_reversed(rev, digit_index, out, wr.next_pos),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
-
-    machine emit_one(
-        rev: @[u8],
-        idx: u64,
-        out: @mutable [u8],
-        pos: u64
-    ) -> |cb|::WriteResult
-        requires idx < rev.length && pos <= out.length
-        terminates?
-    {
-        let wr: |cb|::WriteResult = |cb|::write_byte(out, pos, rev[idx]);
-        match wr.ok && wr.next_pos <= out.length {
-            true -> write_reversed(rev, idx, out, wr.next_pos),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 }
@@ -258,48 +231,36 @@ public machine format_invocation_path(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     loop_steps(steps, 0u64, names, out, pos)
 
     machine loop_steps(
         steps: @[InvocationStepView],
-        i: u64,
+        step_index: u64,
         names: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires i <= steps.length && pos <= out.length
-        terminates?
+        requires step_index <= steps.length && pos <= out.length
+        terminates by steps.length - step_index
     {
-        transition i < steps.length {
-            true -> emit_step(steps, i, names, out, pos),
+        transition step_index < steps.length {
+            true -> {
+                let step: InvocationStepView = steps[step_index];
+                let wr: |cb|::WriteResult = match step.kind {
+                    0u8 -> emit_named(step, names, out, pos, false),
+                    1u8 -> emit_fixed_index(step.fixed_index, out, pos),
+                    2u8 -> emit_named(step, names, out, pos, true),
+                    3u8 -> emit_referent(out, pos),
+                    4u8 -> emit_element(out, pos),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                };
+                match wr.ok && wr.next_pos <= out.length {
+                    true -> loop_steps(steps, step_index + 1u64, names, out, wr.next_pos),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                }
+            },
             _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
-
-    machine emit_step(
-        steps: @[InvocationStepView],
-        i: u64,
-        names: @[u8],
-        out: @mutable [u8],
-        pos: u64
-    ) -> |cb|::WriteResult
-        requires i < steps.length && pos <= out.length
-        terminates?
-    {
-        let step: InvocationStepView = steps[i];
-        let wr: |cb|::WriteResult = match step.kind {
-            0u8 -> emit_named(step, names, out, pos, false),
-            1u8 -> emit_fixed_index(step.fixed_index, out, pos),
-            2u8 -> emit_named(step, names, out, pos, true),
-            3u8 -> emit_referent(out, pos),
-            4u8 -> emit_element(out, pos),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
-        };
-        match wr.ok && wr.next_pos <= out.length {
-            true -> loop_steps(steps, i + 1u64, names, out, wr.next_pos),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -311,7 +272,6 @@ public machine format_invocation_path(
         is_case: bool
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match step.name_start <= names.length && step.name_len <= names.length - step.name_start {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -327,7 +287,6 @@ public machine format_invocation_path(
         is_case: bool
     ) -> |cb|::WriteResult
         requires pos <= out.length && step.name_start <= names.length && step.name_len <= names.length - step.name_start
-        terminates?
     {
         let p_res: |cb|::WriteResult = match is_case {
             true -> write_double_colon(out, pos),
@@ -344,36 +303,33 @@ public machine format_invocation_path(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let colons: [u8; 2] = "::";
         |cb|::write_bytes(out, pos, @colons[..])
     }
 
     machine emit_fixed_index(
-        index: u64,
+        fixed_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 91u8); // '['
         match w1.ok && w1.next_pos <= out.length {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
-            true -> finish_index(index, out, w1.next_pos)
+            true -> finish_index(fixed_index, out, w1.next_pos)
         }
     }
 
     machine finish_index(
-        index: u64,
+        fixed_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
-        let w2: |cb|::WriteResult = write_u64_decimal(index, out, pos);
+        let w2: |cb|::WriteResult = write_u64_decimal(fixed_index, out, pos);
         match w2.ok && w2.next_pos <= out.length {
             true -> |cb|::write_byte(out, w2.next_pos, 93u8), // ']'
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -385,7 +341,6 @@ public machine format_invocation_path(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let s: [u8; 2] = ".*";
         |cb|::write_bytes(out, pos, @s[..])
@@ -396,7 +351,6 @@ public machine format_invocation_path(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let s: [u8; 3] = "[*]";
         |cb|::write_bytes(out, pos, @s[..])
@@ -406,9 +360,7 @@ public machine format_invocation_path(
 // Strips `deferred-product-service(<path>)` returning `[start, end)` for `<path>`.
 public machine strip_deferred_service_path(
     service: @[u8]
-) -> DeferredSliceRange
-    terminates?
-{
+) -> DeferredSliceRange {
     match service.length >= 26u64 {
         false -> DeferredSliceRange { some: false, start: 0u64, end: 0u64 },
         true ->

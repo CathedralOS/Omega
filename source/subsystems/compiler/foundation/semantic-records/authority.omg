@@ -94,44 +94,31 @@ public machine disposition_empty(
 // Validates that `tags` are all valid (< 16) and strictly increasing (canonical wire order).
 public machine disposition_try_from_canonical_tags(
     tags: @[u8]
-) -> OptDisposition
-    terminates?
-{
+) -> OptDisposition {
     scan(tags, 0u64, false, 0u8, 0u16)
 
     machine scan(
         tags: @[u8],
-        i: u64,
+        tag_index: u64,
         has_prev: bool,
         prev: u8,
         mask: u16
     ) -> OptDisposition
-        requires i <= tags.length
-        terminates?
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
     {
-        transition i < tags.length {
-            true -> step(tags, i, has_prev, prev, mask),
+        transition tag_index < tags.length {
+            true -> {
+                let tag: u8 = tags[tag_index];
+                match tag < AUTH_CLASS_COUNT && (!has_prev || tag > prev) {
+                    true -> scan(tags, tag_index + 1u64, true, tag, mask | authority_class_bit(tag)),
+                    _ -> OptDisposition { some: false, disposition: disposition_empty() }
+                }
+            },
             _ -> OptDisposition {
                     some: true,
                     disposition: TerminalAuthorityDisposition { mask: mask }
                 }
-        }
-    }
-
-    machine step(
-        tags: @[u8],
-        i: u64,
-        has_prev: bool,
-        prev: u8,
-        mask: u16
-    ) -> OptDisposition
-        requires i < tags.length
-        terminates?
-    {
-        let tag: u8 = tags[i];
-        match tag < AUTH_CLASS_COUNT && (!has_prev || tag > prev) {
-            true -> scan(tags, i + 1u64, true, tag, mask | authority_class_bit(tag)),
-            _ -> OptDisposition { some: false, disposition: disposition_empty() }
         }
     }
 }
@@ -139,21 +126,19 @@ public machine disposition_try_from_canonical_tags(
 // Deduplicates and canonicalizes an arbitrary slice of authority class tags.
 public machine disposition_from_tags(
     tags: @[u8]
-) -> TerminalAuthorityDisposition
-    terminates?
-{
+) -> TerminalAuthorityDisposition {
     loop_tags(tags, 0u64, 0u16)
 
     machine loop_tags(
         tags: @[u8],
-        i: u64,
+        tag_index: u64,
         mask: u16
     ) -> TerminalAuthorityDisposition
-        requires i <= tags.length
-        terminates?
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
     {
-        transition i < tags.length {
-            true -> loop_tags(tags, i + 1u64, mask | authority_class_bit(tags[i])),
+        transition tag_index < tags.length {
+            true -> loop_tags(tags, tag_index + 1u64, mask | authority_class_bit(tags[tag_index])),
             _ -> TerminalAuthorityDisposition { mask: mask }
         }
     }
@@ -161,21 +146,19 @@ public machine disposition_from_tags(
 
 public machine disposition_from_fs_facets(
     facets: @[u8]
-) -> TerminalAuthorityDisposition
-    terminates?
-{
+) -> TerminalAuthorityDisposition {
     loop_facets(facets, 0u64, 0u16)
 
     machine loop_facets(
         facets: @[u8],
-        i: u64,
+        facet_index: u64,
         mask: u16
     ) -> TerminalAuthorityDisposition
-        requires i <= facets.length
-        terminates?
+        requires facet_index <= facets.length
+        terminates by facets.length - facet_index
     {
-        transition i < facets.length {
-            true -> loop_facets(facets, i + 1u64, mask | authority_class_bit(fs_facet_to_authority_class(facets[i]))),
+        transition facet_index < facets.length {
+            true -> loop_facets(facets, facet_index + 1u64, mask | authority_class_bit(fs_facet_to_authority_class(facets[facet_index]))),
             _ -> TerminalAuthorityDisposition { mask: mask }
         }
     }
@@ -192,28 +175,28 @@ public machine disposition_contains_all(
 public machine disposition_first_missing(
     self_disp: TerminalAuthorityDisposition,
     other: TerminalAuthorityDisposition
-) -> u8
-    terminates?
-{
+) -> u8 {
     let missing: u16 = other.mask & (~self_disp.mask);
     match missing == 0u16 {
         true -> AUTH_CLASS_NONE,
-        _ -> find_first(missing, 0u8)
+        _ -> find_first(missing, 0u64)
     }
 
     machine find_first(
         missing: u16,
-        tag: u8
+        tag_index: u64
     ) -> u8
-        requires tag <= AUTH_CLASS_COUNT
-        terminates?
+        requires tag_index <= 16u64
+        terminates by 16u64 - tag_index
     {
-        transition tag < AUTH_CLASS_COUNT {
-            true ->
+        transition tag_index < 16u64 {
+            true -> {
+                let tag: u8 = tag_index as u8;
                 match (missing & authority_class_bit(tag)) != 0u16 {
                     true -> tag,
-                    _ -> find_first(missing, tag + 1u8)
-                },
+                    _ -> find_first(missing, tag_index + 1u64)
+                }
+            },
             _ -> AUTH_CLASS_NONE
         }
     }
@@ -225,39 +208,30 @@ public machine disposition_write_canonical_tags(
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 16u64
-    terminates?
 {
-    emit(disp.mask, 0u8, out, 0u64)
+    emit(disp.mask, 0u64, out, 0u64)
 
     machine emit(
         mask: u16,
-        tag: u8,
+        tag_index: u64,
         out: @mutable [u8],
         written: u64
     ) -> u64
-        requires tag <= 16u8 && written <= (tag as u64) && out.length >= 16u64
-        terminates?
+        requires tag_index <= 16u64 && written <= tag_index && out.length >= 16u64
+        terminates by 16u64 - tag_index
     {
-        transition tag < 16u8 {
-            true ->
+        transition tag_index < 16u64 {
+            true -> {
+                let tag: u8 = tag_index as u8;
                 match (mask & authority_class_bit(tag)) != 0u16 {
-                    true -> write_one(mask, tag, out, written),
-                    _ -> emit(mask, tag + 1u8, out, written)
-                },
+                    true -> {
+                        out[written] = tag;
+                        emit(mask, tag_index + 1u64, out, written + 1u64)
+                    },
+                    _ -> emit(mask, tag_index + 1u64, out, written)
+                }
+            },
             _ -> written
         }
-    }
-
-    machine write_one(
-        mask: u16,
-        tag: u8,
-        out: @mutable [u8],
-        written: u64
-    ) -> u64
-        requires tag < 16u8 && written <= (tag as u64) && out.length >= 16u64
-        terminates?
-    {
-        out[written] = tag;
-        emit(mask, tag + 1u8, out, written + 1u64)
     }
 }

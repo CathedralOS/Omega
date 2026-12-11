@@ -49,21 +49,20 @@ machine active_bit_width(
     x: u64
 ) -> u64
     ensures result <= 64u64
-    terminates?
 {
     loop_w(x, 0u64)
 
     machine loop_w(
         rem: u64,
-        w: u64
+        bit_count: u64
     ) -> u64
-        requires w <= 64u64
+        requires bit_count <= 64u64
         ensures result <= 64u64
-        terminates?
+        terminates by 64u64 - bit_count
     {
-        transition rem > 0u64 && w < 64u64 {
-            true -> loop_w(rem >> 1u64, w + 1u64),
-            _ -> w
+        transition rem > 0u64 && bit_count < 64u64 {
+            true -> loop_w(rem >> 1u64, bit_count + 1u64),
+            _ -> bit_count
         }
     }
 }
@@ -76,10 +75,7 @@ machine i64_to_raw_u64(
         true -> v as u64,
         _ -> {
             let shifted: i64 = v + 9223372036854775807i64 + 1i64;
-            match shifted >= 0i64 {
-                true -> (shifted as u64) | 9223372036854775808u64,
-                _ -> 9223372036854775808u64
-            }
+            (shifted as u64) | 9223372036854775808u64
         }
     }
 }
@@ -98,9 +94,7 @@ machine known_bits_from_masked_range(
     low_bits: u64,
     high_bits: u64,
     mask: u64
-) -> KnownBits
-    terminates?
-{
+) -> KnownBits {
     let lo: u64 = low_bits & mask;
     let hi: u64 = high_bits & mask;
     let diff: u64 = lo ^ hi;
@@ -142,9 +136,7 @@ public machine unsigned_bitwise_bounds(
     left_high: u64,
     right_low: u64,
     right_high: u64
-) -> OptUnsignedBounds
-    terminates?
-{
+) -> OptUnsignedBounds {
     match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
         true -> OptUnsignedBounds { some: false, low: 0u64, high: 0u64 },
         _ -> compute_u(width, op, left_low, left_high, right_low, right_high)
@@ -159,7 +151,6 @@ public machine unsigned_bitwise_bounds(
         right_high: u64
     ) -> OptUnsignedBounds
         requires width >= 1u64 && width <= 64u64
-        terminates?
     {
         let mask: u64 = bit_width_mask_u64(width);
         match left_low <= left_high && left_high <= mask && right_low <= right_high && right_high <= mask {
@@ -222,9 +213,7 @@ public machine signed_bitwise_bounds(
     left_high: i64,
     right_low: i64,
     right_high: i64
-) -> OptSignedBounds
-    terminates?
-{
+) -> OptSignedBounds {
     match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
         true -> OptSignedBounds { some: false, low: 0i64, high: 0i64 },
         _ -> compute_s(width, op, left_low, left_high, right_low, right_high)
@@ -239,7 +228,6 @@ public machine signed_bitwise_bounds(
         right_high: i64
     ) -> OptSignedBounds
         requires width >= 1u64 && width <= 64u64
-        terminates?
     {
         let ok_l: bool = signed_admits(width, left_low) && signed_admits(width, left_high) && left_low <= left_high;
         let ok_r: bool = signed_admits(width, right_low) && signed_admits(width, right_high) && right_low <= right_high;

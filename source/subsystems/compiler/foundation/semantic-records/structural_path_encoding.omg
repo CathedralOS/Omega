@@ -42,7 +42,6 @@ public machine encode_canonical_structural_path_segment(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match segment.tag {
         1u8 -> encode_tag_u32_checked(SEG_TAG_FIELD, segment.id_or_index, out, pos),
@@ -59,7 +58,6 @@ public machine encode_canonical_structural_path_segment(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         match val <= 4294967295u64 {
             true -> encode_tag_u32(tag, val as u32, out, pos),
@@ -74,7 +72,6 @@ public machine encode_canonical_structural_path_segment(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
         match w1.ok && w1.next_pos <= out.length {
@@ -90,7 +87,6 @@ public machine encode_canonical_structural_path_segment(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
-        terminates?
     {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, tag);
         match w1.ok && w1.next_pos <= out.length {

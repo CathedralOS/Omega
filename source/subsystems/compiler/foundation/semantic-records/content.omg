@@ -44,9 +44,7 @@ public machine content_hash_algebra(
     h: @mutable |fnv|::Fnv1a,
     algebra_kind: u8,
     parameter: @[u8]
-)
-    terminates?
-{
+) {
     |fnv|::fnv1a_byte(h, algebra_kind);
     |fnv|::fnv1a_bytes_framed(h, parameter);
 }
@@ -56,9 +54,7 @@ public machine content_hash_projection_term(
     proj: ContentProjectionReport,
     segments: @[ContentPlaceSegmentView],
     names: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
         false -> false,
         true -> {
@@ -75,9 +71,7 @@ public machine content_hash_projection_term(
     machine hash_place_kind(
         h: @mutable |fnv|::Fnv1a,
         proj: ContentProjectionReport
-    )
-        terminates?
-    {
+    ) {
         match proj.place_kind {
             1u8 -> {
                 |fnv|::fnv1a_byte(h, 1u8);
@@ -96,57 +90,42 @@ public machine content_hash_projection_term(
         h: @mutable |fnv|::Fnv1a,
         segments: @[ContentPlaceSegmentView],
         names: @[u8],
-        i: u64
+        segment_index: u64
     ) -> bool
-        requires i <= segments.length
-        terminates?
+        requires segment_index <= segments.length
+        terminates by segments.length - segment_index
     {
-        transition i < segments.length {
-            true -> hash_one_seg(h, segments, names, i),
-            _ -> true
-        }
-    }
-
-    machine hash_one_seg(
-        h: @mutable |fnv|::Fnv1a,
-        segments: @[ContentPlaceSegmentView],
-        names: @[u8],
-        i: u64
-    ) -> bool
-        requires i < segments.length
-        terminates?
-    {
-        let seg: ContentPlaceSegmentView = segments[i];
-        match seg.kind {
-            1u8 -> hash_named_seg(h, 1u8, seg, segments, names, i),
-            2u8 -> {
-                |fnv|::fnv1a_byte(h, 2u8);
-                |fnv|::fnv1a_u64(h, seg.fixed_index);
-                hash_segments(h, segments, names, i + 1u64)
-            },
-            3u8 -> hash_named_seg(h, 3u8, seg, segments, names, i),
-            _ -> false
-        }
-    }
-
-    machine hash_named_seg(
-        h: @mutable |fnv|::Fnv1a,
-        tag: u8,
-        seg: ContentPlaceSegmentView,
-        segments: @[ContentPlaceSegmentView],
-        names: @[u8],
-        i: u64
-    ) -> bool
-        requires i < segments.length
-        terminates?
-    {
-        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
-            false -> false,
+        transition segment_index < segments.length {
             true -> {
-                |fnv|::fnv1a_byte(h, tag);
-                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
-                hash_segments(h, segments, names, i + 1u64)
-            }
+                let seg: ContentPlaceSegmentView = segments[segment_index];
+                match seg.kind {
+                    1u8 ->
+                        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
+                            false -> false,
+                            true -> {
+                                |fnv|::fnv1a_byte(h, 1u8);
+                                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                hash_segments(h, segments, names, segment_index + 1u64)
+                            }
+                        },
+                    2u8 -> {
+                        |fnv|::fnv1a_byte(h, 2u8);
+                        |fnv|::fnv1a_u64(h, seg.fixed_index);
+                        hash_segments(h, segments, names, segment_index + 1u64)
+                    },
+                    3u8 ->
+                        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
+                            false -> false,
+                            true -> {
+                                |fnv|::fnv1a_byte(h, 3u8);
+                                |fnv|::fnv1a_bytes_framed(h, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                hash_segments(h, segments, names, segment_index + 1u64)
+                            }
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }
@@ -165,9 +144,7 @@ public machine content_conservation_fingerprint_pair(
     right: ContentProjectionReport,
     right_segs: @[ContentPlaceSegmentView],
     names: @[u8]
-) -> OptFingerprint
-    terminates?
-{
+) -> OptFingerprint {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes(@mutable h, @DOMAIN_CONTENT_CONSERVATION[..]);
     content_hash_algebra(@mutable h, algebra_kind, algebra_parameter);
