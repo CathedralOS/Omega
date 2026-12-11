@@ -1111,6 +1111,10 @@ machine exec_one_step(
                     status: |pw_cod|::PSI_OUTCOME_HALTED,
                     exit_code: m.op_imm[oidx]
                 },
+            tag == |pw_cod|::P_OP_CODE_LAYOUT -> |pw_cod|::StepRes {
+                    status: |pw_cod|::PSI_OUTCOME_UNAVAILABLE,
+                    exit_code: m.op_arg0[oidx]
+                },
             tag == |pw_cod|::P_OP_FOREIGN_CALL -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
             _ -> do_simple(m, st, f, oidx)
         }
@@ -3228,6 +3232,7 @@ public const PSI_OUTCOME_HALTED: u8 = |pw_cod|::PSI_OUTCOME_HALTED;
 public const PSI_OUTCOME_PARKED: u8 = |pw_cod|::PSI_OUTCOME_PARKED;
 public const PSI_OUTCOME_PAUSED: u8 = |pw_cod|::PSI_OUTCOME_PAUSED;
 public const PSI_OUTCOME_RETURNED: u8 = |pw_cod|::PSI_OUTCOME_RETURNED;
+public const PSI_OUTCOME_UNAVAILABLE: u8 = |pw_cod|::PSI_OUTCOME_UNAVAILABLE;
 public machine psi_read_exec_mem(
     st: @|pw_cod|::PsiExecState,
     addr: u64,

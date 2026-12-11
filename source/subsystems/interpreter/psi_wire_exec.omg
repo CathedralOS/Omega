@@ -702,8 +702,7 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
-        let slot: u64 = |pw_cod|::find_machine_slot(m, mid);
-        transition slot > 0 && mid > 0 && (mid & |pw_cod|::PSI_ADDR_NS_MASK) == 0 {
+        transition mid > 0 && (mid & |pw_cod|::PSI_ADDR_NS_MASK) == 0 {
             true -> do_set(st, f, dst, |pw_cod|::PSI_ADDR_CODE_NS | mid),
             _ -> false
         }

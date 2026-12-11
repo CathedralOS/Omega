@@ -1692,6 +1692,10 @@ public machine os_exec_psi_module_with_host(
         };
         transition res.outcome {
             |psi_wire|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
+            |psi_wire|::PSI_OUTCOME_UNAVAILABLE -> {
+                |stderr_svc|::ErrorConsole::write_line("Psi: UNAVAILABLE (UnsupportedCapability(NativeCodeLayout))");
+                200
+            },
             2 -> {
                 |lr_hlp|::report_err_simple("run", path, "psi work budget exhausted");
                 1
@@ -2210,7 +2214,7 @@ public machine os_handle_build_loaded(
             blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
         linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
         imports.refused_issuer_decl > 0 && imports.refused_issuer_decl < |arena|::MAX_DECLS -> {
-            report_result_issuer_refusal(src, prog, imports.refused_issuer_decl);
+            report_result_issuer_refusal(path, src, prog, imports.refused_issuer_decl);
             1
         },
         main_id > 0 -> {
@@ -2223,6 +2227,7 @@ public machine os_handle_build_loaded(
         }
     }
     machine report_result_issuer_refusal(
+        path: @[u8],
         source: @[u8],
         program: @|pops|::ProgramArena,
         requirement: u64
@@ -2232,7 +2237,9 @@ public machine os_handle_build_loaded(
         terminates?
     {
         let declaration: |ptab|::Decl = program.decls[requirement];
-        |stderr_svc|::ErrorConsole::write("error: native provider for `");
+        |stderr_svc|::ErrorConsole::write("error: build ");
+        |stderr_svc|::ErrorConsole::write(path);
+        |stderr_svc|::ErrorConsole::write(" (err=65, stage=check, pos=0): native provider for `");
         match declaration.parent_decl > 0 && declaration.parent_decl < |arena|::MAX_DECLS {
             true -> {
                 let parent: |ptab|::Decl = program.decls[declaration.parent_decl];
