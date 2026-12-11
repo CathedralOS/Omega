@@ -2116,12 +2116,11 @@ public machine os_handle_build_loaded(
         _ -> 0
     };
     pol.elf_imports.spec.call_patch_count = 0;
-    let imports_ok: bool = main_id > 0 && (eff_target != |cli|::TGT_LINUX_X86_64 || pol.elf_imports.spec.import_count == 0 || |elf64|::collect_elf_import_patches(
-        @mutable out,
-        @mutable pol.elf_imports,
-        0
-    ));
-    let linked: u64 = match imports_ok {
+    let imports: |elf64|::ElfImportPatchResult = match main_id > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.import_count > 0 {
+        true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, 0),
+        false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
+    };
+    let linked: u64 = match main_id > 0 && imports.ok {
         true -> |native|::finish_program(eff_target, main_id, @mutable out),
         _ -> 0
     };
@@ -2129,6 +2128,10 @@ public machine os_handle_build_loaded(
         linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
             blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
         linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
+        imports.refused_issuer_decl > 0 && imports.refused_issuer_decl < |arena|::MAX_DECLS -> {
+            report_result_issuer_refusal(src, prog, imports.refused_issuer_decl);
+            1
+        },
         main_id > 0 -> {
             |lr_hlp|::report_err_simple("build", path, "native link could not resolve all call relocations");
             1
@@ -2138,6 +2141,46 @@ public machine os_handle_build_loaded(
             1
         }
     }
+    machine report_result_issuer_refusal(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        requirement: u64
+    )
+        requires requirement < |arena|::MAX_DECLS
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let declaration: |ptab|::Decl = program.decls[requirement];
+        |stderr_svc|::ErrorConsole::write("error: native provider for `");
+        match declaration.parent_decl > 0 && declaration.parent_decl < |arena|::MAX_DECLS {
+            true -> {
+                let parent: |ptab|::Decl = program.decls[declaration.parent_decl];
+                write_requirement_name(source, parent);
+                |stderr_svc|::ErrorConsole::write("::");
+            },
+            false -> {
+            }
+        };
+        write_requirement_name(source, declaration);
+        |stderr_svc|::ErrorConsole::write_line("` cannot establish result provenance owned by another issuer; a checked provider must return the qualified value");
+    }
+
+    machine write_requirement_name(
+        source: @[u8],
+        declaration: |ptab|::Decl
+    )
+        reaches |process_authority|::StandardError
+        terminates?
+    {
+        let name_start: u64 = declaration.name_start;
+        let name_length: u64 = declaration.name_len;
+        match name_start <= source.length && name_length <= source.length - name_start {
+            true -> |stderr_svc|::ErrorConsole::write(@source[name_start..name_start + name_length]),
+            false -> {
+            }
+        };
+    }
+
     machine emit_dynamic_elf64(
         target: u8,
         validators: u64,

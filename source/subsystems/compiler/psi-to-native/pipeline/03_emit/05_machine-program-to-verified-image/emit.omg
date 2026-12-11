@@ -4107,10 +4107,10 @@ public machine emit_x64_with_ready_plan(
             true -> {
                 let inst: |psi|::Inst = ir.insts[i];
                 let target: u64 = inst.arg0;
-                match inst.op == |psi|::OP_CALL && target > 0 && target < |arena|::MAX_DECLS && (ir.inst_flags[i] & |psi|::INST_ERASED) == 0 && issued_result(
+                match inst.op == |psi|::OP_CALL && target > 0 && target < |arena|::MAX_DECLS && (ir.inst_flags[i] & |psi|::INST_ERASED) == 0 && result_needs_checked_issuer(
                         prog,
                         |psi|::type_domain_mask(prog, inst.type_id),
-                        4
+                        target
                     ) {
                     true -> {
                         out.decl_needs_result_issuer[target] = true;
@@ -4129,23 +4129,6 @@ public machine emit_x64_with_ready_plan(
             },
             _ -> {
             }
-        }
-    }
-
-    machine issued_result(
-        prog: @|pops|::ProgramArena,
-        domains: u64,
-        bit: u64
-    ) -> bool
-        terminates?
-    {
-        transition bit < 64 && bit <= prog.domain_count {
-            true ->
-                match ((domains >> bit) & 1) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY {
-                    true -> true,
-                    _ -> issued_result(prog, domains, bit + 1)
-                },
-            _ -> false
         }
     }
 
@@ -5538,6 +5521,45 @@ public machine patch_linux_entry_calls(
                 true
             },
             _ -> false
+        }
+    }
+}
+
+// Qualification masks use the one-based domain coordinates in ProgramArena.
+// The resolved mask includes inherited qualifications.
+public machine result_needs_checked_issuer(
+    program: @|pops|::ProgramArena,
+    domains: u64,
+    requirement: u64
+) -> bool
+    terminates?
+{
+    scan(program, domains, requirement, |arena|::DOM_FIRST_USER_BIT as u64)
+
+    machine scan(
+        program: @|pops|::ProgramArena,
+        domains: u64,
+        requirement: u64,
+        domain_bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition domain_bit < |arena|::MAX_DOMAINS && domain_bit <= program.domain_count {
+            true -> {
+                let selected: bool = (domains & |arena|::bit_u64(domain_bit as u8)) != 0;
+                let restricted: bool = program.access_policies.has_policy[domain_bit] != 0 && program.access_policies.issuance_kind[domain_bit] == |arena|::ISSUANCE_ONLY;
+                let authorized: bool = selected && restricted && |arena|::route_list_contains(
+                    @program.access_policies,
+                    program.access_policies.issuance_first[domain_bit] as u64,
+                    program.access_policies.issuance_count[domain_bit] as u64,
+                    requirement
+                );
+                transition selected && restricted && !authorized {
+                    true -> true,
+                    false -> scan(program, domains, requirement, domain_bit + 1)
+                }
+            },
+            false -> false
         }
     }
 }

@@ -1163,41 +1163,47 @@ public machine bind_versioned_import(
     }
 }
 
+public data ElfImportPatchResult [copy] {
+    ok: bool;
+    refused_issuer_decl: u64;
+}
+
 public machine collect_elf_import_patches(
     out: @mutable |obuf|::OutputBuffer,
     bindings: @mutable ElfImportBindings,
-    i: u64
-) -> bool
+    fixup_index: u64
+) -> ElfImportPatchResult
     terminates?
 {
     transition {
-        out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> false,
-        i >= out.fixup_count -> true,
-        _ -> collect_one(out, bindings, i)
+        out.fixup_count > |obuf|::OUT_MAX_FIXUPS -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 },
+        fixup_index >= out.fixup_count -> ElfImportPatchResult { ok: true, refused_issuer_decl: 0 },
+        _ -> collect_one(out, bindings, fixup_index)
     }
     machine collect_one(
         out: @mutable |obuf|::OutputBuffer,
         bindings: @mutable ElfImportBindings,
-        i: u64
-    ) -> bool
-        requires i < |obuf|::OUT_MAX_FIXUPS
+        fixup_index: u64
+    ) -> ElfImportPatchResult
+        requires fixup_index < |obuf|::OUT_MAX_FIXUPS
         terminates?
     {
-        let fix: |obuf|::Fixup = out.fixups[i];
-        let offset: u64 = fix.patch_pos as u64;
-        let slot: u8 = match fix.kind == |obuf|::FIXUP_CALL {
-            true -> find_import(bindings, fix.target_id as u64, 0),
+        let fixup: |obuf|::Fixup = out.fixups[fixup_index];
+        let offset: u64 = fixup.patch_pos as u64;
+        let slot: u8 = match fixup.kind == |obuf|::FIXUP_CALL {
+            true -> find_import(bindings, fixup.target_id as u64, 0),
             _ -> 255
         };
         transition {
-            slot == 255 || is_emitted(out, fix.target_id as u64) -> collect_elf_import_patches(out, bindings, i + 1),
+            slot == 255 || is_emitted(out, fixup.target_id as u64) -> collect_elf_import_patches(out, bindings, fixup_index + 1),
             // A raw ELF locator carries no issuer evidence for a qualified result.
-            fix.target_id < |arena|::MAX_DECLS && out.decl_needs_result_issuer[fix.target_id] -> false,
+            fixup.target_id < |arena|::MAX_DECLS && out.decl_needs_result_issuer[fixup.target_id] ->
+                ElfImportPatchResult { ok: false, refused_issuer_decl: fixup.target_id as u64 },
             offset > 0 && offset <= 65532 && offset + 4 <= out.len && (out.bytes[offset - 1] == 232 || out.bytes[offset - 1] == 233) && elf_link_add_call_patch(@mutable bindings.spec, (offset - 1) as u32, slot) -> {
-                out.fixups[i].kind = |obuf|::FIXUP_ELF_IMPORT;
-                collect_elf_import_patches(out, bindings, i + 1)
+                out.fixups[fixup_index].kind = |obuf|::FIXUP_ELF_IMPORT;
+                collect_elf_import_patches(out, bindings, fixup_index + 1)
             },
-            _ -> false
+            _ -> ElfImportPatchResult { ok: false, refused_issuer_decl: 0 }
         }
     }
     machine is_emitted(
