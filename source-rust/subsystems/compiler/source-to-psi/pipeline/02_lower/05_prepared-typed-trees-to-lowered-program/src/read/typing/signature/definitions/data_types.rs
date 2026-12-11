@@ -53,11 +53,12 @@ impl<'p> Converter<'p, '_> {
         // parameter. Otherwise the application is declared as written, as
         // data of its own: a template field `Seq<T>` of `Tagged<T>` is a
         // `Seq<u64>` payload of `Tagged<u64>`.
-        let generic = source
+        let has_substitutions = source
             .application
             .as_ref()
-            .is_some_and(|application| !application.substitutions.is_empty())
-            && program.generic_template_fields(source.declaration).is_ok();
+            .is_some_and(|application| !application.substitutions.is_empty());
+        let generic =
+            has_substitutions && program.generic_template_fields(source.declaration).is_ok();
         self.declaring.push(record);
         let read = if generic {
             self.generic_application(id, record)
@@ -69,11 +70,7 @@ impl<'p> Converter<'p, '_> {
         let first = index(id, self.signature.declarations.len())?;
         index(id, self.signature.declarations.len() + declarations.len())?;
         let entry = PlainData::data_entry(first);
-        let name = if source
-            .application
-            .as_ref()
-            .is_some_and(|application| !application.substitutions.is_empty())
-        {
+        let name = if has_substitutions {
             declared.identity.clone()
         } else {
             self.name(source.declaration)
@@ -114,6 +111,9 @@ impl<'p> Converter<'p, '_> {
     /// `Tree<T>` and `Forest<T>` hold each other.
     pub(super) fn record_block(&self, record: StructuralTypeId) -> Vec<StructuralTypeId> {
         let reached = self.reached_records(record);
+        if reached.len() <= 1 {
+            return reached;
+        }
         let mut block: Vec<StructuralTypeId> = reached
             .into_iter()
             .filter(|&other| other == record || self.reached_records(other).contains(&record))
@@ -308,13 +308,13 @@ impl<'p> Converter<'p, '_> {
         if let ValueType::Scalar(ScalarType::Callable(contract), _) = value_type
             && self.mentions_block(value_type, records, 0)
         {
-            let signature = self
+            let signature = &self
                 .program
                 .callables
                 .contracts
                 .get(contract)
-                .map(|row| row.signature.clone())
-                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?;
+                .ok_or_else(|| foreign_signature(id, "stored callable lost its contract"))?
+                .signature;
             if signature
                 .parameters
                 .iter()
