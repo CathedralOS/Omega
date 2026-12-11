@@ -1700,6 +1700,35 @@ fn avx2_int256_instructions_round_trip() {
         }),
         [0xc4, 0xe3, 0x75, 0x02, 0xc2, 0xf0]
     );
+    // vpbroadcast{b,w,d,q} ymm, xmm.
+    assert_eq!(
+        encode_check(VpbroadcastbYmmXmm {
+            destination_ymm: 0,
+            source_xmm: 0,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x78, 0xc0]
+    );
+    assert_eq!(
+        encode_check(VpbroadcastwYmmXmm {
+            destination_ymm: 3,
+            source_xmm: 3,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x79, 0xdb]
+    );
+    assert_eq!(
+        encode_check(VpbroadcastdYmmXmm {
+            destination_ymm: 10,
+            source_xmm: 10,
+        }),
+        [0xc4, 0x42, 0x7d, 0x58, 0xd2]
+    );
+    assert_eq!(
+        encode_check(VpbroadcastqYmmXmm {
+            destination_ymm: 15,
+            source_xmm: 15,
+        }),
+        [0xc4, 0x42, 0x7d, 0x59, 0xff]
+    );
     // vpbroadcastq ymm0, [rdi+8] / vbroadcasti128 ymm0, [rdi+0x20].
     assert_eq!(
         encode_check(VpbroadcastqYmmLoad {

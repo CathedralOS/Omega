@@ -253,6 +253,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedStore128Pair { .. }
         | SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedMaterializeZero256
+        | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedBroadcastGpr { .. }
         | SelectedInstructionKind::PackedToGpr64
