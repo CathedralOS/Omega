@@ -541,12 +541,13 @@ fn project_root<Publisher>(
             )?;
         }
     }
-    let mut calling_index = calling
-        .iter()
-        .enumerate()
-        .map(|(position, application)| (application.commitment, position))
-        .collect::<Vec<_>>();
-    calling_index.sort_unstable();
+    let mut calling_positions_by_commitment = std::collections::BTreeMap::<_, Vec<usize>>::new();
+    for (position, application) in calling.iter().enumerate() {
+        calling_positions_by_commitment
+            .entry(application.commitment)
+            .or_default()
+            .push(position);
+    }
     for callback in artifact
         .semantic_module()
         .interfaces
@@ -578,19 +579,16 @@ fn project_root<Publisher>(
                         .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
                 ]
             })?;
-            let first = calling_index
-                .partition_point(|(commitment, _)| *commitment < application.commitment);
-            let exists = calling_index[first..]
+            let bucket = calling_positions_by_commitment
+                .entry(application.commitment)
+                .or_default();
+            let exists = bucket
                 .iter()
-                .take_while(|(commitment, _)| *commitment == application.commitment)
-                .any(|(_, position)| calling[*position] == application);
+                .any(|&position| calling[position] == application);
             if !exists {
                 let position = calling.len();
-                let commitment = application.commitment;
                 calling.push(application);
-                let insert_at =
-                    calling_index.partition_point(|(existing, _)| *existing < commitment);
-                calling_index.insert(insert_at, (commitment, position));
+                bucket.push(position);
             }
         }
     }
@@ -604,7 +602,9 @@ fn project_root<Publisher>(
         .enumerate()
         .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
         .collect::<Vec<_>>();
-    direct_leaf_order.sort_unstable_by_key(|(name, _)| *name);
+    if !direct_leaf_order.is_sorted_by_key(|(name, _)| *name) {
+        direct_leaf_order.sort_unstable_by_key(|(name, _)| *name);
+    }
     let provenance = declarations
         .iter()
         .zip(realization.row_executions())

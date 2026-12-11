@@ -706,19 +706,18 @@ pub(crate) fn assess_target_supply_with_analyses(
             .join("; ")
     })?;
     // Keep only primitive leaves not already supplied by an earlier leaf.
-    let mut known = direct_boundary_leaves
+    let mut known_direct_leaf_keys = direct_boundary_leaves
         .iter()
         .map(super::direct_leaf_key)
-        .collect::<Vec<_>>();
-    known.sort_unstable();
+        .collect::<std::collections::BTreeSet<_>>();
     let mut joins = vec![false; primitive_leaves.len()];
     for (joined, leaf) in joins.iter_mut().zip(&primitive_leaves) {
         let key = super::direct_leaf_key(leaf);
-        if let Err(position) = known.binary_search(&key) {
-            known.insert(position, key);
+        if known_direct_leaf_keys.insert(key) {
             *joined = true;
         }
     }
+    let mut access_view_boundaries: Option<Vec<semantic_vocabulary::BoundaryMachineId>> = None;
     let mut missing = Vec::new();
     for (ordinal, boundary) in reached.iter().enumerate() {
         if covered[ordinal] {
@@ -727,14 +726,22 @@ pub(crate) fn assess_target_supply_with_analyses(
         let row = module
             .boundary_machine(*boundary)
             .ok_or("reached boundary has no genuine checked declaration")?;
-        if module.access.access_view_plans.iter().any(|plan| {
-            plan.fields.iter().any(|field| {
-                field
-                    .operations
-                    .iter()
-                    .any(|operation| operation.boundary == *boundary)
-            })
-        }) {
+        let known_access_boundaries = access_view_boundaries.get_or_insert_with(|| {
+            let mut boundaries = Vec::new();
+            for plan in &module.access.access_view_plans {
+                for field in &plan.fields {
+                    for operation in &field.operations {
+                        boundaries.push(operation.boundary);
+                    }
+                }
+            }
+            if !boundaries.is_sorted() {
+                boundaries.sort_unstable();
+            }
+            boundaries.dedup();
+            boundaries
+        });
+        if known_access_boundaries.binary_search(boundary).is_ok() {
             continue;
         }
         let declaration = row
@@ -770,7 +777,7 @@ pub(crate) fn assess_target_supply_with_analyses(
             continue;
         }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
-            .is_some_and(|key| known.binary_search(&key).is_ok())
+            .is_some_and(|key| known_direct_leaf_keys.contains(&key))
         {
             missing.push(*boundary);
         }
