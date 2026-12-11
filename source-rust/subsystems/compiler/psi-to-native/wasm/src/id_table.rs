@@ -22,10 +22,25 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((last_key, last_value)) = self.entries.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, value));
+            return None;
+        }
         match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
-            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, value)),
-            Err(idx) => {
-                self.entries.insert(idx, (key, value));
+            Ok(entry_index) => Some(std::mem::replace(&mut self.entries[entry_index].1, value)),
+            Err(entry_index) => {
+                self.entries.insert(entry_index, (key, value));
                 None
             }
         }
@@ -35,7 +50,7 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
         self.entries
             .binary_search_by_key(key, |(k, _)| *k)
             .ok()
-            .map(|idx| &self.entries[idx].1)
+            .map(|entry_index| &self.entries[entry_index].1)
     }
 
     pub(crate) fn contains_key(&self, key: &K) -> bool {
@@ -47,11 +62,28 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
     }
 
     pub(crate) fn or_insert(&mut self, key: K, default: V) -> &mut V {
+        if let Some((last_key, _)) = self.entries.last() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, default));
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Equal => {
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, default));
+            return &mut self.entries[0].1;
+        }
         match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
-            Ok(idx) => &mut self.entries[idx].1,
-            Err(idx) => {
-                self.entries.insert(idx, (key, default));
-                &mut self.entries[idx].1
+            Ok(entry_index) => &mut self.entries[entry_index].1,
+            Err(entry_index) => {
+                self.entries.insert(entry_index, (key, default));
+                &mut self.entries[entry_index].1
             }
         }
     }
@@ -67,11 +99,30 @@ impl<K: Copy + Ord, V> std::ops::Index<&K> for FlatIdMap<K, V> {
 
 impl<K: Copy + Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
-        let mut map = Self::new();
-        for (k, v) in iter {
-            map.insert(k, v);
+        let mut entries: Vec<(K, V)> = iter.into_iter().collect();
+        if entries.len() <= 1 {
+            return Self { entries };
         }
-        map
+        let strictly_ascending = entries.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        if strictly_ascending {
+            return Self { entries };
+        }
+        // Stable sort preserves arrival order among equal keys so coalescing
+        // keeps the last inserted value, matching `insert` semantics in O(N log N).
+        entries.sort_by_key(|(key, _)| *key);
+        let mut write_index = 0usize;
+        for read_index in 0..entries.len() {
+            if write_index > 0 && entries[write_index - 1].0 == entries[read_index].0 {
+                entries.swap(write_index - 1, read_index);
+            } else {
+                if write_index != read_index {
+                    entries.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        entries.truncate(write_index);
+        Self { entries }
     }
 }
 
@@ -111,7 +162,7 @@ impl<K: Ord, V> FlatMap<K, V> {
         self.entries
             .binary_search_by(|(existing, _)| existing.borrow().cmp(key))
             .ok()
-            .map(|idx| &self.entries[idx].1)
+            .map(|entry_index| &self.entries[entry_index].1)
     }
 
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
@@ -124,27 +175,59 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((last_key, last_value)) = self.entries.last_mut() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, value));
+            return None;
+        }
         match self
             .entries
             .binary_search_by(|(existing, _)| existing.cmp(&key))
         {
-            Ok(idx) => Some(std::mem::replace(&mut self.entries[idx].1, value)),
-            Err(idx) => {
-                self.entries.insert(idx, (key, value));
+            Ok(entry_index) => Some(std::mem::replace(&mut self.entries[entry_index].1, value)),
+            Err(entry_index) => {
+                self.entries.insert(entry_index, (key, value));
                 None
             }
         }
     }
 
     pub fn or_insert_with(&mut self, key: K, init: impl FnOnce() -> V) -> &mut V {
+        if let Some((last_key, _)) = self.entries.last() {
+            match key.cmp(last_key) {
+                std::cmp::Ordering::Greater => {
+                    self.entries.push((key, init()));
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Equal => {
+                    let last_index = self.entries.len() - 1;
+                    return &mut self.entries[last_index].1;
+                }
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.entries.push((key, init()));
+            return &mut self.entries[0].1;
+        }
         match self
             .entries
             .binary_search_by(|(existing, _)| existing.cmp(&key))
         {
-            Ok(idx) => &mut self.entries[idx].1,
-            Err(idx) => {
-                self.entries.insert(idx, (key, init()));
-                &mut self.entries[idx].1
+            Ok(entry_index) => &mut self.entries[entry_index].1,
+            Err(entry_index) => {
+                self.entries.insert(entry_index, (key, init()));
+                &mut self.entries[entry_index].1
             }
         }
     }
@@ -212,10 +295,23 @@ impl<K: Ord> FlatSet<K> {
     }
 
     pub fn insert(&mut self, value: K) -> bool {
+        if let Some(last_item) = self.items.last() {
+            match value.cmp(last_item) {
+                std::cmp::Ordering::Greater => {
+                    self.items.push(value);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Less => {}
+            }
+        } else {
+            self.items.push(value);
+            return true;
+        }
         match self.items.binary_search(&value) {
             Ok(_) => false,
-            Err(idx) => {
-                self.items.insert(idx, value);
+            Err(item_index) => {
+                self.items.insert(item_index, value);
                 true
             }
         }
@@ -237,5 +333,54 @@ impl<'a, K> IntoIterator for &'a FlatSet<K> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.items.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FlatIdMap, FlatMap, FlatSet};
+
+    #[test]
+    fn flat_id_map_ascending_and_from_iter_last_wins() {
+        let mut map = FlatIdMap::new();
+        assert_eq!(map.insert(1u32, "a"), None);
+        assert_eq!(map.insert(3u32, "c"), None);
+        assert_eq!(map.insert(2u32, "b"), None);
+        assert_eq!(map.insert(3u32, "c2"), Some("c"));
+        assert_eq!(*map.or_insert(4u32, "d"), "d");
+        assert_eq!(*map.or_insert(4u32, "ignored"), "d");
+        assert_eq!(map.get(&1), Some(&"a"));
+        assert_eq!(map.get(&2), Some(&"b"));
+        assert_eq!(map.get(&3), Some(&"c2"));
+        assert_eq!(map.get(&4), Some(&"d"));
+
+        let built: FlatIdMap<u32, &str> = [(3, "old3"), (1, "one"), (3, "new3"), (2, "two")]
+            .into_iter()
+            .collect();
+        let collected: Vec<(u32, &str)> = built.iter().copied().collect();
+        assert_eq!(collected, vec![(1, "one"), (2, "two"), (3, "new3")]);
+    }
+
+    #[test]
+    fn flat_map_and_set_ascending_tail_and_out_of_order() {
+        let mut map = FlatMap::new();
+        assert_eq!(map.insert("a".to_string(), 1u32), None);
+        assert_eq!(map.insert("c".to_string(), 3u32), None);
+        assert_eq!(map.insert("b".to_string(), 2u32), None);
+        assert_eq!(map.insert("c".to_string(), 30u32), Some(3u32));
+        assert_eq!(*map.or_insert_with("d".to_string(), || 4u32), 4u32);
+        assert_eq!(*map.or_insert_with("d".to_string(), || 99u32), 4u32);
+        assert_eq!(map.get("a"), Some(&1u32));
+        assert_eq!(map.get("b"), Some(&2u32));
+        assert_eq!(map.get("c"), Some(&30u32));
+        assert_eq!(map.get("d"), Some(&4u32));
+
+        let mut set = FlatSet::new();
+        assert!(set.insert("a".to_string()));
+        assert!(set.insert("c".to_string()));
+        assert!(!set.insert("c".to_string()));
+        assert!(set.insert("b".to_string()));
+        assert!(!set.insert("b".to_string()));
+        assert_eq!(set.len(), 3);
     }
 }

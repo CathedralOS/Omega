@@ -1,0 +1,808 @@
+// WebAssembly Threads & Atomics (`0xFE` prefix, alignment traps, `wait32`,
+// `wait64`, `notify`, `atomic.fence`, passive data segment `memory.init` /
+// `data.drop`, shared linear memory CAS init-once body) and M3 `memory64`
+// (`wasm64` address value type, checked `u64 -> i32` narrowing traps, and
+// `$__heap_cursor`-synchronized `memory.grow 0`).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/{atomics.rs,
+// memory64.rs}` 1:1 with zero heap allocation and proved totality.
+
+public const GLOBAL_STACK_POINTER: u32 = 0u32;
+public const GLOBAL_HEAP_CURSOR: u32 = 1u32;
+public const GLOBAL_INIT_ONCE: u32 = 2u32;
+
+public const VALTYPE_I32: u8 = 0x7Fu8;
+public const VALTYPE_I64: u8 = 0x7Eu8;
+
+public const BLOCK_EMPTY: u8 = 0x40u8;
+public const BLOCK_VAL_I32: u8 = 0x7Fu8;
+public const BLOCK_VAL_I64: u8 = 0x7Eu8;
+
+public const PREFIX_MISC_FC: u8 = 0xFCu8;
+public const PREFIX_ATOMICS_FE: u8 = 0xFEu8;
+
+public const SUBOP_MEMORY_INIT: u32 = 8u32;
+public const SUBOP_DATA_DROP: u32 = 9u32;
+
+public const SUBOP_MEMORY_ATOMIC_NOTIFY: u32 = 0x00u32;
+public const SUBOP_MEMORY_ATOMIC_WAIT32: u32 = 0x01u32;
+public const SUBOP_MEMORY_ATOMIC_WAIT64: u32 = 0x02u32;
+public const SUBOP_ATOMIC_FENCE: u32 = 0x03u32;
+
+public const SUBOP_I32_ATOMIC_LOAD: u32 = 0x10u32;
+public const SUBOP_I64_ATOMIC_LOAD: u32 = 0x11u32;
+public const SUBOP_I32_ATOMIC_LOAD8_U: u32 = 0x12u32;
+public const SUBOP_I32_ATOMIC_LOAD16_U: u32 = 0x13u32;
+public const SUBOP_I64_ATOMIC_LOAD8_U: u32 = 0x14u32;
+public const SUBOP_I64_ATOMIC_LOAD16_U: u32 = 0x15u32;
+public const SUBOP_I64_ATOMIC_LOAD32_U: u32 = 0x16u32;
+
+public const SUBOP_I32_ATOMIC_STORE: u32 = 0x17u32;
+public const SUBOP_I64_ATOMIC_STORE: u32 = 0x18u32;
+public const SUBOP_I32_ATOMIC_STORE8: u32 = 0x19u32;
+public const SUBOP_I32_ATOMIC_STORE16: u32 = 0x1Au32;
+public const SUBOP_I64_ATOMIC_STORE8: u32 = 0x1Bu32;
+public const SUBOP_I64_ATOMIC_STORE16: u32 = 0x1Cu32;
+public const SUBOP_I64_ATOMIC_STORE32: u32 = 0x1Du32;
+
+public const SUBOP_I32_ATOMIC_RMW_ADD: u32 = 0x1Eu32;
+public const SUBOP_I64_ATOMIC_RMW_ADD: u32 = 0x1Fu32;
+public const SUBOP_I32_ATOMIC_RMW8_ADD_U: u32 = 0x20u32;
+public const SUBOP_I32_ATOMIC_RMW16_ADD_U: u32 = 0x21u32;
+public const SUBOP_I64_ATOMIC_RMW8_ADD_U: u32 = 0x22u32;
+public const SUBOP_I64_ATOMIC_RMW16_ADD_U: u32 = 0x23u32;
+public const SUBOP_I64_ATOMIC_RMW32_ADD_U: u32 = 0x24u32;
+
+public const SUBOP_I32_ATOMIC_RMW_SUB: u32 = 0x25u32;
+public const SUBOP_I64_ATOMIC_RMW_SUB: u32 = 0x26u32;
+public const SUBOP_I32_ATOMIC_RMW8_SUB_U: u32 = 0x27u32;
+public const SUBOP_I32_ATOMIC_RMW16_SUB_U: u32 = 0x28u32;
+public const SUBOP_I64_ATOMIC_RMW8_SUB_U: u32 = 0x29u32;
+public const SUBOP_I64_ATOMIC_RMW16_SUB_U: u32 = 0x2Au32;
+public const SUBOP_I64_ATOMIC_RMW32_SUB_U: u32 = 0x2Bu32;
+
+public const SUBOP_I32_ATOMIC_RMW_AND: u32 = 0x2Cu32;
+public const SUBOP_I64_ATOMIC_RMW_AND: u32 = 0x2Du32;
+public const SUBOP_I32_ATOMIC_RMW8_AND_U: u32 = 0x2Eu32;
+public const SUBOP_I32_ATOMIC_RMW16_AND_U: u32 = 0x2Fu32;
+public const SUBOP_I64_ATOMIC_RMW8_AND_U: u32 = 0x30u32;
+public const SUBOP_I64_ATOMIC_RMW16_AND_U: u32 = 0x31u32;
+public const SUBOP_I64_ATOMIC_RMW32_AND_U: u32 = 0x32u32;
+
+public const SUBOP_I32_ATOMIC_RMW_OR: u32 = 0x33u32;
+public const SUBOP_I64_ATOMIC_RMW_OR: u32 = 0x34u32;
+public const SUBOP_I32_ATOMIC_RMW8_OR_U: u32 = 0x35u32;
+public const SUBOP_I32_ATOMIC_RMW16_OR_U: u32 = 0x36u32;
+public const SUBOP_I64_ATOMIC_RMW8_OR_U: u32 = 0x37u32;
+public const SUBOP_I64_ATOMIC_RMW16_OR_U: u32 = 0x38u32;
+public const SUBOP_I64_ATOMIC_RMW32_OR_U: u32 = 0x39u32;
+
+public const SUBOP_I32_ATOMIC_RMW_XOR: u32 = 0x3Au32;
+public const SUBOP_I64_ATOMIC_RMW_XOR: u32 = 0x3Bu32;
+public const SUBOP_I32_ATOMIC_RMW8_XOR_U: u32 = 0x3Cu32;
+public const SUBOP_I32_ATOMIC_RMW16_XOR_U: u32 = 0x3Du32;
+public const SUBOP_I64_ATOMIC_RMW8_XOR_U: u32 = 0x3Eu32;
+public const SUBOP_I64_ATOMIC_RMW16_XOR_U: u32 = 0x3Fu32;
+public const SUBOP_I64_ATOMIC_RMW32_XOR_U: u32 = 0x40u32;
+
+public const SUBOP_I32_ATOMIC_RMW_XCHG: u32 = 0x41u32;
+public const SUBOP_I64_ATOMIC_RMW_XCHG: u32 = 0x42u32;
+public const SUBOP_I32_ATOMIC_RMW8_XCHG_U: u32 = 0x43u32;
+public const SUBOP_I32_ATOMIC_RMW16_XCHG_U: u32 = 0x44u32;
+public const SUBOP_I64_ATOMIC_RMW8_XCHG_U: u32 = 0x45u32;
+public const SUBOP_I64_ATOMIC_RMW16_XCHG_U: u32 = 0x46u32;
+public const SUBOP_I64_ATOMIC_RMW32_XCHG_U: u32 = 0x47u32;
+
+public const SUBOP_I32_ATOMIC_RMW_CMPXCHG: u32 = 0x48u32;
+public const SUBOP_I64_ATOMIC_RMW_CMPXCHG: u32 = 0x49u32;
+public const SUBOP_I32_ATOMIC_RMW8_CMPXCHG_U: u32 = 0x4Au32;
+public const SUBOP_I32_ATOMIC_RMW16_CMPXCHG_U: u32 = 0x4Bu32;
+public const SUBOP_I64_ATOMIC_RMW8_CMPXCHG_U: u32 = 0x4Cu32;
+public const SUBOP_I64_ATOMIC_RMW16_CMPXCHG_U: u32 = 0x4Du32;
+public const SUBOP_I64_ATOMIC_RMW32_CMPXCHG_U: u32 = 0x4Eu32;
+
+public const OP_UNREACHABLE: u8 = 0u8;
+public const OP_IF: u8 = 1u8;
+public const OP_ELSE: u8 = 2u8;
+public const OP_LOOP: u8 = 3u8;
+public const OP_END: u8 = 4u8;
+public const OP_BR_IF: u8 = 5u8;
+public const OP_RETURN: u8 = 6u8;
+public const OP_LOCAL_GET: u8 = 7u8;
+public const OP_LOCAL_SET: u8 = 8u8;
+public const OP_LOCAL_TEE: u8 = 9u8;
+public const OP_GLOBAL_GET: u8 = 10u8;
+public const OP_GLOBAL_SET: u8 = 11u8;
+public const OP_MEMORY_SIZE: u8 = 12u8;
+public const OP_MEMORY_GROW: u8 = 13u8;
+public const OP_I32_CONST: u8 = 14u8;
+public const OP_I64_CONST: u8 = 15u8;
+public const OP_I32_EQZ: u8 = 16u8;
+public const OP_I32_EQ: u8 = 17u8;
+public const OP_I32_NE: u8 = 18u8;
+public const OP_I32_AND: u8 = 19u8;
+public const OP_I32_GT_U: u8 = 20u8;
+public const OP_I64_EQZ: u8 = 21u8;
+public const OP_I64_NE: u8 = 22u8;
+public const OP_I64_AND: u8 = 23u8;
+public const OP_I64_GT_U: u8 = 24u8;
+public const OP_I64_GE_S: u8 = 25u8;
+public const OP_I64_ADD: u8 = 26u8;
+public const OP_I64_SUB: u8 = 27u8;
+public const OP_I64_SHL: u8 = 28u8;
+public const OP_I32_WRAP_I64: u8 = 29u8;
+public const OP_I64_EXTEND_I32_S: u8 = 30u8;
+public const OP_I64_EXTEND_I32_U: u8 = 31u8;
+public const OP_PREFIXED: u8 = 32u8;
+
+public data AtomicsCapabilities [copy] {
+    shared_memory: bool;
+    passive_segments: bool;
+}
+
+public data Memory64Config [copy] {
+    is_memory64: bool;
+    initial_pages: u64;
+    has_maximum_pages: bool;
+    maximum_pages: u64;
+}
+
+public data PassiveSegmentDescriptor [copy] {
+    dest_offset: u64;
+    byte_len: u32;
+}
+
+public data WasmOp [copy] {
+    kind: u8;
+    prefix: u8;
+    block_type: u8;
+    has_memarg: bool;
+    mem_align: u32;
+    mem_offset: u64;
+    subopcode: u32;
+    imm_u32: u32;
+    imm_u64: u64;
+    imm_len: u8;
+    imm0: u8;
+    imm1: u8;
+    imm2: u8;
+    imm3: u8;
+    imm4: u8;
+    imm5: u8;
+}
+
+public data EmitStreamResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine wasm_op_simple(
+    kind: u8
+) -> WasmOp {
+    WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_u32(
+    kind: u8,
+    imm_u32: u32
+) -> WasmOp {
+    WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 0u32,
+        imm_u32: imm_u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_i64(
+    kind: u8,
+    imm_u64: u64
+) -> WasmOp {
+    WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: imm_u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine wasm_op_block(
+    kind: u8,
+    block_type: u8
+) -> WasmOp {
+    WasmOp {
+        kind: kind,
+        prefix: 0u8,
+        block_type: block_type,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: 0u32,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: 0u8,
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine memory64_addr_val_type(
+    config: Memory64Config
+) -> u8 {
+    match config.is_memory64 {
+        true -> VALTYPE_I64,
+        _ -> VALTYPE_I32
+    }
+}
+
+public machine memory_grow_instruction(
+) -> WasmOp {
+    wasm_op_u32(OP_MEMORY_GROW, 0u32)
+}
+
+public machine memory_size_instruction(
+) -> WasmOp {
+    wasm_op_u32(OP_MEMORY_SIZE, 0u32)
+}
+
+// Encodes a `0xFE` Wasm atomic instruction; `atomic.fence` carries the single
+// `0x00` reserved memory-order immediate byte.
+public machine atomic_instruction(
+    subopcode: u32,
+    has_memarg: bool,
+    mem_align: u32,
+    mem_offset: u64
+) -> WasmOp {
+    let is_fence: bool = subopcode == SUBOP_ATOMIC_FENCE;
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_ATOMICS_FE,
+        block_type: 0u8,
+        has_memarg: has_memarg,
+        mem_align: mem_align,
+        mem_offset: mem_offset,
+        subopcode: subopcode,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: match is_fence {
+            true -> 1u8,
+            _ -> 0u8
+        },
+        imm0: 0u8,
+        imm1: 0u8,
+        imm2: 0u8,
+        imm3: 0u8,
+        imm4: 0u8,
+        imm5: 0u8
+    }
+}
+
+public machine atomic_fence(
+) -> WasmOp {
+    atomic_instruction(SUBOP_ATOMIC_FENCE, false, 0u32, 0u64)
+}
+
+data LebBytes [copy] {
+    len: u8;
+    b0: u8;
+    b1: u8;
+    b2: u8;
+    b3: u8;
+    b4: u8;
+}
+
+machine encode_leb_u32_bytes(
+    value: u32
+) -> LebBytes {
+    step(value, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 5u64)
+
+    machine step(
+        remaining_value: u32,
+        len: u8,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        remaining_bytes: u64
+    ) -> LebBytes
+        requires len <= 5u8
+        terminates by remaining_bytes
+    {
+        transition remaining_bytes == 0u64 {
+            true -> LebBytes { len: len, b0: b0, b1: b1, b2: b2, b3: b3, b4: b4 },
+            _ -> {
+                let low_seven: u8 = (remaining_value & 0x7Fu32) as u8;
+                let shifted: u32 = remaining_value >> 7u32;
+                let encoded: u8 = match shifted == 0u32 {
+                    true -> low_seven,
+                    _ -> low_seven | 0x80u8
+                };
+                let nb0: u8 = match len == 0u8 {
+                    true -> encoded,
+                    _ -> b0
+                };
+                let nb1: u8 = match len == 1u8 {
+                    true -> encoded,
+                    _ -> b1
+                };
+                let nb2: u8 = match len == 2u8 {
+                    true -> encoded,
+                    _ -> b2
+                };
+                let nb3: u8 = match len == 3u8 {
+                    true -> encoded,
+                    _ -> b3
+                };
+                let nb4: u8 = match len == 4u8 {
+                    true -> encoded,
+                    _ -> b4
+                };
+                let next_len: u8 = match len < 5u8 {
+                    true -> len + 1u8,
+                    _ -> len
+                };
+                match shifted == 0u32 {
+                    true -> LebBytes { len: next_len, b0: nb0, b1: nb1, b2: nb2, b3: nb3, b4: nb4 },
+                    _ -> step(shifted, next_len, nb0, nb1, nb2, nb3, nb4, remaining_bytes - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine memory_init_instruction(
+    data_index: u32
+) -> WasmOp {
+    let leb: LebBytes = encode_leb_u32_bytes(data_index);
+    let total_len: u8 = match leb.len <= 5u8 {
+        true -> leb.len + 1u8,
+        _ -> 6u8
+    };
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_MISC_FC,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: SUBOP_MEMORY_INIT,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: total_len,
+        imm0: leb.b0,
+        imm1: match leb.len == 1u8 {
+            true -> 0u8,
+            _ -> leb.b1
+        },
+        imm2: match leb.len == 2u8 {
+            true -> 0u8,
+            _ -> leb.b2
+        },
+        imm3: match leb.len == 3u8 {
+            true -> 0u8,
+            _ -> leb.b3
+        },
+        imm4: match leb.len == 4u8 {
+            true -> 0u8,
+            _ -> leb.b4
+        },
+        imm5: 0u8
+    }
+}
+
+public machine data_drop_instruction(
+    data_index: u32
+) -> WasmOp {
+    let leb: LebBytes = encode_leb_u32_bytes(data_index);
+    WasmOp {
+        kind: OP_PREFIXED,
+        prefix: PREFIX_MISC_FC,
+        block_type: 0u8,
+        has_memarg: false,
+        mem_align: 0u32,
+        mem_offset: 0u64,
+        subopcode: SUBOP_DATA_DROP,
+        imm_u32: 0u32,
+        imm_u64: 0u64,
+        imm_len: leb.len,
+        imm0: leb.b0,
+        imm1: leb.b1,
+        imm2: leb.b2,
+        imm3: leb.b3,
+        imm4: leb.b4,
+        imm5: 0u8
+    }
+}
+
+machine push_op(
+    out: @mutable [WasmOp],
+    state: EmitStreamResult,
+    op: WasmOp
+) -> EmitStreamResult
+    requires state.count <= out.length
+    ensures result.count <= out.length
+{
+    match !state.ok || state.count >= out.length {
+        true -> EmitStreamResult { ok: false, count: state.count },
+        _ -> {
+            out[state.count] = op;
+            EmitStreamResult { ok: true, count: state.count + 1u64 }
+        }
+    }
+}
+
+machine push_addr_const(
+    out: @mutable [WasmOp],
+    state: EmitStreamResult,
+    address: u64,
+    is_memory64: bool
+) -> EmitStreamResult
+    requires state.count <= out.length
+    ensures result.count <= out.length
+{
+    match is_memory64 {
+        true -> push_op(out, state, wasm_op_i64(OP_I64_CONST, address)),
+        _ -> push_op(out, state, wasm_op_u32(OP_I32_CONST, (address & 0xFFFFFFFFu64) as u32))
+    }
+}
+
+// Emits an `unreachable` trap if `addr_local` is not aligned to `align_bytes`
+// (power-of-two byte alignment). No-op when `align_bytes <= 1`.
+public machine emit_trap_if_unaligned(
+    addr_local: u32,
+    align_bytes: u64,
+    is_memory64: bool,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let init: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    match align_bytes <= 1u64 {
+        true -> init,
+        _ -> {
+            let mask: u64 = align_bytes - 1u64;
+            let s1: EmitStreamResult = push_op(out, init, wasm_op_u32(OP_LOCAL_GET, addr_local));
+            let s5: EmitStreamResult = match is_memory64 {
+                true -> {
+                    let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, mask));
+                    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_AND));
+                    let s4: EmitStreamResult = push_op(out, s3, wasm_op_i64(OP_I64_CONST, 0u64));
+                    push_op(out, s4, wasm_op_simple(OP_I64_NE))
+                },
+                _ -> {
+                    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_I32_CONST, (mask & 0xFFFFFFFFu64) as u32));
+                    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I32_AND));
+                    let s4: EmitStreamResult = push_op(out, s3, wasm_op_u32(OP_I32_CONST, 0u32));
+                    push_op(out, s4, wasm_op_simple(OP_I32_NE))
+                }
+            };
+            let s6: EmitStreamResult = push_op(out, s5, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let s7: EmitStreamResult = push_op(out, s6, wasm_op_simple(OP_UNREACHABLE));
+            push_op(out, s7, wasm_op_simple(OP_END))
+        }
+    }
+}
+
+public machine emit_atomic_wait32(
+    addr_local: u32,
+    expected_local: u32,
+    timeout_local: u32,
+    is_memory64: bool,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
+    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
+    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
+    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT32, true, 4u32, 0u64))
+}
+
+public machine emit_atomic_wait64(
+    addr_local: u32,
+    expected_local: u32,
+    timeout_local: u32,
+    is_memory64: bool,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 8u64, is_memory64, out, start_count);
+    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
+    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_LOCAL_GET, timeout_local));
+    push_op(out, s3, atomic_instruction(SUBOP_MEMORY_ATOMIC_WAIT64, true, 8u32, 0u64))
+}
+
+public machine emit_atomic_notify(
+    addr_local: u32,
+    count_local: u32,
+    is_memory64: bool,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
+    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
+    let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, count_local));
+    push_op(out, s2, atomic_instruction(SUBOP_MEMORY_ATOMIC_NOTIFY, true, 4u32, 0u64))
+}
+
+// Generates `$__wasm_init_memory` for shared linear memories:
+// atomic CAS spinlock at `flag_addr` (`0` = uninit, `1` = initializing,
+// `2` = ready), `memory.init` + `data.drop` for each passive segment,
+// `atomic.fence`, and `GLOBAL_INIT_ONCE = 1`.
+public machine build_shared_memory_init_body(
+    flag_addr: u64,
+    passive_segments: @[PassiveSegmentDescriptor],
+    is_memory64: bool,
+    status_local: u32,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    // Fast path: if *flag_addr == 2, already initialized.
+    let s1: EmitStreamResult = push_addr_const(out, s0, flag_addr, is_memory64);
+    let s2: EmitStreamResult = push_op(out, s1, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 4u32, 0u64));
+    let s3: EmitStreamResult = push_op(out, s2, wasm_op_u32(OP_I32_CONST, 2u32));
+    let s4: EmitStreamResult = push_op(out, s3, wasm_op_simple(OP_I32_EQ));
+    let s5: EmitStreamResult = push_op(out, s4, wasm_op_block(OP_IF, BLOCK_EMPTY));
+    let s6: EmitStreamResult = push_op(out, s5, wasm_op_u32(OP_I32_CONST, 1u32));
+    let s7: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE));
+    let s8: EmitStreamResult = push_op(out, s7, wasm_op_simple(OP_RETURN));
+    let s9: EmitStreamResult = push_op(out, s8, wasm_op_simple(OP_END));
+
+    // Try CAS(0 -> 1) on flag_addr.
+    let s10: EmitStreamResult = push_addr_const(out, s9, flag_addr, is_memory64);
+    let s11: EmitStreamResult = push_op(out, s10, wasm_op_u32(OP_I32_CONST, 0u32));
+    let s12: EmitStreamResult = push_op(out, s11, wasm_op_u32(OP_I32_CONST, 1u32));
+    let s13: EmitStreamResult = push_op(out, s12, atomic_instruction(SUBOP_I32_ATOMIC_RMW_CMPXCHG, true, 4u32, 0u64));
+    let s14: EmitStreamResult = push_op(out, s13, wasm_op_u32(OP_LOCAL_SET, status_local));
+    let s15: EmitStreamResult = push_op(out, s14, wasm_op_u32(OP_LOCAL_GET, status_local));
+    let s16: EmitStreamResult = push_op(out, s15, wasm_op_simple(OP_I32_EQZ));
+    let s17: EmitStreamResult = push_op(out, s16, wasm_op_block(OP_IF, BLOCK_EMPTY));
+
+    let s18: EmitStreamResult = emit_passive_segments(passive_segments, 0u64, is_memory64, out, s17);
+
+    let s19: EmitStreamResult = push_op(out, s18, atomic_fence());
+    let s20: EmitStreamResult = push_addr_const(out, s19, flag_addr, is_memory64);
+    let s21: EmitStreamResult = push_op(out, s20, wasm_op_u32(OP_I32_CONST, 2u32));
+    let s22: EmitStreamResult = push_op(out, s21, atomic_instruction(SUBOP_I32_ATOMIC_STORE, true, 4u32, 0u64));
+    let s23: EmitStreamResult = push_op(out, s22, wasm_op_simple(OP_ELSE));
+    let s24: EmitStreamResult = push_op(out, s23, wasm_op_block(OP_LOOP, BLOCK_EMPTY));
+    let s25: EmitStreamResult = push_addr_const(out, s24, flag_addr, is_memory64);
+    let s26: EmitStreamResult = push_op(out, s25, atomic_instruction(SUBOP_I32_ATOMIC_LOAD, true, 4u32, 0u64));
+    let s27: EmitStreamResult = push_op(out, s26, wasm_op_u32(OP_I32_CONST, 2u32));
+    let s28: EmitStreamResult = push_op(out, s27, wasm_op_simple(OP_I32_NE));
+    let s29: EmitStreamResult = push_op(out, s28, wasm_op_u32(OP_BR_IF, 0u32));
+    let s30: EmitStreamResult = push_op(out, s29, wasm_op_simple(OP_END));
+    let s31: EmitStreamResult = push_op(out, s30, wasm_op_simple(OP_END));
+    let s32: EmitStreamResult = push_op(out, s31, wasm_op_u32(OP_I32_CONST, 1u32));
+    push_op(out, s32, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_INIT_ONCE))
+
+    machine emit_passive_segments(
+        segments: @[PassiveSegmentDescriptor],
+        segment_index: u64,
+        is_memory64: bool,
+        out: @mutable [WasmOp],
+        state: EmitStreamResult
+    ) -> EmitStreamResult
+        requires segment_index <= segments.length && state.count <= out.length
+        ensures result.count <= out.length
+        terminates by segments.length - segment_index
+    {
+        transition segment_index < segments.length {
+            false -> state,
+            _ -> {
+                let seg: PassiveSegmentDescriptor = segments[segment_index];
+                let seg_id: u32 = (segment_index & 0xFFFFFFFFu64) as u32;
+                let after_init: EmitStreamResult = match seg.byte_len > 0u32 {
+                    true -> {
+                        let a0: EmitStreamResult = push_addr_const(out, state, seg.dest_offset, is_memory64);
+                        let a1: EmitStreamResult = push_op(out, a0, wasm_op_u32(OP_I32_CONST, 0u32));
+                        let a2: EmitStreamResult = push_op(out, a1, wasm_op_u32(OP_I32_CONST, seg.byte_len));
+                        push_op(out, a2, memory_init_instruction(seg_id))
+                    },
+                    _ -> state
+                };
+                let after_drop: EmitStreamResult = push_op(out, after_init, data_drop_instruction(seg_id));
+                emit_passive_segments(segments, segment_index + 1u64, is_memory64, out, after_drop)
+            }
+        }
+    }
+}
+
+// Traps via `unreachable` if the top-of-stack `u64` exceeds `u32::MAX`, then
+// wraps to `i32`.
+public machine emit_checked_u64_to_i32(
+    scratch_i64: u32,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_TEE, scratch_i64));
+    let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, 4294967295u64));
+    let s3: EmitStreamResult = push_op(out, s2, wasm_op_simple(OP_I64_GT_U));
+    let s4: EmitStreamResult = push_op(out, s3, wasm_op_block(OP_IF, BLOCK_EMPTY));
+    let s5: EmitStreamResult = push_op(out, s4, wasm_op_simple(OP_UNREACHABLE));
+    let s6: EmitStreamResult = push_op(out, s5, wasm_op_simple(OP_END));
+    let s7: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, scratch_i64));
+    push_op(out, s7, wasm_op_simple(OP_I32_WRAP_I64))
+}
+
+// Converts a top-of-stack `i64` byte offset or length into the target's address
+// type (`i64` on `wasm64`, checked `i32` on `wasm32`).
+public machine emit_checked_u64_to_addr(
+    is_memory64: bool,
+    scratch_i64: u32,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    match is_memory64 {
+        true -> EmitStreamResult { ok: true, count: start_count },
+        _ -> emit_checked_u64_to_i32(scratch_i64, out, start_count)
+    }
+}
+
+// Lowers `WasmMemory::grow_pages(delta_pages: u64) -> i64` backed by
+// `memory.grow 0` and synchronized with `GLOBAL_HEAP_CURSOR`.
+public machine emit_wasm_memory_grow(
+    is_memory64: bool,
+    delta_local: u32,
+    old_pages_i64: u32,
+    new_end_addr: u32,
+    out: @mutable [WasmOp],
+    start_count: u64
+) -> EmitStreamResult
+    requires start_count <= out.length
+    ensures result.count <= out.length
+{
+    let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
+    let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, delta_local));
+    let s2: EmitStreamResult = push_op(out, s1, wasm_op_simple(OP_I64_EQZ));
+    let s3: EmitStreamResult = push_op(out, s2, wasm_op_block(OP_IF, BLOCK_VAL_I64));
+    let s4: EmitStreamResult = push_op(out, s3, memory_size_instruction());
+    let s5: EmitStreamResult = match !is_memory64 {
+        true -> push_op(out, s4, wasm_op_simple(OP_I64_EXTEND_I32_U)),
+        _ -> s4
+    };
+    let s6: EmitStreamResult = push_op(out, s5, wasm_op_simple(OP_ELSE));
+    let after_branch: EmitStreamResult = match !is_memory64 {
+        true -> {
+            let b0: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let b1: EmitStreamResult = push_op(out, b0, wasm_op_i64(OP_I64_CONST, 65535u64));
+            let b2: EmitStreamResult = push_op(out, b1, wasm_op_simple(OP_I64_GT_U));
+            let b3: EmitStreamResult = push_op(out, b2, wasm_op_block(OP_IF, BLOCK_VAL_I64));
+            let b4: EmitStreamResult = push_op(out, b3, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
+            let b5: EmitStreamResult = push_op(out, b4, wasm_op_simple(OP_ELSE));
+            let b6: EmitStreamResult = push_op(out, b5, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let b7: EmitStreamResult = push_op(out, b6, wasm_op_simple(OP_I32_WRAP_I64));
+            let b8: EmitStreamResult = push_op(out, b7, memory_grow_instruction());
+            let b9: EmitStreamResult = push_op(out, b8, wasm_op_simple(OP_I64_EXTEND_I32_S));
+            let b10: EmitStreamResult = push_op(out, b9, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
+            let b11: EmitStreamResult = push_op(out, b10, wasm_op_i64(OP_I64_CONST, 0u64));
+            let b12: EmitStreamResult = push_op(out, b11, wasm_op_simple(OP_I64_GE_S));
+            let b13: EmitStreamResult = push_op(out, b12, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let b14: EmitStreamResult = push_op(out, b13, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            let b15: EmitStreamResult = push_op(out, b14, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let b16: EmitStreamResult = push_op(out, b15, wasm_op_simple(OP_I64_ADD));
+            let b17: EmitStreamResult = push_op(out, b16, wasm_op_i64(OP_I64_CONST, 16u64));
+            let b18: EmitStreamResult = push_op(out, b17, wasm_op_simple(OP_I64_SHL));
+            let b19: EmitStreamResult = push_op(out, b18, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
+            let b20: EmitStreamResult = push_op(out, b19, wasm_op_i64(OP_I64_CONST, 4294967295u64));
+            let b21: EmitStreamResult = push_op(out, b20, wasm_op_simple(OP_I64_GT_U));
+            let b22: EmitStreamResult = push_op(out, b21, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let b23: EmitStreamResult = push_op(out, b22, wasm_op_u32(OP_I32_CONST, 0xFFFFFFFFu32));
+            let b24: EmitStreamResult = push_op(out, b23, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
+            let b25: EmitStreamResult = push_op(out, b24, wasm_op_simple(OP_ELSE));
+            let b26: EmitStreamResult = push_op(out, b25, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            let b27: EmitStreamResult = push_op(out, b26, wasm_op_simple(OP_I32_WRAP_I64));
+            let b28: EmitStreamResult = push_op(out, b27, wasm_op_u32(OP_LOCAL_SET, new_end_addr));
+            let b29: EmitStreamResult = push_op(out, b28, wasm_op_simple(OP_END));
+            let b30: EmitStreamResult = push_op(out, b29, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
+            let b31: EmitStreamResult = push_op(out, b30, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
+            let b32: EmitStreamResult = push_op(out, b31, wasm_op_simple(OP_I32_GT_U));
+            let b33: EmitStreamResult = push_op(out, b32, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let b34: EmitStreamResult = push_op(out, b33, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
+            let b35: EmitStreamResult = push_op(out, b34, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_HEAP_CURSOR));
+            let b36: EmitStreamResult = push_op(out, b35, wasm_op_simple(OP_END));
+            let b37: EmitStreamResult = push_op(out, b36, memory_size_instruction());
+            let b38: EmitStreamResult = push_op(out, b37, wasm_op_simple(OP_I64_EXTEND_I32_U));
+            let b39: EmitStreamResult = push_op(out, b38, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let b40: EmitStreamResult = push_op(out, b39, wasm_op_simple(OP_I64_SUB));
+            let b41: EmitStreamResult = push_op(out, b40, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
+            let b42: EmitStreamResult = push_op(out, b41, wasm_op_simple(OP_ELSE));
+            let b43: EmitStreamResult = push_op(out, b42, wasm_op_i64(OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64));
+            let b44: EmitStreamResult = push_op(out, b43, wasm_op_u32(OP_LOCAL_SET, old_pages_i64));
+            let b45: EmitStreamResult = push_op(out, b44, wasm_op_simple(OP_END));
+            let b46: EmitStreamResult = push_op(out, b45, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            push_op(out, b46, wasm_op_simple(OP_END))
+        },
+        _ -> {
+            let m0: EmitStreamResult = push_op(out, s6, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let m1: EmitStreamResult = push_op(out, m0, memory_grow_instruction());
+            let m2: EmitStreamResult = push_op(out, m1, wasm_op_u32(OP_LOCAL_TEE, old_pages_i64));
+            let m3: EmitStreamResult = push_op(out, m2, wasm_op_i64(OP_I64_CONST, 0u64));
+            let m4: EmitStreamResult = push_op(out, m3, wasm_op_simple(OP_I64_GE_S));
+            let m5: EmitStreamResult = push_op(out, m4, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let m6: EmitStreamResult = push_op(out, m5, wasm_op_u32(OP_LOCAL_GET, old_pages_i64));
+            let m7: EmitStreamResult = push_op(out, m6, wasm_op_u32(OP_LOCAL_GET, delta_local));
+            let m8: EmitStreamResult = push_op(out, m7, wasm_op_simple(OP_I64_ADD));
+            let m9: EmitStreamResult = push_op(out, m8, wasm_op_i64(OP_I64_CONST, 16u64));
+            let m10: EmitStreamResult = push_op(out, m9, wasm_op_simple(OP_I64_SHL));
+            let m11: EmitStreamResult = push_op(out, m10, wasm_op_u32(OP_LOCAL_TEE, new_end_addr));
+            let m12: EmitStreamResult = push_op(out, m11, wasm_op_u32(OP_GLOBAL_GET, GLOBAL_HEAP_CURSOR));
+            let m13: EmitStreamResult = push_op(out, m12, wasm_op_simple(OP_I64_GT_U));
+            let m14: EmitStreamResult = push_op(out, m13, wasm_op_block(OP_IF, BLOCK_EMPTY));
+            let m15: EmitStreamResult = push_op(out, m14, wasm_op_u32(OP_LOCAL_GET, new_end_addr));
+            let m16: EmitStreamResult = push_op(out, m15, wasm_op_u32(OP_GLOBAL_SET, GLOBAL_HEAP_CURSOR));
+            let m17: EmitStreamResult = push_op(out, m16, wasm_op_simple(OP_END));
+            let m18: EmitStreamResult = push_op(out, m17, wasm_op_simple(OP_END));
+            push_op(out, m18, wasm_op_u32(OP_LOCAL_GET, old_pages_i64))
+        }
+    };
+    push_op(out, after_branch, wasm_op_simple(OP_END))
+}

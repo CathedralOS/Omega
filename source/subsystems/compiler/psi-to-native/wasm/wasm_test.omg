@@ -1,16 +1,17 @@
+use atomics_and_memory64.omg as am;
 use memory_arena_and_validator.omg as mav;
 use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
     topo_order: [u64; 8];
+    ops: [|am|::WasmOp; 96];
 }
 
-public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap terminates?;
+public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
 
 public machine with_wasm_bufs<const Test: WasmTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: WasmTestBufs;
     Test(@mutable bufs);
@@ -20,8 +21,7 @@ public trait WasmTests {
     machine run(
         bufs: @mutable WasmTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -43,7 +43,6 @@ public machine test_wasm_memory_arena_interning_and_layout(
 )
     satisfies WasmTests::run
     crashes? Trap
-    terminates?
 {
     // Intern first blob (5 bytes, align 1) at NULL_GUARD_END = 1024.
     let r1: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
@@ -90,7 +89,6 @@ public machine test_wasm_export_and_component_import_validation(
 )
     satisfies WasmTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.blobs[0u64].addr >= 0u64);
     let ok_exports: [|mav|::WasmExportRow; 2] = [
@@ -132,7 +130,6 @@ public machine test_wasi_p2_transitive_interface_closure(
 )
     satisfies WasmTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.topo_order[0u64] >= 0u64);
     // Zero direct imports -> zero ambient interfaces!
@@ -158,7 +155,6 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
 )
     satisfies WasmTests::run
     crashes? Trap
-    terminates?
 {
     // Record { u8, u32, string, u64 }:
     //   off=0: u8 (size 1, align 1) -> 1
@@ -211,4 +207,125 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
     let deps_cyc: [u64; 2] = [2u64, 1u64];
     let topo_cyc: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo(2u64, @deps_cyc[..], @mutable bufs.topo_order[..]);
     require_ok(!topo_cyc.ok);
+}
+
+public machine test_wasm_atomics_and_shared_memory_init(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Fence carries 0xFE prefix, subopcode 0x03, and single 0x00 immediate byte.
+    let fence: |am|::WasmOp = |am|::atomic_fence();
+    require_ok(fence.kind == |am|::OP_PREFIXED);
+    require_ok(fence.prefix == |am|::PREFIX_ATOMICS_FE);
+    require_ok(fence.subopcode == |am|::SUBOP_ATOMIC_FENCE);
+    require_ok(!fence.has_memarg);
+    require_ok(fence.imm_len == 1u8);
+    require_ok(fence.imm0 == 0u8);
+
+    // Multi-byte LEB128 encoding on memory.init(300) and data.drop(300):
+    // 300 = 0x12C -> LEB128 [0xAC, 0x02], plus memory index 0x00 for memory.init.
+    let minit: |am|::WasmOp = |am|::memory_init_instruction(300u32);
+    require_ok(minit.prefix == |am|::PREFIX_MISC_FC);
+    require_ok(minit.subopcode == |am|::SUBOP_MEMORY_INIT);
+    require_ok(minit.imm_len == 3u8);
+    require_ok(minit.imm0 == 0xACu8);
+    require_ok(minit.imm1 == 0x02u8);
+    require_ok(minit.imm2 == 0x00u8);
+
+    let ddrop: |am|::WasmOp = |am|::data_drop_instruction(300u32);
+    require_ok(ddrop.prefix == |am|::PREFIX_MISC_FC);
+    require_ok(ddrop.subopcode == |am|::SUBOP_DATA_DROP);
+    require_ok(ddrop.imm_len == 2u8);
+    require_ok(ddrop.imm0 == 0xACu8);
+    require_ok(ddrop.imm1 == 0x02u8);
+
+    // Alignment trap for align 1 is a no-op; wait32 emits 8 trap ops + 4 wait ops = 12 ops.
+    let noop_trap: |am|::EmitStreamResult = |am|::emit_trap_if_unaligned(0u32, 1u64, false, @mutable bufs.ops[..], 0u64);
+    require_ok(noop_trap.ok && noop_trap.count == 0u64);
+
+    let wait32: |am|::EmitStreamResult = |am|::emit_atomic_wait32(0u32, 1u32, 2u32, false, @mutable bufs.ops[..], 0u64);
+    require_ok(wait32.ok && wait32.count == 12u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 3u32);
+    require_ok(bufs.ops[11u64].kind == |am|::OP_PREFIXED && bufs.ops[11u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_WAIT32);
+    require_ok(bufs.ops[11u64].has_memarg && bufs.ops[11u64].mem_align == 4u32);
+
+    // wait64 on wasm64 emits mask 7u64 and align 8.
+    let wait64: |am|::EmitStreamResult = |am|::emit_atomic_wait64(0u32, 1u32, 2u32, true, @mutable bufs.ops[..], 0u64);
+    require_ok(wait64.ok && wait64.count == 12u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 7u64);
+    require_ok(bufs.ops[11u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_WAIT64 && bufs.ops[11u64].mem_align == 8u32);
+
+    // notify emits 8 trap ops + 3 notify ops = 11 ops.
+    let notify: |am|::EmitStreamResult = |am|::emit_atomic_notify(0u32, 1u32, false, @mutable bufs.ops[..], 0u64);
+    require_ok(notify.ok && notify.count == 11u64);
+    require_ok(bufs.ops[10u64].subopcode == |am|::SUBOP_MEMORY_ATOMIC_NOTIFY);
+
+    // Shared memory init body with 2 passive segments (one non-empty -> 5 ops, one empty -> 1 op):
+    // 9 fast-path + 8 CAS header + 6 segment ops + 15 fence/store/spin/global_set = 38 ops.
+    let segs: [|am|::PassiveSegmentDescriptor; 2] = [
+        |am|::PassiveSegmentDescriptor { dest_offset: 1024u64, byte_len: 16u32 },
+        |am|::PassiveSegmentDescriptor { dest_offset: 1040u64, byte_len: 0u32 }
+    ];
+    let init_res: |am|::EmitStreamResult = |am|::build_shared_memory_init_body(1040u64, @segs[..], false, 0u32, @mutable bufs.ops[..], 0u64);
+    require_ok(init_res.ok && init_res.count == 38u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_I32_CONST && bufs.ops[0u64].imm_u32 == 1040u32);
+    require_ok(bufs.ops[12u64].subopcode == |am|::SUBOP_I32_ATOMIC_RMW_CMPXCHG);
+    require_ok(bufs.ops[20u64].subopcode == |am|::SUBOP_MEMORY_INIT);
+    require_ok(bufs.ops[21u64].subopcode == |am|::SUBOP_DATA_DROP && bufs.ops[21u64].imm0 == 0u8);
+    require_ok(bufs.ops[22u64].subopcode == |am|::SUBOP_DATA_DROP && bufs.ops[22u64].imm0 == 1u8);
+    require_ok(bufs.ops[23u64].subopcode == |am|::SUBOP_ATOMIC_FENCE);
+    require_ok(bufs.ops[37u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[37u64].imm_u32 == |am|::GLOBAL_INIT_ONCE);
+}
+
+public machine test_wasm_memory64_checked_narrowing_and_grow(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    let cfg32: |am|::Memory64Config = |am|::Memory64Config {
+        is_memory64: false,
+        initial_pages: 18u64,
+        has_maximum_pages: false,
+        maximum_pages: 0u64
+    };
+    let cfg64: |am|::Memory64Config = |am|::Memory64Config {
+        is_memory64: true,
+        initial_pages: 18u64,
+        has_maximum_pages: true,
+        maximum_pages: 256u64
+    };
+    require_ok(|am|::memory64_addr_val_type(cfg32) == |am|::VALTYPE_I32);
+    require_ok(|am|::memory64_addr_val_type(cfg64) == |am|::VALTYPE_I64);
+
+    // wasm64 checked address conversion is a no-op; wasm32 emits 8 trap+wrap ops.
+    let conv64: |am|::EmitStreamResult = |am|::emit_checked_u64_to_addr(true, 4u32, @mutable bufs.ops[..], 0u64);
+    require_ok(conv64.ok && conv64.count == 0u64);
+    let conv32: |am|::EmitStreamResult = |am|::emit_checked_u64_to_addr(false, 4u32, @mutable bufs.ops[..], 0u64);
+    require_ok(conv32.ok && conv32.count == 8u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[0u64].imm_u32 == 4u32);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_CONST && bufs.ops[1u64].imm_u64 == 4294967295u64);
+    require_ok(bufs.ops[7u64].kind == |am|::OP_I32_WRAP_I64);
+
+    // wasm32 grow_pages emits 6 header ops + 48 branch ops + 1 closing End = 55 ops.
+    let grow32: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(false, 0u32, 1u32, 2u32, @mutable bufs.ops[..], 0u64);
+    require_ok(grow32.ok && grow32.count == 55u64);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_MEMORY_SIZE);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_I64_EXTEND_I32_U);
+    require_ok(bufs.ops[14u64].kind == |am|::OP_MEMORY_GROW);
+    require_ok(bufs.ops[41u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[41u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
+    require_ok(bufs.ops[54u64].kind == |am|::OP_END);
+
+    // wasm64 grow_pages emits 5 header ops + 20 branch ops + 1 closing End = 26 ops.
+    let grow64: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(true, 0u32, 1u32, 2u32, @mutable bufs.ops[..], 0u64);
+    require_ok(grow64.ok && grow64.count == 26u64);
+    require_ok(bufs.ops[6u64].kind == |am|::OP_MEMORY_GROW);
+    require_ok(bufs.ops[21u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[21u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
+    require_ok(bufs.ops[25u64].kind == |am|::OP_END);
+
+    // Fail-closed when output buffer capacity is exhausted.
+    let short_res: |am|::EmitStreamResult = |am|::emit_checked_u64_to_i32(4u32, @mutable bufs.ops[0..4], 0u64);
+    require_ok(!short_res.ok);
 }
