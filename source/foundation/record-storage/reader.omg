@@ -9,6 +9,7 @@ use limits.omg as lim;
 
 public const RR_MAX_SHARED: u64 = 64u64;
 public const RR_MAX_GENS: u64 = 64u64;
+public const RR_MAX_DOMAINS: u64 = 16u64;
 
 const SLOT_RESERVED: u8 = 1;
 const SLOT_FILLED: u8 = 2;
@@ -76,6 +77,8 @@ public data RecordReader {
     remaining_depth: u64;
     shared_count: u64;
     shared_slots: [SharedSlot; 64];
+    gen_domain_count: u64;
+    gen_domains: [u64; 16];
     gen_count: u64;
     gen_entries: [GenRemapEntry; 64];
 }
@@ -94,6 +97,7 @@ public machine rr_init(
             r.remaining_elements = limits.elements;
             r.remaining_depth = limits.depth;
             r.shared_count = 0;
+            r.gen_domain_count = 0;
             r.gen_count = 0;
             |lim|::status_ok(0)
         }
@@ -548,7 +552,106 @@ public machine rr_shared(
     }
 }
 
+machine rr_has_domain_loop(
+    r: @RecordReader,
+    domain_tag: u64,
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len && len <= RR_MAX_DOMAINS
+    terminates?
+{
+    transition idx < len {
+        true -> {
+            match r.gen_domains[idx] == domain_tag {
+                true -> true,
+                _ -> rr_has_domain_loop(r, domain_tag, idx + 1u64, len)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Register `domain_tag` for generation remapping so missing generations in
+// this domain fail closed even before any entry is published (`remap_generations`).
+public machine rr_remap_generations(
+    r: @mutable RecordReader,
+    domain_tag: u64
+) -> |lim|::RecordStatus
+    terminates?
+{
+    let dcount: u64 = r.gen_domain_count;
+    match dcount <= RR_MAX_DOMAINS {
+        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
+        true ->
+            match rr_has_domain_loop(r, domain_tag, 0u64, dcount) {
+                true -> |lim|::status_ok(r.position),
+                _ ->
+                    match dcount < RR_MAX_DOMAINS {
+                        true -> {
+                            r.gen_domains[dcount] = domain_tag;
+                            r.gen_domain_count = dcount + 1u64;
+                            |lim|::status_ok(r.position)
+                        },
+                        _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position)
+                    }
+            }
+    }
+}
+
+machine rr_gen_less(
+    e: GenRemapEntry,
+    domain_tag: u64,
+    original: u32
+) -> bool
+    terminates?
+{
+    e.domain_tag < domain_tag || (e.domain_tag == domain_tag && e.original < original)
+}
+
+machine rr_gen_lower_bound(
+    r: @RecordReader,
+    lo: u64,
+    hi: u64,
+    domain_tag: u64,
+    original: u32
+) -> u64
+    requires lo <= hi && hi <= RR_MAX_GENS
+    ensures result >= lo, result <= hi
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition rr_gen_less(r.gen_entries[mid], domain_tag, original) {
+                true -> rr_gen_lower_bound(r, mid + 1u64, hi, domain_tag, original),
+                _ -> rr_gen_lower_bound(r, lo, mid, domain_tag, original)
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine rr_gen_shift_right(
+    r: @mutable RecordReader,
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur && cur < RR_MAX_GENS
+    terminates?
+{
+    transition cur > pos {
+        true -> {
+            r.gen_entries[cur] = r.gen_entries[cur - 1u64];
+            rr_gen_shift_right(r, pos, cur - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
 // Define a remapped generation in `domain_tag`; conflicting payloads fail closed.
+// Stored sorted by `(domain_tag, original)` for O(log N) lookup.
 public machine rr_define_generation(
     r: @mutable RecordReader,
     domain_tag: u64,
@@ -558,69 +661,61 @@ public machine rr_define_generation(
 ) -> ReadU32Res
     terminates?
 {
-    let count: u64 = match r.gen_count <= RR_MAX_GENS {
-        true -> r.gen_count,
-        _ -> RR_MAX_GENS
-    };
-    scan(r, domain_tag, original, restored, payload_hash, count, 0)
-
-    machine scan(
-        r: @mutable RecordReader,
-        domain_tag: u64,
-        original: u32,
-        restored: u32,
-        payload_hash: u64,
-        count: u64,
-        i: u64
-    ) -> ReadU32Res
-        requires count <= 64 && i <= count
-        terminates?
-    {
-        transition i < count {
-            true -> {
-                let e: GenRemapEntry = r.gen_entries[i];
-                match e.domain_tag == domain_tag && e.original == original {
-                    true ->
-                        match e.payload_hash == payload_hash {
-                            true -> ReadU32Res { status: |lim|::status_ok(r.position), value: e.restored },
-                            _ -> ReadU32Res {
-                                    status: |lim|::status_err(|lim|::REC_ERR_GEN_CONFLICT, r.position),
-                                    value: 0u32
+    let count: u64 = r.gen_count;
+    match count <= RR_MAX_GENS {
+        false -> ReadU32Res {
+                status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
+                value: 0u32
+            },
+        true -> {
+            let pos: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
+            let exists: bool = match pos < count {
+                true -> {
+                    let existing: GenRemapEntry = r.gen_entries[pos];
+                    existing.domain_tag == domain_tag && existing.original == original
+                },
+                _ -> false
+            };
+            match exists && pos < count {
+                true -> {
+                    let existing: GenRemapEntry = r.gen_entries[pos];
+                    match existing.payload_hash == payload_hash {
+                        true -> ReadU32Res {
+                                status: |lim|::status_ok(r.position),
+                                value: existing.restored
+                            },
+                        _ -> ReadU32Res {
+                                status: |lim|::status_err(|lim|::REC_ERR_GEN_CONFLICT, r.position),
+                                value: 0u32
+                            }
+                    }
+                },
+                _ ->
+                    match r.remaining_elements > 0u64 && count < RR_MAX_GENS {
+                        true -> {
+                            let dom_st: |lim|::RecordStatus = rr_remap_generations(r, domain_tag);
+                            match dom_st.code != |lim|::REC_OK {
+                                true -> ReadU32Res { status: dom_st, value: 0u32 },
+                                _ -> {
+                                    r.remaining_elements = r.remaining_elements - 1u64;
+                                    rr_gen_shift_right(r, pos, count);
+                                    r.gen_entries[pos] = GenRemapEntry {
+                                        domain_tag: domain_tag,
+                                        original: original,
+                                        restored: restored,
+                                        payload_hash: payload_hash
+                                    };
+                                    r.gen_count = count + 1u64;
+                                    ReadU32Res { status: |lim|::status_ok(r.position), value: restored }
                                 }
+                            }
                         },
-                    _ -> scan(r, domain_tag, original, restored, payload_hash, count, i + 1)
-                }
-            },
-            _ -> insert(r, domain_tag, original, restored, payload_hash, count)
-        }
-    }
-
-    machine insert(
-        r: @mutable RecordReader,
-        domain_tag: u64,
-        original: u32,
-        restored: u32,
-        payload_hash: u64,
-        count: u64
-    ) -> ReadU32Res
-        requires count <= 64
-    {
-        match r.remaining_elements > 0 && count < 64 {
-            true -> {
-                r.remaining_elements = r.remaining_elements - 1;
-                r.gen_entries[count] = GenRemapEntry {
-                    domain_tag: domain_tag,
-                    original: original,
-                    restored: restored,
-                    payload_hash: payload_hash
-                };
-                r.gen_count = count + 1;
-                ReadU32Res { status: |lim|::status_ok(r.position), value: restored }
-            },
-            _ -> ReadU32Res {
-                    status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
-                    value: 0u32
-                }
+                        _ -> ReadU32Res {
+                                status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
+                                value: 0u32
+                            }
+                    }
+            }
         }
     }
 }
@@ -632,43 +727,35 @@ public machine rr_generation(
 ) -> ReadU32Res
     terminates?
 {
-    let count: u64 = match r.gen_count <= RR_MAX_GENS {
-        true -> r.gen_count,
-        _ -> RR_MAX_GENS
-    };
-    scan(r, domain_tag, original, count, 0, false)
-
-    machine scan(
-        r: @RecordReader,
-        domain_tag: u64,
-        original: u32,
-        count: u64,
-        i: u64,
-        saw_domain: bool
-    ) -> ReadU32Res
-        requires count <= 64 && i <= count
-        terminates?
-    {
-        transition i < count {
-            true -> {
-                let e: GenRemapEntry = r.gen_entries[i];
-                match e.domain_tag == domain_tag {
-                    true ->
-                        match e.original == original {
-                            true -> ReadU32Res { status: |lim|::status_ok(r.position), value: e.restored },
-                            _ -> scan(r, domain_tag, original, count, i + 1, true)
-                        },
-                    _ -> scan(r, domain_tag, original, count, i + 1, saw_domain)
-                }
+    let dcount: u64 = r.gen_domain_count;
+    let count: u64 = r.gen_count;
+    match dcount <= RR_MAX_DOMAINS && count <= RR_MAX_GENS {
+        false -> ReadU32Res {
+                status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
+                value: 0u32
             },
-            _ ->
-                match saw_domain {
-                    true -> ReadU32Res {
-                            status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
-                            value: 0u32
+        true ->
+            match rr_has_domain_loop(r, domain_tag, 0u64, dcount) {
+                false -> ReadU32Res { status: |lim|::status_ok(r.position), value: original },
+                true -> {
+                    let pos: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
+                    match pos < count {
+                        true -> {
+                            let e: GenRemapEntry = r.gen_entries[pos];
+                            match e.domain_tag == domain_tag && e.original == original {
+                                true -> ReadU32Res { status: |lim|::status_ok(r.position), value: e.restored },
+                                _ -> ReadU32Res {
+                                        status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
+                                        value: 0u32
+                                    }
+                            }
                         },
-                    _ -> ReadU32Res { status: |lim|::status_ok(r.position), value: original }
+                        _ -> ReadU32Res {
+                                status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
+                                value: 0u32
+                            }
+                    }
                 }
-        }
+            }
     }
 }

@@ -1,7 +1,6 @@
 use crate::{Record, RecordError, RecordLimits};
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 /// Several framed records can draw from one allocation and element budget.
 /// Each frame gets its own byte and depth limits. We debit the shared budget
@@ -38,7 +37,7 @@ struct RemappedGeneration {
 
 struct GenerationRemappingDomain {
     value_type: TypeId,
-    generations: HashMap<u32, RemappedGeneration>,
+    generations: Vec<(u32, RemappedGeneration)>,
 }
 
 pub struct RecordReader<'bytes, Context = ()> {
@@ -241,7 +240,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         {
             self.generation_remappings.push(GenerationRemappingDomain {
                 value_type,
-                generations: HashMap::new(),
+                generations: Vec::new(),
             });
         }
     }
@@ -257,16 +256,25 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             .generation_remappings
             .iter()
             .position(|domain| domain.value_type == value_type);
-        if let Some(restored) = domain_index.and_then(|domain_index| {
-            self.generation_remappings[domain_index]
+        let insert_slot = if let Some(domain_index) = domain_index {
+            match self.generation_remappings[domain_index]
                 .generations
-                .get(&original)
-        }) {
-            if restored.payload.downcast_ref::<Payload>() != Some(payload) {
-                return Err(self.error("storage generation names conflicting retained payloads"));
+                .binary_search_by_key(&original, |&(key, _)| key)
+            {
+                Ok(slot) => {
+                    let restored = &self.generation_remappings[domain_index].generations[slot].1;
+                    if restored.payload.downcast_ref::<Payload>() != Some(payload) {
+                        return Err(
+                            self.error("storage generation names conflicting retained payloads")
+                        );
+                    }
+                    return Ok(restored.restored);
+                }
+                Err(slot) => Some(slot),
             }
-            return Ok(restored.restored);
-        }
+        } else {
+            None
+        };
         self.allocate(
             2 * std::mem::size_of::<(u32, RemappedGeneration)>() + std::mem::size_of::<Payload>(),
         )?;
@@ -275,24 +283,26 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             .checked_sub(1)
             .ok_or_else(|| self.error("generation correspondence limit exceeded"))?;
         let restored = allocate().map_err(|reason| self.error(reason))?;
-        let domain_index = match domain_index {
-            Some(domain_index) => domain_index,
-            None => {
-                let domain_index = self.generation_remappings.len();
-                self.generation_remappings.push(GenerationRemappingDomain {
-                    value_type,
-                    generations: HashMap::new(),
-                });
-                domain_index
-            }
-        };
-        self.generation_remappings[domain_index].generations.insert(
+        let entry = (
             original,
             RemappedGeneration {
                 restored,
                 payload: Box::new(payload.clone()),
             },
         );
+        match (domain_index, insert_slot) {
+            (Some(domain_index), Some(slot)) => {
+                self.generation_remappings[domain_index]
+                    .generations
+                    .insert(slot, entry);
+            }
+            _ => {
+                self.generation_remappings.push(GenerationRemappingDomain {
+                    value_type,
+                    generations: vec![entry],
+                });
+            }
+        }
         Ok(restored)
     }
 
@@ -305,8 +315,9 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             None => Ok(original),
             Some(domain) => domain
                 .generations
-                .get(&original)
-                .map(|entry| entry.restored)
+                .binary_search_by_key(&original, |&(key, _)| key)
+                .map(|slot| domain.generations[slot].1.restored)
+                .ok()
                 .ok_or_else(|| {
                     self.error("storage generation has no retained payload correspondence")
                 }),
