@@ -1,0 +1,8 @@
+use suspension_wire_test.omg as swtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_suspension_wire" };
+    _ = builder.tests.group::<|swtest|::SuspensionWireTests::run>();
+}
