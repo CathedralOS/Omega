@@ -6156,6 +6156,7 @@ public machine current_expected_ty(
         let is_log: bool = f.kind == |lcor|::FRM_BINOP && (f.op == |psi|::OP_LOG_AND || f.op == |psi|::OP_LOG_OR);
         transition {
             is_sh || is_log -> |psi|::TY_NONE,
+            f.kind == |lcor|::FRM_BINOP && f.ty == |psi|::TY_ADDRESS && (f.op == |psi|::OP_ADD_TRAP || f.op == |psi|::OP_SUB_TRAP) -> |psi|::TY_U64,
             f.kind == |lcor|::FRM_BINOP || f.kind == |lcor|::FRM_CMP -> rhs_ty,
             f.kind == |lcor|::FRM_PAREN || f.kind == |lcor|::FRM_NEG || f.kind == |lcor|::FRM_BIT_NOT ->
                 match f.ty == |psi|::TY_BOOL {

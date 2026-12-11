@@ -105,7 +105,10 @@ public machine check_add_inst(
             _ -> ins.type_id
         };
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
-        let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
+        let cmax: |cint|::SmInt = match bty == |psi|::TY_ADDRESS && ir.addr_bytes == 4 {
+            true -> |cint|::carrier_max_sm(|psi|::TY_U32),
+            _ -> |cint|::carrier_max_sm(bty)
+        };
         let left_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a0, idx, bty, ins.imm);
         let right_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a1, idx, bty, ins.imm);
         let lo0: |cint|::SmInt = left_interval.lower;
@@ -846,7 +849,10 @@ public machine check_sub_inst(
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
-        let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
+        let cmax: |cint|::SmInt = match bty == |psi|::TY_ADDRESS && ir.addr_bytes == 4 {
+            true -> |cint|::carrier_max_sm(|psi|::TY_U32),
+            _ -> |cint|::carrier_max_sm(bty)
+        };
         let left_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a0, idx, bty, ins.imm);
         let right_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a1, idx, bty, ins.imm);
         let lo0: |cint|::SmInt = left_interval.lower;

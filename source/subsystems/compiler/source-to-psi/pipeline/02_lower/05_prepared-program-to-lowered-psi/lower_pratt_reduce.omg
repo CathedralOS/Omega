@@ -123,7 +123,12 @@ public machine pratt_reduce_frame(
         let l_q: bool = |psi|::is_qual_type(f.ty) || f.ty == |psi|::TY_U32_WRAP || f.ty == |psi|::TY_U64_WRAP;
         let r_q: bool = |psi|::is_qual_type(st.type_id) || st.type_id == |psi|::TY_U32_WRAP || st.type_id == |psi|::TY_U64_WRAP;
         let is_log: bool = f.op == |psi|::OP_LOG_AND || f.op == |psi|::OP_LOG_OR;
+        let address_result: u16 = match !is_suf {
+            true -> address_arithmetic_result(f.op, f.ty, st.type_id),
+            _ -> |psi|::TY_NONE
+        };
         transition {
+            address_result != |psi|::TY_NONE -> emit_bin(f.op, address_result, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
             is_log && f.ty == |psi|::TY_BOOL && st.type_id == |psi|::TY_BOOL -> emit_bin(f.op, |psi|::TY_BOOL, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
             !is_suf && !l_q && !r_q && !is_m && !is_flt_or_simd ->
                 match |lcor|::is_int_type(f.ty) && |lcor|::is_int_type(st.type_id) {
@@ -174,6 +179,22 @@ public machine pratt_reduce_frame(
                     }
                 };
             }
+        }
+    }
+
+    machine address_arithmetic_result(
+        operator: u8,
+        left_type: u16,
+        right_type: u16
+    ) -> u16
+        terminates?
+    {
+        transition {
+            (operator == |psi|::OP_ADD_TRAP || operator == |psi|::OP_SUB_TRAP) && left_type == |psi|::TY_ADDRESS && right_type == |psi|::TY_U64 ->
+                |psi|::TY_ADDRESS,
+            operator == |psi|::OP_ADD_TRAP && left_type == |psi|::TY_U64 && right_type == |psi|::TY_ADDRESS -> |psi|::TY_ADDRESS,
+            operator == |psi|::OP_SUB_TRAP && left_type == |psi|::TY_ADDRESS && right_type == |psi|::TY_ADDRESS -> |psi|::TY_U64,
+            _ -> |psi|::TY_NONE
         }
     }
 
