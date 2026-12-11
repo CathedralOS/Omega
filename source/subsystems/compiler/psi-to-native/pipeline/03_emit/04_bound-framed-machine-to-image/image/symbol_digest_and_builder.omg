@@ -66,7 +66,6 @@ public machine final_image_symbol_digest(
 ) -> bool
     requires out_digest.length >= 32u64
     reaches none
-    terminates?
 {
     let domain: [u8; 41] = "omega.final-image-symbol-table.blake3.v1\0";
     |de|::dde_init(enc, @domain[..]);
@@ -90,7 +89,6 @@ public machine final_image_symbol_digest(
         h: |it|::ImportSymbolHandle
     )
         reaches none
-        terminates?
     {
         let valid_b: u8 = match h.valid {
             true -> 1u8,
@@ -105,16 +103,16 @@ public machine final_image_symbol_digest(
         e: @mutable |de|::DomainDigestEncoder,
         syms: @[DigestSymbolRow],
         pool: @[u8],
-        idx: u64
+        symbol_index: u64
     ) -> bool
-        requires idx <= syms.length
+        requires symbol_index <= syms.length
         reaches none
-        terminates?
+        terminates by syms.length - symbol_index
     {
-        transition idx < syms.length {
+        transition symbol_index < syms.length {
             false -> true,
             true -> {
-                let s: DigestSymbolRow = syms[idx];
+                let s: DigestSymbolRow = syms[symbol_index];
                 match s.name_len <= pool.length && s.name_start <= pool.length - s.name_len {
                     false -> false,
                     true -> {
@@ -125,7 +123,7 @@ public machine final_image_symbol_digest(
                         |de|::dde_u64(e, s.offset);
                         |de|::dde_u64(e, s.size);
                         |de|::dde_byte(e, s.kind);
-                        feed_symbols(e, syms, pool, idx + 1u64)
+                        feed_symbols(e, syms, pool, symbol_index + 1u64)
                     }
                 }
             }

@@ -89,9 +89,7 @@ machine write_u32_le(
     bytes: @mutable [u8],
     offset: u64,
     value: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
     let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, offset, @enc[..]);
     match wr.ok {
@@ -104,9 +102,7 @@ public machine patch_absolute64(
     section: @mutable [u8],
     offset: u64,
     target_addr: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let enc: [u8; 8] = |cb|::u64_to_le_bytes(target_addr);
     let wr: |cb|::WriteResult = |cb|::write_bytes(section, offset, @enc[..]);
     match wr.ok {
@@ -120,9 +116,7 @@ public machine patch_x86_64_relative32(
     offset: u64,
     section_addr: u64,
     target_addr: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match offset <= section.length && section.length - offset >= 4u64 && section_addr <= 18446744073709551611u64 && offset <= 18446744073709551611u64 - section_addr {
         false -> REL_ERR_OOB,
         _ -> {
@@ -155,9 +149,7 @@ public machine patch_aarch64_adrp(
     offset: u64,
     instruction_addr: u64,
     symbol_addr: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let inst_page: u64 = instruction_addr / 4096u64;
     let sym_page: u64 = symbol_addr / 4096u64;
     let in_range: bool = match sym_page >= inst_page {
@@ -190,9 +182,7 @@ public machine patch_aarch64_add_page_offset(
     text: @mutable [u8],
     offset: u64,
     symbol_addr: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let page_off: u32 = (symbol_addr & 4095u64) as u32;
     let cur: |cb|::OptU32 = read_u32_le(text, offset);
     match !cur.some {
@@ -210,9 +200,7 @@ public machine patch_aarch64_branch26(
     offset: u64,
     instruction_addr: u64,
     symbol_addr: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let delta_aligned: bool = match symbol_addr >= instruction_addr {
         true -> (symbol_addr - instruction_addr) % 4u64 == 0u64,
         _ -> (instruction_addr - symbol_addr) % 4u64 == 0u64

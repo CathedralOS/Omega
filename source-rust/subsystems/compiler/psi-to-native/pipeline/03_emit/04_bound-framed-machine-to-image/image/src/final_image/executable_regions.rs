@@ -124,11 +124,38 @@ pub fn place_executable_regions(
     image: &FinalImage,
     layout: FinalImageLayout,
 ) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
-    place_executable_extent(
-        &image.memory.text,
-        image.executable_regions.clone(),
-        layout.text_address,
-    )
+    let regions = image.executable_regions.as_slice();
+    let place_borrowed =
+        |region: &FinalExecutableRegion, address, byte_digest, byte_report_fingerprint| {
+            PlacedExecutableRegion {
+                origin: region.origin,
+                section_offset: region.section_offset,
+                address,
+                byte_count: region.byte_count,
+                byte_digest,
+                byte_report_fingerprint,
+                symbol: region.symbol.clone(),
+                footprint: region.footprint.clone(),
+                entry_effects: region.entry_effects.clone(),
+            }
+        };
+    if regions.is_sorted_by_key(|region| region.section_offset) {
+        place_executable_extent_iter(
+            &image.memory.text,
+            regions.iter(),
+            layout.text_address,
+            place_borrowed,
+        )
+    } else {
+        let mut order: Vec<usize> = (0..regions.len()).collect();
+        order.sort_by_key(|&region_index| regions[region_index].section_offset);
+        place_executable_extent_iter(
+            &image.memory.text,
+            order.into_iter().map(|region_index| &regions[region_index]),
+            layout.text_address,
+            place_borrowed,
+        )
+    }
 }
 
 pub fn place_executable_extent(
@@ -139,11 +166,10 @@ pub fn place_executable_extent(
     if !regions.is_sorted_by_key(|region| region.section_offset) {
         regions.sort_by_key(|region| region.section_offset);
     }
-    let (regions, unclassified_gaps) = TEXT.place(
-        "executable",
+    place_executable_extent_iter(
         text_bytes,
-        text_address,
         regions,
+        text_address,
         |region, address, byte_digest, byte_report_fingerprint| PlacedExecutableRegion {
             origin: region.origin,
             section_offset: region.section_offset,
@@ -155,7 +181,17 @@ pub fn place_executable_extent(
             footprint: region.footprint,
             entry_effects: region.entry_effects,
         },
-    )?;
+    )
+}
+
+fn place_executable_extent_iter<R: Region>(
+    text_bytes: &[u8],
+    regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator>,
+    text_address: u64,
+    build: impl Fn(R, u64, PlacedExecutableRegionBytesDigest, u64) -> PlacedExecutableRegion,
+) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
+    let (regions, unclassified_gaps) =
+        TEXT.place("executable", text_bytes, text_address, regions, build)?;
     let text_digest = TEXT.extent_digest(text_bytes);
     let text_report_fingerprint = byte_report_fingerprint(text_bytes);
     Ok(PlacedExecutableRegionInventory {
