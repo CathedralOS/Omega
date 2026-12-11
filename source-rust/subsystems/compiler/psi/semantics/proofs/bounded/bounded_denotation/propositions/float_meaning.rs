@@ -149,18 +149,18 @@ impl FloatMeaningEGraph {
         })
     }
 
-    fn root(&mut self, value: usize) -> usize {
-        let mut root = value;
-        while self.parents[root] != root {
-            root = self.parents[root];
+    fn root(&mut self, value_index: usize) -> usize {
+        let mut root_index = value_index;
+        while self.parents[root_index] != root_index {
+            root_index = self.parents[root_index];
         }
-        let mut next = value;
-        while self.parents[next] != root {
-            let prev = self.parents[next];
-            self.parents[next] = root;
-            next = prev;
+        let mut node_index = value_index;
+        while self.parents[node_index] != root_index {
+            let previous_parent = self.parents[node_index];
+            self.parents[node_index] = root_index;
+            node_index = previous_parent;
         }
-        root
+        root_index
     }
 
     fn queue(&mut self, value: usize) {
@@ -170,44 +170,46 @@ impl FloatMeaningEGraph {
         }
     }
 
-    fn join(&mut self, a: usize, b: usize, reason: MergeReason) {
-        let mut left = self.root(a);
-        let mut right = self.root(b);
-        if left == right {
+    fn join(&mut self, left_value_index: usize, right_value_index: usize, reason: MergeReason) {
+        let mut left_root_index = self.root(left_value_index);
+        let mut right_root_index = self.root(right_value_index);
+        if left_root_index == right_root_index {
             return;
         }
-        let edge_idx = self.proof_edges.len();
+        let proof_edge_index = self.proof_edges.len();
         self.proof_edges.push(ProofEdge {
-            left: a,
-            right: b,
+            left: left_value_index,
+            right: right_value_index,
             reason,
         });
         self.edge_proofs.push(None);
-        self.adj[a].push((b, edge_idx));
-        self.adj[b].push((a, edge_idx));
+        self.adj[left_value_index].push((right_value_index, proof_edge_index));
+        self.adj[right_value_index].push((left_value_index, proof_edge_index));
 
-        if self.sizes[left] < self.sizes[right] {
-            std::mem::swap(&mut left, &mut right);
+        if self.sizes[left_root_index] < self.sizes[right_root_index] {
+            std::mem::swap(&mut left_root_index, &mut right_root_index);
         }
-        self.parents[right] = left;
-        self.sizes[left] += self.sizes[right];
+        self.parents[right_root_index] = left_root_index;
+        self.sizes[left_root_index] += self.sizes[right_root_index];
 
-        let gains_literal = self.literals[left].is_none() && self.literals[right].is_some();
-        let gains_representation = !self.represented[left] && self.represented[right];
+        let gains_literal =
+            self.literals[left_root_index].is_none() && self.literals[right_root_index].is_some();
+        let gains_representation =
+            !self.represented[left_root_index] && self.represented[right_root_index];
         if gains_literal {
-            self.literals[left] = self.literals[right];
+            self.literals[left_root_index] = self.literals[right_root_index];
         }
-        self.represented[left] |= self.represented[right];
+        self.represented[left_root_index] |= self.represented[right_root_index];
         if gains_literal || gains_representation {
-            for idx in 0..self.users[left].len() {
-                let user = self.users[left][idx];
+            for user_index in 0..self.users[left_root_index].len() {
+                let user = self.users[left_root_index][user_index];
                 self.queue(user);
             }
         }
-        let users = std::mem::take(&mut self.users[right]);
+        let users = std::mem::take(&mut self.users[right_root_index]);
         for user in users {
             self.queue(user);
-            self.users[left].push(user);
+            self.users[left_root_index].push(user);
         }
     }
 
