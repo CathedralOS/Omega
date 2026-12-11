@@ -59,7 +59,7 @@ pub(crate) mod applied_receivers {
         scopes: &[AppliedTraitScope<'_>],
         identities: &mut ProviderIdentityTable,
     ) -> Result<Vec<ServiceReceiverApplication>, Diagnostic> {
-        let mut applications = Vec::new();
+        let mut applications = Vec::with_capacity(scopes.len());
         // Parents still distinguish service contracts when they add no methods.
         for scope in scopes {
             let unavailable =
@@ -96,8 +96,10 @@ pub(crate) mod applied_receivers {
                     }
                 }
             });
-            requirement_identities
-                .sort_by(|left, right| identities.text(*left).cmp(identities.text(*right)));
+            if requirement_identities.len() > 1 {
+                requirement_identities
+                    .sort_by(|left, right| identities.text(*left).cmp(identities.text(*right)));
+            }
             let application = scope
                 .portable_application_identity(program)
                 .and_then(|identity| program.type_identity_text(identity))
@@ -113,7 +115,9 @@ pub(crate) mod applied_receivers {
                 requirement_identities,
             });
         }
-        if let Some(ancestors) = applications.get_mut(1..) {
+        if let Some(ancestors) = applications.get_mut(1..)
+            && ancestors.len() > 1
+        {
             ancestors.sort_by(|left, right| {
                 identities
                     .text(left.trait_name)
@@ -185,10 +189,13 @@ pub(crate) mod correspondence {
             // its coordinates, as the ordinary source lookup does. Equal
             // canonical keys stay separate so ambiguity still refuses.
             let mut by_source = (0..rows.len()).collect::<Vec<_>>();
-            by_source
-                .sort_unstable_by_key(|position| (source_key(rows[*position].source), *position));
             let mut by_identity = (0..rows.len()).collect::<Vec<_>>();
-            by_identity.sort_unstable_by_key(|position| rows[*position].identity);
+            if rows.len() > 1 {
+                by_source.sort_unstable_by_key(|position| {
+                    (source_key(rows[*position].source), *position)
+                });
+                by_identity.sort_unstable_by_key(|position| rows[*position].identity);
+            }
             Self {
                 rows,
                 by_source,
@@ -579,8 +586,10 @@ pub fn from_typed_operator<'program>(
         ));
     }
     let mut identities = ProviderIdentityTable::default();
-    let requirement_identity =
-        identities.intern(&boundary_operator_requirement_identity(program, operator));
+    let requirement_identity_text = boundary_operator_requirement_identity(program, operator);
+    let requirement_identity = identities.intern(&requirement_identity_text);
+    let package_identity = program.symbols.symbol_package_identity(operator.symbol);
+    let operator_params = program.operator_parameters(operator);
     Ok(ProjectedServiceSurface {
         program,
         schema: ProviderSchemaDeclaration::BoundaryOperator(operator.symbol),
@@ -594,33 +603,27 @@ pub fn from_typed_operator<'program>(
             receiver_applications: vec![service_surface::ServiceReceiverApplication {
                 application: requirement_identity,
                 trait_name: requirement_identity,
-                trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
+                trait_package_identity: package_identity,
                 argument_identities: Vec::new(),
                 lifetime_argument_identities: Vec::new(),
                 requirement_identities: vec![requirement_identity],
             }],
-            trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
+            trait_package_identity: package_identity,
             methods: vec![ServiceMethod {
                 completion: boundary_requirement_completion(program, operator.symbol),
                 name: "realize".to_owned(),
-                requirement_owner: boundary_operator_requirement_identity(program, operator),
-                requirement_owner_package_identity: program
-                    .symbols
-                    .symbol_package_identity(operator.symbol),
+                requirement_owner: requirement_identity_text,
+                requirement_owner_package_identity: package_identity,
                 requirement_identity,
-                parameter_count: program.operator_parameters(operator).len(),
+                parameter_count: operator_params.len(),
                 declared_type_signature: service_surface::declared_type_signature(
-                    program
-                        .operator_parameters(operator)
-                        .iter()
-                        .map(|parameter| {
-                            program.package_qualified_type_identity_text(parameter.type_reference)
-                        }),
+                    operator_params.iter().map(|parameter| {
+                        program.package_qualified_type_identity_text(parameter.type_reference)
+                    }),
                     &program.package_qualified_type_identity_text(operator.return_type),
                 )
                 .map_err(|reason| projection_failure(program, operator.symbol, reason))?,
-                parameter_type_identities: program
-                    .operator_parameters(operator)
+                parameter_type_identities: operator_params
                     .iter()
                     .map(|parameter| {
                         identities.intern(
@@ -640,12 +643,7 @@ pub fn from_typed_operator<'program>(
                     .unwrap_or_default(),
                 result_claims: Vec::new(),
                 domain_memberships: super::memberships::ServiceMemberships::new(program)
-                    .collect(
-                        operator.symbol,
-                        program.operator_parameters(operator),
-                        operator.contracts,
-                        None,
-                    )
+                    .collect(operator.symbol, operator_params, operator.contracts, None)
                     .map_err(|reason| projection_failure(program, operator.symbol, reason))?,
                 service_reach: Vec::new(),
                 synchronous_invocations: Vec::new(),
