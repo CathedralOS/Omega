@@ -89,6 +89,8 @@ under `wiki/drafts/measurements/`.
   three-layer SIMD plan (checked ISA `asm`, safe per-architecture libraries, and `std::simd`-parity portable SIMD) with a Rust-parity win condition; delete once implemented and legacy pseudo-mnemonics are retired.
 - [Codebase remediation and architecture plan](designs/codebase_remediation_plan.md):
   five-pillar plan covering `Psi 04`/Stage 05 `read/` and Rust additive side-table `Ast` rewrite, `place_transport`/`psi/semantics` compaction, `Native 07` spill scaling and Squalr codegen, `source/` monolith splits, and six-host ratchets; delete once exit criteria close.
+- [Acyclic e-graph DP extraction and NOLTIS DAG reuse audit](designs/aegraph_noltis_dag_reuse.md):
+  intermediate-value reuse blind spots in `aegraph/dp_extract.rs` and its Omega mirrors relative to NOLTIS (CGO 2008), implementation requirements, payoff estimates, and x86-64/ARM64 validation notes; delete once implemented or retired.
 
 Unresolved source choices belong in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md).
 Missing implementation of a settled rule does not. A link from an active task
