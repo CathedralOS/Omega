@@ -48,9 +48,7 @@ public data FormatWorkspace {
 machine fail_fmt(
     code: u8,
     pos: u64
-) -> FormatResult
-    terminates?
-{
+) -> FormatResult {
     FormatResult {
         out_len: 0,
         err_pos: pos,
@@ -62,9 +60,7 @@ machine fail_fmt(
 
 machine map_stream_err(
     code: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match code {
         |st|::STREAM_ERR_UTF8 -> FMT_ERR_UTF8,
         |st|::STREAM_ERR_LEX -> FMT_ERR_LEX,
@@ -78,9 +74,7 @@ machine bytes_equal_prefix(
     a: @[u8],
     b: @[u8],
     n: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.length == n && n <= b.length {
         true -> cmp(a, b, n, 0),
         _ -> false
@@ -91,26 +85,17 @@ machine bytes_equal_prefix(
         n: u64,
         i: u64
     ) -> bool
-        requires n <= a.length, n <= b.length
-        terminates?
+        requires i <= n, n <= a.length, n <= b.length
+        terminates by n - i
     {
         transition i < n {
-            true -> step(a, b, n, i),
+            true -> {
+                transition a[i] == b[i] {
+                    true -> cmp(a, b, n, i + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        a: @[u8],
-        b: @[u8],
-        n: u64,
-        i: u64
-    ) -> bool
-        requires i < n, n <= a.length, n <= b.length
-        terminates?
-    {
-        transition a[i] == b[i] {
-            true -> cmp(a, b, n, i + 1),
-            _ -> false
         }
     }
 }
@@ -130,9 +115,7 @@ public machine format_text_slices(
     verify_tokens: @mutable [|st|::CodeToken],
     verify_comments: @mutable [|st|::Comment],
     out: @mutable [u8]
-) -> FormatResult
-    terminates?
-{
+) -> FormatResult {
     let meta: |st|::TokenModelMeta = |st|::build_token_model(src, tokens, comments);
     transition !meta.ok {
         true -> fail_fmt(map_stream_err(meta.err_code), meta.err_pos),
@@ -159,9 +142,7 @@ public machine format_text_slices(
         verify_tokens: @mutable [|st|::CodeToken],
         verify_comments: @mutable [|st|::Comment],
         out: @mutable [u8]
-    ) -> FormatResult
-        terminates?
-    {
+    ) -> FormatResult {
         |sc|::compute_pipe_aliases(tokens, meta.token_count);
         |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
         |sc|::compute_generic_brackets(src, tokens, meta.token_count, generic_close);
@@ -183,7 +164,6 @@ public machine format_text_slices(
         verify_comments: @mutable [|st|::Comment]
     ) -> FormatResult
         requires out_len <= out.length
-        terminates?
     {
         transition bytes_equal_prefix(src, out, out_len) {
             true -> FormatResult {
@@ -214,9 +194,7 @@ public machine format_text(
     src: @[u8],
     ws: @mutable FormatWorkspace,
     out: @mutable [u8]
-) -> FormatResult
-    terminates?
-{
+) -> FormatResult {
     format_text_slices(
         src,
         |rl|::default_rules(),
