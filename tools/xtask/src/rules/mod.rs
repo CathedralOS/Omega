@@ -332,22 +332,22 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .map_err(report_error)?;
     violations.extend(tasks_board_violations(&head_tasks));
 
-    if let Some(t) = &title {
+    if let Some(pr_title) = &title {
         let agents_text = fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
-        violations.extend(subject_violations(t, &lanes(&agents_text)));
+        violations.extend(subject_violations(pr_title, &lanes(&agents_text)));
     }
-    if let Some(bf) = body_file {
-        let body = fs::read_to_string(&bf).unwrap_or_default();
+    if let Some(body_path) = body_file {
+        let body = fs::read_to_string(&body_path).unwrap_or_default();
         violations.extend(provenance_violations(&body));
-        if let Some(t) = &title {
-            violations.extend(gate_violations(t, &body));
-            violations.extend(proof_violations(t, &body));
-            violations.extend(spec_violations(t, &body, &root));
+        if let Some(pr_title) = &title {
+            violations.extend(gate_violations(pr_title, &body));
+            violations.extend(proof_violations(pr_title, &body));
+            violations.extend(spec_violations(pr_title, &body, &root));
         }
     }
 
-    for v in &violations {
-        eprintln!("check_rules: {v}");
+    for violation in &violations {
+        eprintln!("check_rules: {violation}");
     }
     if violations.is_empty() {
         let short_base = &base_rev[..base_rev.len().min(12)];
