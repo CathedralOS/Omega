@@ -4604,7 +4604,16 @@ machine lower_field_read_mode(
         requires pid < |psi|::MAX_PLACES
         terminates?
     {
-        let fp: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot_i, rec_ty, base);
+        let prefix: |lcor|::FieldPathResult = |lidx|::resolve_field_path(src, prog, ts, dot_i, rec_ty, base);
+        let root_type: u16 = match is_deref {
+            true -> ir.places[pid].elem_type,
+            _ -> ir.places[pid].type_id
+        };
+        let fp: |lcor|::FieldPathResult = match !force_move && !lend && dot_i < 4093 && prefix.next_tok == dot_i + 2 && |psi|::is_data_type(rec_ty)
+                && !|lcor|::is_sum_decl(prog, |psi|::data_decl_id(rec_ty)) && |psi|::type_domain_mask(prog, root_type) == 0 {
+            true -> continue_qualified_scalar_path(src, prog, ts, prefix, base),
+            _ -> prefix
+        };
         let len_kw: [u8; 6] = "length";
         let is_arr_len: bool = fp.ok && fp.type_id == |psi|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093
             && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(
@@ -7573,5 +7582,83 @@ public machine capture_ensures_old_snaps(
             },
             _ -> arg_i
         }
+    }
+}
+
+// Resolve a stored scalar past a domain-qualified record while retaining the
+// original backing place and its leaf offset. Issuance does not restrict reads.
+machine continue_qualified_scalar_path(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    prefix: |lcor|::FieldPathResult,
+    base: u64
+) -> |lcor|::FieldPathResult
+    terminates?
+{
+    let carrier: u16 = |psi|::strip_domains(program, prefix.type_id);
+    let declaration_id: u64 = |psi|::data_decl_id(carrier);
+    let mask: u64 = |psi|::type_domain_mask(program, prefix.type_id);
+    transition prefix.ok && carrier != prefix.type_id && |psi|::is_data_type(carrier) && declaration_id > 0 && declaration_id < |arena|::MAX_DECLS
+            && !|lcor|::is_sum_decl(program, declaration_id) && program.some_tbl.some_count[declaration_id] == 0 && prefix.next_tok < 4093 && |lcor|::tok_kind(
+            tokens,
+            prefix.next_tok
+        ) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(tokens, prefix.next_tok + 1)) && unrestricted_projection_domains(program, mask) {
+        true -> {
+            let field_token: u64 = prefix.next_tok + 1;
+            let field: |lcor|::FieldInfo = |llfp|::find_data_field(
+                src,
+                program,
+                declaration_id,
+                |lcor|::tok_abs_start(tokens, field_token, base),
+                |lcor|::tok_len(tokens, field_token)
+            );
+            transition field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS && (program.member_flags[field.member_slot] & |arena|::MEMBER_ERASED) == 0
+                    && |lcor|::is_int_type_p(program, field.type_id) && prefix.leaf_slot <= 255 && field.leaf_slot <= 255 - prefix.leaf_slot && prefix.byte_off <= 10000000
+                    && field.byte_off <= 10000000 {
+                true ->
+                    |lcor|::FieldPathResult {
+                        ok: true,
+                        next_tok: field_token + 1,
+                        leaf_slot: prefix.leaf_slot + field.leaf_slot,
+                        byte_off: prefix.byte_off + field.byte_off,
+                        type_id: field.type_id,
+                        owner_did: declaration_id,
+                        member_slot: field.member_slot
+                    },
+                _ -> prefix
+            }
+        },
+        _ -> prefix
+    }
+}
+
+public machine unrestricted_projection_domains(
+    program: @|pops|::ProgramArena,
+    mask: u64
+) -> bool
+    terminates?
+{
+    check_projection_domain(program, mask, 4)
+}
+
+machine check_projection_domain(
+    program: @|pops|::ProgramArena,
+    mask: u64,
+    domain_bit: u64
+) -> bool
+    terminates?
+{
+    transition mask != 0 && domain_bit < 64 {
+        true -> {
+            let present: bool = (mask & |arena|::bit_u64(domain_bit as u8)) != 0;
+            let restricted: bool = program.access_policies.reader_restricted[domain_bit] != 0 || program.access_policies.field_count[domain_bit] > 0
+                || (program.access_policies.policy_decl[domain_bit] > 0 && program.access_policies.has_policy[domain_bit] != 2);
+            transition present && restricted {
+                true -> false,
+                _ -> check_projection_domain(program, mask, domain_bit + 1)
+            }
+        },
+        _ -> true
     }
 }

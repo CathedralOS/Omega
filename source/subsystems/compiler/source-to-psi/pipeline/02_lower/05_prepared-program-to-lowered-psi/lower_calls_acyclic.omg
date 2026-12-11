@@ -5744,10 +5744,9 @@ public machine lower_index_read_mono(
             _ -> 4095
         };
         let element_layout: u16 = |psi|::strip_domains(prog, p.elem_type);
-        let projected_element: u16 = match p.type_id == |psi|::TY_ARRAY && |psi|::is_data_type(element_layout) && readable_element(
+        let projected_element: u16 = match p.type_id == |psi|::TY_ARRAY && |psi|::is_data_type(element_layout) && |lcst|::unrestricted_projection_domains(
                 prog,
-                |psi|::type_domain_mask(prog, p.elem_type),
-                4
+                |psi|::type_domain_mask(prog, p.elem_type)
             ) {
             true -> element_layout,
             _ -> p.elem_type
@@ -5775,26 +5774,6 @@ public machine lower_index_read_mono(
                     ir
                 ),
             _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
-        }
-    }
-    // The indexed-read checker checks the root place's policy. A restricted
-    // element needs a checked element access before its fields can be projected.
-    machine readable_element(
-        prog: @|pops|::ProgramArena,
-        mask: u64,
-        bit: u64
-    ) -> bool
-        terminates?
-    {
-        transition mask != 0 && bit < 64 {
-            true -> {
-                let has_domain: bool = (mask & |arena|::bit_u64(bit as u8)) != 0;
-                transition has_domain && prog.access_policies.reader_restricted[bit] != 0 {
-                    true -> false,
-                    _ -> readable_element(prog, mask, bit + 1)
-                }
-            },
-            _ -> true
         }
     }
     machine emit_sub_m(
