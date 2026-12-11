@@ -71,11 +71,9 @@ impl ExpressionNode {
                 out.push('}');
             }
             Self::Match(dispatch) => {
-                out.push_str(&display_match(table.table, *dispatch, " -> ", |value| {
-                    let mut rendered = String::new();
-                    table.write_display_name(value, &mut rendered);
-                    rendered
-                }));
+                write_match(table.table, *dispatch, " -> ", out, |value, out| {
+                    table.write_display_name(value, out);
+                });
             }
             Self::SavedSubject(saved) => {
                 let _ = write!(
@@ -141,7 +139,7 @@ impl ExpressionNode {
             }
             Self::Name(path) => {
                 if let Some(argument) = table.static_member(path.static_application) {
-                    out.push_str(&argument.display_name_in(table));
+                    argument.write_display_name_with_owner(Some(table.table), out);
                 } else if path.static_application.is_valid() {
                     out.push_str("<missing applied declaration>");
                 } else {
@@ -175,43 +173,76 @@ pub fn display_match(
     arrow: &str,
     render: impl Fn(ExpressionHandle) -> String,
 ) -> String {
-    fn joined(parts: Vec<String>) -> String {
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] => one.clone(),
-            _ => format!("({})", parts.join(", ")),
+    let mut rendered = String::new();
+    write_match(table, dispatch, arrow, &mut rendered, |value, out| {
+        out.push_str(&render(value));
+    });
+    rendered
+}
+
+fn write_match(
+    table: &ExpressionTable,
+    dispatch: crate::source_state::expression::TableMatchExpression,
+    arrow: &str,
+    out: &mut String,
+    render: impl Fn(ExpressionHandle, &mut String),
+) {
+    out.push_str("match ");
+    let subjects_start = out.len();
+    let mut subject_values = table.match_subject_values(dispatch);
+    if let Some(first) = subject_values.next() {
+        if let Some(second) = subject_values.next() {
+            out.push('(');
+            render(first, out);
+            out.push_str(", ");
+            render(second, out);
+            for next in subject_values {
+                out.push_str(", ");
+                render(next, out);
+            }
+            out.push(')');
+        } else {
+            render(first, out);
         }
     }
-    let subjects = joined(table.match_subject_values(dispatch).map(&render).collect());
-    let rows = table
-        .match_arms(dispatch.arms)
-        .iter()
-        .map(|arm| {
-            let mut head = joined(
-                table
-                    .match_patterns(arm.patterns)
-                    .iter()
-                    .map(|&part| display_match_pattern(table, part, &render))
-                    .collect(),
-            );
-            if head.is_empty() && (!subjects.is_empty() || !arm.guard.is_valid()) {
-                head.push('_');
-            }
-            if arm.guard.is_valid() {
-                if !head.is_empty() {
-                    head.push_str(" if ");
-                }
-                head.push_str(&render(arm.guard));
-            }
-            format!("{head}{arrow}{}", render(arm.value))
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    if subjects.is_empty() {
-        format!("match {{ {rows} }}")
-    } else {
-        format!("match {subjects} {{ {rows} }}")
+    let has_subjects = out.len() > subjects_start;
+    if has_subjects {
+        out.push(' ');
     }
+    out.push_str("{ ");
+    for (arm_index, arm) in table.match_arms(dispatch.arms).iter().enumerate() {
+        if arm_index > 0 {
+            out.push_str(", ");
+        }
+        let head_start = out.len();
+        let patterns = table.match_patterns(arm.patterns);
+        match patterns {
+            [] => {}
+            [only] => write_match_pattern(table, *only, out, &render),
+            many => {
+                out.push('(');
+                for (index, &part) in many.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    write_match_pattern(table, part, out, &render);
+                }
+                out.push(')');
+            }
+        }
+        if out.len() == head_start && (has_subjects || !arm.guard.is_valid()) {
+            out.push('_');
+        }
+        if arm.guard.is_valid() {
+            if out.len() > head_start {
+                out.push_str(" if ");
+            }
+            render(arm.guard, out);
+        }
+        out.push_str(arrow);
+        render(arm.value, out);
+    }
+    out.push_str(" }");
 }
 
 pub fn display_match_pattern(
@@ -219,57 +250,80 @@ pub fn display_match_pattern(
     pattern: crate::source_state::expression::MatchPattern,
     render: impl Fn(ExpressionHandle) -> String,
 ) -> String {
+    let mut rendered = String::new();
+    write_match_pattern(table, pattern, &mut rendered, &|value, out: &mut String| {
+        out.push_str(&render(value));
+    });
+    rendered
+}
+
+fn write_match_pattern(
+    table: &ExpressionTable,
+    pattern: crate::source_state::expression::MatchPattern,
+    out: &mut String,
+    render: &impl Fn(ExpressionHandle, &mut String),
+) {
     use crate::source_state::expression::{MatchFieldAction, MatchPattern};
     let pattern = match pattern {
-        MatchPattern::Value(value) => return render(value),
-        MatchPattern::Wildcard => return "_".to_owned(),
+        MatchPattern::Value(value) => {
+            render(value, out);
+            return;
+        }
+        MatchPattern::Wildcard => {
+            out.push('_');
+            return;
+        }
         MatchPattern::Destructure(pattern) => pattern,
     };
-    let mut fields = table
-        .match_fields(pattern.fields)
-        .iter()
-        .map(|field| {
-            let member = field.member.as_str();
-            match &field.action {
-                MatchFieldAction::Bind(binding) if binding.as_str() == member => member.to_owned(),
-                MatchFieldAction::Bind(binding) => {
-                    format!("{member} as {}", binding.as_str())
-                }
-                MatchFieldAction::Equal(value) => format!("{member}: {}", render(*value)),
-                MatchFieldAction::Waive => format!("{member} as _"),
+    render(pattern.head, out);
+    out.push_str(" { ");
+    let fields = table.match_fields(pattern.fields);
+    for (index, field) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        let member = field.member.as_str();
+        match &field.action {
+            MatchFieldAction::Bind(binding) if binding.as_str() == member => out.push_str(member),
+            MatchFieldAction::Bind(binding) => {
+                out.push_str(member);
+                out.push_str(" as ");
+                out.push_str(binding.as_str());
             }
-        })
-        .collect::<Vec<_>>();
+            MatchFieldAction::Equal(value) => {
+                out.push_str(member);
+                out.push_str(": ");
+                render(*value, out);
+            }
+            MatchFieldAction::Waive => {
+                out.push_str(member);
+                out.push_str(" as _");
+            }
+        }
+    }
     if pattern.has_rest {
-        fields.push("..".to_owned());
+        if !fields.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str("..");
     }
     let selectors = table.match_proof_selectors(pattern.proof_selectors);
-    let proofs = if selectors.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "; {}",
-            selectors
-                .iter()
-                .map(|selector| format!(
-                    "{}: {}",
-                    selector.output_field.as_str(),
-                    selector.binding.as_str()
-                ))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let guard = if pattern.guard.is_valid() {
-        format!(" if {}", render(pattern.guard))
-    } else {
-        String::new()
-    };
-    format!(
-        "{} {{ {}{proofs} }}{guard}",
-        render(pattern.head),
-        fields.join(", ")
-    )
+    if !selectors.is_empty() {
+        out.push_str("; ");
+        for (index, selector) in selectors.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(selector.output_field.as_str());
+            out.push_str(": ");
+            out.push_str(selector.binding.as_str());
+        }
+    }
+    out.push_str(" }");
+    if pattern.guard.is_valid() {
+        out.push_str(" if ");
+        render(pattern.guard, out);
+    }
 }
 
 pub fn display_name_path(path: &[Identifier], separator: &str) -> String {
@@ -285,20 +339,26 @@ pub fn display_call_label(
     call: &TableCallExpression,
     render: impl Fn(ExpressionHandle) -> String,
 ) -> String {
-    let arguments = table
-        .expression_handles(call.arguments)
-        .iter()
-        .map(|argument| render(*argument))
-        .collect::<Vec<_>>()
-        .join(", ");
+    use std::fmt::Write as _;
+    let mut rendered = String::new();
     if let Some(binding) = call.runtime_call {
-        return format!("{}({arguments})", render(binding.callee));
-    }
-    if call.receiver.is_valid() {
-        format!("{}.{}({arguments})", render(call.receiver), call.target)
+        rendered.push_str(&render(binding.callee));
+    } else if call.receiver.is_valid() {
+        rendered.push_str(&render(call.receiver));
+        rendered.push('.');
+        let _ = write!(&mut rendered, "{}", call.target);
     } else {
-        format!("{}({arguments})", call.target)
+        let _ = write!(&mut rendered, "{}", call.target);
     }
+    rendered.push('(');
+    for (index, argument) in table.expression_handles(call.arguments).iter().enumerate() {
+        if index > 0 {
+            rendered.push_str(", ");
+        }
+        rendered.push_str(&render(*argument));
+    }
+    rendered.push(')');
+    rendered
 }
 
 fn write_display_name_path(path: &[Identifier], separator: &str, out: &mut String) {
@@ -381,7 +441,7 @@ impl TableCallExpression {
                 if index > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(&argument.display_name());
+                argument.write_display_name_with_owner(None, out);
             }
             out.push('>');
         }
@@ -398,51 +458,61 @@ impl TableCallExpression {
 
 impl StaticMachineArgument {
     pub fn display_name(&self) -> String {
-        self.display_name_with_owner(None)
+        let mut rendered = String::new();
+        self.write_display_name_with_owner(None, &mut rendered);
+        rendered
     }
 
     pub fn display_name_in(&self, table: &ExpressionTable) -> String {
-        self.display_name_with_owner(Some(table))
+        let mut rendered = String::new();
+        self.write_display_name_with_owner(Some(table), &mut rendered);
+        rendered
     }
 
-    fn display_name_with_owner(&self, table: Option<&ExpressionTable>) -> String {
+    fn write_display_name_with_owner(&self, table: Option<&ExpressionTable>, out: &mut String) {
+        use std::fmt::Write as _;
         // An authored type operand has no name path. A named operand may
         // also carry a type reference that records the scope it was
         // written in; it is still shown by its name.
         if self.type_reference.is_valid() && self.path.is_empty() {
-            return "<structural type>".to_owned();
+            out.push_str("<structural type>");
+            return;
         }
         if let Some(literal) = &self.const_literal {
-            return literal.to_string();
+            let _ = write!(out, "{literal}");
+            return;
         }
         if let Some(projection) = &self.evidence_projection {
-            return format!("{}.{}", projection.term, projection.member);
+            let _ = write!(out, "{}.{}", projection.term, projection.member);
+            return;
         }
-        let mut rendered = display_name_path(&self.path, "::");
+        write_display_name_path(&self.path, "::", out);
         if let Some(application) = &self.application {
-            let mut arguments = application
-                .lifetime_arguments
-                .iter()
-                .map(|lifetime| format!("'{lifetime}"))
-                .collect::<Vec<_>>();
-            arguments.extend(
-                application
-                    .arguments
-                    .iter()
-                    .map(|argument| argument.display_name_with_owner(table)),
-            );
-            rendered.push('<');
-            rendered.push_str(&arguments.join(", "));
-            rendered.push('>');
+            out.push('<');
+            let mut first = true;
+            for lifetime in &application.lifetime_arguments {
+                if !first {
+                    out.push_str(", ");
+                }
+                first = false;
+                let _ = write!(out, "'{lifetime}");
+            }
+            for argument in &application.arguments {
+                if !first {
+                    out.push_str(", ");
+                }
+                first = false;
+                argument.write_display_name_with_owner(table, out);
+            }
+            out.push('>');
             if application.member.is_valid() {
-                rendered.push_str("::");
+                out.push_str("::");
                 match table.and_then(|table| table.static_member(application.member)) {
-                    Some(member) => rendered.push_str(&member.display_name_with_owner(table)),
-                    None => rendered.push_str("<qualified member requires owning table>"),
+                    Some(member) => member.write_display_name_with_owner(table, out),
+                    None => out.push_str("<qualified member requires owning table>"),
                 }
             }
         }
-        rendered
     }
 }
 

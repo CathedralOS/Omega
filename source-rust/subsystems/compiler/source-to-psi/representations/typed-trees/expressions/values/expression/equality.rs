@@ -26,6 +26,9 @@ impl ExpressionTable {
         ) -> bool,
         members: &mut Vec<(Handle<StaticMachineArgument>, Handle<StaticMachineArgument>)>,
     ) -> bool {
+        if std::ptr::eq(left, right) {
+            return true;
+        }
         left.symbol == right.symbol
             && left.path == right.path
             && left.const_literal == right.const_literal
@@ -162,8 +165,8 @@ impl ExpressionTable {
             (ExpressionNode::Match(x), ExpressionNode::Match(y)) => {
                 let x_arms = self.match_arms(x.arms);
                 let y_arms = self.match_arms(y.arms);
-                self.match_captures(*x) == self.match_captures(*y)
-                    && x_arms.len() == y_arms.len()
+                x_arms.len() == y_arms.len()
+                    && self.match_captures(*x) == self.match_captures(*y)
                     && x_arms.iter().zip(y_arms).all(|(x, y)| {
                         let left = self.match_patterns(x.patterns);
                         let right = self.match_patterns(y.patterns);
@@ -317,13 +320,16 @@ impl ExpressionTable {
     /// (`7 / 2`, `200u8 + 100u8`, a division by zero), one under an
     /// operator suffix (`+%`) and one outside `i64` read as `None`,
     /// never as a truncated or wrapped number.
-    pub fn constant_integer_value(&self, handle: ExpressionHandle) -> Option<i64> {
+    pub fn constant_integer_value(&self, mut handle: ExpressionHandle) -> Option<i64> {
         use crate::source_state::const_integer::{ExactInteger, Operators, exact_value};
-        if !handle.is_valid() {
-            return None;
-        }
-        if let ExpressionNode::Borrow(inner) = self.expression(handle) {
-            return self.constant_integer_value(inner.target);
+        loop {
+            if !handle.is_valid() {
+                return None;
+            }
+            match self.expression(handle) {
+                ExpressionNode::Borrow(inner) => handle = inner.target,
+                _ => break,
+            }
         }
         match exact_value(self, handle, Operators::WithQuotients, &|_| None) {
             ExactInteger::Value { value, .. } => value.to_i64(),

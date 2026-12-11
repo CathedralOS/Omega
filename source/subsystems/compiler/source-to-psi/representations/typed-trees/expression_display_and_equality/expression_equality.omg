@@ -1,0 +1,391 @@
+/*
+    Structural expression equality, iterative `Borrow` peeling, and
+    cycle-guarded static machine argument equality using explicit workstacks
+    (`typed-trees/expressions/values/expression/equality.rs`).
+*/
+
+public const EXPR_INVALID: u32 = 4294967295u32;
+
+public const NODE_INTEGER: u8 = 0u8;
+public const NODE_BOOL: u8 = 1u8;
+public const NODE_BORROW: u8 = 2u8;
+public const NODE_UNARY: u8 = 3u8;
+public const NODE_BINARY: u8 = 4u8;
+public const NODE_INDEXED: u8 = 5u8;
+public const NODE_RANGE: u8 = 6u8;
+public const NODE_CALL: u8 = 7u8;
+
+public data ExprRow [copy] {
+    kind: u8;
+    pattern_component: u8;
+    op_or_flags: u8;
+    is_runtime_call: bool;
+    value_or_symbol: u64;
+    left: u32;
+    right: u32;
+}
+
+public data StaticArgRow [copy] {
+    symbol: u32;
+    type_ref: u32;
+    has_application: bool;
+    arg_count: u8;
+    arg0: u32;
+    arg1: u32;
+    member: u32;
+}
+
+public data HandlePair [copy] {
+    left: u32;
+    right: u32;
+}
+
+/*
+    Iteratively peel `NODE_BORROW` wrappers to reach the underlying constant
+    expression (`ExpressionTable::constant_integer_value`).
+*/
+machine peel_borrow_loop(
+    nodes: @[ExprRow],
+    handle: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> handle,
+        false -> {
+            let idx: u64 = handle as u64;
+            match idx < nodes.length {
+                false -> EXPR_INVALID,
+                true -> {
+                    let row: ExprRow = nodes[idx];
+                    match row.kind == NODE_BORROW {
+                        true -> peel_borrow_loop(nodes, row.left, remaining - 1u64),
+                        false -> handle
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine peel_expression_borrows(
+    nodes: @[ExprRow],
+    handle: u32
+) -> u32 {
+    peel_borrow_loop(nodes, handle, nodes.length)
+}
+
+/*
+    Workstack-driven structural expression equality matching
+    `ExpressionTable::expressions_structurally_equal` (runtime calls are never
+    structurally equal; direct pattern components must match).
+*/
+machine expr_equal_workstack_loop(
+    nodes: @[ExprRow],
+    work: @mutable [HandlePair],
+    sp: u64,
+    remaining: u64
+) -> bool
+    requires sp <= work.length
+    terminates by remaining
+{
+    match sp == 0u64 {
+        true -> true,
+        false ->
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let pair: HandlePair = work[top_idx];
+                    let a: u32 = pair.left;
+                    let b: u32 = pair.right;
+                    match a == b {
+                        true -> expr_equal_workstack_loop(nodes, work, top_idx, remaining - 1u64),
+                        false -> {
+                            let ai: u64 = a as u64;
+                            let bi: u64 = b as u64;
+                            match ai < nodes.length && bi < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let na: ExprRow = nodes[ai];
+                                    let nb: ExprRow = nodes[bi];
+                                    match na.pattern_component == nb.pattern_component && na.kind == nb.kind {
+                                        false -> false,
+                                        true ->
+                                            match na.kind {
+                                                0u8 ->
+                                                    match na.value_or_symbol == nb.value_or_symbol {
+                                                        true -> expr_equal_workstack_loop(nodes, work, top_idx, remaining - 1u64),
+                                                        false -> false
+                                                    },
+                                                1u8 ->
+                                                    match na.value_or_symbol == nb.value_or_symbol {
+                                                        true -> expr_equal_workstack_loop(nodes, work, top_idx, remaining - 1u64),
+                                                        false -> false
+                                                    },
+                                                2u8 ->
+                                                    match na.op_or_flags == nb.op_or_flags {
+                                                        false -> false,
+                                                        true -> {
+                                                            work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                            expr_equal_workstack_loop(nodes, work, top_idx + 1u64, remaining - 1u64)
+                                                        }
+                                                    },
+                                                3u8 ->
+                                                    match na.op_or_flags == nb.op_or_flags {
+                                                        false -> false,
+                                                        true -> {
+                                                            work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                            expr_equal_workstack_loop(nodes, work, top_idx + 1u64, remaining - 1u64)
+                                                        }
+                                                    },
+                                                4u8 ->
+                                                    match na.op_or_flags == nb.op_or_flags && top_idx + 1u64 < work.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                            work[top_idx + 1u64] = HandlePair { left: na.right, right: nb.right };
+                                                            expr_equal_workstack_loop(nodes, work, top_idx + 2u64, remaining - 1u64)
+                                                        }
+                                                    },
+                                                5u8 ->
+                                                    match top_idx + 1u64 < work.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                            work[top_idx + 1u64] = HandlePair { left: na.right, right: nb.right };
+                                                            expr_equal_workstack_loop(nodes, work, top_idx + 2u64, remaining - 1u64)
+                                                        }
+                                                    },
+                                                6u8 -> {
+                                                    let al_valid: bool = (na.left as u64) < nodes.length;
+                                                    let bl_valid: bool = (nb.left as u64) < nodes.length;
+                                                    let ar_valid: bool = (na.right as u64) < nodes.length;
+                                                    let br_valid: bool = (nb.right as u64) < nodes.length;
+                                                    match na.op_or_flags == nb.op_or_flags && al_valid == bl_valid && ar_valid == br_valid {
+                                                        false -> false,
+                                                        true -> {
+                                                            let sp1: u64 = match al_valid {
+                                                                true -> {
+                                                                    work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                                    top_idx + 1u64
+                                                                },
+                                                                false -> top_idx
+                                                            };
+                                                            match ar_valid {
+                                                                false -> expr_equal_workstack_loop(nodes, work, sp1, remaining - 1u64),
+                                                                true ->
+                                                                    match sp1 < work.length {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            work[sp1] = HandlePair { left: na.right, right: nb.right };
+                                                                            expr_equal_workstack_loop(nodes, work, sp1 + 1u64, remaining - 1u64)
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                7u8 ->
+                                                    match !na.is_runtime_call && !nb.is_runtime_call && na.value_or_symbol == nb.value_or_symbol
+                                                            && top_idx + 1u64 < work.length {
+                                                        false -> false,
+                                                        true -> {
+                                                            work[top_idx] = HandlePair { left: na.left, right: nb.left };
+                                                            work[top_idx + 1u64] = HandlePair { left: na.right, right: nb.right };
+                                                            expr_equal_workstack_loop(nodes, work, top_idx + 2u64, remaining - 1u64)
+                                                        }
+                                                    },
+                                                _ -> false
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine expressions_structurally_equal(
+    nodes: @[ExprRow],
+    a: u32,
+    b: u32,
+    work: @mutable [HandlePair]
+) -> bool
+    requires work.length >= 2u64
+{
+    work[0u64] = HandlePair { left: a, right: b };
+    expr_equal_workstack_loop(nodes, work, 1u64, 64u64)
+}
+
+/*
+    Workstack-driven cycle-guarded static machine argument equality matching
+    `ExpressionTable::static_arguments_equal_inner`.
+*/
+machine pair_seen_loop(
+    seen: @[HandlePair],
+    seen_len: u64,
+    left: u32,
+    right: u32,
+    idx: u64
+) -> bool
+    requires seen_len <= seen.length
+    requires idx <= seen_len
+    terminates by seen_len - idx
+{
+    match idx < seen_len {
+        false -> false,
+        true ->
+            match seen[idx].left == left && seen[idx].right == right {
+                true -> true,
+                false -> pair_seen_loop(seen, seen_len, left, right, idx + 1u64)
+            }
+    }
+}
+
+machine static_args_workstack_loop(
+    args: @[StaticArgRow],
+    work: @mutable [HandlePair],
+    sp: u64,
+    seen: @mutable [HandlePair],
+    seen_len: u64,
+    remaining: u64
+) -> bool
+    requires sp <= work.length
+    requires seen_len <= seen.length
+    terminates by remaining
+{
+    match sp == 0u64 {
+        true -> true,
+        false ->
+            match remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let pair: HandlePair = work[top_idx];
+                    let left: u32 = pair.left;
+                    let right: u32 = pair.right;
+                    match left == right {
+                        true -> static_args_workstack_loop(args, work, top_idx, seen, seen_len, remaining - 1u64),
+                        false -> {
+                            let li: u64 = left as u64;
+                            let ri: u64 = right as u64;
+                            match li < args.length && ri < args.length {
+                                false -> false,
+                                true -> {
+                                    let a: StaticArgRow = args[li];
+                                    let b: StaticArgRow = args[ri];
+                                    let head_eq: bool = a.symbol == b.symbol && a.type_ref == b.type_ref && a.has_application == b.has_application
+                                        && a.arg_count == b.arg_count;
+                                    match head_eq {
+                                        false -> false,
+                                        true ->
+                                            match !a.has_application {
+                                                true -> static_args_workstack_loop(args, work, top_idx, seen, seen_len, remaining - 1u64),
+                                                false -> {
+                                                    let lm_valid: bool = (a.member as u64) < args.length;
+                                                    let rm_valid: bool = (b.member as u64) < args.length;
+                                                    match lm_valid != rm_valid {
+                                                        true -> false,
+                                                        false -> {
+                                                            let cycle_hit: bool = match lm_valid {
+                                                                true -> pair_seen_loop(seen, seen_len, a.member, b.member, 0u64),
+                                                                false -> false
+                                                            };
+                                                            match cycle_hit {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let next_seen: u64 = match lm_valid {
+                                                                        false -> seen_len,
+                                                                        true ->
+                                                                            match seen_len < seen.length {
+                                                                                true -> {
+                                                                                    seen[seen_len] = HandlePair { left: a.member, right: b.member };
+                                                                                    seen_len + 1u64
+                                                                                },
+                                                                                false -> seen_len
+                                                                            }
+                                                                    };
+                                                                    let seen_ok: bool = !lm_valid || next_seen > seen_len;
+                                                                    match seen_ok {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let sp1: u64 = match a.arg_count >= 1u8 {
+                                                                                true -> {
+                                                                                    work[top_idx] = HandlePair { left: a.arg0, right: b.arg0 };
+                                                                                    top_idx + 1u64
+                                                                                },
+                                                                                false -> top_idx
+                                                                            };
+                                                                            let sp2_ok: bool = a.arg_count < 2u8 || sp1 < work.length;
+                                                                            match sp2_ok {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let sp2: u64 = match a.arg_count >= 2u8 && sp1 < work.length {
+                                                                                        true -> {
+                                                                                            work[sp1] = HandlePair { left: a.arg1, right: b.arg1 };
+                                                                                            sp1 + 1u64
+                                                                                        },
+                                                                                        false -> sp1
+                                                                                    };
+                                                                                    match !lm_valid {
+                                                                                        true ->
+                                                                                            static_args_workstack_loop(
+                                                                                                args,
+                                                                                                work,
+                                                                                                sp2,
+                                                                                                seen,
+                                                                                                next_seen,
+                                                                                                remaining - 1u64
+                                                                                            ),
+                                                                                        false ->
+                                                                                            match sp2 < work.length {
+                                                                                                false -> false,
+                                                                                                true -> {
+                                                                                                    work[sp2] = HandlePair { left: a.member, right: b.member };
+                                                                                                    static_args_workstack_loop(
+                                                                                                        args,
+                                                                                                        work,
+                                                                                                        sp2 + 1u64,
+                                                                                                        seen,
+                                                                                                        next_seen,
+                                                                                                        remaining - 1u64
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine static_arguments_equal(
+    args: @[StaticArgRow],
+    left: u32,
+    right: u32,
+    work: @mutable [HandlePair],
+    seen: @mutable [HandlePair]
+) -> bool
+    requires work.length >= 4u64
+{
+    work[0u64] = HandlePair { left: left, right: right };
+    static_args_workstack_loop(args, work, 1u64, seen, 0u64, 64u64)
+}

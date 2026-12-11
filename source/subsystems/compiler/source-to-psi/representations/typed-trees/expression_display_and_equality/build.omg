@@ -1,0 +1,8 @@
+use expression_display_and_equality_test.omg as edetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_expression_display_and_equality" };
+    _ = builder.tests.group::<|edetest|::ExpressionDisplayAndEqualityTests::run>();
+}

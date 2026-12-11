@@ -1,0 +1,339 @@
+use expression_display.omg as ed;
+use expression_equality.omg as ee;
+
+public trait ExpressionDisplayAndEqualityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine require_bytes_eq_loop(
+    actual: @[u8],
+    len: u64,
+    expected: @[u8],
+    idx: u64
+)
+    crashes? Trap
+    requires len <= actual.length
+    requires len <= expected.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            require_true(actual[idx] == expected[idx]);
+            require_bytes_eq_loop(actual, len, expected, idx + 1u64)
+        }
+    }
+}
+
+public machine test_single_buffer_expression_display()
+    satisfies ExpressionDisplayAndEqualityTests::run
+    crashes? Trap
+{
+    // Pool: "Pointxyokg1" ->
+    // Point: 0..5, x: 5..6, y: 6..7, ok: 7..9, g1: 9..11
+    let pool: [u8; 11] = [
+        80u8,
+        111u8,
+        105u8,
+        110u8,
+        116u8,
+        120u8,
+        121u8,
+        111u8,
+        107u8,
+        103u8,
+        49u8
+    ];
+    let head: |ed|::TextSlice = |ed|::TextSlice { start: 0u64, len: 5u64 };
+    let fx: |ed|::TextSlice = |ed|::TextSlice { start: 5u64, len: 1u64 };
+    let fy: |ed|::TextSlice = |ed|::TextSlice { start: 6u64, len: 1u64 };
+    let fok: |ed|::TextSlice = |ed|::TextSlice { start: 7u64, len: 2u64 };
+    let fg1: |ed|::TextSlice = |ed|::TextSlice { start: 9u64, len: 2u64 };
+
+    let fields: [|ed|::DestructureFieldRow; 2] = [
+        |ed|::DestructureFieldRow {
+            member: fx,
+            action: |ed|::FIELD_ACTION_BIND_SAME,
+            payload: fx
+        },
+        |ed|::DestructureFieldRow { member: fy, action: |ed|::FIELD_ACTION_WAIVE, payload: fy }
+    ];
+    let selectors: [|ed|::ProofSelectorRow; 1] = [|ed|::ProofSelectorRow { output_field: fok, binding: fg1 }];
+
+    // Expected: "Point { x, y as _, ..; ok: g1 } if g1" (37 bytes)
+    let expected: [u8; 37] = [
+        80u8,
+        111u8,
+        105u8,
+        110u8,
+        116u8,
+        32u8,
+        123u8,
+        32u8,
+        120u8,
+        44u8,
+        32u8,
+        121u8,
+        32u8,
+        97u8,
+        115u8,
+        32u8,
+        95u8,
+        44u8,
+        32u8,
+        46u8,
+        46u8,
+        59u8,
+        32u8,
+        111u8,
+        107u8,
+        58u8,
+        32u8,
+        103u8,
+        49u8,
+        32u8,
+        125u8,
+        32u8,
+        105u8,
+        102u8,
+        32u8,
+        103u8,
+        49u8
+    ];
+    mutable out: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let written: u64 = |ed|::write_destructure_pattern(@pool[..], head, @fields[..], 2u64, true, @selectors[..], 1u64, true, fg1, @mutable out[..], 0u64);
+    require_true(written == 37u64);
+    require_bytes_eq_loop(@out[..], 37u64, @expected[..], 0u64);
+
+    // Operator and path writers into the same buffer.
+    let segs: [|ed|::TextSlice; 2] = [head, fx];
+    let p_path: u64 = |ed|::write_name_path(@pool[..], @segs[..], 2u64, @mutable out[..], 0u64);
+    let p_op: u64 = |ed|::write_binary_operator(|ed|::BINOP_IN, @mutable out[..], p_path);
+    let p_un: u64 = |ed|::write_unary_operator(|ed|::UNOP_DEREF, @mutable out[..], p_op);
+    // "Point::xin$" (11 bytes)
+    let exp2: [u8; 11] = [
+        80u8,
+        111u8,
+        105u8,
+        110u8,
+        116u8,
+        58u8,
+        58u8,
+        120u8,
+        105u8,
+        110u8,
+        36u8
+    ];
+    require_true(p_un == 11u64);
+    require_bytes_eq_loop(@out[..], 11u64, @exp2[..], 0u64);
+}
+
+public machine test_expression_equality_and_borrow_peeling()
+    satisfies ExpressionDisplayAndEqualityTests::run
+    crashes? Trap
+{
+    let nodes: [|ee|::ExprRow; 6] = [
+        // 0: Integer(42)
+        |ee|::ExprRow {
+            kind: |ee|::NODE_INTEGER,
+            pattern_component: 0u8,
+            op_or_flags: 0u8,
+            is_runtime_call: false,
+            value_or_symbol: 42u64,
+            left: |ee|::EXPR_INVALID,
+            right: |ee|::EXPR_INVALID
+        },
+        // 1: Borrow(0)
+        |ee|::ExprRow {
+            kind: |ee|::NODE_BORROW,
+            pattern_component: 0u8,
+            op_or_flags: 1u8,
+            is_runtime_call: false,
+            value_or_symbol: 0u64,
+            left: 0u32,
+            right: |ee|::EXPR_INVALID
+        },
+        // 2: Borrow(1) -> peels iteratively to 0
+        |ee|::ExprRow {
+            kind: |ee|::NODE_BORROW,
+            pattern_component: 0u8,
+            op_or_flags: 1u8,
+            is_runtime_call: false,
+            value_or_symbol: 0u64,
+            left: 1u32,
+            right: |ee|::EXPR_INVALID
+        },
+        // 3: Integer(42) distinct handle
+        |ee|::ExprRow {
+            kind: |ee|::NODE_INTEGER,
+            pattern_component: 0u8,
+            op_or_flags: 0u8,
+            is_runtime_call: false,
+            value_or_symbol: 42u64,
+            left: |ee|::EXPR_INVALID,
+            right: |ee|::EXPR_INVALID
+        },
+        // 4: Runtime call (never structurally equal to another runtime call)
+        |ee|::ExprRow {
+            kind: |ee|::NODE_CALL,
+            pattern_component: 0u8,
+            op_or_flags: 0u8,
+            is_runtime_call: true,
+            value_or_symbol: 7u64,
+            left: 0u32,
+            right: 0u32
+        },
+        // 5: Runtime call duplicate handle
+        |ee|::ExprRow {
+            kind: |ee|::NODE_CALL,
+            pattern_component: 0u8,
+            op_or_flags: 0u8,
+            is_runtime_call: true,
+            value_or_symbol: 7u64,
+            left: 0u32,
+            right: 0u32
+        }
+    ];
+
+    let empty_pair: |ee|::HandlePair = |ee|::HandlePair { left: 0u32, right: 0u32 };
+    mutable work: [|ee|::HandlePair; 8] = [
+        empty_pair,
+        empty_pair,
+        empty_pair,
+        empty_pair,
+        empty_pair,
+        empty_pair,
+        empty_pair,
+        empty_pair
+    ];
+    require_true(|ee|::peel_expression_borrows(@nodes[..], 2u32) == 0u32);
+    require_true(|ee|::expressions_structurally_equal(@nodes[..], 0u32, 3u32, @mutable work[..]));
+    require_true(!|ee|::expressions_structurally_equal(@nodes[..], 4u32, 5u32, @mutable work[..]));
+
+    // Static argument equality with cycle guard on member chains.
+    let sargs: [|ee|::StaticArgRow; 4] = [
+        |ee|::StaticArgRow {
+            symbol: 10u32,
+            type_ref: 1u32,
+            has_application: false,
+            arg_count: 0u8,
+            arg0: |ee|::EXPR_INVALID,
+            arg1: |ee|::EXPR_INVALID,
+            member: |ee|::EXPR_INVALID
+        },
+        |ee|::StaticArgRow {
+            symbol: 10u32,
+            type_ref: 1u32,
+            has_application: false,
+            arg_count: 0u8,
+            arg0: |ee|::EXPR_INVALID,
+            arg1: |ee|::EXPR_INVALID,
+            member: |ee|::EXPR_INVALID
+        },
+        // 2 & 3: mutually cyclic member pointers must return false instead of looping
+        |ee|::StaticArgRow {
+            symbol: 20u32,
+            type_ref: 2u32,
+            has_application: true,
+            arg_count: 1u8,
+            arg0: 0u32,
+            arg1: |ee|::EXPR_INVALID,
+            member: 2u32
+        },
+        |ee|::StaticArgRow {
+            symbol: 20u32,
+            type_ref: 2u32,
+            has_application: true,
+            arg_count: 1u8,
+            arg0: 1u32,
+            arg1: |ee|::EXPR_INVALID,
+            member: 3u32
+        }
+    ];
+    mutable seen: [|ee|::HandlePair; 4] = [empty_pair, empty_pair, empty_pair, empty_pair];
+    require_true(|ee|::static_arguments_equal(@sargs[..], 0u32, 1u32, @mutable work[..], @mutable seen[..]));
+    require_true(!|ee|::static_arguments_equal(@sargs[..], 2u32, 3u32, @mutable work[..], @mutable seen[..]));
+}
