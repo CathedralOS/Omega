@@ -116,9 +116,7 @@ public data RelocationFreeImageAddressView [copy] {
 
 machine is_reserved_entry_name(
     name: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let m1: [u8; 4] = "main";
     let m2: [u8; 5] = "_main";
     |tm|::bytes_eq(name, @m1[..]) || |tm|::bytes_eq(name, @m2[..])
@@ -140,9 +138,7 @@ machine check_requirements_and_images(
     foreign_calls_len: u64,
     fixed_activations_len: u64,
     image_addrs: @[RelocationFreeImageAddressView]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match hdr.relocation_requirements {
         0u8 ->
             match hdr.relocation_record_count != 0u64 || imports_len != 0u64 || foreign_calls_len != 0u64 || fixed_activations_len != 0u64 || image_addrs.length != 0u64 {
@@ -190,7 +186,7 @@ machine check_requirements_and_images(
         i: u64
     ) -> u8
         requires i <= addrs.length
-        terminates?
+        terminates by addrs.length - i
     {
         transition i < addrs.length {
             true -> {
@@ -209,9 +205,7 @@ machine check_symbols(
     hdr: RelocationFreeObjectHeader,
     symbols: @[RelocationFreeFunctionSymbolView],
     name_pool: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(hdr, symbols, name_pool, 0u64, 0u64, 0u64)
 
     machine has_dup_machine(
@@ -222,7 +216,7 @@ machine check_symbols(
     ) -> bool
         requires limit <= syms.length
         requires j <= limit
-        terminates?
+        terminates by limit - j
     {
         transition j < limit {
             true ->
@@ -243,7 +237,7 @@ machine check_symbols(
     ) -> bool
         requires limit <= syms.length
         requires j <= limit
-        terminates?
+        terminates by limit - j
     {
         transition j < limit {
             true -> {
@@ -270,7 +264,7 @@ machine check_symbols(
         entry_count: u64
     ) -> u8
         requires i <= syms.length
-        terminates?
+        terminates by syms.length - i
     {
         transition i < syms.length {
             true -> {
@@ -373,7 +367,6 @@ machine check_imports_and_calls(
     used_scratch: @mutable [bool]
 ) -> u8
     requires imports.length <= used_scratch.length
-    terminates?
 {
     let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
     match imp_err != ERR_OK {
@@ -400,7 +393,7 @@ machine check_imports_and_calls(
         last_o: u32
     ) -> u8
         requires i <= imps.length
-        terminates?
+        terminates by imps.length - i
     {
         transition i < imps.length {
             true -> {
@@ -442,7 +435,7 @@ machine check_imports_and_calls(
         i: u64
     ) -> u8
         requires i <= fixed.length
-        terminates?
+        terminates by fixed.length - i
     {
         transition i < fixed.length {
             true -> {
@@ -470,7 +463,7 @@ machine check_imports_and_calls(
     )
         requires len <= buf.length
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -492,7 +485,7 @@ machine check_imports_and_calls(
     ) -> u8
         requires imps.length <= used.length
         requires i <= calls.length
-        terminates?
+        terminates by calls.length - i
     {
         transition i < calls.length {
             true -> {
@@ -561,7 +554,6 @@ public machine validate_relocation_free_object(
     used_scratch: @mutable [bool]
 ) -> u8
     requires imports.length <= used_scratch.length
-    terminates?
 {
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);
     match hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {

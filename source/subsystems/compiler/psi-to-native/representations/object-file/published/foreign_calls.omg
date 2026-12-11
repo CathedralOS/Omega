@@ -60,9 +60,7 @@ public data ResolvedFieldResult [copy] {
 public machine fragment_instruction_span(
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
-) -> SpanResult
-    terminates?
-{
+) -> SpanResult {
     scan(spans, instruction_id, 0u64, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -74,7 +72,7 @@ public machine fragment_instruction_span(
         found_cnt: u64
     ) -> SpanResult
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->
@@ -105,9 +103,7 @@ public machine fragment_instruction_span(
 public machine resolve_instruction_sequence(
     spans: @[PlacedInstructionSpan],
     sequence: @[u32]
-) -> SpanResult
-    terminates?
-{
+) -> SpanResult {
     match sequence.length == 0u64 {
         true -> SpanResult { ok: false, section_offset: 0u64, byte_count: 0u64 },
         _ -> {
@@ -128,7 +124,7 @@ public machine resolve_instruction_sequence(
     ) -> SpanResult
         requires i <= seq.length
         requires start <= end
-        terminates?
+        terminates by seq.length - i
     {
         transition i < seq.length {
             true -> {
@@ -147,9 +143,7 @@ public machine resolve_instruction_sequence(
 public machine check_span_non_empty(
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let r: SpanResult = fragment_instruction_span(spans, instruction_id);
     r.ok && r.byte_count != 0u64
 }
@@ -158,9 +152,7 @@ public machine check_span_before(
     spans: @[PlacedInstructionSpan],
     first_id: u32,
     second_id: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let a: SpanResult = fragment_instruction_span(spans, first_id);
     let b: SpanResult = fragment_instruction_span(spans, second_id);
     a.ok && b.ok && a.byte_count <= U64_MAX - a.section_offset && (a.section_offset + a.byte_count) <= b.section_offset
@@ -176,9 +168,7 @@ public machine resolve_call_field_offsets(
     call_span: PlacedInstructionSpan,
     boundary_id: u64,
     ordinal: u32
-) -> ResolvedFieldResult
-    terminates?
-{
+) -> ResolvedFieldResult {
     match call_span.byte_count > U64_MAX - call_span.section_offset {
         true -> ResolvedFieldResult {
                 status: PLACE_ERR_SPAN_VIOLATION,
@@ -207,7 +197,7 @@ public machine resolve_call_field_offsets(
     ) -> ResolvedFieldResult
         requires i <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true ->

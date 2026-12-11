@@ -54,9 +54,7 @@ const U64_MAX: u64 = 18446744073709551615u64;
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         false -> false,
         true -> eq_loop(a, b, 0u64)
@@ -69,7 +67,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -86,9 +84,7 @@ machine bytes_eq(
 public machine can_declare_image_residence_symbol(
     existing_names: @[NameSpan],
     name_pool: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let target: [u8; 28] = retained_entry_storage_symbol_name();
     scan(existing_names, name_pool, @target [..], 0u64)
 
@@ -99,7 +95,7 @@ public machine can_declare_image_residence_symbol(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
