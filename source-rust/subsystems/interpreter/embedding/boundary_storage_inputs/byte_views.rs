@@ -152,18 +152,14 @@ impl BoundaryStorageInputs {
         &self,
         execution: &TerminalExecution,
     ) -> Result<(), TerminalInterpretError> {
-        let buffers = self
-            .buffers
-            .iter()
-            .filter_map(|buffer| match buffer {
-                TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        if buffers.len() != self.byte_views.len() {
-            return Err(malformed());
-        }
-        for (buffer, binding) in buffers.into_iter().zip(&self.byte_views) {
+        let mut byte_view_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
+            TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
+            _ => None,
+        });
+        let mut matched_count = 0usize;
+        for binding in &self.byte_views {
+            let buffer = byte_view_buffers.next().ok_or(malformed())?;
+            matched_count += 1;
             if !Arc::ptr_eq(&buffer.identity, &binding.identity)
                 || buffer.argument_index != binding.argument_index
                 || buffer.access != binding.access
@@ -176,6 +172,14 @@ impl BoundaryStorageInputs {
             }
             if let Some(array) = binding.array_window()? {
                 let end = array.offset.checked_add(array.length).ok_or(malformed())?;
+                let mut mutable_storage =
+                    (buffer.access == StructuralAccess::MutableBorrow).then(|| PrimitiveStorage {
+                        endpoint: PrimitiveStorageEndpoint::ArrayElement {
+                            array: array.array.clone(),
+                            index: 0,
+                        },
+                        encoding: None,
+                    });
                 for (relative, index) in (array.offset..end).enumerate() {
                     let current = execution.stored_byte_array_read(&array.array, index)?;
                     if buffer.access == StructuralAccess::SharedBorrow
@@ -183,15 +187,15 @@ impl BoundaryStorageInputs {
                     {
                         return Err(malformed());
                     }
-                    if buffer.access == StructuralAccess::MutableBorrow {
-                        let storage = PrimitiveStorage {
-                            endpoint: PrimitiveStorageEndpoint::ArrayElement {
-                                array: array.array.clone(),
-                                index,
-                            },
-                            encoding: None,
-                        };
-                        execution.validate_scalar_loan_qualifications(&storage)?;
+                    if let Some(storage) = mutable_storage.as_mut() {
+                        if let PrimitiveStorageEndpoint::ArrayElement {
+                            index: element_index,
+                            ..
+                        } = &mut storage.endpoint
+                        {
+                            *element_index = index;
+                        }
+                        execution.validate_scalar_loan_qualifications(storage)?;
                     }
                 }
             } else if binding.is_provider_representation()? {
@@ -222,6 +226,9 @@ impl BoundaryStorageInputs {
                 }
             }
         }
+        if matched_count != self.byte_views.len() || byte_view_buffers.next().is_some() {
+            return Err(malformed());
+        }
         Ok(())
     }
 
@@ -229,18 +236,14 @@ impl BoundaryStorageInputs {
         &mut self,
         execution: &mut TerminalExecution,
     ) -> Result<(), TerminalInterpretError> {
+        let mut byte_view_buffers = self.buffers.iter().filter_map(|buffer| match buffer {
+            TerminalBoundaryStorageBuffer::ByteView(buffer) => Some(buffer),
+            _ => None,
+        });
         for binding in &self.byte_views {
-            let buffer = self
-                .buffers
-                .iter()
-                .find_map(|buffer| match buffer {
-                    TerminalBoundaryStorageBuffer::ByteView(buffer)
-                        if Arc::ptr_eq(&buffer.identity, &binding.identity) =>
-                    {
-                        Some(buffer)
-                    }
-                    _ => None,
-                })
+            let buffer = byte_view_buffers
+                .next()
+                .filter(|buffer| Arc::ptr_eq(&buffer.identity, &binding.identity))
                 .ok_or(malformed())?;
             if binding.access != StructuralAccess::MutableBorrow {
                 continue;
@@ -255,14 +258,23 @@ impl BoundaryStorageInputs {
             if !buffer.acknowledged {
                 return Err(malformed());
             }
-            for index in array.offset..array.offset.checked_add(array.length).ok_or(malformed())? {
-                execution.record_original_scalar_write(&PrimitiveStorage {
-                    endpoint: PrimitiveStorageEndpoint::ArrayElement {
-                        array: array.array.clone(),
-                        index,
-                    },
-                    encoding: None,
-                })?;
+            let end = array.offset.checked_add(array.length).ok_or(malformed())?;
+            let mut storage = PrimitiveStorage {
+                endpoint: PrimitiveStorageEndpoint::ArrayElement {
+                    array: array.array.clone(),
+                    index: 0,
+                },
+                encoding: None,
+            };
+            for index in array.offset..end {
+                if let PrimitiveStorageEndpoint::ArrayElement {
+                    index: element_index,
+                    ..
+                } = &mut storage.endpoint
+                {
+                    *element_index = index;
+                }
+                execution.record_original_scalar_write(&storage)?;
             }
         }
         Ok(())

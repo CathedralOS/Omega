@@ -1,0 +1,207 @@
+// Boundary byte-view capture, original-write acknowledgment, shared-borrow
+// immutability verification, and structural buffer reference replacement staging.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/byte_views.rs`
+// and `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/structural_buffer.rs`.
+// Structural access kinds (`terminal_psi::StructuralAccess`).
+public const BUFFER_ACCESS_OWNED: u8 = 0u8;
+public const BUFFER_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const BUFFER_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const BUFFER_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// Byte-view and structural buffer status codes.
+public const BUFFER_STATUS_OK: u8 = 0u8;
+public const BUFFER_STATUS_ERR_CAPTURE_SCOPE: u8 = 1u8;
+public const BUFFER_STATUS_ERR_ACK_DENIED: u8 = 2u8;
+public const BUFFER_STATUS_ERR_METADATA_MISMATCH: u8 = 3u8;
+public const BUFFER_STATUS_ERR_SHARED_MUTATED: u8 = 4u8;
+public const BUFFER_STATUS_ERR_NOT_MUTABLE: u8 = 5u8;
+public const BUFFER_STATUS_ERR_DUPLICATE_REFERENCE_SLOT: u8 = 6u8;
+public const BUFFER_STATUS_ERR_TABLE_FULL: u8 = 7u8;
+
+public data ByteViewCaptureSpec [copy] {
+    parameter_type_matches_referent: bool;
+    declared_access: u8;
+    source_access: u8;
+    parameter_projected_qualifications_empty: bool;
+    parameter_qualifications_empty: bool;
+    referent_qualifications_empty: bool;
+    referent_projected_qualifications_empty: bool;
+}
+
+public data ByteViewBufferState [copy] {
+    identity_token: u64;
+    argument_index: u64;
+    access: u8;
+    byte_length: u64;
+    has_original_storage: bool;
+    acknowledged: bool;
+}
+
+public data ByteViewAckResult [copy] {
+    status: u8;
+    state: ByteViewBufferState;
+}
+
+public data ReferenceStageResult [copy] {
+    status: u8;
+    new_count: u64;
+}
+
+// Mirrors `byte_views.rs::BoundaryStorageInputs::capture_byte_view` eligibility guard.
+public machine validate_byte_view_capture_eligibility(
+    spec: ByteViewCaptureSpec
+) -> u8
+    reaches none
+{
+    let readable_borrow: bool = spec.declared_access == BUFFER_ACCESS_SHARED_BORROW || spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW;
+    let mutable_quals_ok: bool = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
+        false -> true,
+        true -> spec.parameter_qualifications_empty && spec.referent_qualifications_empty && spec.referent_projected_qualifications_empty
+    };
+    let eligible: bool = spec.parameter_type_matches_referent && readable_borrow && spec.declared_access == spec.source_access && spec.parameter_projected_qualifications_empty
+        && mutable_quals_ok;
+    match eligible {
+        true -> BUFFER_STATUS_OK,
+        false -> BUFFER_STATUS_ERR_CAPTURE_SCOPE
+    }
+}
+
+// Mirrors `byte_views.rs::TerminalBoundaryByteViewBuffer::acknowledge_original_write`.
+public machine acknowledge_byte_view_original_write(
+    state: ByteViewBufferState
+) -> ByteViewAckResult
+    reaches none
+{
+    match state.access != BUFFER_ACCESS_MUTABLE_BORROW || !state.has_original_storage || state.acknowledged {
+        true -> ByteViewAckResult { status: BUFFER_STATUS_ERR_ACK_DENIED, state: state },
+        false ->
+            ByteViewAckResult {
+                status: BUFFER_STATUS_OK,
+                state: ByteViewBufferState {
+                    identity_token: state.identity_token,
+                    argument_index: state.argument_index,
+                    access: state.access,
+                    byte_length: state.byte_length,
+                    has_original_storage: state.has_original_storage,
+                    acknowledged: true
+                }
+            }
+    }
+}
+
+// Mirrors `byte_views.rs::validate_byte_views` per-buffer metadata check.
+public machine validate_byte_view_completion_metadata(
+    buffer: ByteViewBufferState,
+    expected_identity_token: u64,
+    expected_argument_index: u64,
+    expected_access: u8,
+    current_descriptor_length: u64
+) -> u8
+    reaches none
+{
+    let mismatch: bool = buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index || buffer.access != expected_access
+        || !buffer.has_original_storage || buffer.byte_length != current_descriptor_length || (buffer.access == BUFFER_ACCESS_MUTABLE_BORROW && !buffer.acknowledged);
+    match mismatch {
+        true -> BUFFER_STATUS_ERR_METADATA_MISMATCH,
+        false -> BUFFER_STATUS_OK
+    }
+}
+
+// Mirrors `byte_views.rs::validate_byte_views` shared-borrow immutability check.
+public machine verify_shared_byte_view_unchanged(
+    original_bytes: @[u8],
+    current_bytes: @[u8]
+) -> u8
+    reaches none
+{
+    match original_bytes.length != current_bytes.length {
+        true -> BUFFER_STATUS_ERR_SHARED_MUTATED,
+        false -> compare_bytes(original_bytes, current_bytes, 0u64)
+    }
+
+    machine compare_bytes(
+        original: @[u8],
+        current: @[u8],
+        byte_index: u64
+    ) -> u8
+        requires original.length == current.length && byte_index <= original.length
+        terminates by original.length - byte_index
+    {
+        transition byte_index < original.length {
+            false -> BUFFER_STATUS_OK,
+            true ->
+                match original[byte_index] != current[byte_index] {
+                    true -> BUFFER_STATUS_ERR_SHARED_MUTATED,
+                    false -> compare_bytes(original, current, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `structural_buffer.rs::TerminalBoundaryStructuralBuffer::replace`.
+public machine validate_structural_buffer_replace(
+    buffer_access: u8
+) -> u8
+    reaches none
+{
+    match buffer_access == BUFFER_ACCESS_MUTABLE_BORROW {
+        true -> BUFFER_STATUS_OK,
+        false -> BUFFER_STATUS_ERR_NOT_MUTABLE
+    }
+}
+
+// Mirrors `structural_buffer.rs::TerminalBoundaryStructuralBuffer::stage_reference_replacement`:
+// requires mutable borrow and rejects duplicate path slots.
+public machine stage_structural_reference_replacement(
+    buffer_access: u8,
+    existing_path_hashes: @mutable [u64],
+    active_count: u64,
+    new_path_hash: u64
+) -> ReferenceStageResult
+    requires active_count <= existing_path_hashes.length
+    reaches none
+{
+    match buffer_access != BUFFER_ACCESS_MUTABLE_BORROW {
+        true -> ReferenceStageResult {
+                status: BUFFER_STATUS_ERR_NOT_MUTABLE,
+                new_count: active_count
+            },
+        false ->
+            match contains_path_hash(@existing_path_hashes[..], active_count, new_path_hash, 0u64) {
+                true -> ReferenceStageResult {
+                        status: BUFFER_STATUS_ERR_DUPLICATE_REFERENCE_SLOT,
+                        new_count: active_count
+                    },
+                false ->
+                    match active_count >= existing_path_hashes.length {
+                        true -> ReferenceStageResult {
+                                status: BUFFER_STATUS_ERR_TABLE_FULL,
+                                new_count: active_count
+                            },
+                        false -> {
+                            existing_path_hashes[active_count] = new_path_hash;
+                            ReferenceStageResult { status: BUFFER_STATUS_OK, new_count: active_count + 1u64 }
+                        }
+                    }
+            }
+    }
+
+    machine contains_path_hash(
+        hashes: @[u64],
+        limit_count: u64,
+        target_hash: u64,
+        scan_index: u64
+    ) -> bool
+        requires limit_count <= hashes.length && scan_index <= limit_count
+        terminates by limit_count - scan_index
+    {
+        transition scan_index < limit_count {
+            false -> false,
+            true ->
+                match hashes[scan_index] == target_hash {
+                    true -> true,
+                    false -> contains_path_hash(hashes, limit_count, target_hash, scan_index + 1u64)
+                }
+        }
+    }
+}

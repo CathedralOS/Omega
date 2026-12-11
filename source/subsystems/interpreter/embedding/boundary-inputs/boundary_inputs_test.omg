@@ -1,5 +1,6 @@
 use access_views_and_initialization.omg as avi;
 use scalar_fields_and_borrowed_completion.omg as sfbc;
+use byte_views_and_structural_buffers.omg as bvsb;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -303,4 +304,82 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
         |sfbc|::ACCESS_MUTABLE_BORROW,
         |sfbc|::ACCESS_MUTABLE_BORROW
     ) == |sfbc|::REF_RESULT_ACCESS_MISMATCH);
+}
+
+public machine test_byte_views_and_structural_buffer_custody()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Byte-view capture eligibility.
+    let valid_mutable_capture: |bvsb|::ByteViewCaptureSpec = |bvsb|::ByteViewCaptureSpec {
+        parameter_type_matches_referent: true,
+        declared_access: |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        source_access: |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        parameter_projected_qualifications_empty: true,
+        parameter_qualifications_empty: true,
+        referent_qualifications_empty: true,
+        referent_projected_qualifications_empty: true
+    };
+    require_true(|bvsb|::validate_byte_view_capture_eligibility(valid_mutable_capture) == |bvsb|::BUFFER_STATUS_OK);
+
+    let qualified_mutable_capture: |bvsb|::ByteViewCaptureSpec = |bvsb|::ByteViewCaptureSpec {
+        parameter_type_matches_referent: true,
+        declared_access: |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        source_access: |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        parameter_projected_qualifications_empty: true,
+        parameter_qualifications_empty: false,
+        referent_qualifications_empty: true,
+        referent_projected_qualifications_empty: true
+    };
+    require_true(|bvsb|::validate_byte_view_capture_eligibility(qualified_mutable_capture) == |bvsb|::BUFFER_STATUS_ERR_CAPTURE_SCOPE);
+
+    // 2. Original-write acknowledgment & completion metadata check.
+    let unacked: |bvsb|::ByteViewBufferState = |bvsb|::ByteViewBufferState {
+        identity_token: 42u64,
+        argument_index: 1u64,
+        access: |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        byte_length: 8u64,
+        has_original_storage: true,
+        acknowledged: false
+    };
+    require_true(|bvsb|::validate_byte_view_completion_metadata(unacked, 42u64, 1u64, |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW, 8u64) == |bvsb|::BUFFER_STATUS_ERR_METADATA_MISMATCH);
+    let acked: |bvsb|::ByteViewAckResult = |bvsb|::acknowledge_byte_view_original_write(unacked);
+    require_true(acked.status == |bvsb|::BUFFER_STATUS_OK && acked.state.acknowledged);
+    require_true(|bvsb|::acknowledge_byte_view_original_write(acked.state).status == |bvsb|::BUFFER_STATUS_ERR_ACK_DENIED);
+    require_true(|bvsb|::validate_byte_view_completion_metadata(acked.state, 42u64, 1u64, |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW, 8u64) == |bvsb|::BUFFER_STATUS_OK);
+
+    // 3. Shared byte-view immutability check.
+    let orig: [u8; 4] = "rust";
+    let same: [u8; 4] = "rust";
+    let diff: [u8; 4] = "ruzt";
+    require_true(|bvsb|::verify_shared_byte_view_unchanged(@orig[..], @same[..]) == |bvsb|::BUFFER_STATUS_OK);
+    require_true(|bvsb|::verify_shared_byte_view_unchanged(@orig[..], @diff[..]) == |bvsb|::BUFFER_STATUS_ERR_SHARED_MUTATED);
+
+    // 4. Structural buffer replace & unique mutable reference staging.
+    require_true(|bvsb|::validate_structural_buffer_replace(|bvsb|::BUFFER_ACCESS_MUTABLE_BORROW) == |bvsb|::BUFFER_STATUS_OK);
+    require_true(|bvsb|::validate_structural_buffer_replace(|bvsb|::BUFFER_ACCESS_SHARED_BORROW) == |bvsb|::BUFFER_STATUS_ERR_NOT_MUTABLE);
+
+    mutable staged_paths: [u64; 3] = [0u64, 0u64, 0u64];
+    let stage1: |bvsb|::ReferenceStageResult = |bvsb|::stage_structural_reference_replacement(
+        |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        @mutable staged_paths[..],
+        0u64,
+        111u64
+    );
+    require_true(stage1.status == |bvsb|::BUFFER_STATUS_OK && stage1.new_count == 1u64);
+    let stage_dup: |bvsb|::ReferenceStageResult = |bvsb|::stage_structural_reference_replacement(
+        |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        @mutable staged_paths[..],
+        stage1.new_count,
+        111u64
+    );
+    require_true(stage_dup.status == |bvsb|::BUFFER_STATUS_ERR_DUPLICATE_REFERENCE_SLOT && stage_dup.new_count == 1u64);
+    let stage2: |bvsb|::ReferenceStageResult = |bvsb|::stage_structural_reference_replacement(
+        |bvsb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        @mutable staged_paths[..],
+        stage1.new_count,
+        222u64
+    );
+    require_true(stage2.status == |bvsb|::BUFFER_STATUS_OK && stage2.new_count == 2u64 && staged_paths[1u64] == 222u64);
 }
