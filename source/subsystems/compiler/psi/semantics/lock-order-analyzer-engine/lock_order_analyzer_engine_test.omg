@@ -1,0 +1,91 @@
+use lock_order_analyzer_engine.omg as loae;
+
+public trait LockOrderAnalyzerEngineTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_mask_lattice_and_observed_targets()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MASKED) == |loae|::MASK_MASKED);
+    assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MAY_UNMASKED) == |loae|::MASK_MAY_UNMASKED);
+    assert_true(|loae|::join_mask_state(|loae|::MASK_MAY_UNMASKED, |loae|::MASK_MASKED) == |loae|::MASK_MAY_UNMASKED);
+
+    let s0: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 1u64 };
+    let s1: |loae|::ObservedMaskState = |loae|::record_observed_targets(s0, true, 4u64);
+    assert_true(s1.known && s1.mask == 5u64);
+
+    // Non-formal target drops observation to unknown (None).
+    let s2: |loae|::ObservedMaskState = |loae|::record_observed_targets(s1, false, 8u64);
+    assert_true(!s2.known && s2.mask == 0u64);
+
+    // Unknown stays unknown on subsequent formal updates.
+    let s3: |loae|::ObservedMaskState = |loae|::record_observed_targets(s2, true, 2u64);
+    assert_true(!s3.known);
+}
+
+public machine test_rpo_writes_and_worker_finalization()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|loae|::is_rpo_backedge(5u64, 5u64));
+    assert_true(|loae|::is_rpo_backedge(5u64, 2u64));
+    assert_true(!|loae|::is_rpo_backedge(2u64, 5u64));
+
+    assert_true(|loae|::write_signal_stays_guaranteed(true, true, false));
+    assert_true(!|loae|::write_signal_stays_guaranteed(true, true, true));
+    assert_true(!|loae|::write_signal_stays_guaranteed(true, false, false));
+
+    assert_true(!|loae|::summary_may_diverge(true, true, true, true, true));
+    assert_true(|loae|::summary_may_diverge(false, true, false, false, false));
+    assert_true(!|loae|::summary_may_diverge(false, false, false, false, false));
+
+    assert_true(|loae|::worker_keeps_initial_stores(true, true, true));
+    assert_true(!|loae|::worker_keeps_initial_stores(true, true, false));
+}
+
+public machine test_interrupt_wait_subject_eligibility()
+    satisfies LockOrderAnalyzerEngineTests::run
+    crashes? Trap
+    terminates?
+{
+    let own_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 3u64 };
+    let callee_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 4u64 };
+    let unknown: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: false, mask: 0u64 };
+
+    // Both own unmasked cycle and callee interrupt wait union their formal subjects.
+    let both: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(false, true, true, true, own_ok, true, callee_ok);
+    assert_true(both.admitted && both.subject_mask == 7u64);
+
+    // Own cycle without an unmasked cycle is not admitted.
+    let masked_cycle: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(false, true, true, false, own_ok, false, callee_ok);
+    assert_true(!masked_cycle.admitted);
+
+    // Unknown callee wait subjects fail closed even if own cycle subjects are known.
+    let bad_callee: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(false, true, true, true, own_ok, true, unknown);
+    assert_true(!bad_callee.admitted);
+
+    // Non-interrupt unresolved error suppresses interrupt wait discharge.
+    let non_int: |loae|::InterruptWaitSummary = |loae|::compute_interrupt_wait_subjects(true, true, true, true, own_ok, false, callee_ok);
+    assert_true(!non_int.admitted);
+}
