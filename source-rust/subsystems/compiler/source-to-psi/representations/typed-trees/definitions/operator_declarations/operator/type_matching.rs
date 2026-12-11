@@ -110,11 +110,13 @@ pub(super) fn domain_arguments_match(
     if formals.is_empty() {
         return true;
     }
-    let supplied = super::spellings::declared_domain_constraints(program, actual);
+    let mut supplied = None;
     for formal in formals {
         if formal.subject != crate::source_state::types::DomainConstraintSubject::Declared {
             continue;
         }
+        let supplied = supplied
+            .get_or_insert_with(|| super::spellings::declared_domain_constraints(program, actual));
         let mut candidates = supplied
             .iter()
             .filter(|domain| domain.symbol == formal.symbol);
@@ -150,8 +152,8 @@ pub(super) fn domain_arguments_match(
 
 fn carrier_type_reference_matches(
     program: &TypedTrees,
-    actual: TypeReferenceHandle,
-    expected: TypeReferenceHandle,
+    mut actual: TypeReferenceHandle,
+    mut expected: TypeReferenceHandle,
     bindable_owner: Option<SymbolHandle>,
     type_parameters: arena::RootRows<'_, TypeParameter>,
     bindings: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
@@ -190,22 +192,23 @@ fn carrier_type_reference_matches(
             )
         };
     }
-    if !program.contains_type_reference(actual) || !program.contains_type_reference(expected) {
-        return false;
+    loop {
+        if !program.contains_type_reference(actual) {
+            return false;
+        }
+        match program.type_reference_table.type_reference(actual) {
+            TypeReferenceNode::Constrained { base_type, .. } => actual = *base_type,
+            _ => break,
+        }
     }
-    if let TypeReferenceNode::Constrained {
-        base_type: actual_base,
-        ..
-    } = program.type_reference_table.type_reference(actual)
-    {
-        return match_carrier_reference!(*actual_base, expected);
-    }
-    if let TypeReferenceNode::Constrained {
-        base_type: expected_base,
-        ..
-    } = program.type_reference_table.type_reference(expected)
-    {
-        return match_carrier_reference!(actual, *expected_base);
+    loop {
+        if !program.contains_type_reference(expected) {
+            return false;
+        }
+        match program.type_reference_table.type_reference(expected) {
+            TypeReferenceNode::Constrained { base_type, .. } => expected = *base_type,
+            _ => break,
+        }
     }
     if let Some(parameter) =
         expected_type_parameter(program, expected, type_parameters, allow_name_fallback)
@@ -535,19 +538,19 @@ fn expected_bindable_symbol(
     type_parameters: arena::RootRows<'_, TypeParameter>,
     allow_name_fallback: bool,
 ) -> Option<SymbolHandle> {
-    let (symbol, _) = match program.type_reference_table.type_reference(expected) {
+    let (symbol, name) = match program.type_reference_table.type_reference(expected) {
         TypeReferenceNode::Named { symbol, name }
         | TypeReferenceNode::Generic {
             base_symbol: symbol,
             base_name: name,
             ..
-        } => (*symbol, name),
+        } => (symbol, name),
         _ => return None,
     };
-    if symbol.is_valid() && Some(symbol) == bindable_owner {
-        return Some(symbol);
+    if symbol.is_valid() && Some(*symbol) == bindable_owner {
+        return Some(*symbol);
     }
-    expected_type_parameter(program, expected, type_parameters, allow_name_fallback)
+    find_type_parameter(type_parameters, symbol, name, allow_name_fallback)
         .map(|parameter| parameter.symbol)
 }
 

@@ -1,0 +1,353 @@
+use operator_type_matching.omg as tm;
+use trait_operator_dispatch.omg as td;
+
+public trait TraitOperatorsAndTypeMatchingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine mk_named(
+    sym: u32,
+    name_id: u32
+) -> |tm|::MatchTypeNode {
+    |tm|::MatchTypeNode {
+        tag: |tm|::TAG_NAMED,
+        access: 0u8,
+        symbol: sym,
+        name_id: name_id,
+        child: |tm|::INVALID_ID,
+        has_closed_len: false,
+        closed_len: 0u64,
+        len_param_symbol: |tm|::INVALID_ID,
+        len_param_name: 0u32,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine mk_constrained(
+    base: u32
+) -> |tm|::MatchTypeNode {
+    |tm|::MatchTypeNode {
+        tag: |tm|::TAG_CONSTRAINED,
+        access: 0u8,
+        symbol: |tm|::INVALID_ID,
+        name_id: 0u32,
+        child: base,
+        has_closed_len: false,
+        closed_len: 0u64,
+        len_param_symbol: |tm|::INVALID_ID,
+        len_param_name: 0u32,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine mk_array(
+    elem: u32,
+    has_closed: bool,
+    closed_len: u64,
+    len_param_sym: u32
+) -> |tm|::MatchTypeNode {
+    |tm|::MatchTypeNode {
+        tag: |tm|::TAG_FIXED_ARRAY,
+        access: 0u8,
+        symbol: |tm|::INVALID_ID,
+        name_id: 0u32,
+        child: elem,
+        has_closed_len: has_closed,
+        closed_len: closed_len,
+        len_param_symbol: len_param_sym,
+        len_param_name: 0u32,
+        args_start: 0u32,
+        args_len: 0u32
+    }
+}
+
+machine mk_generic(
+    sym: u32,
+    name_id: u32,
+    args_start: u32,
+    args_len: u32
+) -> |tm|::MatchTypeNode {
+    |tm|::MatchTypeNode {
+        tag: |tm|::TAG_GENERIC,
+        access: 0u8,
+        symbol: sym,
+        name_id: name_id,
+        child: |tm|::INVALID_ID,
+        has_closed_len: false,
+        closed_len: 0u64,
+        len_param_symbol: |tm|::INVALID_ID,
+        len_param_name: 0u32,
+        args_start: args_start,
+        args_len: args_len
+    }
+}
+
+public machine test_operator_type_matching_and_bindings()
+    satisfies TraitOperatorsAndTypeMatchingTests::run
+    crashes? Trap
+{
+    // Nodes:
+    // 0: Named(sym=10, name=1) -> u32
+    // 1: Named(sym=11, name=2) -> u64
+    // 2: Named(sym=20, name=3) -> type param T
+    // 3: Constrained(0) -> u32 constrained
+    // 4: FixedArray(elem=3, closed_len=8)
+    // 5: FixedArray(elem=2, len_param=30) -> [T; N]
+    // 6: Generic(sym=50, args=[4, 0]) -> Pair<[u32; 8], u32>
+    // 7: Generic(sym=50, args=[5, 2]) -> Pair<[T; N], T>
+    // 8: Generic(sym=50, args=[4, 1]) -> Pair<[u32; 8], u64> (T conflict!)
+    let nodes: [|tm|::MatchTypeNode; 9] = [
+        mk_named(10u32, 1u32),
+        mk_named(11u32, 2u32),
+        mk_named(20u32, 3u32),
+        mk_constrained(0u32),
+        mk_array(3u32, true, 8u64, |tm|::INVALID_ID),
+        mk_array(2u32, false, 0u64, 30u32),
+        mk_generic(50u32, 5u32, 0u32, 2u32),
+        mk_generic(50u32, 5u32, 2u32, 2u32),
+        mk_generic(50u32, 5u32, 4u32, 2u32)
+    ];
+    let arg_pool: [u32; 6] = [4u32, 0u32, 5u32, 2u32, 4u32, 1u32];
+    let params: [|tm|::MatchTypeParam; 2] = [
+        |tm|::MatchTypeParam { symbol: 20u32, name_id: 3u32, is_const: false },
+        |tm|::MatchTypeParam { symbol: 30u32, name_id: 4u32, is_const: true }
+    ];
+
+    let zero_tb: |tm|::TypeBinding = |tm|::TypeBinding { symbol: 0u32, actual: 0u32 };
+    let zero_cb: |tm|::ConstBinding = |tm|::ConstBinding { symbol: 0u32, value: 0u64 };
+    let zero_pair: |tm|::HandlePair = |tm|::HandlePair { actual: 0u32, expected: 0u32 };
+
+    mutable type_bindings: [|tm|::TypeBinding; 4] = [zero_tb, zero_tb, zero_tb, zero_tb];
+    mutable const_bindings: [|tm|::ConstBinding; 4] = [zero_cb, zero_cb, zero_cb, zero_cb];
+    mutable work: [|tm|::HandlePair; 8] = [
+        zero_pair,
+        zero_pair,
+        zero_pair,
+        zero_pair,
+        zero_pair,
+        zero_pair,
+        zero_pair,
+        zero_pair
+    ];
+
+    // Pair<[u32 constrained; 8], u32> matches Pair<[T; N], T>, binding T=0 (u32), N=8.
+    let ok_res: |tm|::MatchOutcome = |tm|::match_carrier_type_references(
+        @nodes[..],
+        @arg_pool[..],
+        6u32,
+        7u32,
+        |tm|::INVALID_ID,
+        @params[..],
+        false,
+        @mutable type_bindings[..],
+        0u64,
+        @mutable const_bindings[..],
+        0u64,
+        @mutable work[..]
+    );
+    require_true(ok_res.matched);
+    require_true(ok_res.type_binding_len == 1u64 && type_bindings[0u64].symbol == 20u32 && type_bindings[0u64].actual == 0u32);
+    require_true(ok_res.const_binding_len == 1u64 && const_bindings[0u64].symbol == 30u32 && const_bindings[0u64].value == 8u64);
+
+    // Pair<[u32; 8], u64> fails against Pair<[T; N], T> and rolls back lengths to 0.
+    let bad_res: |tm|::MatchOutcome = |tm|::match_carrier_type_references(
+        @nodes[..],
+        @arg_pool[..],
+        8u32,
+        7u32,
+        |tm|::INVALID_ID,
+        @params[..],
+        false,
+        @mutable type_bindings[..],
+        0u64,
+        @mutable const_bindings[..],
+        0u64,
+        @mutable work[..]
+    );
+    require_true(!bad_res.matched && bad_res.type_binding_len == 0u64 && bad_res.const_binding_len == 0u64);
+
+    // Name fallback only works when both symbols are invalid and allow_name_fallback is true.
+    require_true(|tm|::nominal_type_identity_matches(|tm|::INVALID_ID, 7u32, |tm|::INVALID_ID, 7u32, true));
+    require_true(!|tm|::nominal_type_identity_matches(|tm|::INVALID_ID, 7u32, |tm|::INVALID_ID, 7u32, false));
+}
+
+public machine test_trait_operator_bounds_and_boundary_dispatch()
+    satisfies TraitOperatorsAndTypeMatchingTests::run
+    crashes? Trap
+{
+    // Trait 0 (root): parent -> Trait 1; Trait 1: bound -> Trait 2; Trait 2 has spelling 1.
+    // Trait 3 (cycle with Trait 4, no bounds): returns false.
+    let traits: [|td|::TraitRow; 5] = [
+        |td|::TraitRow {
+            symbol: 10u32,
+            is_boundary: true,
+            is_visible: true,
+            type_param_count: 0u32,
+            complete_headers: true,
+            sigs_start: 0u32,
+            sigs_len: 1u32,
+            bounds_start: 0u32,
+            bounds_len: 0u32,
+            parents_start: 0u32,
+            parents_len: 1u32
+        },
+        |td|::TraitRow {
+            symbol: 11u32,
+            is_boundary: true,
+            is_visible: false,
+            type_param_count: 0u32,
+            complete_headers: true,
+            sigs_start: 1u32,
+            sigs_len: 1u32,
+            bounds_start: 0u32,
+            bounds_len: 1u32,
+            parents_start: 0u32,
+            parents_len: 0u32
+        },
+        |td|::TraitRow {
+            symbol: 12u32,
+            is_boundary: false,
+            is_visible: true,
+            type_param_count: 0u32,
+            complete_headers: true,
+            sigs_start: 2u32,
+            sigs_len: 1u32,
+            bounds_start: 0u32,
+            bounds_len: 0u32,
+            parents_start: 0u32,
+            parents_len: 0u32
+        },
+        |td|::TraitRow {
+            symbol: 13u32,
+            is_boundary: true,
+            is_visible: true,
+            type_param_count: 1u32,
+            complete_headers: true,
+            sigs_start: 0u32,
+            sigs_len: 0u32,
+            bounds_start: 0u32,
+            bounds_len: 0u32,
+            parents_start: 1u32,
+            parents_len: 1u32
+        },
+        |td|::TraitRow {
+            symbol: 14u32,
+            is_boundary: false,
+            is_visible: true,
+            type_param_count: 0u32,
+            complete_headers: true,
+            sigs_start: 0u32,
+            sigs_len: 0u32,
+            bounds_start: 0u32,
+            bounds_len: 0u32,
+            parents_start: 2u32,
+            parents_len: 1u32
+        }
+    ];
+    let sigs: [|td|::TraitSigRow; 3] = [
+        |td|::TraitSigRow {
+            symbol: 500u32,
+            spelling: 1u8,
+            type_param_count: 0u32,
+            matches_operands: true
+        },
+        |td|::TraitSigRow {
+            symbol: 501u32,
+            spelling: 1u8,
+            type_param_count: 0u32,
+            matches_operands: true
+        },
+        |td|::TraitSigRow {
+            symbol: 502u32,
+            spelling: 1u8,
+            type_param_count: 0u32,
+            matches_operands: true
+        }
+    ];
+    let bound_edges: [u32; 1] = [2u32];
+    let parent_edges: [u32; 3] = [1u32, 4u32, 3u32];
+
+    let zero_st: |td|::TraitVisitState = |td|::TraitVisitState { trait_idx: 0u32, through_bound: false };
+    mutable pending: [|td|::TraitVisitState; 8] = [
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st
+    ];
+    mutable visited: [|td|::TraitVisitState; 8] = [
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st,
+        zero_st
+    ];
+
+    // Trait 0 -> parent Trait 1 -> bound Trait 2 (spelling 1) => true.
+    require_true(|td|::abstract_requirement_may_have_operator_bound(
+        @traits[..],
+        @sigs[..],
+        @bound_edges[..],
+        @parent_edges[..],
+        0u32,
+        1u8,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    // Spelling 9 does not exist anywhere => false.
+    require_true(!|td|::abstract_requirement_may_have_operator_bound(
+        @traits[..],
+        @sigs[..],
+        @bound_edges[..],
+        @parent_edges[..],
+        0u32,
+        9u8,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    // Cycle Trait 3 <-> Trait 4 terminates with false.
+    require_true(!|td|::abstract_requirement_may_have_operator_bound(
+        @traits[..],
+        @sigs[..],
+        @bound_edges[..],
+        @parent_edges[..],
+        3u32,
+        1u8,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+
+    // Only Trait 0 is boundary, non-generic, and visible -> collects symbol 500 only.
+    mutable out_syms: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let found_count: u64 = |td|::collect_boundary_trait_operator_requirements(@traits[..], @sigs[..], 1u8, @mutable out_syms[..]);
+    require_true(found_count == 1u64 && out_syms[0u64] == 500u32);
+
+    // Early-exit scope meaning check.
+    let scopes: [u32; 2] = [3u32, 2u32];
+    require_true(|td|::trait_scope_operator_meaning_exists_loop(@traits[..], @sigs[..], @scopes[..], 1u8, 0u64));
+    require_true(!|td|::trait_scope_operator_meaning_exists_loop(@traits[..], @sigs[..], @scopes[..], 9u8, 0u64));
+}

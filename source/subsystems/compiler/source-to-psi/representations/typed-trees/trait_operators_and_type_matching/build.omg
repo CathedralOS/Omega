@@ -1,0 +1,8 @@
+use trait_operators_and_type_matching_test.omg as totm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_trait_operators_and_type_matching" };
+    _ = builder.tests.group::<|totm|::TraitOperatorsAndTypeMatchingTests::run>();
+}

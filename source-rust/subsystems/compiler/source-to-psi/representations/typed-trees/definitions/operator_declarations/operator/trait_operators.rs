@@ -36,6 +36,8 @@ pub fn trait_operator_matches_application(
             })
 }
 
+const STACK_OPERAND_CAPACITY: usize = 4;
+
 pub fn trait_operator_operand_bindings(
     program: &TypedTrees,
     scope: &crate::source_state::trait_definition::AppliedTraitScope<'_>,
@@ -47,17 +49,22 @@ pub fn trait_operator_operand_bindings(
         return None;
     }
 
-    let type_parameters = program
-        .trait_type_parameters(scope.declaration)
-        .iter()
-        .chain(program.state_signature_type_parameters(requirement))
-        .cloned()
-        .collect::<Vec<_>>();
-    let operands = operand_types
-        .iter()
-        .copied()
-        .map(super::OperandType::from_reference)
-        .collect::<Vec<_>>();
+    let trait_params = program.trait_type_parameters(scope.declaration);
+    let req_params = program.state_signature_type_parameters(requirement);
+    let combined_params;
+    let type_parameters = if trait_params.is_empty() {
+        req_params
+    } else if req_params.is_empty() {
+        trait_params
+    } else {
+        combined_params = trait_params
+            .iter()
+            .chain(req_params.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        (&combined_params).into()
+    };
+
     let indexed = matches!(
         requirement.spelling,
         Some(OperatorSpelling::Index | OperatorSpelling::Range)
@@ -66,15 +73,36 @@ pub fn trait_operator_operand_bindings(
         requirement.spelling,
         Some(OperatorSpelling::ShiftLeft | OperatorSpelling::ShiftRight)
     );
-    super::spellings::operand_bindings_for_signature(
-        program,
-        parameters,
-        (&type_parameters).into(),
-        &operands,
-        indexed,
-        shift_partner_landing,
-        Some(scope),
-    )
+    if operand_types.len() <= STACK_OPERAND_CAPACITY {
+        let mut operands = [super::OperandType::Unknown; STACK_OPERAND_CAPACITY];
+        for (slot, reference) in operands.iter_mut().zip(operand_types.iter().copied()) {
+            *slot = super::OperandType::from_reference(reference);
+        }
+        super::spellings::operand_bindings_for_signature(
+            program,
+            parameters,
+            type_parameters,
+            &operands[..operand_types.len()],
+            indexed,
+            shift_partner_landing,
+            Some(scope),
+        )
+    } else {
+        let operands = operand_types
+            .iter()
+            .copied()
+            .map(super::OperandType::from_reference)
+            .collect::<Vec<_>>();
+        super::spellings::operand_bindings_for_signature(
+            program,
+            parameters,
+            type_parameters,
+            &operands,
+            indexed,
+            shift_partner_landing,
+            Some(scope),
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -117,6 +145,9 @@ pub fn bound_trait_operator_meanings<'program>(
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> Vec<BoundTraitOperatorMeaning<'program>> {
     use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationArguments};
+    if operand_types.iter().all(Option::is_none) {
+        return Vec::new();
+    }
     let Some(machine) = program.machine_by_own_or_state_symbol(machine_symbol) else {
         return Vec::new();
     };
@@ -174,6 +205,7 @@ pub fn bound_trait_operator_meanings<'program>(
                         operands,
                     });
                 }
+                true
             },
         );
     }
@@ -186,13 +218,19 @@ pub fn trait_scope_operator_meaning_exists(
     spelling: OperatorSpelling,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> bool {
+    if operand_types.iter().all(Option::is_none) {
+        return false;
+    }
     let mut found = false;
     visit_trait_operator_meanings(
         program,
         &crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(trait_definition),
         spelling,
         operand_types,
-        &mut |_, _, _| found = true,
+        &mut |_, _, _| {
+            found = true;
+            false
+        },
     );
     found
 }
@@ -206,9 +244,13 @@ fn visit_trait_operator_meanings<'program>(
         &crate::source_state::trait_definition::AppliedTraitScope<'program>,
         &'program crate::source_state::signature::StateSignature,
         super::OperatorOperandBindings,
-    ),
+    ) -> bool,
 ) {
+    let mut keep_going = true;
     scope.visit(program, &mut |scope| {
+        if !keep_going {
+            return;
+        }
         let trait_definition = scope.declaration;
         for requirement in program.trait_machine_signatures(trait_definition) {
             if requirement.spelling != Some(spelling) {
@@ -258,7 +300,10 @@ fn visit_trait_operator_meanings<'program>(
             if !matches {
                 continue;
             }
-            visit(scope, requirement, bindings);
+            if !visit(scope, requirement, bindings) {
+                keep_going = false;
+                return;
+            }
         }
     });
 }
@@ -420,42 +465,38 @@ pub fn boundary_trait_operator_requirements<'program>(
     use_site: source_text::SourceSpan,
 ) -> Vec<&'program crate::source_state::signature::StateSignature> {
     use crate::source_state::trait_definition::AppliedTraitScope;
-    program
-        .traits()
-        .iter()
-        .filter(|declaration| {
-            declaration.is_boundary
-                && program.trait_type_parameters(declaration).is_empty()
-                && program
-                    .trait_machine_signatures(declaration)
-                    .iter()
-                    .any(|requirement| {
-                        requirement.spelling == Some(spelling)
-                            && program
-                                .state_signature_type_parameters(requirement)
-                                .is_empty()
-                    })
-                && boundary_trait_visible(program, declaration, use_site)
-        })
-        .flat_map(|declaration| {
-            program
-                .trait_machine_signatures(declaration)
-                .iter()
-                .filter(move |requirement| {
-                    requirement.spelling == Some(spelling)
-                        && program
-                            .state_signature_type_parameters(requirement)
-                            .is_empty()
-                        && trait_operator_operand_bindings(
-                            program,
-                            &AppliedTraitScope::abstract_scope(declaration),
-                            requirement,
-                            operand_types,
-                        )
-                        .is_some()
-                })
-        })
-        .collect()
+    if operand_types.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    let mut results = Vec::new();
+    for declaration in program.traits().iter() {
+        if !declaration.is_boundary || !program.trait_type_parameters(declaration).is_empty() {
+            continue;
+        }
+        let mut checked_visibility = false;
+        let abstract_scope = AppliedTraitScope::abstract_scope(declaration);
+        for requirement in program.trait_machine_signatures(declaration) {
+            if requirement.spelling != Some(spelling)
+                || !program
+                    .state_signature_type_parameters(requirement)
+                    .is_empty()
+            {
+                continue;
+            }
+            if !checked_visibility {
+                if !boundary_trait_visible(program, declaration, use_site) {
+                    break;
+                }
+                checked_visibility = true;
+            }
+            if trait_operator_operand_bindings(program, &abstract_scope, requirement, operand_types)
+                .is_some()
+            {
+                results.push(requirement);
+            }
+        }
+    }
+    results
 }
 
 fn boundary_trait_visible(

@@ -1,0 +1,661 @@
+/*
+    Operator type-reference carrier matching with iterative `Constrained`
+    peeling, explicit workstack matching, single-dispatch bindable lookup,
+    and rollback on mismatch (`operator/type_matching.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const TAG_UNIT: u8 = 0u8;
+public const TAG_NAMED: u8 = 1u8;
+public const TAG_CONSTRAINED: u8 = 2u8;
+public const TAG_REFERENCE: u8 = 3u8;
+public const TAG_FIXED_ARRAY: u8 = 4u8;
+public const TAG_SLICE: u8 = 5u8;
+public const TAG_GENERIC: u8 = 6u8;
+
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public data MatchTypeNode [copy] {
+    tag: u8;
+    access: u8;
+    symbol: u32;
+    name_id: u32;
+    child: u32;
+    has_closed_len: bool;
+    closed_len: u64;
+    len_param_symbol: u32;
+    len_param_name: u32;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data MatchTypeParam [copy] {
+    symbol: u32;
+    name_id: u32;
+    is_const: bool;
+}
+
+public data TypeBinding [copy] {
+    symbol: u32;
+    actual: u32;
+}
+
+public data ConstBinding [copy] {
+    symbol: u32;
+    value: u64;
+}
+
+public data HandlePair [copy] {
+    actual: u32;
+    expected: u32;
+}
+
+public data MatchOutcome [copy] {
+    matched: bool;
+    type_binding_len: u64;
+    const_binding_len: u64;
+}
+
+machine peel_constrained_loop(
+    nodes: @[MatchTypeNode],
+    current: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_ID,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> INVALID_ID,
+                true -> {
+                    let node: MatchTypeNode = nodes[idx];
+                    match node.tag == TAG_CONSTRAINED {
+                        true -> peel_constrained_loop(nodes, node.child, remaining - 1u64),
+                        false -> current
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine peel_constrained(
+    nodes: @[MatchTypeNode],
+    reference: u32
+) -> u32 {
+    peel_constrained_loop(nodes, reference, nodes.length)
+}
+
+public machine nominal_type_identity_matches(
+    actual_symbol: u32,
+    actual_name: u32,
+    expected_symbol: u32,
+    expected_name: u32,
+    allow_name_fallback: bool
+) -> bool {
+    match actual_symbol != INVALID_ID || expected_symbol != INVALID_ID {
+        true -> actual_symbol != INVALID_ID && actual_symbol == expected_symbol,
+        false -> allow_name_fallback && actual_name == expected_name
+    }
+}
+
+machine find_type_param_loop(
+    params: @[MatchTypeParam],
+    symbol: u32,
+    name_id: u32,
+    allow_name_fallback: bool,
+    idx: u64
+) -> u64
+    requires idx <= params.length
+    ensures result <= params.length
+    terminates by params.length - idx
+{
+    match idx == params.length {
+        true -> params.length,
+        false -> {
+            let param: MatchTypeParam = params[idx];
+            let hit: bool = (symbol != INVALID_ID && param.symbol == symbol) || (symbol == INVALID_ID && allow_name_fallback && param.name_id == name_id);
+            match hit {
+                true -> idx,
+                false -> find_type_param_loop(params, symbol, name_id, allow_name_fallback, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine expected_bindable_symbol(
+    node: MatchTypeNode,
+    bindable_owner: u32,
+    params: @[MatchTypeParam],
+    allow_name_fallback: bool
+) -> u32 {
+    match node.tag == TAG_NAMED || node.tag == TAG_GENERIC {
+        false -> INVALID_ID,
+        true ->
+            match node.symbol != INVALID_ID && node.symbol == bindable_owner {
+                true -> node.symbol,
+                false -> {
+                    let p_idx: u64 = find_type_param_loop(params, node.symbol, node.name_id, allow_name_fallback, 0u64);
+                    match p_idx < params.length {
+                        true -> params[p_idx].symbol,
+                        false -> INVALID_ID
+                    }
+                }
+            }
+    }
+}
+
+machine find_type_binding_loop(
+    bindings: @[TypeBinding],
+    limit: u64,
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires limit <= bindings.length
+    requires idx <= limit
+    ensures result <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> limit,
+        false ->
+            match bindings[idx].symbol == symbol {
+                true -> idx,
+                false -> find_type_binding_loop(bindings, limit, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine find_const_binding_loop(
+    bindings: @[ConstBinding],
+    limit: u64,
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires limit <= bindings.length
+    requires idx <= limit
+    ensures result <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> limit,
+        false ->
+            match bindings[idx].symbol == symbol {
+                true -> idx,
+                false -> find_const_binding_loop(bindings, limit, symbol, idx + 1u64)
+            }
+    }
+}
+
+public data ConstBindResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
+public machine bind_operator_const(
+    bindings: @mutable [ConstBinding],
+    len: u64,
+    symbol: u32,
+    value: u64
+) -> ConstBindResult
+    requires len <= bindings.length
+    ensures result.next_len <= bindings.length
+{
+    let existing: u64 = find_const_binding_loop(@bindings[..], len, symbol, 0u64);
+    match existing < len {
+        true -> ConstBindResult { ok: bindings[existing].value == value, next_len: len },
+        false ->
+            match len < bindings.length {
+                false -> ConstBindResult { ok: false, next_len: len },
+                true -> {
+                    bindings[len] = ConstBinding { symbol: symbol, value: value };
+                    ConstBindResult { ok: true, next_len: len + 1u64 }
+                }
+            }
+    }
+}
+
+machine push_arg_pairs_loop(
+    arg_pool: @[u32],
+    act_start: u64,
+    exp_start: u64,
+    remaining: u64,
+    work: @mutable [HandlePair],
+    sp: u64
+) -> u64
+    requires sp <= work.length
+    ensures result <= work.length
+    terminates by remaining
+{
+    match remaining == 0u64 || sp == work.length || act_start >= arg_pool.length || exp_start >= arg_pool.length {
+        true -> sp,
+        false -> {
+            work[sp] = HandlePair { actual: arg_pool[act_start], expected: arg_pool[exp_start] };
+            push_arg_pairs_loop(arg_pool, act_start + 1u64, exp_start + 1u64, remaining - 1u64, work, sp + 1u64)
+        }
+    }
+}
+
+machine match_workloop(
+    nodes: @[MatchTypeNode],
+    arg_pool: @[u32],
+    bindable_owner: u32,
+    params: @[MatchTypeParam],
+    allow_name_fallback: bool,
+    type_bindings: @mutable [TypeBinding],
+    t_len: u64,
+    const_bindings: @mutable [ConstBinding],
+    c_len: u64,
+    work: @mutable [HandlePair],
+    sp: u64,
+    budget: u64
+) -> MatchOutcome
+    requires t_len <= type_bindings.length
+    requires c_len <= const_bindings.length
+    requires sp <= work.length
+    ensures result.type_binding_len <= type_bindings.length
+    ensures result.const_binding_len <= const_bindings.length
+    terminates by budget
+{
+    match sp == 0u64 {
+        true -> MatchOutcome {
+                matched: true,
+                type_binding_len: t_len,
+                const_binding_len: c_len
+            },
+        false ->
+            match budget == 0u64 {
+                true -> MatchOutcome {
+                        matched: false,
+                        type_binding_len: t_len,
+                        const_binding_len: c_len
+                    },
+                false -> {
+                    let next_sp: u64 = sp - 1u64;
+                    let pair: HandlePair = work[next_sp];
+                    let act_h: u32 = peel_constrained(nodes, pair.actual);
+                    let exp_h: u32 = peel_constrained(nodes, pair.expected);
+                    let act_idx: u64 = act_h as u64;
+                    let exp_idx: u64 = exp_h as u64;
+                    match act_h == INVALID_ID || exp_h == INVALID_ID || act_idx >= nodes.length || exp_idx >= nodes.length {
+                        true -> MatchOutcome {
+                                matched: false,
+                                type_binding_len: t_len,
+                                const_binding_len: c_len
+                            },
+                        false -> {
+                            let act: MatchTypeNode = nodes[act_idx];
+                            let exp: MatchTypeNode = nodes[exp_idx];
+                            let bind_sym: u32 = expected_bindable_symbol(exp, bindable_owner, params, allow_name_fallback);
+                            match bind_sym != INVALID_ID {
+                                true -> {
+                                    let existing: u64 = find_type_binding_loop(@type_bindings[..], t_len, bind_sym, 0u64);
+                                    match existing < t_len {
+                                        true -> {
+                                            work[next_sp] = HandlePair { actual: act_h, expected: type_bindings[existing].actual };
+                                            match_workloop(
+                                                nodes,
+                                                arg_pool,
+                                                bindable_owner,
+                                                params,
+                                                allow_name_fallback,
+                                                type_bindings,
+                                                t_len,
+                                                const_bindings,
+                                                c_len,
+                                                work,
+                                                sp,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match t_len < type_bindings.length {
+                                                false -> MatchOutcome {
+                                                        matched: false,
+                                                        type_binding_len: t_len,
+                                                        const_binding_len: c_len
+                                                    },
+                                                true -> {
+                                                    type_bindings[t_len] = TypeBinding { symbol: bind_sym, actual: act_h };
+                                                    match_workloop(
+                                                        nodes,
+                                                        arg_pool,
+                                                        bindable_owner,
+                                                        params,
+                                                        allow_name_fallback,
+                                                        type_bindings,
+                                                        t_len + 1u64,
+                                                        const_bindings,
+                                                        c_len,
+                                                        work,
+                                                        next_sp,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match act.tag == exp.tag {
+                                        false -> MatchOutcome {
+                                                matched: false,
+                                                type_binding_len: t_len,
+                                                const_binding_len: c_len
+                                            },
+                                        true ->
+                                            match act.tag == TAG_UNIT {
+                                                true ->
+                                                    match_workloop(
+                                                        nodes,
+                                                        arg_pool,
+                                                        bindable_owner,
+                                                        params,
+                                                        allow_name_fallback,
+                                                        type_bindings,
+                                                        t_len,
+                                                        const_bindings,
+                                                        c_len,
+                                                        work,
+                                                        next_sp,
+                                                        budget - 1u64
+                                                    ),
+                                                false ->
+                                                    match act.tag == TAG_NAMED {
+                                                        true ->
+                                                            match nominal_type_identity_matches(
+                                                                    act.symbol,
+                                                                    act.name_id,
+                                                                    exp.symbol,
+                                                                    exp.name_id,
+                                                                    allow_name_fallback
+                                                                ) {
+                                                                false -> MatchOutcome {
+                                                                        matched: false,
+                                                                        type_binding_len: t_len,
+                                                                        const_binding_len: c_len
+                                                                    },
+                                                                true ->
+                                                                    match_workloop(
+                                                                        nodes,
+                                                                        arg_pool,
+                                                                        bindable_owner,
+                                                                        params,
+                                                                        allow_name_fallback,
+                                                                        type_bindings,
+                                                                        t_len,
+                                                                        const_bindings,
+                                                                        c_len,
+                                                                        work,
+                                                                        next_sp,
+                                                                        budget - 1u64
+                                                                    )
+                                                            },
+                                                        false ->
+                                                            match act.tag == TAG_REFERENCE {
+                                                                true ->
+                                                                    match act.access == exp.access {
+                                                                        false ->
+                                                                            MatchOutcome {
+                                                                                matched: false,
+                                                                                type_binding_len: t_len,
+                                                                                const_binding_len: c_len
+                                                                            },
+                                                                        true -> {
+                                                                            work[next_sp] = HandlePair { actual: act.child, expected: exp.child };
+                                                                            match_workloop(
+                                                                                nodes,
+                                                                                arg_pool,
+                                                                                bindable_owner,
+                                                                                params,
+                                                                                allow_name_fallback,
+                                                                                type_bindings,
+                                                                                t_len,
+                                                                                const_bindings,
+                                                                                c_len,
+                                                                                work,
+                                                                                sp,
+                                                                                budget - 1u64
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match act.tag == TAG_SLICE {
+                                                                        true -> {
+                                                                            work[next_sp] = HandlePair { actual: act.child, expected: exp.child };
+                                                                            match_workloop(
+                                                                                nodes,
+                                                                                arg_pool,
+                                                                                bindable_owner,
+                                                                                params,
+                                                                                allow_name_fallback,
+                                                                                type_bindings,
+                                                                                t_len,
+                                                                                const_bindings,
+                                                                                c_len,
+                                                                                work,
+                                                                                sp,
+                                                                                budget - 1u64
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            match act.tag == TAG_FIXED_ARRAY {
+                                                                                true ->
+                                                                                    match act.has_closed_len && exp.has_closed_len {
+                                                                                        true ->
+                                                                                            match act.closed_len == exp.closed_len {
+                                                                                                false ->
+                                                                                                    MatchOutcome {
+                                                                                                        matched: false,
+                                                                                                        type_binding_len: t_len,
+                                                                                                        const_binding_len: c_len
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    work[next_sp] = HandlePair {
+                                                                                                        actual: act.child,
+                                                                                                        expected: exp.child
+                                                                                                    };
+                                                                                                    match_workloop(
+                                                                                                        nodes,
+                                                                                                        arg_pool,
+                                                                                                        bindable_owner,
+                                                                                                        params,
+                                                                                                        allow_name_fallback,
+                                                                                                        type_bindings,
+                                                                                                        t_len,
+                                                                                                        const_bindings,
+                                                                                                        c_len,
+                                                                                                        work,
+                                                                                                        sp,
+                                                                                                        budget - 1u64
+                                                                                                    )
+                                                                                                }
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let p_idx: u64 = find_type_param_loop(
+                                                                                                params,
+                                                                                                exp.len_param_symbol,
+                                                                                                exp.len_param_name,
+                                                                                                allow_name_fallback,
+                                                                                                0u64
+                                                                                            );
+                                                                                            match p_idx < params.length && params[p_idx].is_const
+                                                                                                    && act.has_closed_len {
+                                                                                                false ->
+                                                                                                    MatchOutcome {
+                                                                                                        matched: false,
+                                                                                                        type_binding_len: t_len,
+                                                                                                        const_binding_len: c_len
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let bound: ConstBindResult = bind_operator_const(
+                                                                                                        const_bindings,
+                                                                                                        c_len,
+                                                                                                        params[p_idx].symbol,
+                                                                                                        act.closed_len
+                                                                                                    );
+                                                                                                    match bound.ok {
+                                                                                                        false ->
+                                                                                                            MatchOutcome {
+                                                                                                                matched: false,
+                                                                                                                type_binding_len: t_len,
+                                                                                                                const_binding_len: c_len
+                                                                                                            },
+                                                                                                        true -> {
+                                                                                                            work[next_sp] = HandlePair {
+                                                                                                                actual: act.child,
+                                                                                                                expected: exp.child
+                                                                                                            };
+                                                                                                            match_workloop(
+                                                                                                                nodes,
+                                                                                                                arg_pool,
+                                                                                                                bindable_owner,
+                                                                                                                params,
+                                                                                                                allow_name_fallback,
+                                                                                                                type_bindings,
+                                                                                                                t_len,
+                                                                                                                const_bindings,
+                                                                                                                bound.next_len,
+                                                                                                                work,
+                                                                                                                sp,
+                                                                                                                budget - 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                false ->
+                                                                                    match act.tag == TAG_GENERIC {
+                                                                                        false ->
+                                                                                            MatchOutcome {
+                                                                                                matched: false,
+                                                                                                type_binding_len: t_len,
+                                                                                                const_binding_len: c_len
+                                                                                            },
+                                                                                        true ->
+                                                                                            match nominal_type_identity_matches(
+                                                                                                    act.symbol,
+                                                                                                    act.name_id,
+                                                                                                    exp.symbol,
+                                                                                                    exp.name_id,
+                                                                                                    allow_name_fallback
+                                                                                                ) && act.args_len == exp.args_len {
+                                                                                                false ->
+                                                                                                    MatchOutcome {
+                                                                                                        matched: false,
+                                                                                                        type_binding_len: t_len,
+                                                                                                        const_binding_len: c_len
+                                                                                                    },
+                                                                                                true -> {
+                                                                                                    let alen: u64 = act.args_len as u64;
+                                                                                                    let astart: u64 = act.args_start as u64;
+                                                                                                    let estart: u64 = exp.args_start as u64;
+                                                                                                    match alen > work.length - next_sp || astart > arg_pool.length
+                                                                                                            || alen > arg_pool.length - astart
+                                                                                                            || estart > arg_pool.length || alen > arg_pool.length - estart {
+                                                                                                        true ->
+                                                                                                            MatchOutcome {
+                                                                                                                matched: false,
+                                                                                                                type_binding_len: t_len,
+                                                                                                                const_binding_len: c_len
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let pushed: u64 = push_arg_pairs_loop(
+                                                                                                                arg_pool,
+                                                                                                                astart,
+                                                                                                                estart,
+                                                                                                                alen,
+                                                                                                                work,
+                                                                                                                next_sp
+                                                                                                            );
+                                                                                                            match_workloop(
+                                                                                                                nodes,
+                                                                                                                arg_pool,
+                                                                                                                bindable_owner,
+                                                                                                                params,
+                                                                                                                allow_name_fallback,
+                                                                                                                type_bindings,
+                                                                                                                t_len,
+                                                                                                                const_bindings,
+                                                                                                                c_len,
+                                                                                                                work,
+                                                                                                                pushed,
+                                                                                                                budget - 1u64
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine match_carrier_type_references(
+    nodes: @[MatchTypeNode],
+    arg_pool: @[u32],
+    actual: u32,
+    expected: u32,
+    bindable_owner: u32,
+    params: @[MatchTypeParam],
+    allow_name_fallback: bool,
+    type_bindings: @mutable [TypeBinding],
+    t_len: u64,
+    const_bindings: @mutable [ConstBinding],
+    c_len: u64,
+    work: @mutable [HandlePair]
+) -> MatchOutcome
+    requires t_len <= type_bindings.length
+    requires c_len <= const_bindings.length
+    ensures result.type_binding_len <= type_bindings.length
+    ensures result.const_binding_len <= const_bindings.length
+{
+    match work.length == 0u64 {
+        true -> MatchOutcome {
+                matched: false,
+                type_binding_len: t_len,
+                const_binding_len: c_len
+            },
+        false -> {
+            work[0u64] = HandlePair { actual: actual, expected: expected };
+            let res: MatchOutcome = match_workloop(
+                nodes,
+                arg_pool,
+                bindable_owner,
+                params,
+                allow_name_fallback,
+                type_bindings,
+                t_len,
+                const_bindings,
+                c_len,
+                work,
+                1u64,
+                64u64
+            );
+            // Roll back partial bindings on mismatch just like Rust's truncate.
+            match res.matched {
+                true -> res,
+                false -> MatchOutcome {
+                        matched: false,
+                        type_binding_len: t_len,
+                        const_binding_len: c_len
+                    }
+            }
+        }
+    }
+}
