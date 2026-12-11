@@ -27,49 +27,37 @@ public const REG_SP_LO: u64 = 2147483648u64; // 1u64 << 31
 public const REG_FLAGS_HI: u64 = 1u64;
 
 public machine mask_zero(
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     RegMask { lo: 0u64, hi: 0u64 }
 }
 
 public machine mask_sp(
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     RegMask { lo: REG_SP_LO, hi: 0u64 }
 }
 
 public machine mask_flags(
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     RegMask { lo: 0u64, hi: REG_FLAGS_HI }
 }
 
 public machine mask_or(
     a: RegMask,
     b: RegMask
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     RegMask { lo: a.lo | b.lo, hi: a.hi | b.hi }
 }
 
 public machine mask_overlaps(
     a: RegMask,
     b: RegMask
-) -> bool
-    terminates?
-{
+) -> bool {
     ((a.lo & b.lo) != 0u64) || ((a.hi & b.hi) != 0u64)
 }
 
 public machine gpr_or_zr(
     reg: u32
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     let r: u64 = reg as u64;
     transition r < 31u64 {
         true -> {
@@ -82,9 +70,7 @@ public machine gpr_or_zr(
 
 public machine gpr_or_sp(
     reg: u32
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     let r: u64 = reg as u64;
     transition r < 31u64 {
         true -> {
@@ -97,9 +83,7 @@ public machine gpr_or_sp(
 
 public machine simd_reg(
     reg: u32
-) -> RegMask
-    terminates?
-{
+) -> RegMask {
     let idx: u64 = (reg & 31u32) as u64;
     transition idx < 32u64 {
         true -> {
@@ -140,9 +124,7 @@ public data DecodedInsn [copy] {
 }
 
 public machine loc_unknown(
-) -> MemLoc
-    terminates?
-{
+) -> MemLoc {
     MemLoc { kind: LOC_UNKNOWN, base: 0u8, offset: 0i64, size: 0u8 }
 }
 
@@ -150,9 +132,7 @@ public machine loc_base_offset(
     base: u8,
     offset: i64,
     size: u8
-) -> MemLoc
-    terminates?
-{
+) -> MemLoc {
     MemLoc {
         kind: LOC_BASE_OFFSET,
         base: base,
@@ -162,32 +142,24 @@ public machine loc_base_offset(
 }
 
 public machine mem_none(
-) -> MemAccess
-    terminates?
-{
+) -> MemAccess {
     MemAccess { kind: MEM_NONE, loc: loc_unknown() }
 }
 
 public machine mem_load(
     loc: MemLoc
-) -> MemAccess
-    terminates?
-{
+) -> MemAccess {
     MemAccess { kind: MEM_LOAD, loc: loc }
 }
 
 public machine mem_store(
     loc: MemLoc
-) -> MemAccess
-    terminates?
-{
+) -> MemAccess {
     MemAccess { kind: MEM_STORE, loc: loc }
 }
 
 public machine decoded_barrier(
-) -> DecodedInsn
-    terminates?
-{
+) -> DecodedInsn {
     DecodedInsn {
         reads: mask_zero(),
         writes: mask_zero(),
@@ -201,9 +173,7 @@ public machine decoded_pure(
     reads: RegMask,
     writes: RegMask,
     latency: u16
-) -> DecodedInsn
-    terminates?
-{
+) -> DecodedInsn {
     DecodedInsn {
         reads: reads,
         writes: writes,
@@ -230,9 +200,7 @@ public const PCLS_Q: u8 = 3u8;
 
 public machine single_size_bytes(
     cls: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match cls {
         3u8 -> 1u8,
         2u8 -> 2u8,
@@ -246,17 +214,13 @@ public machine single_size_bytes(
 
 public machine single_is_gpr(
     cls: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     cls == CLS_X || cls == CLS_W || cls == CLS_H || cls == CLS_B
 }
 
 public machine single_to_pair_class(
     cls: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match cls {
         0u8 -> PCLS_X,
         4u8 -> PCLS_D,
@@ -267,9 +231,7 @@ public machine single_to_pair_class(
 
 public machine pair_stride_bytes(
     pcls: u8
-) -> i64
-    terminates?
-{
+) -> i64 {
     match pcls == PCLS_Q {
         true -> 16i64,
         _ -> 8i64
@@ -278,9 +240,7 @@ public machine pair_stride_bytes(
 
 public machine pair_is_gpr(
     pcls: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     pcls == PCLS_X
 }
 
@@ -316,17 +276,13 @@ public data OptWord [copy] {
 }
 
 public machine opt_word_none(
-) -> OptWord
-    terminates?
-{
+) -> OptWord {
     OptWord { some: false, word: 4294967295u32 }
 }
 
 public machine opt_word_some(
     word: u32
-) -> OptWord
-    terminates?
-{
+) -> OptWord {
     OptWord { some: true, word: word }
 }
 
@@ -337,7 +293,6 @@ public machine read_u32_le(
     off: u64
 ) -> u32
     requires bytes.length >= 4u64, off <= bytes.length - 4u64
-    terminates?
 {
     let b0: u32 = bytes[off] as u32;
     let b1: u32 = (bytes[off + 1u64] as u32) << 8u32;
@@ -352,7 +307,6 @@ public machine write_u32_le(
     word: u32
 )
     requires bytes.length >= 4u64, off <= bytes.length - 4u64
-    terminates?
 {
     bytes[off] = (word & 255u32) as u8;
     bytes[off + 1u64] = ((word >> 8u32) & 255u32) as u8;
@@ -362,9 +316,7 @@ public machine write_u32_le(
 
 machine sign_extend_9(
     value: u32
-) -> i64
-    terminates?
-{
+) -> i64 {
     let m: u32 = value & 511u32;
     match m >= 256u32 {
         true -> (m as i64) - 512i64,
@@ -374,9 +326,7 @@ machine sign_extend_9(
 
 machine sign_extend_7(
     value: u32
-) -> i64
-    terminates?
-{
+) -> i64 {
     let m: u32 = value & 127u32;
     match m >= 64u32 {
         true -> (m as i64) - 128i64,
@@ -387,9 +337,7 @@ machine sign_extend_7(
 // --- AArch64 Instruction Matchers ---
 
 machine single_none(
-) -> SingleMemOp
-    terminates?
-{
+) -> SingleMemOp {
     SingleMemOp {
         found: false,
         is_load: false,
@@ -406,9 +354,7 @@ machine single_some(
     rt: u32,
     rn: u32,
     offset: i64
-) -> SingleMemOp
-    terminates?
-{
+) -> SingleMemOp {
     SingleMemOp {
         found: true,
         is_load: is_load,
@@ -423,9 +369,7 @@ machine single_some(
 // (`ldur`/`stur [rn, #simm9]`) single-register load or store.
 public machine match_single_mem_op(
     word: u32
-) -> SingleMemOp
-    terminates?
-{
+) -> SingleMemOp {
     let rt: u32 = word & 31u32;
     let rn: u32 = (word >> 5u32) & 31u32;
     let imm12: i64 = ((word >> 10u32) & 4095u32) as i64;
@@ -452,9 +396,7 @@ public machine match_single_mem_op(
         word: u32,
         rt: u32,
         rn: u32
-    ) -> SingleMemOp
-        terminates?
-    {
+    ) -> SingleMemOp {
         let simm9: i64 = sign_extend_9((word >> 12u32) & 511u32);
         let mask: u32 = word & 4292873216u32; // 0xffe0_0c00
         match mask {
@@ -480,9 +422,7 @@ public machine match_single_mem_op(
 // Match an AArch64 signed-offset `ldp`/`stp` (`[rn, #simm7*scale]`).
 public machine match_signed_offset_pair_op(
     word: u32
-) -> PairMemOp
-    terminates?
-{
+) -> PairMemOp {
     let rt1: u32 = word & 31u32;
     let rn: u32 = (word >> 5u32) & 31u32;
     let rt2: u32 = (word >> 10u32) & 31u32;
@@ -562,9 +502,7 @@ public machine match_signed_offset_pair_op(
 // Match 64-bit non-flag-setting `add xd, xn, #imm12` or `sub xd, xn, #imm12` (unshifted).
 public machine match_add_sub_imm64(
     word: u32
-) -> AddSubImm
-    terminates?
-{
+) -> AddSubImm {
     let op: u32 = word & 4290772992u32; // 0xffc0_0000
     let imm12: i64 = ((word >> 10u32) & 4095u32) as i64;
     let rd: u32 = word & 31u32;
@@ -586,9 +524,7 @@ public machine encode_ldp_stp(
     rt2: u32,
     rn: u32,
     offset: i64
-) -> OptWord
-    terminates?
-{
+) -> OptWord {
     transition {
         (pcls == PCLS_X || pcls == PCLS_D) && offset >= -512i64 && offset <= 504i64 -> pack8(is_load, pcls, rt1, rt2, rn, (offset + 512i64) as u64),
         pcls == PCLS_Q && offset >= -1024i64 && offset <= 1008i64 -> pack16(is_load, rt1, rt2, rn, (offset + 1024i64) as u64),
@@ -604,7 +540,6 @@ public machine encode_ldp_stp(
         u: u64
     ) -> OptWord
         requires u <= 1016u64
-        terminates?
     {
         transition (u & 7u64) == 0u64 {
             true -> {
@@ -635,7 +570,6 @@ public machine encode_ldp_stp(
         u: u64
     ) -> OptWord
         requires u <= 2032u64
-        terminates?
     {
         transition (u & 15u64) == 0u64 {
             true -> {
@@ -658,9 +592,7 @@ public machine encode_post_index_single(
     rt: u32,
     rn: u32,
     delta: i64
-) -> OptWord
-    terminates?
-{
+) -> OptWord {
     transition delta >= -256i64 && delta <= 255i64 {
         true -> pack(is_load, cls, rt, rn, delta),
         _ -> opt_word_none()
@@ -674,7 +606,6 @@ public machine encode_post_index_single(
         delta: i64
     ) -> OptWord
         requires delta >= -256i64, delta <= 255i64
-        terminates?
     {
         let imm9: u32 = ((delta + 512i64) as u32) & 511u32;
         let base_op: u32 = match cls {
@@ -727,9 +658,7 @@ public machine encode_post_index_pair(
     rt2: u32,
     rn: u32,
     delta: i64
-) -> OptWord
-    terminates?
-{
+) -> OptWord {
     transition {
         (pcls == PCLS_X || pcls == PCLS_D) && delta >= -512i64 && delta <= 504i64 -> pack8(is_load, pcls, rt1, rt2, rn, (delta + 512i64) as u64),
         pcls == PCLS_Q && delta >= -1024i64 && delta <= 1008i64 -> pack16(is_load, rt1, rt2, rn, (delta + 1024i64) as u64),
@@ -745,7 +674,6 @@ public machine encode_post_index_pair(
         u: u64
     ) -> OptWord
         requires u <= 1016u64
-        terminates?
     {
         transition (u & 7u64) == 0u64 {
             true -> {
@@ -776,7 +704,6 @@ public machine encode_post_index_pair(
         u: u64
     ) -> OptWord
         requires u <= 2032u64
-        terminates?
     {
         transition (u & 15u64) == 0u64 {
             true -> {
@@ -796,9 +723,7 @@ public machine encode_post_index_pair(
 
 public machine decode_aarch64(
     word: u32
-) -> DecodedInsn
-    terminates?
-{
+) -> DecodedInsn {
     let single: SingleMemOp = match_single_mem_op(word);
     transition single.found {
         true -> decode_single(single),
@@ -807,9 +732,7 @@ public machine decode_aarch64(
 
     machine decode_single(
         op: SingleMemOp
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         let rt_mask: RegMask = match single_is_gpr(op.class) {
             true -> gpr_or_zr(op.rt),
             _ -> simd_reg(op.rt)
@@ -836,9 +759,7 @@ public machine decode_aarch64(
 
     machine decode_mem_other(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         let hi10: u32 = word & 4290772992u32; // 0xffc0_0000
         // Signed-extend load unsigned-offset (ldrsw/ldrsh/ldrsb).
         let is_sext_ld: bool = hi10 == 3112173568u32 // 0xb980_0000
@@ -871,9 +792,7 @@ public machine decode_aarch64(
 
     machine decode_idx_and_pair(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         // Post-index / pre-index single load/store (writes back Rn).
         let idx_bits: u32 = word & 3072u32; // 0x0000_0c00
         let is_idx: bool = idx_bits == 1024u32 || idx_bits == 3072u32;
@@ -916,9 +835,7 @@ public machine decode_aarch64(
 
     machine decode_pair(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         let p: PairMemOp = match_signed_offset_pair_op(word);
         transition p.found {
             true -> {
@@ -955,9 +872,7 @@ public machine decode_aarch64(
 
     machine decode_post_pair_and_regoff(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         let hi10: u32 = word & 4290772992u32; // 0xffc0_0000
         let is_post_pair: bool = hi10 == 2831155200u32 // 0xa8c0_0000
             || hi10 == 2826960896u32 // 0xa880_0000
@@ -1000,9 +915,7 @@ public machine decode_aarch64(
 
     machine decode_regoff_or_alu(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         // Register-offset loads/stores (`ldr/str rt, [rn, rm, ...]`).
         transition (word & 991955968u32) == 941623296u32 { // 0x3b20_0c00 == 0x3820_0800
             true -> {
@@ -1044,9 +957,7 @@ public machine decode_aarch64(
 
     machine decode_alu(
         word: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         let rd: u32 = word & 31u32;
         let rn: u32 = (word >> 5u32) & 31u32;
         let rm: u32 = (word >> 16u32) & 31u32;
@@ -1145,9 +1056,7 @@ public machine decode_aarch64(
         rn: u32,
         rm: u32,
         ra: u32
-    ) -> DecodedInsn
-        terminates?
-    {
+    ) -> DecodedInsn {
         transition {
             // Scalar FP 2-source (`fmul`/`fdiv`/`fadd`/`fsub`/`fmax`/`fmin`).
             (word & 1595935744u32) == 505415680u32 -> { // 0x5f20_0c00 == 0x1e20_0800
@@ -1199,9 +1108,7 @@ public machine decode_aarch64(
 public machine may_alias_loc(
     a: MemLoc,
     b: MemLoc
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.kind == LOC_BASE_OFFSET && b.kind == LOC_BASE_OFFSET && a.base == b.base && a.offset >= -2147483648i64 && a.offset <= 2147483648i64
             && b.offset >= -2147483648i64 && b.offset <= 2147483648i64 {
         true -> {
@@ -1224,7 +1131,6 @@ public machine optimize_aarch64_region(
     len: u64
 ) -> bool
     requires len <= words.length, len <= valid.length
-    terminates?
 {
     let paired: bool = pair_loads_and_stores(words, valid, len);
     let folded: bool = fold_post_index(words, valid, len, paired);
@@ -1248,7 +1154,6 @@ machine pair_post_index_vectors(
     changed: bool
 ) -> bool
     requires len <= words.length, len <= valid.length
-    terminates?
 {
     let none: StreamPair = StreamPair {
         index: 0u64,
@@ -1267,8 +1172,8 @@ machine pair_post_index_vectors(
         prior: StreamPair,
         changed: bool
     ) -> bool
-        requires len <= words.length, len <= valid.length
-        terminates?
+        requires i <= len, len <= words.length, len <= valid.length
+        terminates by len - i
     {
         transition i < len {
             true -> at_word(words, valid, len, i, prior, changed),
@@ -1285,7 +1190,6 @@ machine pair_post_index_vectors(
         changed: bool
     ) -> bool
         requires i < len, len <= words.length, len <= valid.length
-        terminates?
     {
         let word: u32 = words[i];
         let opcode: u32 = word & 4292873216u32; // 0xffe0_0c00
@@ -1351,7 +1255,6 @@ machine try_pair_candidate(
     pcls: u8
 ) -> u8
     requires i < j, j < words.length, j < valid.length
-    terminates?
 {
     let decoded_j: DecodedInsn = decode_aarch64(w2);
     transition decoded_j.is_barrier {
@@ -1371,7 +1274,6 @@ machine try_pair_candidate(
         jw_hi: u64
     ) -> u8
         requires i < j, j < words.length, j < valid.length
-        terminates?
     {
         let op1: SingleMemOp = match_single_mem_op(w1);
         let op2: SingleMemOp = match_single_mem_op(w2);
@@ -1465,7 +1367,6 @@ machine pair_loads_and_stores(
     len: u64
 ) -> bool
     requires len <= words.length, len <= valid.length
-    terminates?
 {
     mutable ctx: PairCtx;
     ctx.len = len;
@@ -1477,18 +1378,20 @@ machine pair_loads_and_stores(
     ctx.changed = false;
     ctx.jw_lo = 0u64;
     ctx.jw_hi = 0u64;
-    outer(words, valid, @mutable ctx)
+    outer(words, valid, @mutable ctx, 0u64, len)
 
     machine outer(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable PairCtx
+        ctx: @mutable PairCtx,
+        i: u64,
+        len: u64
     ) -> bool
-        requires ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i <= len, len <= words.length, len <= valid.length
+        terminates by len - i
     {
-        transition ctx.i < ctx.len {
-            true -> step_i(words, valid, ctx),
+        transition i < len {
+            true -> step_i(words, valid, ctx, i, len),
             _ -> ctx.changed
         }
     }
@@ -1496,20 +1399,17 @@ machine pair_loads_and_stores(
     machine step_i(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable PairCtx
+        ctx: @mutable PairCtx,
+        i: u64,
+        len: u64
     ) -> bool
-        requires ctx.i < ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i < len, len <= words.length, len <= valid.length
     {
-        let i: u64 = ctx.i;
         let w1: u32 = words[i];
         let v: u8 = valid[i];
         transition v != 0u8 {
-            true -> check_op1(words, valid, ctx, w1),
-            _ -> {
-                ctx.i = i + 1u64;
-                outer(words, valid, ctx)
-            }
+            true -> check_op1(words, valid, ctx, i, len, w1),
+            _ -> outer(words, valid, ctx, i + 1u64, len)
         }
     }
 
@@ -1517,50 +1417,47 @@ machine pair_loads_and_stores(
         words: @mutable [u32],
         valid: @mutable [u8],
         ctx: @mutable PairCtx,
+        i: u64,
+        len: u64,
         w1: u32
     ) -> bool
-        requires ctx.i < ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i < len, len <= words.length, len <= valid.length
     {
         let op1: SingleMemOp = match_single_mem_op(w1);
         let pcls: u8 = single_to_pair_class(op1.class);
-        let next_i: u64 = ctx.i + 1u64;
-        let len: u64 = ctx.len;
+        let next_i: u64 = i + 1u64;
         transition {
             op1.found && pcls != PCLS_NONE && len >= PAIR_WINDOW && next_i <= len - PAIR_WINDOW -> {
-                ctx.j = next_i;
-                ctx.limit = next_i + PAIR_WINDOW;
                 ctx.w1 = w1;
                 ctx.pcls = pcls;
-                inner(words, valid, ctx)
+                inner(words, valid, ctx, i, next_i, next_i + PAIR_WINDOW, len);
+                outer(words, valid, ctx, next_i, len)
             },
             op1.found && pcls != PCLS_NONE -> {
-                ctx.j = next_i;
-                ctx.limit = len;
                 ctx.w1 = w1;
                 ctx.pcls = pcls;
-                inner(words, valid, ctx)
+                inner(words, valid, ctx, i, next_i, len, len);
+                outer(words, valid, ctx, next_i, len)
             },
-            _ -> {
-                ctx.i = next_i;
-                outer(words, valid, ctx)
-            }
+            _ -> outer(words, valid, ctx, next_i, len)
         }
     }
 
     machine inner(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable PairCtx
-    ) -> bool
-        requires ctx.i < ctx.len, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        ctx: @mutable PairCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64
+    )
+        requires i < len, j <= limit, limit <= len, len <= words.length, len <= valid.length
+        terminates by limit - j
     {
-        transition ctx.j < ctx.limit && ctx.i < ctx.j {
-            true -> step_j(words, valid, ctx),
+        transition j < limit && i < j {
+            true -> step_j(words, valid, ctx, i, j, limit, len),
             _ -> {
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             }
         }
     }
@@ -1568,23 +1465,22 @@ machine pair_loads_and_stores(
     machine step_j(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable PairCtx
-    ) -> bool
-        requires ctx.i < ctx.j, ctx.j < ctx.limit, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        ctx: @mutable PairCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64
+    )
+        requires i < j, j < limit, limit <= len, len <= words.length, len <= valid.length
     {
-        let j: u64 = ctx.j;
         let w2: u32 = words[j];
         let v: u8 = valid[j];
         transition v != 0u8 {
             true -> {
-                let res: u8 = try_pair_candidate(words, valid, ctx.i, j, ctx.w1, w2, ctx.pcls);
-                apply_res(words, valid, ctx, res)
+                let res: u8 = try_pair_candidate(words, valid, i, j, ctx.w1, w2, ctx.pcls);
+                apply_res(words, valid, ctx, i, j, limit, len, res)
             },
-            _ -> {
-                ctx.j = j + 1u64;
-                inner(words, valid, ctx)
-            }
+            _ -> inner(words, valid, ctx, i, j + 1u64, limit, len)
         }
     }
 
@@ -1592,25 +1488,21 @@ machine pair_loads_and_stores(
         words: @mutable [u32],
         valid: @mutable [u8],
         ctx: @mutable PairCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64,
         res: u8
-    ) -> bool
-        requires ctx.i < ctx.j, ctx.j < ctx.limit, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+    )
+        requires i < j, j < limit, limit <= len, len <= words.length, len <= valid.length
     {
         transition res {
             2u8 -> {
                 ctx.changed = true;
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             },
             1u8 -> {
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             },
-            _ -> {
-                ctx.j = ctx.j + 1u64;
-                inner(words, valid, ctx)
-            }
+            _ -> inner(words, valid, ctx, i, j + 1u64, limit, len)
         }
     }
 }
@@ -1629,8 +1521,7 @@ machine can_move_earlier(
     valid: @[u8],
     q: @MoveQuery
 ) -> bool
-    requires q.end_k <= words.length, q.end_k <= valid.length
-    terminates?
+    requires q.start_k <= q.end_k, q.end_k <= words.length, q.end_k <= valid.length
 {
     walk(words, valid, q, q.start_k)
 
@@ -1640,8 +1531,8 @@ machine can_move_earlier(
         q: @MoveQuery,
         k: u64
     ) -> bool
-        requires q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
+        requires k <= q.end_k, q.end_k <= words.length, q.end_k <= valid.length
+        terminates by q.end_k - k
     {
         transition k < q.end_k {
             true -> step(words, valid, q, k),
@@ -1656,7 +1547,6 @@ machine can_move_earlier(
         k: u64
     ) -> bool
         requires k < q.end_k, q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
     {
         transition valid[k] == 0u8 {
             true -> walk(words, valid, q, k + 1u64),
@@ -1672,7 +1562,6 @@ machine can_move_earlier(
         word: u32
     ) -> bool
         requires k < q.end_k, q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
     {
         let d: DecodedInsn = decode_aarch64(word);
         let rw: RegMask = mask_or(d.reads, d.writes);
@@ -1696,8 +1585,7 @@ machine can_move_store_later(
     valid: @[u8],
     q: @MoveQuery
 ) -> bool
-    requires q.end_k <= words.length, q.end_k <= valid.length
-    terminates?
+    requires q.start_k <= q.end_k, q.end_k <= words.length, q.end_k <= valid.length
 {
     walk(words, valid, q, q.start_k)
 
@@ -1707,8 +1595,8 @@ machine can_move_store_later(
         q: @MoveQuery,
         k: u64
     ) -> bool
-        requires q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
+        requires k <= q.end_k, q.end_k <= words.length, q.end_k <= valid.length
+        terminates by q.end_k - k
     {
         transition k < q.end_k {
             true -> step(words, valid, q, k),
@@ -1723,7 +1611,6 @@ machine can_move_store_later(
         k: u64
     ) -> bool
         requires k < q.end_k, q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
     {
         transition valid[k] == 0u8 {
             true -> walk(words, valid, q, k + 1u64),
@@ -1739,7 +1626,6 @@ machine can_move_store_later(
         word: u32
     ) -> bool
         requires k < q.end_k, q.end_k <= words.length, q.end_k <= valid.length
-        terminates?
     {
         let d: DecodedInsn = decode_aarch64(word);
         let blocked_reg: bool = d.is_barrier || mask_overlaps(d.writes, mask_or(q.base_mask, q.rt_mask));
@@ -1766,15 +1652,16 @@ machine try_fold_candidate(
     words: @mutable [u32],
     valid: @mutable [u8],
     ctx: @FoldCtx,
+    i: u64,
+    j: u64,
     w2: u32
 ) -> u8
-    requires ctx.i < ctx.j, ctx.j < words.length, ctx.j < valid.length
-    terminates?
+    requires i < j, j < words.length, j < valid.length
 {
     let base: u32 = ctx.base;
     let add: AddSubImm = match_add_sub_imm64(w2);
     transition add.found && add.rd == base && add.rn == base && add.delta != 0i64 {
-        true -> apply_fold(words, valid, ctx, add.delta),
+        true -> apply_fold(words, valid, ctx, i, j, add.delta),
         _ -> check_other(ctx, w2)
     }
 
@@ -1782,10 +1669,11 @@ machine try_fold_candidate(
         words: @mutable [u32],
         valid: @mutable [u8],
         ctx: @FoldCtx,
+        i: u64,
+        j: u64,
         delta: i64
     ) -> u8
-        requires ctx.i < ctx.j, ctx.j < words.length, ctx.j < valid.length
-        terminates?
+        requires i < j, j < words.length, j < valid.length
     {
         let w1: u32 = ctx.w1;
         let base: u32 = ctx.base;
@@ -1801,9 +1689,9 @@ machine try_fold_candidate(
         };
         transition encoded.some {
             true -> {
-                words[ctx.i] = encoded.word;
-                valid[ctx.i] = 1u8;
-                valid[ctx.j] = 0u8;
+                words[i] = encoded.word;
+                valid[i] = 1u8;
+                valid[j] = 0u8;
                 PAIR_RES_PAIRED
             },
             _ -> PAIR_RES_STOP_I
@@ -1813,9 +1701,7 @@ machine try_fold_candidate(
     machine check_other(
         ctx: @FoldCtx,
         w2: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let d: DecodedInsn = decode_aarch64(w2);
         let rw: RegMask = mask_or(d.reads, d.writes);
         transition d.is_barrier || mask_overlaps(rw, gpr_or_sp(ctx.base)) {
@@ -1832,7 +1718,6 @@ machine fold_post_index(
     init_changed: bool
 ) -> bool
     requires len <= words.length, len <= valid.length
-    terminates?
 {
     mutable ctx: FoldCtx;
     ctx.len = len;
@@ -1843,18 +1728,20 @@ machine fold_post_index(
     ctx.base = 0u32;
     ctx.is_single = false;
     ctx.changed = init_changed;
-    outer(words, valid, @mutable ctx)
+    outer(words, valid, @mutable ctx, 0u64, len)
 
     machine outer(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable FoldCtx
+        ctx: @mutable FoldCtx,
+        i: u64,
+        len: u64
     ) -> bool
-        requires ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i <= len, len <= words.length, len <= valid.length
+        terminates by len - i
     {
-        transition ctx.i < ctx.len {
-            true -> step_i(words, valid, ctx),
+        transition i < len {
+            true -> step_i(words, valid, ctx, i, len),
             _ -> ctx.changed
         }
     }
@@ -1862,20 +1749,17 @@ machine fold_post_index(
     machine step_i(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable FoldCtx
+        ctx: @mutable FoldCtx,
+        i: u64,
+        len: u64
     ) -> bool
-        requires ctx.i < ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i < len, len <= words.length, len <= valid.length
     {
-        let i: u64 = ctx.i;
         let w1: u32 = words[i];
         let v: u8 = valid[i];
         transition v != 0u8 {
-            true -> classify_i(words, valid, ctx, w1),
-            _ -> {
-                ctx.i = i + 1u64;
-                outer(words, valid, ctx)
-            }
+            true -> classify_i(words, valid, ctx, i, len, w1),
+            _ -> outer(words, valid, ctx, i + 1u64, len)
         }
     }
 
@@ -1883,10 +1767,11 @@ machine fold_post_index(
         words: @mutable [u32],
         valid: @mutable [u8],
         ctx: @mutable FoldCtx,
+        i: u64,
+        len: u64,
         w1: u32
     ) -> bool
-        requires ctx.i < ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        requires i < len, len <= words.length, len <= valid.length
     {
         let s: SingleMemOp = match_single_mem_op(w1);
         let p: PairMemOp = match_signed_offset_pair_op(w1);
@@ -1896,45 +1781,41 @@ machine fold_post_index(
             true -> s.rn,
             _ -> p.rn
         };
-        let next_i: u64 = ctx.i + 1u64;
-        let len: u64 = ctx.len;
+        let next_i: u64 = i + 1u64;
         transition {
             (ok_s || ok_p) && len >= POST_INDEX_WINDOW && next_i <= len - POST_INDEX_WINDOW -> {
-                ctx.j = next_i;
-                ctx.limit = next_i + POST_INDEX_WINDOW;
                 ctx.w1 = w1;
                 ctx.base = base;
                 ctx.is_single = ok_s;
-                scan_add(words, valid, ctx)
+                scan_add(words, valid, ctx, i, next_i, next_i + POST_INDEX_WINDOW, len);
+                outer(words, valid, ctx, next_i, len)
             },
             ok_s || ok_p -> {
-                ctx.j = next_i;
-                ctx.limit = len;
                 ctx.w1 = w1;
                 ctx.base = base;
                 ctx.is_single = ok_s;
-                scan_add(words, valid, ctx)
+                scan_add(words, valid, ctx, i, next_i, len, len);
+                outer(words, valid, ctx, next_i, len)
             },
-            _ -> {
-                ctx.i = next_i;
-                outer(words, valid, ctx)
-            }
+            _ -> outer(words, valid, ctx, next_i, len)
         }
     }
 
     machine scan_add(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable FoldCtx
-    ) -> bool
-        requires ctx.i < ctx.len, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        ctx: @mutable FoldCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64
+    )
+        requires i < len, j <= limit, limit <= len, len <= words.length, len <= valid.length
+        terminates by limit - j
     {
-        transition ctx.j < ctx.limit && ctx.i < ctx.j {
-            true -> step_j(words, valid, ctx),
+        transition j < limit && i < j {
+            true -> step_j(words, valid, ctx, i, j, limit, len),
             _ -> {
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             }
         }
     }
@@ -1942,22 +1823,21 @@ machine fold_post_index(
     machine step_j(
         words: @mutable [u32],
         valid: @mutable [u8],
-        ctx: @mutable FoldCtx
-    ) -> bool
-        requires ctx.i < ctx.j, ctx.j < ctx.limit, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+        ctx: @mutable FoldCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64
+    )
+        requires i < j, j < limit, limit <= len, len <= words.length, len <= valid.length
     {
-        let j: u64 = ctx.j;
         let w2: u32 = words[j];
         let v: u8 = valid[j];
         transition v == 0u8 {
-            true -> {
-                ctx.j = j + 1u64;
-                scan_add(words, valid, ctx)
-            },
+            true -> scan_add(words, valid, ctx, i, j + 1u64, limit, len),
             _ -> {
-                let res: u8 = try_fold_candidate(words, valid, ctx, w2);
-                apply_res(words, valid, ctx, res)
+                let res: u8 = try_fold_candidate(words, valid, ctx, i, j, w2);
+                apply_res(words, valid, ctx, i, j, limit, len, res)
             }
         }
     }
@@ -1966,25 +1846,21 @@ machine fold_post_index(
         words: @mutable [u32],
         valid: @mutable [u8],
         ctx: @mutable FoldCtx,
+        i: u64,
+        j: u64,
+        limit: u64,
+        len: u64,
         res: u8
-    ) -> bool
-        requires ctx.i < ctx.j, ctx.j < ctx.limit, ctx.limit <= ctx.len, ctx.len <= words.length, ctx.len <= valid.length
-        terminates?
+    )
+        requires i < j, j < limit, limit <= len, len <= words.length, len <= valid.length
     {
         transition res {
             2u8 -> {
                 ctx.changed = true;
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             },
             1u8 -> {
-                ctx.i = ctx.i + 1u64;
-                outer(words, valid, ctx)
             },
-            _ -> {
-                ctx.j = ctx.j + 1u64;
-                scan_add(words, valid, ctx)
-            }
+            _ -> scan_add(words, valid, ctx, i, j + 1u64, limit, len)
         }
     }
 }
