@@ -1,0 +1,8 @@
+use source_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage07_source" };
+    _ = builder.tests.group::<|test|::Stage07SourceTests::run>();
+}

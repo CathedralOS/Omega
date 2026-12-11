@@ -1,0 +1,716 @@
+// Stage 07 (`07_checked-program-to-psi`) source selection consent and captured execution admission.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selections.rs`.
+//
+// Adopts a zero-scratch single-call fast path in `admit_captured_execution`,
+// guarded sorting (`count > 1`), and binary search over sorted consent and admitted call tables.
+
+public const JOIN_OTHER: u64 = 0u64;
+public const JOIN_INVOCATION: u64 = 1u64;
+public const JOIN_DESCRIPTOR: u64 = 2u64;
+
+public const SEL_REF_OTHER: u64 = 0u64;
+public const SEL_REF_DECLARATION: u64 = 1u64;
+
+public const CUSTODY_OTHER: u64 = 0u64;
+public const CUSTODY_PACKAGE: u64 = 1u64;
+
+public const ADMIT_OK: u64 = 0u64;
+public const ADMIT_ERR_WRONG_INVOCATION: u64 = 1u64;
+public const ADMIT_ERR_ENTRY_NO_CONSENT: u64 = 2u64;
+public const ADMIT_ERR_MISSING_DESCRIPTOR: u64 = 3u64;
+public const ADMIT_ERR_MISSING_QUESTION: u64 = 4u64;
+public const ADMIT_ERR_CALL_NO_CONSENT: u64 = 5u64;
+
+public data SelectionMetadata [copy] {
+    custody_lo: u64;
+    custody_hi: u64;
+    has_captured_entry: bool;
+    captured_entry: u64;
+}
+
+public data SelectionJoinRow [copy] {
+    kind: u64;
+    question: u64;
+    machine: u64;
+    has_site: bool;
+    site: u64;
+    target_or_descriptor: u64;
+}
+
+public data DescriptorEntry [copy] {
+    descriptor: u64;
+    machine: u64;
+}
+
+public data QuestionRow [copy] {
+    id: u64;
+    ref_kind: u64;
+    target_decl: u64;
+}
+
+public data DeclarationRow [copy] {
+    id: u64;
+    custody_kind: u64;
+}
+
+public data CapturedCall [copy] {
+    caller: u64;
+    has_site: bool;
+    site: u64;
+    target: u64;
+}
+
+public machine custody_matches(
+    selections: SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64
+) -> bool {
+    selections.custody_lo == artifact_custody_lo && selections.custody_hi == artifact_custody_hi
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = sorted[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine allows_question(
+    selections: SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    question: u64
+) -> bool
+    requires consent_count <= sorted_consent.length
+{
+    match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
+        false -> false,
+        true -> binary_search_u64_loop(sorted_consent, 0u64, consent_count, question, 64u64)
+    }
+}
+
+machine find_question_loop(
+    questions: @[QuestionRow],
+    question_count: u64,
+    question_id: u64,
+    index: u64
+) -> u64
+    requires question_count <= questions.length
+    requires index <= question_count
+    terminates by question_count - index
+{
+    match index < question_count {
+        false -> question_count,
+        true ->
+            match questions[index].id == question_id {
+                true -> index,
+                false -> find_question_loop(questions, question_count, question_id, index + 1u64)
+            }
+    }
+}
+
+machine find_declaration_loop(
+    declarations: @[DeclarationRow],
+    declaration_count: u64,
+    decl_id: u64,
+    index: u64
+) -> u64
+    requires declaration_count <= declarations.length
+    requires index <= declaration_count
+    terminates by declaration_count - index
+{
+    match index < declaration_count {
+        false -> declaration_count,
+        true ->
+            match declarations[index].id == decl_id {
+                true -> index,
+                false -> find_declaration_loop(declarations, declaration_count, decl_id, index + 1u64)
+            }
+    }
+}
+
+machine find_descriptor_loop(
+    descriptors: @[DescriptorEntry],
+    descriptor_count: u64,
+    descriptor_id: u64,
+    index: u64
+) -> u64
+    requires descriptor_count <= descriptors.length
+    requires index <= descriptor_count
+    terminates by descriptor_count - index
+{
+    match index < descriptor_count {
+        false -> descriptor_count,
+        true ->
+            match descriptors[index].descriptor == descriptor_id {
+                true -> index,
+                false -> find_descriptor_loop(descriptors, descriptor_count, descriptor_id, index + 1u64)
+            }
+    }
+}
+
+public machine allows_supplied_library(
+    selections: SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    same_packet: bool,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    questions: @[QuestionRow],
+    question_count: u64,
+    declarations: @[DeclarationRow],
+    declaration_count: u64,
+    question: u64
+) -> bool
+    requires consent_count <= sorted_consent.length
+    requires question_count <= questions.length
+    requires declaration_count <= declarations.length
+{
+    match same_packet {
+        false -> false,
+        true ->
+            match allows_question(selections, artifact_custody_lo, artifact_custody_hi, sorted_consent, consent_count, question) {
+                false -> false,
+                true -> {
+                    let q_idx: u64 = find_question_loop(questions, question_count, question, 0u64);
+                    match q_idx < question_count {
+                        false -> false,
+                        true ->
+                            match questions[q_idx].ref_kind == SEL_REF_DECLARATION {
+                                false -> false,
+                                true -> {
+                                    let target_decl: u64 = questions[q_idx].target_decl;
+                                    let d_idx: u64 = find_declaration_loop(declarations, declaration_count, target_decl, 0u64);
+                                    match d_idx < declaration_count {
+                                        false -> false,
+                                        true -> declarations[d_idx].custody_kind == CUSTODY_PACKAGE
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine captured_call_eq(
+    a: CapturedCall,
+    b: CapturedCall
+) -> bool {
+    a.caller == b.caller && a.has_site == b.has_site && a.site == b.site && a.target == b.target
+}
+
+machine captured_call_lt(
+    a: CapturedCall,
+    b: CapturedCall
+) -> bool {
+    match a.caller != b.caller {
+        true -> a.caller < b.caller,
+        false ->
+            match a.has_site != b.has_site {
+                true -> !a.has_site && b.has_site,
+                false ->
+                    match a.site != b.site {
+                        true -> a.site < b.site,
+                        false -> a.target < b.target
+                    }
+            }
+    }
+}
+
+machine insert_sorted_call_loop(
+    buf: @mutable [CapturedCall],
+    key: CapturedCall,
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: CapturedCall = buf[pos - 1u64];
+            match captured_call_lt(key, prev) {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_call_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_calls_loop(
+    buf: @mutable [CapturedCall],
+    count: u64,
+    index: u64
+)
+    requires count <= buf.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {
+        },
+        true -> {
+            let key: CapturedCall = buf[index];
+            insert_sorted_call_loop(buf, key, index);
+            sort_calls_loop(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine binary_search_call_loop(
+    sorted: @[CapturedCall],
+    lo: u64,
+    hi: u64,
+    target: CapturedCall,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: CapturedCall = sorted[mid];
+            match captured_call_eq(value, target) {
+                true -> true,
+                false ->
+                    match captured_call_lt(value, target) {
+                        true -> binary_search_call_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> binary_search_call_loop(sorted, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine verify_all_calls_loop(
+    calls: @[CapturedCall],
+    call_count: u64,
+    admitted: @[CapturedCall],
+    admitted_count: u64,
+    index: u64
+) -> u64
+    requires call_count <= calls.length
+    requires admitted_count <= admitted.length
+    requires index <= call_count
+    terminates by call_count - index
+{
+    match index < call_count {
+        false -> ADMIT_OK,
+        true ->
+            match binary_search_call_loop(admitted, 0u64, admitted_count, calls[index], 64u64) {
+                false -> ADMIT_ERR_CALL_NO_CONSENT,
+                true -> verify_all_calls_loop(calls, call_count, admitted, admitted_count, index + 1u64)
+            }
+    }
+}
+
+// Single-call zero-scratch path: preserves exact descriptor/question validation
+// error order while avoiding any write into `scratch_admitted` or sorting.
+machine admit_single_call_loop(
+    joins: @[SelectionJoinRow],
+    join_count: u64,
+    descriptors: @[DescriptorEntry],
+    descriptor_count: u64,
+    questions: @[QuestionRow],
+    question_count: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    wanted: CapturedCall,
+    index: u64,
+    found: bool
+) -> u64
+    requires join_count <= joins.length
+    requires descriptor_count <= descriptors.length
+    requires question_count <= questions.length
+    requires consent_count <= sorted_consent.length
+    requires index <= join_count
+    terminates by join_count - index
+{
+    match index < join_count {
+        false ->
+            match found {
+                true -> ADMIT_OK,
+                false -> ADMIT_ERR_CALL_NO_CONSENT
+            },
+        true -> {
+            let join: SelectionJoinRow = joins[index];
+            match join.kind == JOIN_INVOCATION {
+                true -> {
+                    let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
+                    match q_idx < question_count {
+                        false -> ADMIT_ERR_MISSING_QUESTION,
+                        true -> {
+                            let next_found: bool = match found {
+                                true -> true,
+                                false -> {
+                                    let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                                        false -> false,
+                                        true ->
+                                            captured_call_eq(
+                                                CapturedCall {
+                                                    caller: join.machine,
+                                                    has_site: true,
+                                                    site: join.site,
+                                                    target: join.target_or_descriptor
+                                                },
+                                                wanted
+                                            )
+                                    }
+                                }
+                            };
+                            admit_single_call_loop(
+                                joins,
+                                join_count,
+                                descriptors,
+                                descriptor_count,
+                                questions,
+                                question_count,
+                                sorted_consent,
+                                consent_count,
+                                wanted,
+                                index + 1u64,
+                                next_found
+                            )
+                        }
+                    }
+                },
+                false ->
+                    match join.kind == JOIN_DESCRIPTOR {
+                        true -> {
+                            let d_idx: u64 = find_descriptor_loop(descriptors, descriptor_count, join.target_or_descriptor, 0u64);
+                            match d_idx < descriptor_count {
+                                false -> ADMIT_ERR_MISSING_DESCRIPTOR,
+                                true -> {
+                                    let desc_machine: u64 = descriptors[d_idx].
+                                    machine;
+                                    let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
+                                    match q_idx < question_count {
+                                        false -> ADMIT_ERR_MISSING_QUESTION,
+                                        true -> {
+                                            let next_found: bool = match found {
+                                                true -> true,
+                                                false -> {
+                                                    let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                                    match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                                                        false -> false,
+                                                        true ->
+                                                            captured_call_eq(
+                                                                CapturedCall {
+                                                                    caller: join.machine,
+                                                                    has_site: false,
+                                                                    site: 0u64,
+                                                                    target: desc_machine
+                                                                },
+                                                                wanted
+                                                            )
+                                                    }
+                                                }
+                                            };
+                                            admit_single_call_loop(
+                                                joins,
+                                                join_count,
+                                                descriptors,
+                                                descriptor_count,
+                                                questions,
+                                                question_count,
+                                                sorted_consent,
+                                                consent_count,
+                                                wanted,
+                                                index + 1u64,
+                                                next_found
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            admit_single_call_loop(
+                                joins,
+                                join_count,
+                                descriptors,
+                                descriptor_count,
+                                questions,
+                                question_count,
+                                sorted_consent,
+                                consent_count,
+                                wanted,
+                                index + 1u64,
+                                found
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public data CollectAdmittedOut [copy] {
+    status: u64;
+    count: u64;
+}
+
+machine collect_admitted_joins_loop(
+    joins: @[SelectionJoinRow],
+    join_count: u64,
+    descriptors: @[DescriptorEntry],
+    descriptor_count: u64,
+    questions: @[QuestionRow],
+    question_count: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    index: u64,
+    scratch_admitted: @mutable [CapturedCall],
+    written: u64
+) -> CollectAdmittedOut
+    requires join_count <= joins.length
+    requires descriptor_count <= descriptors.length
+    requires question_count <= questions.length
+    requires consent_count <= sorted_consent.length
+    requires index <= join_count
+    requires written <= scratch_admitted.length
+    terminates by join_count - index
+{
+    match index < join_count {
+        false -> CollectAdmittedOut { status: ADMIT_OK, count: written },
+        true -> {
+            let join: SelectionJoinRow = joins[index];
+            match join.kind == JOIN_INVOCATION {
+                true -> {
+                    let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
+                    match q_idx < question_count {
+                        false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
+                        true -> {
+                            let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                            let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question, 64u64) {
+                                false -> written,
+                                true ->
+                                    match written < scratch_admitted.length {
+                                        false -> written,
+                                        true -> {
+                                            scratch_admitted[written] = CapturedCall {
+                                                caller: join.machine,
+                                                has_site: true,
+                                                site: join.site,
+                                                target: join.target_or_descriptor
+                                            };
+                                            written + 1u64
+                                        }
+                                    }
+                            };
+                            collect_admitted_joins_loop(
+                                joins,
+                                join_count,
+                                descriptors,
+                                descriptor_count,
+                                questions,
+                                question_count,
+                                sorted_consent,
+                                consent_count,
+                                index + 1u64,
+                                scratch_admitted,
+                                next_written
+                            )
+                        }
+                    }
+                },
+                false ->
+                    match join.kind == JOIN_DESCRIPTOR {
+                        true -> {
+                            let d_idx: u64 = find_descriptor_loop(descriptors, descriptor_count, join.target_or_descriptor, 0u64);
+                            match d_idx < descriptor_count {
+                                false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_DESCRIPTOR, count: written },
+                                true -> {
+                                    let desc_machine: u64 = descriptors[d_idx].
+                                    machine;
+                                    let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
+                                    match q_idx < question_count {
+                                        false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
+                                        true -> {
+                                            let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                            let next_written: u64 = match is_decl && binary_search_u64_loop(
+                                                    sorted_consent,
+                                                    0u64,
+                                                    consent_count,
+                                                    join.question,
+                                                    64u64
+                                                ) {
+                                                false -> written,
+                                                true ->
+                                                    match written < scratch_admitted.length {
+                                                        false -> written,
+                                                        true -> {
+                                                            scratch_admitted[written] = CapturedCall {
+                                                                caller: join.machine,
+                                                                has_site: false,
+                                                                site: 0u64,
+                                                                target: desc_machine
+                                                            };
+                                                            written + 1u64
+                                                        }
+                                                    }
+                                            };
+                                            collect_admitted_joins_loop(
+                                                joins,
+                                                join_count,
+                                                descriptors,
+                                                descriptor_count,
+                                                questions,
+                                                question_count,
+                                                sorted_consent,
+                                                consent_count,
+                                                index + 1u64,
+                                                scratch_admitted,
+                                                next_written
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            collect_admitted_joins_loop(
+                                joins,
+                                join_count,
+                                descriptors,
+                                descriptor_count,
+                                questions,
+                                question_count,
+                                sorted_consent,
+                                consent_count,
+                                index + 1u64,
+                                scratch_admitted,
+                                written
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine admit_captured_execution(
+    selections: SelectionMetadata,
+    artifact_custody_lo: u64,
+    artifact_custody_hi: u64,
+    has_module_entry: bool,
+    module_entry: u64,
+    has_requested_entry: bool,
+    requested_entry: u64,
+    joins: @[SelectionJoinRow],
+    join_count: u64,
+    descriptors: @[DescriptorEntry],
+    descriptor_count: u64,
+    questions: @[QuestionRow],
+    question_count: u64,
+    sorted_consent: @[u64],
+    consent_count: u64,
+    calls: @[CapturedCall],
+    call_count: u64,
+    scratch_admitted: @mutable [CapturedCall]
+) -> u64
+    requires join_count <= joins.length
+    requires descriptor_count <= descriptors.length
+    requires question_count <= questions.length
+    requires consent_count <= sorted_consent.length
+    requires call_count <= calls.length
+{
+    match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
+        false -> ADMIT_ERR_WRONG_INVOCATION,
+        true -> {
+            let entry_ok: bool = match has_requested_entry {
+                false -> true,
+                true -> selections.has_captured_entry && selections.captured_entry == requested_entry && has_module_entry && module_entry == requested_entry
+            };
+            match entry_ok {
+                false -> ADMIT_ERR_ENTRY_NO_CONSENT,
+                true ->
+                    match call_count == 0u64 {
+                        true -> ADMIT_OK,
+                        false ->
+                            match call_count == 1u64 {
+                                true ->
+                                    admit_single_call_loop(
+                                        joins,
+                                        join_count,
+                                        descriptors,
+                                        descriptor_count,
+                                        questions,
+                                        question_count,
+                                        sorted_consent,
+                                        consent_count,
+                                        calls[0u64],
+                                        0u64,
+                                        false
+                                    ),
+                                false -> {
+                                    let collected: CollectAdmittedOut = collect_admitted_joins_loop(
+                                        joins,
+                                        join_count,
+                                        descriptors,
+                                        descriptor_count,
+                                        questions,
+                                        question_count,
+                                        sorted_consent,
+                                        consent_count,
+                                        0u64,
+                                        scratch_admitted,
+                                        0u64
+                                    );
+                                    match collected.status != ADMIT_OK {
+                                        true -> collected.status,
+                                        false -> {
+                                            let admitted_count: u64 = match collected.count <= scratch_admitted.length {
+                                                true -> collected.count,
+                                                false -> scratch_admitted.length
+                                            };
+                                            match admitted_count > 1u64 {
+                                                true -> {
+                                                    sort_calls_loop(scratch_admitted, admitted_count, 1u64);
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            verify_all_calls_loop(calls, call_count, scratch_admitted, admitted_count, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

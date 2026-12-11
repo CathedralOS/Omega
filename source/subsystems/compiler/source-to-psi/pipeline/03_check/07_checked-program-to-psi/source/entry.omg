@@ -1,0 +1,444 @@
+// Stage 07 (`07_checked-program-to-psi`) source entry metadata issuance.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/entry.rs`.
+//
+// Adopts zero-heap caller-owned flat tables, early exit before collecting/sorting
+// calling policies when owners are absent or errored, and a `<= 1` skip for sort/dedup.
+
+public const OWNERS_NONE: u64 = 0u64;
+public const OWNERS_ERR: u64 = 1u64;
+public const OWNERS_OK: u64 = 2u64;
+
+public const ENTRY_CUSTODY_OK: u64 = 0u64;
+public const ENTRY_CUSTODY_NO_OWNER: u64 = 1u64;
+public const ENTRY_CUSTODY_LOST_IDENTITY: u64 = 2u64;
+public const ENTRY_CUSTODY_OWNER_ERR: u64 = 3u64;
+public const ENTRY_CUSTODY_LOOKUP_ERR: u64 = 4u64;
+
+public const CALLING_CUSTODY_OK: u64 = 0u64;
+public const CALLING_CUSTODY_NO_OWNER: u64 = 1u64;
+public const CALLING_CUSTODY_OWNER_ERR: u64 = 2u64;
+
+public data EntryContract [copy] {
+    schema_declaration: u64;
+}
+
+public data CallingPolicyRequest [copy] {
+    is_ok: bool;
+    declaration: u64;
+}
+
+public data OwnerRequesterRow [copy] {
+    declaration: u64;
+    has_entry_requester: bool;
+    entry_requester: u64;
+    has_calling_requester: bool;
+    calling_requester: u64;
+}
+
+public data EntryCustodyOut [copy] {
+    declaration: u64;
+    status: u64;
+    requester: u64;
+}
+
+public data CallingCustodyOut [copy] {
+    declaration: u64;
+    ok: bool;
+    requester: u64;
+}
+
+public data IssueEntryMetadataResult [copy] {
+    entry_count: u64;
+    calling_status: u64;
+    calling_count: u64;
+}
+
+machine identity_present_loop(
+    present_identities: @[u64],
+    present_count: u64,
+    target: u64,
+    index: u64
+) -> bool
+    requires present_count <= present_identities.length
+    requires index <= present_count
+    terminates by present_count - index
+{
+    match index < present_count {
+        false -> false,
+        true ->
+            match present_identities[index] == target {
+                true -> true,
+                false -> identity_present_loop(present_identities, present_count, target, index + 1u64)
+            }
+    }
+}
+
+machine entry_seen_loop(
+    out_entries: @[EntryCustodyOut],
+    count: u64,
+    declaration: u64,
+    index: u64
+) -> bool
+    requires count <= out_entries.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> false,
+        true ->
+            match out_entries[index].declaration == declaration {
+                true -> true,
+                false -> entry_seen_loop(out_entries, count, declaration, index + 1u64)
+            }
+    }
+}
+
+machine find_owner_row_loop(
+    owner_rows: @[OwnerRequesterRow],
+    owner_count: u64,
+    declaration: u64,
+    index: u64
+) -> u64
+    requires owner_count <= owner_rows.length
+    requires index <= owner_count
+    terminates by owner_count - index
+{
+    match index < owner_count {
+        false -> owner_count,
+        true ->
+            match owner_rows[index].declaration == declaration {
+                true -> index,
+                false -> find_owner_row_loop(owner_rows, owner_count, declaration, index + 1u64)
+            }
+    }
+}
+
+machine issue_entries_loop(
+    contracts: @[EntryContract],
+    contract_count: u64,
+    present_identities: @[u64],
+    present_count: u64,
+    owners_state: u64,
+    owner_rows: @[OwnerRequesterRow],
+    owner_count: u64,
+    index: u64,
+    out_entries: @mutable [EntryCustodyOut],
+    written: u64
+) -> u64
+    requires contract_count <= contracts.length
+    requires present_count <= present_identities.length
+    requires owner_count <= owner_rows.length
+    requires index <= contract_count
+    requires written <= out_entries.length
+    terminates by contract_count - index
+{
+    match index < contract_count {
+        false -> written,
+        true -> {
+            let decl: u64 = contracts[index].schema_declaration;
+            let already: bool = entry_seen_loop(out_entries, written, decl, 0u64);
+            match already {
+                true ->
+                    issue_entries_loop(
+                        contracts,
+                        contract_count,
+                        present_identities,
+                        present_count,
+                        owners_state,
+                        owner_rows,
+                        owner_count,
+                        index + 1u64,
+                        out_entries,
+                        written
+                    ),
+                false ->
+                    match written < out_entries.length {
+                        false -> written,
+                        true -> {
+                            let row: EntryCustodyOut = match owners_state == OWNERS_NONE {
+                                true -> EntryCustodyOut {
+                                        declaration: decl,
+                                        status: ENTRY_CUSTODY_NO_OWNER,
+                                        requester: 0u64
+                                    },
+                                false ->
+                                    match identity_present_loop(present_identities, present_count, decl, 0u64) {
+                                        false -> EntryCustodyOut {
+                                                declaration: decl,
+                                                status: ENTRY_CUSTODY_LOST_IDENTITY,
+                                                requester: 0u64
+                                            },
+                                        true ->
+                                            match owners_state == OWNERS_ERR {
+                                                true -> EntryCustodyOut {
+                                                        declaration: decl,
+                                                        status: ENTRY_CUSTODY_OWNER_ERR,
+                                                        requester: 0u64
+                                                    },
+                                                false -> {
+                                                    let pos: u64 = find_owner_row_loop(owner_rows, owner_count, decl, 0u64);
+                                                    match pos < owner_count {
+                                                        true ->
+                                                            match owner_rows[pos].has_entry_requester {
+                                                                true ->
+                                                                    EntryCustodyOut {
+                                                                        declaration: decl,
+                                                                        status: ENTRY_CUSTODY_OK,
+                                                                        requester: owner_rows[pos].entry_requester
+                                                                    },
+                                                                false ->
+                                                                    EntryCustodyOut {
+                                                                        declaration: decl,
+                                                                        status: ENTRY_CUSTODY_LOOKUP_ERR,
+                                                                        requester: 0u64
+                                                                    }
+                                                            },
+                                                        false -> EntryCustodyOut {
+                                                                declaration: decl,
+                                                                status: ENTRY_CUSTODY_LOOKUP_ERR,
+                                                                requester: 0u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            };
+                            out_entries[written] = row;
+                            issue_entries_loop(
+                                contracts,
+                                contract_count,
+                                present_identities,
+                                present_count,
+                                owners_state,
+                                owner_rows,
+                                owner_count,
+                                index + 1u64,
+                                out_entries,
+                                written + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_calling_decls_loop(
+    requests: @[CallingPolicyRequest],
+    request_count: u64,
+    index: u64,
+    scratch_decls: @mutable [u64],
+    written: u64
+) -> u64
+    requires request_count <= requests.length
+    requires index <= request_count
+    requires written <= scratch_decls.length
+    ensures result <= scratch_decls.length
+    terminates by request_count - index
+{
+    match index < request_count {
+        false -> written,
+        true ->
+            match requests[index].is_ok {
+                false -> collect_calling_decls_loop(requests, request_count, index + 1u64, scratch_decls, written),
+                true ->
+                    match written < scratch_decls.length {
+                        false -> written,
+                        true -> {
+                            scratch_decls[written] = requests[index].declaration;
+                            collect_calling_decls_loop(requests, request_count, index + 1u64, scratch_decls, written + 1u64)
+                        }
+                    }
+            }
+    }
+}
+
+machine insert_sorted_u64_loop(
+    buf: @mutable [u64],
+    key: u64,
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match prev > key {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_u64_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    buf: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= buf.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {
+        },
+        true -> {
+            let key: u64 = buf[index];
+            insert_sorted_u64_loop(buf, key, index);
+            sort_u64_loop(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_u64_loop(
+    buf: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= buf.length
+    requires read_idx <= count
+    requires write_idx <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_idx,
+        true -> {
+            let val: u64 = buf[read_idx];
+            match write_idx == 0u64 {
+                true -> {
+                    buf[0u64] = val;
+                    dedup_sorted_u64_loop(buf, count, read_idx + 1u64, 1u64)
+                },
+                false ->
+                    match buf[write_idx - 1u64] == val {
+                        true -> dedup_sorted_u64_loop(buf, count, read_idx + 1u64, write_idx),
+                        false -> {
+                            buf[write_idx] = val;
+                            dedup_sorted_u64_loop(buf, count, read_idx + 1u64, write_idx + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_calling_loop(
+    decls: @[u64],
+    decl_count: u64,
+    owner_rows: @[OwnerRequesterRow],
+    owner_count: u64,
+    index: u64,
+    out_calling: @mutable [CallingCustodyOut],
+    written: u64
+) -> u64
+    requires decl_count <= decls.length
+    requires owner_count <= owner_rows.length
+    requires index <= decl_count
+    requires written <= out_calling.length
+    terminates by decl_count - index
+{
+    match index < decl_count {
+        false -> written,
+        true ->
+            match written < out_calling.length {
+                false -> written,
+                true -> {
+                    let decl: u64 = decls[index];
+                    let pos: u64 = find_owner_row_loop(owner_rows, owner_count, decl, 0u64);
+                    let row: CallingCustodyOut = match pos < owner_count {
+                        true ->
+                            match owner_rows[pos].has_calling_requester {
+                                true -> CallingCustodyOut {
+                                        declaration: decl,
+                                        ok: true,
+                                        requester: owner_rows[pos].calling_requester
+                                    },
+                                false -> CallingCustodyOut { declaration: decl, ok: false, requester: 0u64 }
+                            },
+                        false -> CallingCustodyOut { declaration: decl, ok: false, requester: 0u64 }
+                    };
+                    out_calling[written] = row;
+                    resolve_calling_loop(decls, decl_count, owner_rows, owner_count, index + 1u64, out_calling, written + 1u64)
+                }
+            }
+    }
+}
+
+// Issue per-declaration entry and calling-policy custody metadata.
+// Mirrors `entry::issue` while skipping calling-policy collection and sorting
+// when `owners_state != OWNERS_OK` and skipping sort/dedup when `<= 1` calling policy exists.
+public machine issue_entry_metadata(
+    contracts: @[EntryContract],
+    contract_count: u64,
+    present_identities: @[u64],
+    present_count: u64,
+    calling_requests: @[CallingPolicyRequest],
+    calling_request_count: u64,
+    owners_state: u64,
+    owner_rows: @[OwnerRequesterRow],
+    owner_count: u64,
+    out_entries: @mutable [EntryCustodyOut],
+    scratch_calling_decls: @mutable [u64],
+    out_calling: @mutable [CallingCustodyOut]
+) -> IssueEntryMetadataResult
+    requires contract_count <= contracts.length
+    requires present_count <= present_identities.length
+    requires calling_request_count <= calling_requests.length
+    requires owner_count <= owner_rows.length
+{
+    let entry_count: u64 = issue_entries_loop(
+        contracts,
+        contract_count,
+        present_identities,
+        present_count,
+        owners_state,
+        owner_rows,
+        owner_count,
+        0u64,
+        out_entries,
+        0u64
+    );
+    match owners_state == OWNERS_NONE {
+        true -> IssueEntryMetadataResult {
+                entry_count: entry_count,
+                calling_status: CALLING_CUSTODY_NO_OWNER,
+                calling_count: 0u64
+            },
+        false ->
+            match owners_state == OWNERS_ERR {
+                true -> IssueEntryMetadataResult {
+                        entry_count: entry_count,
+                        calling_status: CALLING_CUSTODY_OWNER_ERR,
+                        calling_count: 0u64
+                    },
+                false -> {
+                    let raw_count: u64 = collect_calling_decls_loop(calling_requests, calling_request_count, 0u64, scratch_calling_decls, 0u64);
+                    let unique_count: u64 = match raw_count > 1u64 {
+                        true -> {
+                            sort_u64_loop(scratch_calling_decls, raw_count, 1u64);
+                            dedup_sorted_u64_loop(scratch_calling_decls, raw_count, 0u64, 0u64)
+                        },
+                        false -> raw_count
+                    };
+                    let calling_count: u64 = resolve_calling_loop(scratch_calling_decls, unique_count, owner_rows, owner_count, 0u64, out_calling, 0u64);
+                    IssueEntryMetadataResult {
+                        entry_count: entry_count,
+                        calling_status: CALLING_CUSTODY_OK,
+                        calling_count: calling_count
+                    }
+                }
+            }
+    }
+}
