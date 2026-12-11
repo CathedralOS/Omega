@@ -448,10 +448,9 @@ impl BoundaryStorageInputs {
         declaration: &terminal_psi::BoundaryMachineDeclaration,
         arguments: &[StructuralArgument],
         values: &[TerminalStructuralValue],
+        captures_result: bool,
     ) -> Result<(), TerminalInterpretError> {
-        if declaration.reference_outputs.is_empty()
-            && declaration.result_reference_regions.is_empty()
-        {
+        if declaration.reference_outputs.is_empty() && !captures_result {
             return Ok(());
         }
         if !self.reference_inputs.is_empty()

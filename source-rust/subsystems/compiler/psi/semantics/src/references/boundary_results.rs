@@ -544,6 +544,63 @@ fn boundary_descriptor_access_indexed(
     }
 }
 
+/// An opted-in host may complete this logical result with the exact borrowed
+/// input root. This candidate is sufficient to carry the entire lifetime
+/// obligation, but completion must establish the result's backing independently.
+pub fn mutable_result_capture_candidate<'types>(
+    boundary: &BoundaryMachineDeclaration,
+    lookup_type: impl Fn(
+        semantic_vocabulary::StructuralTypeId,
+    ) -> Option<&'types StructuralTypeDeclaration>,
+) -> Option<terminal_psi::TerminalDynamicReferenceRegion> {
+    if !boundary.result_reference_regions.is_empty() {
+        return None;
+    }
+    let [DeclaredResultLifetime { inputs, results }] = boundary.result_lifetimes.as_deref()? else {
+        return None;
+    };
+    let [result_path] = results.as_slice() else {
+        return None;
+    };
+    let [
+        BoundaryLifetimeDependency::Referent {
+            argument_index,
+            access: StructuralAccess::MutableBorrow,
+        },
+    ] = inputs.as_slice()
+    else {
+        return None;
+    };
+    let BoundaryMachineResult::Structural(result) = &boundary.result else {
+        return None;
+    };
+    let StructuralTypeShape::Reference {
+        referent,
+        access: StructuralAccess::MutableBorrow,
+    } = lookup_type(result.structural_type)?.shape
+    else {
+        return None;
+    };
+    let parameter = boundary
+        .structural_parameters
+        .get(*argument_index as usize)?;
+    if !result_path.is_empty()
+        || parameter.position != *argument_index
+        || parameter.access != StructuralAccess::MutableBorrow
+        || parameter.structural_type != referent
+    {
+        return None;
+    }
+    Some(terminal_psi::TerminalDynamicReferenceRegion {
+        path: Vec::new(),
+        origin: terminal_psi::TerminalDynamicReferenceOrigin::Parameter {
+            argument_index: *argument_index,
+        },
+        source_path: Vec::new(),
+        access: StructuralAccess::MutableBorrow,
+    })
+}
+
 pub fn boundary_result_lifetimes<'boundary>(
     types: &[StructuralTypeDeclaration],
     boundary: &'boundary BoundaryMachineDeclaration,

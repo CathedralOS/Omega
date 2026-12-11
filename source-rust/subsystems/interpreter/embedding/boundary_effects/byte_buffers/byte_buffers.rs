@@ -294,21 +294,28 @@ impl BoundaryArguments {
         &mut self,
         declaration: &terminal_psi::BoundaryMachineDeclaration,
         arguments: &[StructuralArgument],
+        captures_result: bool,
     ) -> Result<(), TerminalInterpretError> {
-        self.storage_inputs
-            .capture_reference_inputs(declaration, arguments, &self.values)
+        self.storage_inputs.capture_reference_inputs(
+            declaration,
+            arguments,
+            &self.values,
+            captures_result,
+        )
     }
 
     pub(crate) fn prepare_reference_result(
         &mut self,
         execution: &TerminalExecution,
-        declaration: &terminal_psi::BoundaryMachineDeclaration,
+        regions: &[terminal_psi::TerminalDynamicReferenceRegion],
+        exact_capture: bool,
         result: &terminal_psi::StructuralOperationResult,
         selection: &super::storage_inputs::TerminalBoundaryReferenceSelection,
     ) -> Result<crate::storage::reference::PreparedReference, TerminalInterpretError> {
         self.storage_inputs.prepare_reference_result(
             execution,
-            declaration,
+            regions,
+            exact_capture,
             result,
             selection,
             &mut self.local_identity_cursor,

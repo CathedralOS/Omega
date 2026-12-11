@@ -36,6 +36,7 @@ pub(super) struct ReferenceOutputs {
     parameters: Vec<StructuralTypeId>,
     outputs: Vec<BoundaryReferenceOutput>,
     result_regions: Vec<terminal_psi::TerminalDynamicReferenceRegion>,
+    exact_result_capture: bool,
     pub codecs: ReferenceCodecs,
     captures: Vec<Capture>,
 }
@@ -45,6 +46,7 @@ impl ReferenceOutputs {
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         layouts: &[runtime_abi::NativeBorrowedStorageLayout],
+        capture_candidate: Option<terminal_psi::TerminalDynamicReferenceRegion>,
     ) -> Self {
         let types = &program.module().types.structural_types;
         Self {
@@ -55,7 +57,12 @@ impl ReferenceOutputs {
                 .map(|parameter| parameter.structural_type)
                 .collect(),
             outputs: declaration.reference_outputs.clone(),
-            result_regions: declaration.result_reference_regions.clone(),
+            exact_result_capture: capture_candidate.is_some(),
+            result_regions: if let Some(candidate) = capture_candidate {
+                vec![candidate]
+            } else {
+                declaration.result_reference_regions.clone()
+            },
             codecs: ReferenceCodecs::new(
                 types
                     .iter()
@@ -227,6 +234,9 @@ impl ReferenceOutputs {
                 continue;
             }
             let path = self.path(capture)?;
+            if self.exact_result_capture && !path.is_empty() {
+                continue;
+            }
             let allowed = self.result_regions.iter().any(|region| {
                 region.path.is_empty()
                     && region.access == access
