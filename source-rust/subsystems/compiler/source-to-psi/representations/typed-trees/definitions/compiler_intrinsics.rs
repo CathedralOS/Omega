@@ -1113,6 +1113,15 @@ fn packed_integer_header(
             PackedIntegerPrimitive::ConvertF32x4ToF16x4 => (f32_atom, 4),
             PackedIntegerPrimitive::ConvertF32x8ToF16x8 => (f32_atom, 8),
             PackedIntegerPrimitive::WrappingAddU8x16
+            | PackedIntegerPrimitive::UnpackLowBytesU8x16
+            | PackedIntegerPrimitive::UnpackHighBytesU8x16
+            | PackedIntegerPrimitive::UnpackLowWordsU8x16
+            | PackedIntegerPrimitive::UnpackHighWordsU8x16
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU8x16
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU8x16
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU8x16
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU8x16
+            | PackedIntegerPrimitive::CastU8x16ToU64x2
             | PackedIntegerPrimitive::WrappingSubU8x16
             | PackedIntegerPrimitive::MinU8x16
             | PackedIntegerPrimitive::MaxU8x16
@@ -1190,7 +1199,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpGtI64x2
             | PackedIntegerPrimitive::ShiftLeftU64x2
             | PackedIntegerPrimitive::ShiftRightLogicalU64x2
-            | PackedIntegerPrimitive::MovemaskU64x2 => (u64_atom, 2),
+            | PackedIntegerPrimitive::MovemaskU64x2
+            | PackedIntegerPrimitive::CastU64x2ToU8x16 => (u64_atom, 2),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -1368,6 +1378,15 @@ fn packed_integer_header(
             PackedIntegerPrimitive::ConvertF32x4ToF16x4 => (u16_atom, 4),
             PackedIntegerPrimitive::ConvertF32x8ToF16x8 => (u16_atom, 8),
             PackedIntegerPrimitive::WrappingAddU8x16
+            | PackedIntegerPrimitive::UnpackLowBytesU8x16
+            | PackedIntegerPrimitive::UnpackHighBytesU8x16
+            | PackedIntegerPrimitive::UnpackLowWordsU8x16
+            | PackedIntegerPrimitive::UnpackHighWordsU8x16
+            | PackedIntegerPrimitive::UnpackLowDoublewordsU8x16
+            | PackedIntegerPrimitive::UnpackHighDoublewordsU8x16
+            | PackedIntegerPrimitive::UnpackLowQuadwordsU8x16
+            | PackedIntegerPrimitive::UnpackHighQuadwordsU8x16
+            | PackedIntegerPrimitive::CastU64x2ToU8x16
             | PackedIntegerPrimitive::WrappingSubU8x16
             | PackedIntegerPrimitive::MinU8x16
             | PackedIntegerPrimitive::MaxU8x16
@@ -1472,7 +1491,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpLtF64x2
             | PackedIntegerPrimitive::CmpLeF64x2
             | PackedIntegerPrimitive::ShiftLeftU64x2
-            | PackedIntegerPrimitive::ShiftRightLogicalU64x2 => (u64_atom, 2),
+            | PackedIntegerPrimitive::ShiftRightLogicalU64x2
+            | PackedIntegerPrimitive::CastU8x16ToU64x2 => (u64_atom, 2),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4

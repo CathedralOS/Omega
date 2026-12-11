@@ -2034,3 +2034,61 @@ public machine vperm2i128_i16x16<'left, 'right, const Imm: u64>(
 ) -> [i16; 16]
     reaches none
     requires Imm < 256u64;
+
+public machine vcast_u64x2_to_u8x16<'input>(
+    source: @'input[u64; 2]
+) -> [u8; 16]
+    reaches none;
+
+public machine vcast_u8x16_to_u64x2<'input>(
+    source: @'input[u8; 16]
+) -> [u64; 2]
+    reaches none;
+
+public machine vpunpcklbw_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpckhbw_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpcklwd_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpckhwd_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpckldq_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpckhdq_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpcklqdq_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine vpunpckhqdq_u8x16<'left, 'right>(
+    left: @'left[u8; 16],
+    right: @'right[u8; 16]
+) -> [u8; 16]
+    reaches none;

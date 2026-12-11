@@ -638,3 +638,101 @@ public machine reduce_xor(
     let b3: u8 = a6 ^ a7;
     (b0 ^ b1) ^ (b2 ^ b3)
 }
+
+public machine from_u64_pair(
+    lo: u64,
+    hi: u64
+) -> |simd|::Lanes<u8, 16> {
+    let pair: [u64; 2] = [lo, hi];
+    mutable out: [u8; 16];
+    asm { vcast_u64x2_to_u8x16 out, pair }
+    |simd|::Lanes { values: out }
+}
+
+public machine low_u64(
+    v: @|simd|::Lanes<u8, 16>
+) -> u64 {
+    mutable pair: [u64; 2];
+    asm { vcast_u8x16_to_u64x2 pair, v.values }
+    pair[0]
+}
+
+public machine high_u64(
+    v: @|simd|::Lanes<u8, 16>
+) -> u64 {
+    mutable pair: [u64; 2];
+    asm { vcast_u8x16_to_u64x2 pair, v.values }
+    pair[1]
+}
+
+public machine zip_lo_u8(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpcklbw_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_hi_u8(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpckhbw_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_lo_u16(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpcklwd_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_hi_u16(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpckhwd_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_lo_u32(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpckldq_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_hi_u32(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpckhdq_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_lo_u64(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpcklqdq_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}
+
+public machine zip_hi_u64(
+    left: @|simd|::Lanes<u8, 16>,
+    right: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    mutable out: [u8; 16];
+    asm { vpunpckhqdq_u8x16 out, left.values, right.values }
+    |simd|::Lanes { values: out }
+}

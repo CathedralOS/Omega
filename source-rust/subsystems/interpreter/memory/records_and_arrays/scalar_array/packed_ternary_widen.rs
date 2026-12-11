@@ -1602,7 +1602,9 @@ impl TerminalExecution<'_> {
                     | Un::CastU16x8ToI16x8
                     | Un::CastI16x8ToU16x8
                     | Un::CastU32x4ToI32x4
-                    | Un::CastI32x4ToU32x4),
+                    | Un::CastI32x4ToU32x4
+                    | Un::CastU64x2ToU8x16
+                    | Un::CastU8x16ToU64x2),
                 source,
             } => Some(self.execute_packed_wave_z2_unary(result, *op, source)),
             _ => None,
@@ -1922,6 +1924,18 @@ impl TerminalExecution<'_> {
                 s.into_iter()
                     .map(|v| uval(u128::from(v as i32 as u32)))
                     .collect()
+            }
+            CastU64x2ToU8x16 => {
+                let s: [u64; 2] = self.packed_input_u64_lanes(source, input_check)?;
+                s.into_iter()
+                    .flat_map(|v| v.to_le_bytes().into_iter().map(|b| uval(u128::from(b))))
+                    .collect()
+            }
+            CastU8x16ToU64x2 => {
+                let s: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let lo = u64::from_le_bytes(std::array::from_fn(|i| s[i] as u8));
+                let hi = u64::from_le_bytes(std::array::from_fn(|i| s[8 + i] as u8));
+                vec![uval(u128::from(lo)), uval(u128::from(hi))]
             }
             _ => return Err(malformed()),
         };

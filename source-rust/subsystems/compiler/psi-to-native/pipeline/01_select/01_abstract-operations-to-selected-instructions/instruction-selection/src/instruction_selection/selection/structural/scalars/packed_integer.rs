@@ -742,8 +742,45 @@ pub(crate) fn emit(
                         .packed_cmpgt_i32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::UnpackLowBytesU8x16 => (
+                    SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u8x16_reg
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighBytesU8x16 => (
+                    SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u8x16_reg
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowWordsU8x16 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 8, 1, 9, 2, 10, 3, 11],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighWordsU8x16 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 12, 5, 13, 6, 14, 7, 15],
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shuffle_i16x8
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
-                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 8, 9, 2, 3, 10, 11],
                     },
@@ -754,7 +791,8 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
-                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 12, 13, 6, 7, 14, 15],
                     },
@@ -765,7 +803,8 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
-                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 2, 3, 8, 9, 10, 11],
                     },
@@ -776,7 +815,8 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
-                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 6, 7, 12, 13, 14, 15],
                     },
@@ -1335,7 +1375,9 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::CastU16x8ToI16x8
                 | PackedIntegerUnaryOperation::CastI16x8ToU16x8
                 | PackedIntegerUnaryOperation::CastU32x4ToI32x4
-                | PackedIntegerUnaryOperation::CastI32x4ToU32x4 => (
+                | PackedIntegerUnaryOperation::CastI32x4ToU32x4
+                | PackedIntegerUnaryOperation::CastU64x2ToU8x16
+                | PackedIntegerUnaryOperation::CastU8x16ToU64x2 => (
                     16,
                     SelectedInstructionKind::PackedCopy128Reg,
                     builder
@@ -2106,7 +2148,9 @@ pub(crate) fn emit(
                     | PackedIntegerBinaryOperation::CmpGtU16x8
                     | PackedIntegerBinaryOperation::SubHalvingU16x8
                     | PackedIntegerBinaryOperation::ShiftLanesI16x8
-                    | PackedIntegerBinaryOperation::ShiftLanesU16x8,
+                    | PackedIntegerBinaryOperation::ShiftLanesU16x8
+                    | PackedIntegerBinaryOperation::UnpackLowBytesU8x16
+                    | PackedIntegerBinaryOperation::UnpackHighBytesU8x16,
                 ..
             } | LegalizedScalarInstructionKind::PackedIntegerUnary {
                 operation: PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
@@ -2134,7 +2178,9 @@ pub(crate) fn emit(
                     | PackedIntegerUnaryOperation::CastU16x8ToI16x8
                     | PackedIntegerUnaryOperation::CastI16x8ToU16x8
                     | PackedIntegerUnaryOperation::CastU32x4ToI32x4
-                    | PackedIntegerUnaryOperation::CastI32x4ToU32x4,
+                    | PackedIntegerUnaryOperation::CastI32x4ToU32x4
+                    | PackedIntegerUnaryOperation::CastU64x2ToU8x16
+                    | PackedIntegerUnaryOperation::CastU8x16ToU64x2,
                 ..
             } | LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: semantic_vocabulary::PackedFloatUnaryOperation::AbsF32x4

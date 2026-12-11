@@ -77,6 +77,20 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => {
                     P::UnpackHighQuadwordsU32x4
                 }
+                PackedIntegerBinaryOperation::UnpackLowBytesU8x16 => P::UnpackLowBytesU8x16,
+                PackedIntegerBinaryOperation::UnpackHighBytesU8x16 => P::UnpackHighBytesU8x16,
+                PackedIntegerBinaryOperation::UnpackLowWordsU8x16 => P::UnpackLowWordsU8x16,
+                PackedIntegerBinaryOperation::UnpackHighWordsU8x16 => P::UnpackHighWordsU8x16,
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 => {
+                    P::UnpackLowDoublewordsU8x16
+                }
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 => {
+                    P::UnpackHighDoublewordsU8x16
+                }
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 => P::UnpackLowQuadwordsU8x16,
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => {
+                    P::UnpackHighQuadwordsU8x16
+                }
                 PackedIntegerBinaryOperation::WrappingMulI32x4 => P::WrappingMulI32x4,
                 PackedIntegerBinaryOperation::WrappingSubI32x4 => P::WrappingSubI32x4,
                 PackedIntegerBinaryOperation::WrappingSubU32x4 => P::WrappingSubU32x4,
@@ -320,6 +334,8 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::CastI16x8ToU16x8 => P::CastI16x8ToU16x8,
                 PackedIntegerUnaryOperation::CastU32x4ToI32x4 => P::CastU32x4ToI32x4,
                 PackedIntegerUnaryOperation::CastI32x4ToU32x4 => P::CastI32x4ToU32x4,
+                PackedIntegerUnaryOperation::CastU64x2ToU8x16 => P::CastU64x2ToU8x16,
+                PackedIntegerUnaryOperation::CastU8x16ToU64x2 => P::CastU8x16ToU64x2,
                 PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16 => {
                     P::WidenLowInLanesU8x32ToI16x16
                 }
@@ -531,6 +547,9 @@ pub(super) fn packed_reg_equivalent(
         )),
         K::PackedCmpGeU16x8Reg | K::PackedCmpGtU16x8Reg | K::PackedSubHalvingU16x8Reg => {
             Some((kind, keys.packed_abs_diff_i16x8_reg?))
+        }
+        K::PackedUnpackLowBytesU8x16Reg | K::PackedUnpackHighBytesU8x16Reg => {
+            Some((kind, keys.packed_add_u8x16_reg?))
         }
         K::PackedShiftLanesI16x8Reg | K::PackedShiftLanesU16x8Reg => {
             Some((kind, keys.packed_shift_lanes_i16x8_reg?))
@@ -933,8 +952,33 @@ pub(super) fn packed_consumer_admits_vector(
                 PackedIntegerBinaryOperation::CmpGtI32x4 => {
                     (SelectedInstructionKind::PackedCmpGtI32x4, 16, 16)
                 }
+                PackedIntegerBinaryOperation::UnpackLowBytesU8x16 => (
+                    SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg,
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighBytesU8x16 => (
+                    SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg,
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackLowWordsU8x16 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [0, 8, 1, 9, 2, 10, 3, 11],
+                    },
+                    16,
+                    16,
+                ),
+                PackedIntegerBinaryOperation::UnpackHighWordsU8x16 => (
+                    SelectedInstructionKind::PackedShuffleI16x8 {
+                        lanes: [4, 12, 5, 13, 6, 14, 7, 15],
+                    },
+                    16,
+                    16,
+                ),
                 PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
-                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 8, 9, 2, 3, 10, 11],
                     },
@@ -942,7 +986,8 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                 ),
                 PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
-                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 12, 13, 6, 7, 14, 15],
                     },
@@ -950,7 +995,8 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                 ),
                 PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
-                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [0, 1, 2, 3, 8, 9, 10, 11],
                     },
@@ -958,7 +1004,8 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                 ),
                 PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
-                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => (
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => (
                     SelectedInstructionKind::PackedShuffleI16x8 {
                         lanes: [4, 5, 6, 7, 12, 13, 14, 15],
                     },
@@ -1278,7 +1325,9 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::CastU16x8ToI16x8
                 | PackedIntegerUnaryOperation::CastI16x8ToU16x8
                 | PackedIntegerUnaryOperation::CastU32x4ToI32x4
-                | PackedIntegerUnaryOperation::CastI32x4ToU32x4 => {
+                | PackedIntegerUnaryOperation::CastI32x4ToU32x4
+                | PackedIntegerUnaryOperation::CastU64x2ToU8x16
+                | PackedIntegerUnaryOperation::CastU8x16ToU64x2 => {
                     (SelectedInstructionKind::PackedCopy128Reg, 16)
                 }
                 PackedIntegerUnaryOperation::ReduceAddU8x16

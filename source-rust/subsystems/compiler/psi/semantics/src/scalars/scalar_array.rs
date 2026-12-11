@@ -19,6 +19,14 @@ pub fn packed_integer_array_type<'types>(
     let (sign, bits, lanes) = match (operation, role) {
         (
             WrappingAddU8x16
+            | UnpackLowBytesU8x16
+            | UnpackHighBytesU8x16
+            | UnpackLowWordsU8x16
+            | UnpackHighWordsU8x16
+            | UnpackLowDoublewordsU8x16
+            | UnpackHighDoublewordsU8x16
+            | UnpackLowQuadwordsU8x16
+            | UnpackHighQuadwordsU8x16
             | WrappingSubU8x16
             | MinU8x16
             | MaxU8x16
@@ -385,17 +393,19 @@ pub fn packed_integer_unary_array_type<'types>(
         }
         (
             MovemaskU8x16 | LoadLeU32x4 | ReduceAddU8x16 | ReduceMinU8x16 | ReduceMaxU8x16
-            | LoadLeI16x8 | LoadLeU16x8 | LoadLeI32x4,
+            | LoadLeI16x8 | LoadLeU16x8 | LoadLeI32x4 | CastU8x16ToU64x2,
             PackedArrayRole::Input,
         )
-        | (StoreLeI16x8 | StoreLeU16x8 | StoreLeI32x4 | StoreLeU32x4, PackedArrayRole::Result) => {
-            (IntegerSign::Unsigned, 8, 16)
-        }
+        | (
+            StoreLeI16x8 | StoreLeU16x8 | StoreLeI32x4 | StoreLeU32x4 | CastU64x2ToU8x16,
+            PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 8, 16),
         (
             MovemaskU32x4 | ReduceMinU32x4 | ReduceMaxU32x4 | StoreLeU32x4 | CastU32x4ToI32x4,
             PackedArrayRole::Input,
         ) => (IntegerSign::Unsigned, 32, 4),
-        (MovemaskU64x2, PackedArrayRole::Input) => (IntegerSign::Unsigned, 64, 2),
+        (MovemaskU64x2 | CastU64x2ToU8x16, PackedArrayRole::Input)
+        | (CastU8x16ToU64x2, PackedArrayRole::Result) => (IntegerSign::Unsigned, 64, 2),
         (
             MovemaskU8x16 | MovemaskU32x4 | MovemaskU64x2 | ReduceAddU8x16 | ReduceMinU8x16
             | ReduceMaxU8x16 | ReduceAddI16x8 | ReduceMinI16x8 | ReduceMaxI16x8 | ReduceMinU16x8

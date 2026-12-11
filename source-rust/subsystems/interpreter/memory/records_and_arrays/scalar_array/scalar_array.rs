@@ -1391,6 +1391,14 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
                 | PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
                 | PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
+                | PackedIntegerBinaryOperation::UnpackLowBytesU8x16
+                | PackedIntegerBinaryOperation::UnpackHighBytesU8x16
+                | PackedIntegerBinaryOperation::UnpackLowWordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighWordsU8x16
+                | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16
+                | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16
                 | PackedIntegerBinaryOperation::WrappingSubU8x16
                 | PackedIntegerBinaryOperation::MinU8x16
                 | PackedIntegerBinaryOperation::MaxU8x16
@@ -1670,6 +1678,82 @@ impl TerminalExecution<'_> {
                     (0..4)
                         .map(|i| u64::from((l[i] as u32) | (r[i] as u32)))
                         .collect()
+                }
+                PackedIntegerBinaryOperation::UnpackLowBytesU8x16
+                | PackedIntegerBinaryOperation::UnpackHighBytesU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let base = if matches!(op, PackedIntegerBinaryOperation::UnpackLowBytesU8x16) {
+                        0
+                    } else {
+                        8
+                    };
+                    let mut out = Vec::with_capacity(16);
+                    for i in 0..8 {
+                        out.push(u64::from(l[base + i] as u8));
+                        out.push(u64::from(r[base + i] as u8));
+                    }
+                    out
+                }
+                PackedIntegerBinaryOperation::UnpackLowWordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighWordsU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let base = if matches!(op, PackedIntegerBinaryOperation::UnpackLowWordsU8x16) {
+                        0
+                    } else {
+                        8
+                    };
+                    let mut out = Vec::with_capacity(16);
+                    for i in 0..4 {
+                        let o = base + i * 2;
+                        out.push(u64::from(l[o] as u8));
+                        out.push(u64::from(l[o + 1] as u8));
+                        out.push(u64::from(r[o] as u8));
+                        out.push(u64::from(r[o + 1] as u8));
+                    }
+                    out
+                }
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let base =
+                        if matches!(op, PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16) {
+                            0
+                        } else {
+                            8
+                        };
+                    let mut out = Vec::with_capacity(16);
+                    for i in 0..2 {
+                        let o = base + i * 4;
+                        for k in 0..4 {
+                            out.push(u64::from(l[o + k] as u8));
+                        }
+                        for k in 0..4 {
+                            out.push(u64::from(r[o + k] as u8));
+                        }
+                    }
+                    out
+                }
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16
+                | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let base =
+                        if matches!(op, PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16) {
+                            0
+                        } else {
+                            8
+                        };
+                    let mut out = Vec::with_capacity(16);
+                    for k in 0..8 {
+                        out.push(u64::from(l[base + k] as u8));
+                    }
+                    for k in 0..8 {
+                        out.push(u64::from(r[base + k] as u8));
+                    }
+                    out
                 }
                 PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => {
                     let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
@@ -2858,6 +2942,14 @@ fn packed_binary_lanes(
         | UnpackHighDoublewordsI32x4
         | UnpackLowQuadwordsI32x4
         | UnpackHighQuadwordsI32x4
+        | UnpackLowBytesU8x16
+        | UnpackHighBytesU8x16
+        | UnpackLowWordsU8x16
+        | UnpackHighWordsU8x16
+        | UnpackLowDoublewordsU8x16
+        | UnpackHighDoublewordsU8x16
+        | UnpackLowQuadwordsU8x16
+        | UnpackHighQuadwordsU8x16
         | WrappingSubU8x16
         | MinU8x16
         | MaxU8x16
@@ -3059,6 +3151,8 @@ fn packed_unary_lanes(
         | CastI16x8ToU16x8
         | CastU32x4ToI32x4
         | CastI32x4ToU32x4
+        | CastU64x2ToU8x16
+        | CastU8x16ToU64x2
         | WidenLowInLanesU8x32ToI16x16
         | WidenHighInLanesU8x32ToI16x16
         | LowHalfU8x32

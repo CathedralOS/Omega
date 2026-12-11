@@ -558,7 +558,9 @@ pub fn emit_packed_integer_unary(
         | PackedIntegerUnaryOperation::CastU16x8ToI16x8
         | PackedIntegerUnaryOperation::CastI16x8ToU16x8
         | PackedIntegerUnaryOperation::CastU32x4ToI32x4
-        | PackedIntegerUnaryOperation::CastI32x4ToU32x4 => {
+        | PackedIntegerUnaryOperation::CastI32x4ToU32x4
+        | PackedIntegerUnaryOperation::CastU64x2ToU8x16
+        | PackedIntegerUnaryOperation::CastU8x16ToU64x2 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(src_ptr),
@@ -1008,8 +1010,53 @@ pub fn emit_packed_integer_binary(
                 v128_store(0),
             ]);
         }
+        PackedIntegerBinaryOperation::UnpackLowBytesU8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackHighBytesU8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackLowWordsU8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([0, 1, 16, 17, 2, 3, 18, 19, 4, 5, 20, 21, 6, 7, 22, 23]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackHighWordsU8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([8, 9, 24, 25, 10, 11, 26, 27, 12, 13, 28, 29, 14, 15, 30, 31]),
+                v128_store(0),
+            ]);
+        }
         PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4
-        | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => {
+        | PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4
+        | PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(left_ptr),
@@ -1021,7 +1068,8 @@ pub fn emit_packed_integer_binary(
             ]);
         }
         PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4
-        | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => {
+        | PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4
+        | PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(left_ptr),
@@ -1033,7 +1081,8 @@ pub fn emit_packed_integer_binary(
             ]);
         }
         PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4
-        | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => {
+        | PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4
+        | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(left_ptr),
@@ -1045,7 +1094,8 @@ pub fn emit_packed_integer_binary(
             ]);
         }
         PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4
-        | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => {
+        | PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4
+        | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
                 Instruction::LocalGet(left_ptr),
